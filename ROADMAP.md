@@ -15,7 +15,8 @@ Sections:
 8. Platforms (Android, web)
 9. Rendering extras
 10. Movement extras
-11. Ideas parking lot
+11. JPEG XL sources
+12. Ideas parking lot
 
 ---
 
@@ -124,12 +125,24 @@ Sections:
 
 ---
 
-## 11. Ideas parking lot
+## 11. JPEG XL sources
+
+**Idea:** Keep source art in JPEG XL in the repository, converted to KTX2 at build time by `assetc`. Deferred until the core game works; PNG/JPEG sources cover development.
+
+**Notes:** zjxl is the candidate decoder (verify it is maintained and which libjxl it wraps). It lives in `assetc` only; the runtime never links a JPEG XL decoder unless we deliberately decide that mods may ship JPEG XL.
+
+**Outline:** 1) add the importer to `assetc` behind the existing importer interface; 2) conversion tests; 3) decide whether mods may ship JXL.
+
+---
+
+## 12. Ideas parking lot
 
 Dump new ideas here. When one grows, give it its own section above.
 
 - Map editor workflow improvements on top of Blender (export add-on, entity palette)
-- Tracy profiling integration
+- Tracy profiling via ztracy (add when it supports 0.17)
+- Steam Audio HRTF for positional footstep audio (heavy integration on top of miniaudio)
+- zgpu/Dawn evaluated: not planned. A WebGPU backend, if ever wanted, goes behind the renderer interface.
 - Localization system
 - Server browser and master list
 - Modding documentation site generated from the host API definition

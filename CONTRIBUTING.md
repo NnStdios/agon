@@ -1,4 +1,4 @@
-# Contributing to PROJECT_NAME
+# Contributing to Agon
 
 Contributions are welcome, with or without an AI agent. This file explains how to work in a way that keeps the codebase consistent.
 

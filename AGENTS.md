@@ -1,13 +1,13 @@
 # AGENTS.md
 
-Instructions for AI coding agents working on PROJECT_NAME.
+Instructions for AI coding agents working on Agon.
 Humans: edit the "Project settings" section freely; the rest is the stable rulebook.
 
 ---
 
 ## Project settings (edit me)
 
-- **Project name:** PROJECT_NAME (placeholder, will be replaced; keep it in one place so renaming is easy)
+- **Project name:** Agon (the game and prose name). Repo, binaries, namespaces, and file names use lowercase `agon`; environment variables use `AGON_`.
 - **Language / version:** Zig 0.17 (release). Pin the exact version in `build.zig.zon` once known.
 - **Docs location:** `docs/` at the repo root. Some subdirectories may be git submodules pointing to upstream documentation (Zig, Vulkan, SDL3, Clay, Box3D, miniaudio, Lua, ...). If a directory under `docs/` is empty, ask the human to initialise submodules instead of guessing.
 - **Zig std source:** if available locally (see `docs/ZIG_NOTES.md`), grep it before using any std API.
@@ -28,10 +28,11 @@ Read `docs/ARCHITECTURE.md` before touching anything structural. Read `TODO.md` 
 1. **Never run `git commit`, `git push`, `git add`, branch, tag, rebase, or any other repo-management command.** The human reviews and commits everything. Do not touch licenses, CI, or repo metadata. Reading (`git status`, `git diff`, `git log`) is fine.
 2. **One step at a time.** Do exactly one step from `TODO.md`, make it pass its "Done when" checks, then **stop** and report. Do not start the next step. Do not tick the checkbox in `TODO.md` yourself unless asked; just say the step is ready for review.
 3. **Do not trust your memory of Zig.** Zig changes between versions and you were likely trained on older ones. Before using a std or build API you are not 100% sure about, look it up in `docs/` or the std source. When you hit a gotcha, add a line to `docs/ZIG_NOTES.md`.
-4. **Ask before adding any dependency** (library, tool, vendored code). Stop and propose: what it is, why it is needed, what the alternative is (often "write it ourselves, ~N lines"). Wait for approval. Dependencies already listed in `docs/ARCHITECTURE.md` are pre-approved.
+4. **Ask before adding any dependency** (library, tool, vendored code). Stop and propose: what it is, why it is needed, what the alternative is (often "write it ourselves, ~N lines"). Wait for approval. Dependencies already listed in `docs/ARCHITECTURE.md` are pre-approved and are declared in `build.zig.zon` by the human; you only wire them up in `build.zig` and never edit `build.zig.zon` dependencies yourself.
 5. **Respect the layering** in `docs/ARCHITECTURE.md`. The simulation core must never import platform, renderer, or audio code. This is what makes the headless dedicated server possible. `build.zig` enforces it by only giving each module the imports it is allowed. Never "fix" a compile error by loosening these boundaries; ask instead.
 6. **Do not ask the human about things you can verify yourself** (APIs, compile errors, test failures). Ask about design choices, dependencies, and anything marked `ASK` in the TODO.
 7. **Do not invent features.** Implement what the step says. If you notice something worth doing, add a short note under "Notes for the human" in your final report, not in code.
+8. **Plan first for big steps.** If a step is marked `PLAN FIRST` in `TODO.md`, or you find it will touch more than about five files, post a short plan (files to create or change, key types, order of work) and wait for the human's go-ahead before writing code.
 
 ## Priorities
 

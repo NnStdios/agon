@@ -1,25 +1,37 @@
 # TODO: path to a working game
 
 Do **one step at a time**, then stop for review (see `AGENTS.md`). Steps are ordered; later ones depend on earlier ones.
-Each step has **Do** (what to build) and **Done when** (how to verify). Tests are written where the step says or where `AGENTS.md` says they are valuable.
-`ASK` marks a point where you must stop and ask the human before continuing.
+
+Each step has:
+- **Files:** where the code should live (suggested paths from `docs/ARCHITECTURE.md`; follow them unless there is a good reason, and say so).
+- **Do:** what to build.
+- **Done when:** how to verify. Tests are written where the step says or where `AGENTS.md` says they are valuable.
+
+Markers:
+- `ASK`: stop and ask the human before continuing.
+- `PLAN FIRST`: post a short plan (files, key types, order of work) and wait for the human's go-ahead before writing code.
 
 Tick-rate default is 128 Hz everywhere; always read it from config, never hard-code it.
+
+**Dependencies** are declared in `build.zig.zon` by the human (zsdl, zaudio, zmath, zmesh, znoise, zstbi, zslang, zpool and others as listed in `docs/ARCHITECTURE.md`). You only wire them up in `build.zig`. Never add, remove, or change versions in `build.zig.zon`. If a declared dependency does not compile on Zig 0.17 or is missing, stop and report it.
 
 ---
 
 ## Phase 0: Toolchain and skeleton
 
 - [ ] **0.1 Verify the toolchain**
-  - Do: run `zig version`. Create a minimal `build.zig`, `build.zig.zon`, and `src/main.zig` that prints a line and has one passing `test`. Add to `docs/ZIG_NOTES.md` any API differences you hit versus what you remembered (build API, `std.Io`, allocators, printing, etc.).
+  - Files: `build.zig`, `src/main.zig` (and `build.zig.zon` only if it does not exist yet; if it exists, leave its dependency list alone).
+  - Do: run `zig version`. Create a minimal build and `main` that prints a line and has one passing `test`. Record in `docs/ZIG_NOTES.md` every API difference you hit versus what you remembered (build API, `std.Io`, allocators, printing, etc.).
   - Done when: `zig build`, `zig build run`, `zig build test` all work, and ZIG_NOTES.md has the verified version string.
 
 - [ ] **0.2 Module layout and layering enforcement**
-  - Do: create the directory layout from `docs/ARCHITECTURE.md` with placeholder files. In `build.zig`, create each layer as a named module that is only given the imports its layer allows (core; physics; sim; net; modules; platform; renderer; ui; audio; client; server). Two executables: `client` and `server` (server must not link platform, renderer, ui, or audio).
+  - Files: `build.zig`, placeholder `root.zig` per directory under `src/`.
+  - Do: create the directory layout from `docs/ARCHITECTURE.md`. In `build.zig`, create each layer as a named module that is only given the imports its layer allows (core; physics; sim; net; modules; platform; renderer; ui; audio; client; server). Two executables: `client` and `server` (server must not link platform, renderer, ui, or audio).
   - Done when: both executables build; a deliberate test import of `platform` from `sim` fails to compile (try it, confirm, then remove it).
 
 - [ ] **0.3 Logging**
-  - Do: a small `core/log` namespace with levels (debug, info, warn, err) and scopes (`.net`, `.render`, ...). Output to stderr; keep the API tiny and ready to also feed the in-game console later.
+  - Files: `src/core/log.zig`.
+  - Do: levels (debug, info, warn, err) and scopes (`.net`, `.render`, ...). Output to stderr. Keep the API tiny and ready to also feed the in-game console later.
   - Done when: client and server print scoped log lines.
 
 ---
@@ -27,259 +39,453 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 ## Phase 1: Core utilities
 
 - [ ] **1.1 Math**
-  - Do: `Vec2`, `Vec3`, `Mat4`, `Quat`, angle helpers, plane, AABB, ray. Use `f32`. Keep each type in its own file.
-  - Done when: tests cover the error-prone parts (matrix multiply order, quaternion normalise/rotate, ray-AABB edge cases, angle wrapping).
+  - Files: `src/core/math/` (`Vec2.zig`, `Vec3.zig`, `Quat.zig`, `Mat4.zig`, `Aabb.zig`, `Ray.zig`, `Plane.zig`, `angles.zig`).
+  - Do: use **zmath** for SIMD vector, matrix, and quaternion computation. Add small plain-data types (`extern struct`s with plain float fields) for components, serialization, and public APIs, with conversion helpers to and from zmath types. Add angle helpers, plane, AABB, ray on top. Do not hand-write matrix or quaternion routines that zmath already provides.
+  - Done when: tests cover only our own code (conversions, angle wrapping, ray-AABB and ray-plane edge cases). Do not test zmath internals. If zmath does not compile on 0.17, stop and report.
 
 - [ ] **1.2 Bit-level serialization**
-  - Do: `BitWriter` and `BitReader` over a byte buffer: write/read N bits, bool, quantized float (min, max, bits), varint, bytes, strings. Return errors on overflow/truncation; never read out of bounds.
-  - Done when: round-trip tests including boundary values, zero-bit edge cases, truncated input, and quantization error bounds.
+  - Files: `src/core/BitWriter.zig`, `src/core/BitReader.zig`.
+  - Do: write/read N bits, bool, quantized float (min, max, bits), varint, bytes, strings. Return errors on overflow or truncation; never read out of bounds.
+  - Done when: round-trip tests including boundary values, zero-bit edge cases, truncated input, quantization error bounds.
 
-- [ ] **1.3 Cvars and config**
-  - Do: a `CvarRegistry`: typed variables (bool, int, float, string) with name, default, description, flags (`server`, `client`, `replicated`, `readonly`), change callbacks. A simple config file format (`name value` per line, `#` comments) with load and save. Environment variable overrides (`PROJECT_NAME_<NAME>`). Register `sv_tickrate` (default 128).
-  - Done when: tests for parsing, type validation, flags, env override, and save/load round-trip.
+- [ ] **1.3 Cvars and config files**
+  - Files: `src/core/CvarRegistry.zig`, `src/core/Cvar.zig`, `src/core/config_file.zig`.
+  - Do: typed variables (bool, int, float, string) with name, default, description, flags (`server`, `client`, `replicated`, `readonly`), and change callbacks. A config file format (`name value` per line, `#` comments) with load and save. Environment overrides (`AGON_<NAME>`). Register `sv_tickrate` (default 128).
+  - Done when: tests for parsing, type validation, flags, env override, save/load round-trip.
 
 - [ ] **1.4 Console command system**
-  - Do: `CommandRegistry` that parses a console line (quoting, multiple args), dispatches to registered commands, and treats `name value` as cvar set/get. Built-ins: `help`, `cvarlist`, `echo`, `exec <file>`. No UI yet.
+  - Files: `src/core/CommandRegistry.zig`, `src/core/tokenizer.zig`.
+  - Do: parse a console line (quoting, multiple args), dispatch to registered commands, treat `name value` as cvar get/set. Built-ins: `help`, `cvarlist`, `echo`, `exec <file>`. No UI yet.
   - Done when: tests for tokenizing/quoting and dispatch; a stdin loop in the server can run commands.
 
 - [ ] **1.5 Virtual filesystem**
-  - Do: `Vfs` with ordered mounts (directory now; zip/pack mount can come later behind the same interface). Later mounts override earlier ones. API: open/read whole file, exists, list directory. Paths are `/`-separated and normalised; reject `..` escapes.
+  - Files: `src/core/Vfs.zig`, `src/core/vfs_path.zig`.
+  - Do: ordered mounts (directory now; zip/pack mount later behind the same interface). Later mounts override earlier ones. API: read whole file, exists, list directory. Paths are `/`-separated and normalised; reject `..` escapes.
   - Done when: tests for override order, missing files, path traversal rejection.
 
 ---
 
 ## Phase 2: Platform
 
-- [ ] **2.1 SDL3 integration**
-  - ASK: confirm how SDL3 is acquired (system package vs vendored/built by build.zig) and linked.
-  - Do: `platform/Window` that creates an SDL3 window on native Wayland (verify the Wayland driver is in use and log it), handles close, resize, and DPI scale. Show the window **before** other initialisation.
+- [ ] **2.1 SDL3 window**
+  - Files: `src/platform/Window.zig`.
+  - Do: using zsdl, create an SDL3 window on native Wayland (verify the Wayland driver is in use and log it), handling close, resize, and DPI scale. Show the window **before** other initialisation. SDL and zsdl types must not appear outside `platform/`.
   - Done when: a window opens, resizes, closes cleanly; the log states the video driver in use.
 
-- [ ] **2.2 Input**
-  - Do: translate SDL events into our own input events (keys, mouse buttons, mouse wheel, relative mouse motion, text input, gamepad can wait). Relative mouse mode toggle for mouse look. Mouse wheel events must be queued, never dropped, so the sim can buffer them. Action binding table (`bind <key> <command>`) wired into the console command system.
-  - Done when: a debug log of events works; `bind` and `unbind` commands work; wheel events are all captured.
+- [ ] **2.2 Input events and bindings**
+  - Files: `src/platform/InputEvent.zig`, `src/platform/input.zig`, `src/client/Bindings.zig`.
+  - Do: translate SDL events into our own input events (keys, mouse buttons, wheel, relative mouse motion, text input; gamepad can wait). Relative mouse mode toggle. Wheel events are queued, never dropped, so the sim can buffer them. Add `bind <key> <command>` and `unbind` commands on top of `CommandRegistry`.
+  - Done when: a debug log shows events; bind/unbind work; every wheel event is captured. Test the binding table.
 
 - [ ] **2.3 Main loop and timing**
-  - Do: a client main loop with a high-resolution clock and a fixed-tick accumulator that produces `tick` callbacks at `sv_tickrate` plus a render interpolation alpha. Cap on catch-up ticks to avoid a spiral of death.
-  - Done when: tests for the accumulator (exact tick counts over simulated time, alpha range, catch-up cap), and a log shows steady ticks while the window runs.
+  - Files: `src/platform/Clock.zig`, `src/client/TickAccumulator.zig`, `src/client/main.zig`.
+  - Do: a client main loop with a high-resolution clock and a fixed-tick accumulator producing `tick` callbacks at `sv_tickrate` plus a render interpolation alpha. Cap on catch-up ticks to avoid a spiral of death.
+  - Done when: tests for the accumulator (exact tick counts over simulated time, alpha range, catch-up cap); a log shows steady ticks while the window runs.
 
 ---
 
 ## Phase 3: Renderer and UI
 
-- [ ] **3.1 Vulkan bring-up**
-  - ASK: confirm the Vulkan binding approach (vulkan-zig vs hand-written minimal bindings) and memory allocation approach (VMA vs small own sub-allocator).
-  - Do: instance, validation layers (debug only), physical device pick, logical device with Vulkan 1.3 features (dynamic rendering, synchronization2), swapchain with resize handling, frames in flight. Clear the screen to a colour.
-  - Done when: colour clear runs with no validation errors, resize works, startup time is logged.
+- [ ] **3.1 Vulkan instance and device** `PLAN FIRST`
+  - Files: `src/renderer/vulkan/Instance.zig`, `Device.zig`, `PhysicalDevice.zig`.
+  - ASK: confirm the Vulkan binding approach (vulkan-zig vs minimal handwritten bindings) and the memory allocation approach (VMA vs a small own sub-allocator).
+  - Do: instance with validation layers and sync validation (debug builds only), debug messenger, physical device selection (require Vulkan 1.3 with dynamic rendering and synchronization2; clear error otherwise), logical device with graphics and present queues.
+  - Done when: it logs the chosen device and runs with no validation errors. No swapchain yet.
 
-- [ ] **3.2 Shaders and the first triangle**
-  - Do: build-step compilation of shader sources to SPIR-V (ask the human which shader language/compiler if not installed). A pipeline cache persisted to disk and loaded at startup. Draw a triangle.
-  - Done when: triangle renders; second launch loads the pipeline cache (log it).
+- [ ] **3.2 Swapchain and frame loop** `PLAN FIRST`
+  - Files: `src/renderer/vulkan/Swapchain.zig`, `FrameSync.zig`, `src/platform/` (surface creation hook, no SDL types leaking).
+  - Do: surface, swapchain with resize handling, frames in flight, command buffer per frame, dynamic rendering clear to a colour.
+  - Done when: colour clear runs with no validation errors, resizing works, startup time is logged.
 
-- [ ] **3.3 Renderer interface**
-  - Do: define the renderer boundary: the game side submits draw lists (2D quads, later meshes); it never touches Vulkan objects. Put Vulkan behind a `renderer` module API. Document the boundary at the top of the module's root file.
+- [ ] **3.3 Slang shaders, first triangle, pipeline cache**
+  - Files: `shaders/*.slang`, build step in `build.zig`, `src/renderer/vulkan/Pipeline.zig`, `PipelineCache.zig`.
+  - Do: write shaders in **Slang** from the start. Use zslang in a build step (or a small build-time tool) to compile `.slang` to SPIR-V; never compile shaders at runtime. Persist a Vulkan pipeline cache to disk and load it at startup. Draw a triangle.
+  - ASK only if zslang does not build on 0.17 or cannot be driven from `build.zig`: stop and propose a fallback (the `slangc` binary, or GLSL with `glslc`). Do not silently fall back.
+  - Done when: the triangle renders from a Slang shader; second launch loads the pipeline cache (logged).
+
+- [ ] **3.4 Renderer interface**
+  - Files: `src/renderer/Renderer.zig`, `src/renderer/DrawList.zig`.
+  - Do: define the boundary: the game side submits draw lists (2D quads first, meshes later) and never touches Vulkan objects. Document the boundary at the top of `Renderer.zig`.
   - Done when: client code draws through the interface only; no Vulkan types appear outside `renderer/`.
 
-- [ ] **3.4 Textures and the 2D batcher**
-  - Do: texture upload (staging buffer, layout transitions, mips if present), `Texture` handle, a batched 2D quad renderer (position, uv, colour, texture, clip rect) with a single dynamic vertex buffer per frame. Load a PNG for now ONLY if a decoder is already approved; otherwise generate a procedural test texture. Do not add an image-decoder dependency without asking.
-  - Done when: textured and coloured quads draw in one or few draw calls; a test (CPU side) covers batch splitting on texture change.
+- [ ] **3.5 Textures and resource handles**
+  - Files: `src/renderer/Texture.zig`, `src/renderer/vulkan/ImageUpload.zig`, resource pool wiring.
+  - Do: texture upload (staging buffer, layout transitions, mips if present) with `Texture` handles. For resource handles, use **zpool** (index plus generation, stale handle detection) if it builds on 0.17; otherwise ASK before writing our own small `core/HandlePool`. Use zstbi to load PNGs for development textures; the runtime format becomes KTX2 later (step 7.4).
+  - Done when: a texture loaded from PNG draws; a test shows a stale handle is rejected after free and reuse (a thin test of our usage is enough if zpool already provides it).
 
-- [ ] **3.5 Fonts**
-  - ASK: confirm adding FreeType and HarfBuzz (and fontconfig on Linux) and how they are built.
-  - Do: `FontSystem` that loads a bundled fallback font, lazily resolves the system default font (fontconfig query, cached; no full font scan at startup), rasterises glyphs into an atlas on demand, and shapes text. Provide a text-measure function. Heavy lookups run off the main thread.
-  - Done when: text renders on screen in the system default font, with the bundled font as fallback; startup does not block on font lookup.
+- [ ] **3.6 2D batcher**
+  - Files: `src/renderer/Batcher2d.zig`.
+  - Do: batched quads (position, uv, colour, texture, clip rect) written to one dynamic vertex buffer per frame, split only on texture or clip change.
+  - Done when: textured and coloured quads draw in one or a few draw calls; a CPU-side test covers batch splitting.
 
-- [ ] **3.6 Clay integration**
-  - Do: `ui/Ui` wrapping Clay: per-frame layout, text-measure callback using `FontSystem`, translate Clay render commands into batcher calls, route input (hover, click, scroll, text input) to Clay.
-  - Done when: a test screen with a few panels, text, and a clickable button works.
+- [ ] **3.7 Fonts: bundled font and glyph atlas**
+  - Files: `src/ui/font/FontFace.zig`, `GlyphAtlas.zig`, bundled font under `assets/`.
+  - ASK: confirm adding FreeType and how it is built.
+  - Do: load a bundled fallback font, rasterise glyphs on demand into an atlas texture (with eviction or growth documented), draw text with the batcher.
+  - Done when: text renders on screen; a test covers atlas packing (no overlaps, growth behaviour).
 
-- [ ] **3.7 In-game console**
+- [ ] **3.8 Fonts: shaping and measuring**
+  - Files: `src/ui/font/Shaper.zig`, `TextMeasure.zig`.
+  - ASK: confirm adding HarfBuzz and how it is built.
+  - Do: shape text runs, provide a measure function suitable for Clay's text-measure callback, handle fallback when a glyph is missing.
+  - Done when: tests for measuring (known widths, empty string, multi-line, missing glyph fallback).
+
+- [ ] **3.9 Fonts: system font lookup**
+  - Files: `src/ui/font/SystemFonts.zig`.
+  - ASK: confirm adding fontconfig (Linux) and the plan for other platforms later.
+  - Do: lazily resolve the system default font (cached; no full font scan at startup), loading on a background thread while the bundled font is used until it is ready.
+  - Done when: the UI switches to the system default font after load; startup does not block on font lookup (log timing).
+
+- [ ] **3.10 Clay integration**
+  - Files: `src/ui/Ui.zig`, `src/ui/clay_render.zig`.
+  - Do: wrap Clay: per-frame layout, text-measure callback using `TextMeasure`, translate Clay render commands into batcher calls, route input (hover, click, scroll, text input) to Clay.
+  - Done when: a test screen with panels, text, and a clickable button works.
+
+- [ ] **3.11 In-game console**
+  - Files: `src/ui/Console.zig`, `src/ui/ConsoleHistory.zig`, `src/ui/Completion.zig`.
   - Do: a drop-down console built with our UI: scrollback fed by the logger, input line with history, command execution through `CommandRegistry`, tab completion for commands and cvars. Toggle with a key.
-  - Done when: you can open the console, run `cvarlist`, change a cvar, and see log output. Test the history and completion logic.
+  - Done when: you can open the console, run `cvarlist`, change a cvar, and see log output. Tests for history and completion logic.
 
 ---
 
 ## Phase 4: Simulation, movement, physics
 
 - [ ] **4.1 ECS**
-  - Do: a small sparse-set ECS: generational entity handles, comptime-declared component sets, `create`/`destroy`, add/remove/get component, iteration over one or more components. Components are plain data. Keep it readable over clever.
-  - Done when: tests for stale-handle detection, destroy during iteration safety (documented behaviour), component add/remove, iteration correctness.
+  - Files: `src/sim/ecs/` (`Entity.zig`, `Ecs.zig`, sparse-set storage file).
+  - Do: a small sparse-set ECS: generational entity handles, comptime-declared component sets, create/destroy, add/remove/get, iteration over one or more components. Components are plain data. Readable over clever. The ECS has its own entity handles (do not use zpool here).
+  - Done when: tests for stale-handle detection, destroy during iteration (documented behaviour), add/remove, iteration correctness.
 
-- [ ] **4.2 Game state and the tick loop**
-  - Do: `sim/World` holding ECS, tick counter, and the list of current players. A `tick(inputs)` function that advances one fixed step. No platform imports. Define `InputCommand` (tick, move axes, view angles, buttons bitset, buffered wheel/jump events) with bit-level serialization.
-  - Done when: a headless executable or test advances N ticks; `InputCommand` round-trip test passes.
+- [ ] **4.2 World, tick loop, InputCommand**
+  - Files: `src/sim/World.zig`, `src/sim/InputCommand.zig`.
+  - Do: `World` holds the ECS, tick counter, and players. `tick(inputs)` advances one fixed step. Define `InputCommand` (tick, move axes, view angles, buttons bitset, buffered wheel/jump events) with bit-level serialization. No platform imports.
+  - Done when: a test advances N ticks; `InputCommand` round-trip test passes.
 
 - [ ] **4.3 MovementParams**
-  - Do: a `MovementParams` struct holding every tunable movement value with doc comments and defaults, plus a way to override fields from cvars or a module-provided table. Prefer more knobs over fewer: gravity, ground and air acceleration, friction and stop speed, speed caps, jump rules, duck rules, autohop on/off, input buffering window, step height, slope limits. Defaults should feel roughly like Counter-Strike 1.6 (snappy, light). Do not write the movement algorithm in this step.
+  - Files: `src/sim/MovementParams.zig`.
+  - Do: a struct holding every tunable movement value with doc comments and defaults, plus a way to override fields from cvars or a module-provided table. Prefer more knobs over fewer: gravity, ground and air acceleration, friction and stop speed, speed caps, jump rules, duck rules, autohop on/off, input buffering window, step height, slope limits. Defaults feel roughly like Counter-Strike 1.6 (snappy, light). Do not write the movement algorithm here.
   - Done when: struct compiles, defaults are documented, override mechanism is tested.
 
-- [ ] **4.4 Box3D checkpoint**
-  - ASK: confirm how Box3D is acquired and built (C library compiled by build.zig is expected).
-  - Do: build Box3D from C and wrap it in `physics/` behind our own types (no Box3D types outside `physics/`). Read its headers and docs in `docs/` first. Write a spike test: a static concave triangle mesh (a ramp plus a wall), a capsule moved with the **character mover helpers** (or shape casts plus a slide loop if the mover is unsuitable), verify it slides along the ramp and the wall. Report in your final message which approach worked and any API surprises (add them to ZIG_NOTES.md).
-  - Done when: spike test passes; the report states the chosen approach.
+- [ ] **4.4 Box3D build and wrapper**
+  - Files: `src/physics/` wrapper files, `build.zig` wiring.
+  - Box3D is declared in `build.zig.zon` as a source-only dependency (it has no `build.zig`). Compile its C sources from our `build.zig` and import the headers using the C-interop method documented for Zig 0.17 (check `docs/` first; record the working approach in `docs/ZIG_NOTES.md`).
+  - Do: build Box3D from C and wrap it behind our own types. No Box3D types outside `physics/`. Read its headers and docs in `docs/` first.
+  - Done when: a test creates a world, steps it, and a dynamic sphere falls onto a static box.
 
-- [ ] **4.5 World collision API**
-  - Do: `physics/CollisionWorld` that loads static triangle meshes, and exposes the queries the sim needs: ray cast, shape cast (capsule/box), overlap. Include a hitbox-history hook placeholder for lag compensation (design only; document it).
+- [ ] **4.5 Box3D character mover spike** `PLAN FIRST`
+  - Files: `src/physics/` spike test.
+  - Do: a static concave triangle mesh (a ramp plus a wall), and a capsule moved with Box3D's **character mover helpers** (or shape casts plus our own slide loop if the mover is unsuitable). Verify it slides along the ramp and the wall. Report which approach worked and any API surprises (add them to `docs/ZIG_NOTES.md`).
+  - Done when: the spike test passes and your report states the chosen approach.
+
+- [ ] **4.6 CollisionWorld queries**
+  - Files: `src/physics/CollisionWorld.zig`.
+  - Do: load static triangle meshes and expose the queries the sim needs: ray cast, shape cast (capsule/box), overlap. Document a hitbox-history hook for lag compensation (design only).
   - Done when: tests for ray hits/misses, shape cast against concave geometry, overlap.
 
-- [ ] **4.6 Player movement**
-  - Do: `sim/PlayerMover`: a function `(PlayerState, InputCommand, MovementParams, CollisionWorld) -> PlayerState`. Implement ground and air movement, friction, jumping, ducking, stepping, and slope handling using parameters only. Process buffered jump/wheel events from the input command deterministically. No wall-clock time, no globals.
-  - Done when: headless tests with scripted inputs cover: standing still, accelerating to speed cap, friction stopping, jump landing, autohop on and off, input buffering window, walking up a step, sliding on a slope, same inputs produce identical results at the same tick rate. Note: the *feel* will be judged by the human at step 10.2.
+- [ ] **4.7 Movement: ground**
+  - Files: `src/sim/movement/PlayerState.zig`, `PlayerMover.zig`, `ground.zig`.
+  - Do: `PlayerMover.step(PlayerState, InputCommand, MovementParams, CollisionWorld) -> PlayerState`. Implement ground movement only: acceleration, friction, stop speed, speed cap, ground detection. Parameters only, no wall-clock time, no globals.
+  - Done when: headless tests with scripted inputs: standing still, accelerating to the cap, friction stopping, results identical for identical inputs. (Feel is judged by the human at step 10.2.)
 
-- [ ] **4.7 Debug movement playground**
-  - Do: a client mode that loads a hard-coded test level (boxes and a ramp), renders it with flat shading through the renderer interface (add the minimum mesh path needed), lets you walk around with mouse look, and exposes movement cvars in the console.
-  - Done when: you can walk, jump, and strafe in the test level, rendering interpolated between ticks at any frame rate.
+- [ ] **4.8 Movement: air, jump, input buffering**
+  - Files: `src/sim/movement/air.zig`, `jump.zig`, `InputBuffer.zig`.
+  - Do: air acceleration and speed rules, jump (including the tick-of-landing rules driven by params), autohop on/off, and buffering of jump/wheel events with a configurable window, deterministic per tick.
+  - Done when: tests: jump height from params, landing then jumping, autohop on and off, buffering window edges (just inside, just outside), identical results for identical inputs.
+
+- [ ] **4.9 Movement: duck**
+  - Files: `src/sim/movement/duck.zig`.
+  - Do: duck state machine (standing, ducking, ducked, unducking; duck in the air; blocked unduck when there is no room), hull size changes via `CollisionWorld`, speed effects from params.
+  - Done when: tests for each transition, unduck blocked under a low ceiling, jumping while ducked.
+
+- [ ] **4.10 Movement: steps and slopes**
+  - Files: `src/sim/movement/step.zig`, `slide.zig`.
+  - Do: step-up using `step_height`, slope walking limit and sliding on steep slopes, wall sliding, using the collision approach chosen in step 4.5.
+  - Done when: tests: step up a stair, blocked by a too-tall step, slide on a steep slope, no sticking in corners.
+
+- [ ] **4.11 Playground: rendering a test level**
+  - Files: `src/renderer/MeshPass.zig`, `src/client/TestLevel.zig`.
+  - Do: add the minimum flat-shaded mesh path to the renderer interface, build a hard-coded test level (boxes and a ramp) that is both rendered and loaded into `CollisionWorld`.
+  - Done when: the test level renders and the collision world matches it (a ray cast test against the same geometry).
+
+- [ ] **4.12 Playground: walking around**
+  - Files: `src/client/Camera.zig`, `src/client/LocalPlayer.zig`.
+  - Do: mouse look sampled per frame, input sampled into `InputCommand`s per tick, local sim stepping with `PlayerMover`, render interpolation between ticks, movement cvars exposed in the console.
+  - Done when: you can walk, jump, duck, and strafe in the test level at any frame rate with smooth rendering.
 
 ---
 
 ## Phase 5: Networking and the dedicated server
 
 - [ ] **5.1 Socket layer**
-  - Do: `net/Socket` UDP wrapper (non-blocking, IPv4 and IPv6) and a loopback transport for in-process and test use, behind the same interface.
-  - Done when: tests send and receive over loopback transport; real UDP works between two processes on localhost.
+  - Files: `src/net/Socket.zig`, `src/net/LoopbackTransport.zig`, `src/net/Transport.zig`.
+  - Do: non-blocking UDP wrapper (IPv4 and IPv6) and an in-process loopback transport behind the same `Transport` interface.
+  - Done when: tests send and receive over loopback; real UDP works between two processes on localhost.
 
-- [ ] **5.2 Packet channel**
-  - Do: `net/Channel`: sequence numbers, ack bitfield, an unreliable path and a reliable message path with retransmit, MTU-aware fragmenting if needed. A simulated lossy/reordering/duplicating transport for tests.
-  - Done when: tests prove reliable messages arrive exactly once and in order under 30% loss, reordering, and duplication; acks are correct.
+- [ ] **5.2 Channel: sequencing and acks** `PLAN FIRST`
+  - Files: `src/net/Channel.zig`, `src/net/LossyTransport.zig`.
+  - Do: packet sequence numbers, ack bitfield, RTT estimate, an unreliable send path. `LossyTransport` wraps any transport to simulate loss, latency, reordering, and duplication for tests.
+  - Done when: tests show acks are correct under loss, reordering, and duplication, and old or duplicate packets are dropped.
 
-- [ ] **5.3 Connection handshake and encryption**
-  - ASK: confirm the crypto choice (std has primitives; prefer them) and the connect-token design before implementing.
-  - Do: connect flow with a server-issued token, encrypted packets, timeouts, and clean disconnect. The handshake transmits tick rate, map name, and the list of required modules with hashes.
-  - Done when: client connects to server on localhost, handshake data arrives; tests reject tampered and replayed packets.
+- [ ] **5.3 Channel: reliable messages**
+  - Files: `src/net/ReliableQueue.zig`.
+  - Do: reliable, ordered messages on top of the channel with retransmit, and fragmenting for messages larger than the MTU.
+  - Done when: tests prove exactly-once, in-order delivery under 30% loss, reordering, and duplication.
 
-- [ ] **5.4 Snapshots**
-  - Do: define replicated components; build per-client snapshots, bit-packed and quantized, **delta-compressed against the last acked snapshot**, with full-snapshot fallback. The server keeps a small history ring. No interest management yet.
-  - Done when: round-trip tests (build, encode, decode, apply) including lost snapshots and acks from the past; snapshot size is logged.
+- [ ] **5.4 Connect tokens and encryption**
+  - Files: `src/net/ConnectToken.zig`, `src/net/PacketCrypto.zig`.
+  - ASK: confirm the crypto primitives (prefer `std.crypto`) and the connect-token design before implementing.
+  - Do: server-issued connect tokens, encrypted and authenticated packets, replay protection.
+  - Done when: tests reject tampered, replayed, and expired tokens and packets.
 
-- [ ] **5.5 Dedicated server executable**
-  - Do: `server` main: loads config and cvars, starts the tick loop at `sv_tickrate` with a precise sleep/spin strategy, accepts connections, runs the sim, sends snapshots, supports a stdin console. No platform/renderer/audio links.
-  - Done when: server runs headless; `zig build` shows it does not link SDL or Vulkan; multiple test clients can connect.
+- [ ] **5.5 Connection state machine and handshake**
+  - Files: `src/net/ServerConnection.zig`, `src/net/ClientConnection.zig`, `src/net/handshake.zig`.
+  - Do: connect flow using the token, timeouts, clean disconnect. The handshake carries tick rate, map name, and the list of required modules with hashes.
+  - Done when: a client connects to a server on localhost and receives handshake data; tests cover timeouts and disconnects using the lossy transport.
 
-- [ ] **5.6 Client networking and prediction**
-  - Do: client sends input commands (each packet redundantly carries the last several), runs prediction locally with `PlayerMover`, reconciles on server snapshots by re-simulating unacknowledged inputs, smooths small corrections. Remote entities are interpolated with a configurable delay.
-  - Done when: two clients see each other moving smoothly; with simulated 100 ms latency and 5% loss, local movement still feels instant and corrections are rare; test reconciliation logic with the lossy transport.
+- [ ] **5.6 Replication: components and full snapshots**
+  - Files: `src/net/replication/Replicated.zig`, `SnapshotWriter.zig`, `SnapshotReader.zig`.
+  - Do: declare which components replicate and how they quantize; encode a **full** snapshot of the world and apply it on the client.
+  - Done when: round-trip tests (encode, decode, apply) and the snapshot size is logged.
 
-- [ ] **5.7 Singleplayer through the server path**
-  - Do: the client's singleplayer mode starts an in-process server over the loopback transport and connects to it, using the same code as multiplayer.
+- [ ] **5.7 Replication: delta snapshots and acks** `PLAN FIRST`
+  - Files: `src/net/replication/SnapshotHistory.zig`, `DeltaWriter.zig`, `DeltaReader.zig`.
+  - Do: server keeps a small history ring; per-client snapshots are **delta-compressed against the last acked snapshot**, falling back to a full snapshot when the baseline is too old.
+  - Done when: tests with lost snapshots, acks arriving late, acks from the past, baseline eviction, and entity create/destroy in deltas.
+
+- [ ] **5.8 Dedicated server executable**
+  - Files: `src/server/main.zig`, `src/server/Server.zig`.
+  - Do: load config and cvars, run the tick loop at `sv_tickrate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. No platform, renderer, or audio links.
+  - Done when: the server runs headless; the build proves it links no SDL or Vulkan; two test clients can connect.
+
+- [ ] **5.9 Client input sending**
+  - Files: `src/net/InputSender.zig`, `src/server/InputReceiver.zig`.
+  - Do: client sends `InputCommand`s each tick, each packet redundantly carrying the last several; the server queues them per player and applies them on the right tick, handling duplicates, gaps, and too-old commands.
+  - Done when: tests: a lost packet loses no input; duplicates ignored; late commands handled by a documented rule.
+
+- [ ] **5.10 Client prediction and reconciliation** `PLAN FIRST`
+  - Files: `src/client/Prediction.zig`.
+  - Do: the client predicts the local player with `PlayerMover`; on each server snapshot it compares state at the acked tick and, on mismatch, rewinds and re-simulates unacknowledged inputs. Small corrections are smoothed.
+  - Done when: tests with the lossy transport: no correction when state matches; correction converges after a forced mismatch; with simulated 100 ms latency and 5% loss, local movement still responds instantly.
+
+- [ ] **5.11 Remote entity interpolation**
+  - Files: `src/client/Interpolation.zig`.
+  - Do: remote entities are interpolated between snapshots with a configurable delay, handling missing snapshots with a short documented extrapolation limit.
+  - Done when: tests for interpolation at, between, and beyond snapshot times; two clients see each other moving smoothly.
+
+- [ ] **5.12 Singleplayer through the server path**
+  - Files: `src/client/LocalServer.zig`.
+  - Do: singleplayer starts an in-process server over the loopback transport and connects to it, using the same code path as multiplayer.
   - Done when: singleplayer works with no sockets opened.
 
-- [ ] **5.8 Lag compensation and hitscan**
-  - Do: server keeps position/hitbox history per player; a hitscan request is evaluated against the world rewound to the shooter's view time (clamped by a configurable maximum). Hitscan is a ray cast, not an entity.
-  - Done when: tests show a shot at a moving target hits where the shooter saw it under simulated latency, and the rewind clamp works.
+- [ ] **5.13 Lag compensation and hitscan**
+  - Files: `src/sim/HitboxHistory.zig`, `src/sim/Hitscan.zig`.
+  - Do: the server keeps per-player position/hitbox history; a hitscan request is evaluated against the world rewound to the shooter's view time, clamped by a configurable maximum. Hitscan is a ray cast, not an entity.
+  - Done when: tests show a shot at a moving target hits where the shooter saw it under simulated latency, and the clamp works.
 
-- [ ] **5.9 Interest management**
-  - Do: the server only includes entities in a client's snapshot if they could plausibly be seen (start simple: distance plus a ray-based visibility check; keep the strategy behind an interface so a better one can replace it).
-  - Done when: hidden players are absent from the client's snapshots in a test level; no visible pop-in when stepping out from behind cover (document the margin used).
+- [ ] **5.14 Interest management**
+  - Files: `src/net/Interest.zig`.
+  - Do: the server only includes entities in a client's snapshot if they could plausibly be seen (start simple: distance plus a ray-based visibility check). Keep the strategy behind an interface so a better one can replace it.
+  - Done when: hidden players are absent from snapshots in the test level; no visible pop-in when stepping out from behind cover (document the margin).
 
 ---
 
 ## Phase 6: Modules and scripting
 
 - [ ] **6.1 Module manifest and loader**
-  - Do: manifest format (versioned): id, version, engine API version, dependencies, entry point, optional content hash. `ModuleManager` scans a configurable list of module sources (directories now; zip via VFS later), resolves dependency order, mounts each module into the VFS in order, reports errors clearly. Nothing is mandatory; the server config chooses which modules load.
+  - Files: `src/modules/Manifest.zig`, `ModuleManager.zig`.
+  - Do: versioned manifest (id, version, engine API version, dependencies, entry point, optional content hash). The manager scans configurable module sources (directories now), resolves dependency order, mounts each module into the VFS in order, and reports errors clearly. Nothing is mandatory; server config chooses what loads.
   - Done when: tests for manifest parsing, dependency ordering, cycles, missing dependency, version mismatch.
 
 - [ ] **6.2 ScriptRuntime interface and host API definition**
-  - Do: define the `ScriptRuntime` interface (load module, deliver events/hooks, tick budget, memory limit). Define the host API **once** in a single canonical description (a Zig file or data file) from which a runtime derives its bindings. Start small: logging, cvar read, entity create/destroy, component get/set for approved components, event subscribe, timers.
-  - Done when: a fake in-test runtime implements the interface and exercises the host API; the API definition is documented.
+  - Files: `src/modules/ScriptRuntime.zig`, `src/modules/host_api.zig`, `docs/HOST_API.md`.
+  - Do: define the `ScriptRuntime` interface (load module, deliver events, tick budget, memory limit). Define the host API **once** in a single canonical description from which a runtime derives bindings. Start small: logging, cvar read, entity create/destroy, component get/set for approved components, event subscribe, timers.
+  - Done when: a fake in-test runtime implements the interface and exercises the host API; the API is documented.
 
-- [ ] **6.3 Lua runtime**
+- [ ] **6.3 Lua runtime: embed and run** `PLAN FIRST`
+  - Files: `src/modules/lua/LuaRuntime.zig`, `bindings.zig`.
   - ASK: confirm Lua vs Luau and how it is built.
-  - Do: implement `ScriptRuntime` for Lua. Sandbox: expose only what the host API provides (no `os`, `io`, `package`, `debug`, `load`, `dofile`, `require`; provide our own `require` that resolves inside the module only). Instruction count and memory limits, with clear error reporting.
-  - Done when: tests prove a script cannot reach the filesystem or OS, an infinite loop is stopped by the budget, and errors do not crash the host.
+  - Do: implement `ScriptRuntime` for Lua; load a module's entry script through the VFS; bind the host API functions. Errors are caught and reported, never crash the host.
+  - Done when: a test script logs, reads a cvar, and creates an entity through the host API; a script error is reported cleanly.
 
-- [ ] **6.4 Module events and game hooks**
-  - Do: sim emits events (player spawned, player damaged, tick, round start, etc.) through the module system; modules can register handlers and create entities/components. Scripts run on the server; define which hooks the client may run later (HUD) but do not build client scripting yet.
+- [ ] **6.4 Lua runtime: sandbox and limits**
+  - Files: `src/modules/lua/Sandbox.zig`.
+  - Do: expose only what the host API provides (no `os`, `io`, `package`, `debug`, `load`, `dofile`, `require`; provide our own `require` that resolves inside the module only). Instruction count and memory limits.
+  - Done when: tests prove a script cannot reach the filesystem or OS, an infinite loop is stopped by the budget, and a memory bomb is stopped.
+
+- [ ] **6.5 Module events and game hooks**
+  - Files: `src/modules/Events.zig`, `src/sim/events.zig`.
+  - Do: the sim emits events (player spawned, damaged, tick, round start, etc.) through the module system; modules register handlers and create entities/components. Scripts run on the server; note which hooks the client may run later but do not build client scripting.
   - Done when: a tiny test module reacts to events and spawns an entity visible to clients.
 
-- [ ] **6.5 Replicating module state to clients**
-  - Do: during connect, the client receives the module list and verifies it has the same modules and hashes locally (downloading is ROADMAP: for now, fail with a clear error if missing). Client loads the same modules' data/assets.
-  - Done when: a client with matching modules joins; a client with a missing or different module is refused with a readable message.
+- [ ] **6.6 Module verification at connect**
+  - Files: `src/net/module_sync.zig`, `src/client/ModuleLoader.zig`.
+  - Do: the client verifies it has the same modules and hashes the server requires, then loads them. Downloading is ROADMAP; for now fail with a clear, readable error.
+  - Done when: a client with matching modules joins; a client with a missing or different module is refused with a message naming the module.
 
 ---
 
 ## Phase 7: Assets and world rendering
 
-- [ ] **7.1 glTF loading**
-  - ASK: confirm whether to write our own glTF parser (JSON + binary buffers; usually small) or add a library.
-  - Do: load meshes, materials, node transforms, custom properties, and skins/animations from glTF/GLB into our own runtime structs.
-  - Done when: tests parse a small hand-made GLB; a loaded mesh renders in the playground.
+- [ ] **7.1 glTF import and packed model format**
+  - Files: `tools/assetc/gltf_import.zig`, `src/core/model_format.zig`.
+  - Do: in `assetc`, parse glTF/GLB with zmesh (its cgltf wrapper), reading meshes, materials, node transforms, custom properties, skins, and animations. Optimise meshes with meshoptimizer via zmesh. Write our own packed, versioned model format. The runtime loads only the packed format and never links glTF parsing. Verify zmesh exposes skins, animations, and custom properties; if something is missing, stop and report (ASK) instead of writing a parser silently.
+  - Done when: tests round-trip the packed format; a converted model renders in the playground.
 
-- [ ] **7.2 Map format and asset compiler**
-  - Do: `tools/assetc` (separate executable) that converts a Blender-exported GLB map into our packed, versioned map format: render mesh, separate collision mesh, entity list from custom properties, light data. Map loading in the engine goes through the VFS. Document the Blender export conventions in `docs/MAPS.md`.
-  - Done when: a Blender-made test map loads into both the renderer and `CollisionWorld`; the format has a version field and round-trip tests.
+- [ ] **7.2 Packed map format and loader**
+  - Files: `src/core/map_format.zig`, `src/sim/MapLoader.zig`.
+  - Do: a versioned binary map format: render mesh, separate collision mesh, entity list, light data, lightmap references. The loader reads it through the VFS and feeds `CollisionWorld` and the renderer.
+  - Done when: round-trip tests (including a bad version number and truncated data); a hand-built map file loads in the playground.
 
-- [ ] **7.3 Texture pipeline**
-  - ASK: confirm the JPEG XL decoder (libjxl) and KTX2/BC7 encoder choices for the **offline tool only**.
-  - Do: `assetc` converts JPEG XL (and PNG) sources to KTX2 with BC7 and pregenerated mips. The runtime loads KTX2 only and never links a JPEG XL decoder. Texture loading is lazy or on a background thread.
-  - Done when: a JPEG XL texture becomes KTX2 and displays in-game.
+- [ ] **7.3 assetc: Blender map conversion**
+  - Files: `tools/assetc/map_import.zig`, `docs/MAPS.md`.
+  - Do: convert a Blender-exported GLB map into the packed map format: render mesh, collision mesh, entities from custom properties. Document the Blender export conventions (naming, custom properties, collision mesh marking) in `docs/MAPS.md`.
+  - Done when: a Blender-made test map loads into both renderer and `CollisionWorld`.
 
-- [ ] **7.4 World rendering and lightmaps**
-  - Do: render the static world with baked lightmaps (lightmap atlas from the map pipeline, sampled in the shader), frustum culling, and a simple visibility structure if needed. Add a small number of dynamic lights.
-  - Done when: a Blender-made, lightmapped map renders at a stable high frame rate.
+- [ ] **7.4 Texture pipeline**
+  - Files: `tools/assetc/texture_import.zig`, `src/renderer/ktx2.zig`.
+  - ASK: which BC7 encoder to use for the offline tool (propose options).
+  - Do: `assetc` converts PNG/JPEG sources (decoded with zstbi) to KTX2 with BC7 and pregenerated mips. The runtime loads KTX2 only, lazily or on a background thread. JPEG XL sources are deferred (see `ROADMAP.md`); keep the importer interface open for a later decoder.
+  - Done when: a PNG source becomes KTX2 and displays in-game.
 
-- [ ] **7.5 Skinned models, sprites, particles**
-  - Do: skinned mesh rendering from glTF animations; billboard sprites; a simple CPU or GPU particle system in its own module (particles are not ECS entities).
-  - Done when: an animated character model, a muzzle-flash sprite, and an explosion particle effect render.
+- [ ] **7.5 World rendering: static pass** `PLAN FIRST`
+  - Files: `src/renderer/WorldPass.zig`, `src/renderer/Frustum.zig`.
+  - Do: render the static world mesh with textures, frustum culling, and chunking if the map needs it.
+  - Done when: a Blender-made map renders at a stable high frame rate; a test covers frustum culling edge cases.
+
+- [ ] **7.6 World rendering: lightmaps**
+  - Files: `src/renderer/Lightmap.zig`, shader updates, `tools/assetc` lightmap packing.
+  - Do: a lightmap atlas from the map pipeline, sampled in the world shader.
+  - Done when: a map with baked lighting renders with lightmaps applied.
+
+- [ ] **7.7 Dynamic lights**
+  - Files: `src/renderer/DynamicLights.zig`, shader updates.
+  - Do: a small, configurable number of dynamic lights affecting world and models.
+  - Done when: a moving light visibly lights the world; the cap is a cvar.
+
+- [ ] **7.8 Skinned models**
+  - Files: `src/renderer/SkinnedPass.zig`, `src/sim/Animation.zig`.
+  - Do: skinned mesh rendering from the packed model format with animation playback (sampling, blending between two clips).
+  - Done when: an animated character model plays idle and run; tests for animation sampling and blend weights.
+
+- [ ] **7.9 Sprites and particles**
+  - Files: `src/renderer/SpritePass.zig`, `src/client/Particles.zig`.
+  - Do: billboard sprites and a simple particle system (particles are not ECS entities). znoise may be used for visual variation (jitter, screen shake). Anything that affects simulation must be deterministic and seeded identically on client and server.
+  - Done when: a muzzle-flash sprite and an explosion particle effect render.
 
 ---
 
 ## Phase 8: Audio
 
-- [ ] **8.1 Audio module**
-  - ASK: confirm miniaudio acquisition (single C header is typical) and decoders for OGG/Opus if needed.
-  - Do: `audio/` wrapper hiding miniaudio: init off the main thread, load sounds through the VFS, play 2D and positional 3D sounds, listener follows the camera, volume cvars.
-  - Done when: a positional sound plays in the playground with correct panning.
+- [ ] **8.1 Audio basics**
+  - Files: `src/audio/Audio.zig`, `src/audio/Sound.zig`.
+  - ASK: which sound formats are needed beyond WAV, MP3, and FLAC (OGG or Opus would need an extra decoder).
+  - Do: a wrapper around zaudio (miniaudio); no zaudio types outside `audio/`. Init off the main thread, load sounds through the VFS, play 2D sounds, volume cvars.
+  - Done when: a sound plays from a console command.
+
+- [ ] **8.2 Positional audio**
+  - Files: `src/audio/Listener.zig`, `src/audio/Emitter.zig`.
+  - Do: 3D positional sounds with a listener following the camera, attenuation parameters.
+  - Done when: a positional sound in the playground pans correctly as you turn.
 
 ---
 
 ## Phase 9: First-party game modules
 
-All of these are **modules** using only the public module API. If the API lacks something, extend the API properly (and document it); do not add a private hook.
+All of these are **modules** using only the public module API. If the API lacks something, extend the API properly (and document it); do not add a private hook. Module files live in `modules/<name>/`.
 
-- [ ] **9.1 Weapons module**
-  - Do: a `weapons` module defining weapon data (damage, fire rate, spread, recoil, ammo) in data files plus Lua logic for firing, reloading, and switching. Hitscan uses the engine ray cast with lag compensation.
-  - Done when: two clients can shoot each other and see hit results.
+- [ ] **9.1 Weapons module: data and skeleton**
+  - Files: `modules/weapons/manifest`, data files, `scripts/weapons.lua`.
+  - Do: weapon data format (damage, fire rate, spread, recoil, ammo, magazine size) and a module that loads it and equips a weapon on spawn.
+  - Done when: a player spawns holding a configured weapon; a test checks data validation (bad values rejected).
 
-- [ ] **9.2 Health, damage, respawn**
-  - Do: module for health, damage, death, and respawn rules at spawn entities defined by the map.
+- [ ] **9.2 Weapons module: firing**
+  - Files: `modules/weapons/scripts/fire.lua`.
+  - Do: firing logic honoring fire rate, spread, and recoil, using the engine hitscan with lag compensation; hit results are events.
+  - Done when: two clients can shoot each other and see hit events.
+
+- [ ] **9.3 Weapons module: reload and switching**
+  - Files: `modules/weapons/scripts/reload.lua`, `switch.lua`.
+  - Do: reload with timing, weapon switching, ammo reserves.
+  - Done when: reload and switch work for multiple players and respect timings.
+
+- [ ] **9.4 Health, damage, respawn module**
+  - Files: `modules/health/`.
+  - Do: health, damage events, death, and respawn at spawn entities defined by the map.
   - Done when: a death-and-respawn loop works for multiple players.
 
-- [ ] **9.3 Grenades and explosions**
-  - Do: module for thrown grenades using Box3D dynamic bodies and radius damage on explosion.
-  - Done when: grenades bounce, explode, and damage players and push dynamic props.
+- [ ] **9.5 Grenades: throwing and physics**
+  - Files: `modules/grenades/`, a host API addition for spawning physics bodies (documented).
+  - Do: thrown grenades as Box3D dynamic bodies with fuse timers.
+  - Done when: grenades are thrown, bounce, and replicate to clients.
 
-- [ ] **9.4 Competitive game mode module**
-  - Do: round-based mode: teams, round timer, win conditions, economy hooks left minimal. Buy menu can wait.
-  - Done when: a full round cycle works between several clients.
+- [ ] **9.6 Explosions**
+  - Files: `modules/grenades/scripts/explode.lua`.
+  - Do: radius damage with falloff, knockback on players and dynamic props.
+  - Done when: grenades explode, damage players, and push props.
 
-- [ ] **9.5 Zombie game mode module**
-  - Do: infection mode where zombie players are real players, with a role switch on infection, class stats via data files, and round rules. AI zombies are ROADMAP (bots need a nav mesh).
-  - Done when: a full infection round plays out with several clients, and the module can be removed from the server without breaking anything else.
+- [ ] **9.7 Competitive mode: teams and round state**
+  - Files: `modules/competitive/`.
+  - Do: teams, spawn selection by team, round state machine (freeze, live, ended), round timer.
+  - Done when: a round cycles through its states; state machine tests where it is data-driven.
 
-- [ ] **9.6 HUD module**
-  - Do: a HUD built with the UI system (health, ammo, crosshair, scoreboard, killfeed). Decide with the human whether HUD scripting is client-side Lua now or native HUD data now (ASK).
-  - Done when: the HUD displays live game state.
+- [ ] **9.8 Competitive mode: win conditions and scoring**
+  - Files: `modules/competitive/scripts/scoring.lua`.
+  - Do: win conditions (elimination, timeout), score tracking, scoreboard data exposed for the HUD. Economy and buy menu stay out for now.
+  - Done when: a full round cycle with a winner works between several clients.
+
+- [ ] **9.9 Zombie mode: infection**
+  - Files: `modules/zombie/`.
+  - Do: zombie players are real players; infection on hit, role switch, round start with initial infected.
+  - Done when: infection spreads between players and the round ends when all are infected.
+
+- [ ] **9.10 Zombie mode: classes and round rules**
+  - Files: `modules/zombie/data/`.
+  - Do: class stats via data files (health, speed, knockback), round rules, and respawn rules. AI zombies are ROADMAP.
+  - Done when: a full infection round plays out with several clients, and the module can be removed from the server without breaking any other module.
+
+- [ ] **9.11 HUD: core**
+  - Files: `modules/hud/`, host API additions for UI as needed.
+  - ASK: client-side Lua HUD scripting now, or native HUD driven by data now?
+  - Do: health, ammo, crosshair.
+  - Done when: the HUD shows live health and ammo.
+
+- [ ] **9.12 HUD: scoreboard and killfeed**
+  - Files: `modules/hud/`.
+  - Do: scoreboard (hold key) and killfeed from game events.
+  - Done when: both display live data during a match.
 
 ---
 
 ## Phase 10: Polish and tuning
 
 - [ ] **10.1 Startup time pass**
-  - Do: measure and log time to window, to first frame, to menu. Remove blocking work from the startup path (background fonts, background module scan, lazy audio and textures). Add a startup timing summary in the log.
+  - Files: `src/client/main.zig`, `src/client/StartupTimer.zig`.
+  - Do: measure and log time to window, first frame, and menu. Remove blocking work from the startup path (background fonts, background module scan, lazy audio and textures). Add a startup timing summary in the log.
   - Done when: the window appears immediately; timings are logged; the human reviews the numbers.
 
 - [ ] **10.2 Movement tuning session (human playtest)**
+  - Files: `src/sim/MovementParams.zig` (defaults), console tooling.
   - Do: with the human, tune `MovementParams` defaults and add missing parameters until bhop, ground-strafe chains, and general movement feel right. Provide a console workflow for live-editing parameters. Record the final defaults in doc comments.
   - Done when: the human says the feel is right at the default tick rate and at least one other rate.
 
-- [ ] **10.3 Main menu and server browser basics**
-  - Do: a minimal menu: connect by address, start singleplayer, settings (sensitivity, volume, keybinds), quit. Config persists.
-  - Done when: the game can be launched, configured, and a match started without the console.
+- [ ] **10.3 Main menu**
+  - Files: `src/client/menu/MainMenu.zig`.
+  - Do: connect by address, start singleplayer, quit.
+  - Done when: a match can be started without the console.
 
-- [ ] **10.4 Dedicated server configuration**
-  - Do: server config file documenting all options (tick rate, max players, modules list, map rotation, movement overrides, RCON password), plus an RCON-style remote admin console.
-  - Done when: a server can be configured and administered from config and remote console only.
+- [ ] **10.4 Settings screen and persistence**
+  - Files: `src/client/menu/Settings.zig`.
+  - Do: sensitivity, volume, keybinds, video basics, saved to the config file.
+  - Done when: settings persist across restarts.
+
+- [ ] **10.5 Dedicated server configuration**
+  - Files: `src/server/ServerConfig.zig`, `docs/SERVER.md`.
+  - Do: a documented server config file covering tick rate, max players, module list, map rotation, and movement overrides.
+  - Done when: a server is fully configured from config and environment alone.
+
+- [ ] **10.6 Remote admin console**
+  - Files: `src/server/Rcon.zig`.
+  - Do: an RCON-style remote admin console with a password and basic rate limiting.
+  - Done when: a remote client can run server commands; tests for auth failure and rate limiting.
 
 ---
 

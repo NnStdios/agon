@@ -15,18 +15,22 @@ Living document. Update it when a decision changes. Keep it short.
 | Area | Choice | Notes |
 |------|--------|-------|
 | Language | Zig 0.17 | Verify APIs in `docs/`; never rely on memory. |
-| Windowing/input | SDL3 | Native Wayland. Wrapped behind our `platform` module. |
+| Windowing/input | SDL3 via zsdl | Native Wayland. Pinned to the 0.17 branch. Wrapped behind `platform`. |
 | Graphics | Vulkan 1.3 only (desktop) | Dynamic rendering, synchronization2. Bindings via vulkan-zig (confirm with human at step 3.1). |
 | UI layout | Clay | Own renderer-side drawing. Own console UI. No Dear ImGui. |
-| Physics / queries | Box3D | World collision (concave triangle meshes), queries, dynamic objects. See "Player movement". Verify API at step 4.4. |
-| Audio | miniaudio | Wrapped behind our `audio` module. |
+| Physics / queries | Box3D | World collision (concave triangle meshes), queries, dynamic objects. See "Player movement". Verify API at steps 4.4 and 4.5. |
+| Audio | miniaudio via zaudio | Wrapped behind `audio`. |
 | Scripting | Lua first | Behind a `ScriptRuntime` interface. Others later (see ROADMAP). |
 | Fonts | FreeType + HarfBuzz, fontconfig on Linux | Ask human before adding each. |
-| Textures | KTX2 (BC7) produced offline | JPEG XL decoded only in the offline asset tool. |
-| Models/maps | glTF from Blender | Custom properties for entities. |
+| Textures | KTX2 (BC7) produced offline | PNG/JPEG sources decoded with zstbi in `assetc`. JPEG XL later (ROADMAP), offline only. |
+| Models/maps | glTF from Blender | Parsed in `assetc` with zmesh (cgltf, meshoptimizer). Custom properties for entities. |
+| Math | zmath | SIMD vector/matrix/quat maths. Plain-data types in `core` for components and serialization. |
+| Shaders | Slang via zslang | Compiled to SPIR-V at build time only. Fallback GLSL needs human approval. |
+| Noise | znoise | CPU-side visual variation and generation. Simulation use must be deterministic and seeded. |
+| Later (approved candidates) | ztracy, zjxl | Need a final ASK before use. |
 | Netcode | Own, in Zig | UDP, see below. No ENet. |
 
-Anything not in this table needs human approval before use.
+Dependencies are declared in `build.zig.zon` by the human; agents only wire them in `build.zig`. Anything not in this table needs human approval before use. Resource handles (textures, sounds) use zpool if it builds on 0.17, otherwise a small own core/HandlePool (ask first); the ECS keeps its own entity handles.
 
 ## Layering
 
@@ -90,7 +94,7 @@ Exact names may change; the layering may not.
 ## Player movement
 
 - Movement is a pure-ish function: `(player state, input command, params, world) -> new player state`. It is cheap and repeatable, so the client can re-run it for prediction and reconciliation.
-- Players are **not** dynamic bodies in the physics solver. Our movement code applies the velocity rules; collision resolution uses Box3D shape casts and its character mover helpers (to be verified at step 4.4). Fallback if the mover is unsuitable: plain shape casts with our own slide loop.
+- Players are **not** dynamic bodies in the physics solver. Our movement code applies the velocity rules; collision resolution uses Box3D shape casts and its character mover helpers (to be verified at step 4.5). Fallback if the mover is unsuitable: plain shape casts with our own slide loop.
 - All behaviour is driven by a `MovementParams` struct (friction, accelerations, speed caps, jump and duck rules, autohop, input buffering window, and so on). Defaults aim to feel roughly like Counter-Strike 1.6: snappy, responsive, light. Servers override any value. Prefer exposing more knobs over fewer.
 - Box3D handles dynamic objects (grenades, props, corpses) and static world queries. Hitscan weapons are ray casts, not entities.
 
@@ -133,7 +137,7 @@ Lua is the first implementation. A WASM implementation (which also covers Zig-co
 
 ## Assets and maps
 
-- Source art lives in the repo (JPEG XL, glTF, WAV/OGG). The offline `assetc` tool converts to runtime formats (KTX2/BC7 with mips, packed models, packed maps). The runtime never links a JPEG XL decoder.
+- Source art lives in the repo (PNG/JPEG now, JPEG XL later, glTF, WAV/OGG). The offline `assetc` tool converts to runtime formats (KTX2/BC7 with mips, packed models, packed maps). The runtime never links an image-source decoder or glTF parser.
 - Maps are authored in Blender: render mesh (any concave geometry), separate collision mesh, entity markers via custom properties, baked lightmaps. Visibility data is designed with the server in mind.
 - Release builds read packed, memory-mapped files. Development reads loose files through the same VFS.
 
@@ -142,7 +146,7 @@ Lua is the first implementation. A WASM implementation (which also covers Zig-co
 - Own forward renderer. Quality target: CS 1.6 look with better lighting. Baked lightmaps on static world, a few dynamic lights, optional shadow-mapped lights, skinned models, sprites, particles.
 - A 2D batcher serves Clay's output and 2D games.
 - Game code submits scenes and draw lists, never Vulkan objects. The backend is replaceable by rewriting one module.
-- SPIR-V is compiled at build time. A pipeline cache is persisted to disk.
+- Shaders are written in Slang and compiled to SPIR-V at build time. A pipeline cache is persisted to disk.
 - Validation layers (including sync validation) are on in debug builds.
 
 ## Tooling
