@@ -1,0 +1,135 @@
+# Roadmap
+
+Future work, split into **independent sections** so they can be picked up one at a time. Nothing here is current work: agents must not implement roadmap items unless the human explicitly asks. Each section lists the idea, the constraints the current code should respect so it stays possible, and a rough outline of steps. Turn an outline into proper `TODO.md`-style steps when you start a section.
+
+Add new sections at the bottom. Edit freely.
+
+Sections:
+1. Replays
+2. Voice chat
+3. Module distribution
+4. Dedicated server operations (containers)
+5. Anti-cheat
+6. Bots and navigation
+7. Additional script runtimes
+8. Platforms (Android, web)
+9. Rendering extras
+10. Movement extras
+11. Ideas parking lot
+
+---
+
+## 1. Replays
+
+**Idea:** Server-side recording of everything, so clients cannot tamper with it. A replay is a **directory** holding the state/event stream, per-player voice tracks, and metadata. Later: a viewer and an editor (trim, free camera, camera paths, muting or retiming speakers).
+
+**Design decisions already made:**
+- Record the stream of **state snapshots plus events** (not inputs-only re-simulation, which would need perfect determinism and breaks across versions).
+- Periodic full **keyframes** for seeking; the interval is a **server setting**.
+- Metadata: format version, tick rate, map and module list with content hashes, start time.
+- Voice: **one audio track per player** with tick timestamps, not one mixed file, so editing can handle speakers individually.
+- Upgrading old replays: when a newer version opens an older replay, **warn the user**, **make a backup copy**, and migrate **only if the user agrees**. Migration is one pure `v(N) -> v(N+1)` function per format bump, chained.
+- Quality of voice recording follows the server's voice settings (see section 2).
+
+**Constraints for current code:** sim state and events are plain, pointer-free, tick-indexed data; every format is versioned; snapshot encoding is reusable by a recorder.
+
+**Outline:** 1) replay file layout and versioning spec; 2) recorder fed by the server's snapshot/event stream; 3) keyframe policy and config; 4) reader and seeking; 5) migration framework and backup flow; 6) voice track recording (after section 2); 7) viewer with free camera; 8) editor.
+
+---
+
+## 2. Voice chat
+
+**Idea:** In-game voice with server-configurable quality (from crisp to deliberately low-fi "CS 1.6 radio" sound), a client-side cap on top of the server's, and per-player recording for replays. (Legality and privacy of recording is the operator's responsibility for now; the project is for a private group.)
+
+**Recommendation on Mumble:** don't embed the Mumble protocol. Mumble is its own client-server system (own server, TCP control plus UDP voice, own auth and channels), so adopting it means running or reimplementing a second server and a second connection. What makes it good is **Opus over UDP with small frames**, and we can do that natively. Proposed approach: carry Opus frames as a message type on our existing encrypted connection, with the server relaying and recording them. Benefits: one connection, one auth, trivially recordable per player, positional audio can use the game's own state, and teams or proximity rules become server logic. If Mumble interoperability is ever wanted, a separate bridge can be added later without touching this design.
+
+**Settings (cvars, server-side with client caps):** bitrate, frame size, sample rate, codec complexity, optional low-fi effects (band-limit, noise), max talkers, push-to-talk or voice activation.
+
+**Outline:** 1) capture and playback through the audio module; 2) Opus encode/decode (ASK about the library); 3) voice message type, jitter buffer, packet loss concealment; 4) server relay with team/proximity rules; 5) quality cvars and client caps; 6) per-player recording hook for replays.
+
+---
+
+## 3. Module distribution
+
+**Idea:** The game ships almost empty. A server declares required modules and hashes; clients download what's missing into a **content-addressed cache**. Sources are configurable: a local directory, a file or zip dropped into the modules folder, a server, or a remote repository. Works offline when everything is present. Downloaded modules contain **data and sandboxed scripts only**, never native code.
+
+**Constraints for current code:** modules already have manifests with ids, versions, and hashes; the VFS can mount directories now and zips later.
+
+**Outline:** 1) zip/pack mount in the VFS; 2) content-addressed cache; 3) download over the game connection (server as source); 4) HTTP(S) repository source with index file; 5) configurable source list and priority; 6) integrity verification and clear error messages; 7) dedicated server pulling modules on startup from a source.
+
+---
+
+## 4. Dedicated server operations (containers)
+
+**Idea:** Run the dedicated server in podman or any container runtime, highly configurable, with small images (only the modules needed).
+
+**Outline:** 1) static or minimal server build target; 2) config entirely via config file, cvars, and environment variables; 3) example `Containerfile` and compose file; 4) module pulling at startup (needs section 3); 5) health check and graceful shutdown; 6) logs to stdout, metrics hook; 7) documentation for operators.
+
+---
+
+## 5. Anti-cheat
+
+**Idea:** Server-side first. The server is already authoritative.
+
+**Already in the design:** interest management (hidden players are not sent), server-side movement validation via the same `PlayerMover`, lag-compensation clamp.
+
+**Outline:** 1) movement sanity checks (speed/teleport anomalies, input command rate and validity); 2) fire-rate and hit-rate statistical flags; 3) server-side logging of suspicious events for review (can later link to replays); 4) admin tools (kick, ban, review); 5) improved visibility culling; 6) optional client-side integrity checks (only after a deliberate decision, this is a big topic).
+
+---
+
+## 6. Bots and navigation
+
+**Idea:** AI-controlled players and zombies. Needs a navigation mesh generated from the map's collision mesh.
+
+**Outline:** 1) nav mesh generation in `assetc` from the collision mesh (ASK about using Recast/Detour vs own implementation); 2) path queries and path following using the same movement code as players (bots send `InputCommand`s like clients); 3) simple behaviour framework exposed to modules; 4) zombie AI module; 5) competitive bot module.
+
+---
+
+## 7. Additional script runtimes
+
+**Idea:** More languages behind `ScriptRuntime`, all sandboxed. A WASM runtime is the realistic second backend and covers Zig (`wasm32-freestanding`), Rust, C, and others; C# would come through WASM or an out-of-process host (in-process .NET has no real sandbox).
+
+**Outline:** 1) generate host API bindings per language from the canonical API definition; 2) WASM runtime integration (ASK which runtime); 3) memory/time limits and the host call boundary; 4) Zig mod template and SDK; 5) investigate a C# route; 6) a native-plugin tier only for server operators who fully trust the code (off by default; possibly never).
+
+---
+
+## 8. Platforms (Android, web)
+
+**Android:** feasible. SDL3, miniaudio, and Zig cross-compilation support it. Needs: render-pass-based or compatible rendering path for mobile GPUs, ASTC textures (the KTX2 pipeline can output Basis Universal to cover every platform), touch input, and lifecycle handling.
+
+**Web:** cannot use Vulkan; needs a WebGPU renderer backend and a different transport (WebSocket or WebTransport instead of raw UDP). The renderer boundary exists to make this possible.
+
+**Outline:** 1) Windows build; 2) macOS decision; 3) Android build and touch input; 4) texture format pipeline for mobile; 5) web renderer backend and transport (only if wanted).
+
+---
+
+## 9. Rendering extras
+
+- Shadow-mapped lights and soft shadows
+- Better dynamic lighting on models, light probes
+- Decals, post-processing (tone mapping, bloom, optional)
+- Vulkan backend refinements (async asset upload, bindless textures)
+- Optional alternative renderer backend behind the existing interface
+- Runtime mod-supplied JPEG XL (would put a decoder into the client; decide deliberately)
+
+---
+
+## 10. Movement extras
+
+- More parameters and alternative movement rule sets selectable per server
+- Surf ramps and special surfaces, ladders, water
+- Per-surface friction and sound material system
+- Movement presets (classic, modern, custom) shipped as modules/config
+- Optional input-timing assists as server-configurable rules
+
+---
+
+## 11. Ideas parking lot
+
+Dump new ideas here. When one grows, give it its own section above.
+
+- Map editor workflow improvements on top of Blender (export add-on, entity palette)
+- Tracy profiling integration
+- Localization system
+- Server browser and master list
+- Modding documentation site generated from the host API definition
