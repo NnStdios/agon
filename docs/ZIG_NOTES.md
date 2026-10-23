@@ -1,0 +1,31 @@
+# Zig 0.17 notes
+
+Purpose: stop agents (and humans) from repeating the same mistakes. Zig is pre-1.0 and its std and build APIs change between releases, so training data is often stale.
+
+## How to use this file
+
+- **Read it before writing code.**
+- **Append a line whenever you hit a Zig gotcha** (an API that moved, a compile error that surprised you, a build.zig quirk). Keep entries to 1-3 lines with a tiny example if it helps.
+- Do not delete entries unless they are verified wrong.
+
+## Where to look things up
+
+Edit this list to match the repo:
+
+- Language reference / std docs: `docs/zig/` (may be a git submodule; run `git submodule update --init` if empty)
+- Zig std source: `docs/zig/lib/std/` or the toolchain's `lib/std` directory (find it with `zig env`)
+- Library docs (SDL3, Vulkan, Clay, Box3D, miniaudio, Lua): `docs/<name>/`
+
+When unsure about any std function, grep the std source for its definition before using it.
+
+## Style reminders
+
+- Types `PascalCase`, functions `camelCase`, variables and fields `snake_case`.
+- File-per-struct: `Foo.zig` with `const Foo = @This();`. Namespace files are `snake_case.zig`.
+- Pass allocators explicitly; document ownership.
+
+## Gotchas
+
+<!-- Add entries below. Format: - **topic:** what went wrong, and what is correct for 0.17. -->
+
+_(none recorded yet; step 0.1 of the TODO will add the first ones)_

@@ -1,0 +1,152 @@
+# Architecture
+
+Living document. Update it when a decision changes. Keep it short.
+
+## Goals
+
+- Instant startup, snappy feel, minimal footprint.
+- A clean native engine; all game content is modules.
+- The same codebase builds the client and a headless dedicated server.
+- Parts (platform, renderer, audio, script runtime) are swappable behind small interfaces.
+- Readability and maintainability first, performance a close second.
+
+## Approved technology
+
+| Area | Choice | Notes |
+|------|--------|-------|
+| Language | Zig 0.17 | Verify APIs in `docs/`; never rely on memory. |
+| Windowing/input | SDL3 | Native Wayland. Wrapped behind our `platform` module. |
+| Graphics | Vulkan 1.3 only (desktop) | Dynamic rendering, synchronization2. Bindings via vulkan-zig (confirm with human at step 3.1). |
+| UI layout | Clay | Own renderer-side drawing. Own console UI. No Dear ImGui. |
+| Physics / queries | Box3D | World collision (concave triangle meshes), queries, dynamic objects. See "Player movement". Verify API at step 4.4. |
+| Audio | miniaudio | Wrapped behind our `audio` module. |
+| Scripting | Lua first | Behind a `ScriptRuntime` interface. Others later (see ROADMAP). |
+| Fonts | FreeType + HarfBuzz, fontconfig on Linux | Ask human before adding each. |
+| Textures | KTX2 (BC7) produced offline | JPEG XL decoded only in the offline asset tool. |
+| Models/maps | glTF from Blender | Custom properties for entities. |
+| Netcode | Own, in Zig | UDP, see below. No ENet. |
+
+Anything not in this table needs human approval before use.
+
+## Layering
+
+Dependencies point downward only. A layer may import layers below it, never above.
+
+```
+        game modules (Lua scripts + data)      <- content, loaded at runtime
+  ----------------------------------------------------------------
+   client app            |          server app (headless)
+  ----------------------------------------------------------------
+   renderer  ui  audio  input   |   (not linked into server)
+   platform (SDL3)              |
+  ----------------------------------------------------------------
+   net        modules (loader, ScriptRuntime)       <- shared
+  ----------------------------------------------------------------
+   sim        ECS, movement, tick loop, game state  <- shared, pure
+  ----------------------------------------------------------------
+   physics (Box3D wrapper)
+  ----------------------------------------------------------------
+   core       math, memory, log, cvars, vfs, serialization
+```
+
+Rules:
+- `core` imports nothing project-specific.
+- `sim` never imports `platform`, `renderer`, `ui`, `audio`, or `input`. This is what makes the dedicated server a simple build target.
+- `build.zig` encodes the table above: each module is created with only its allowed imports. A forbidden import must fail to compile.
+- The client app is the only place that wires renderer, audio, input, and sim together.
+- The dedicated server is the same code with a different `main` and no client-only modules.
+
+## Suggested source layout
+
+```
+src/
+  core/        math, log, cvar, vfs, bitstream, allocators
+  physics/     Box3D wrapper
+  sim/         ecs, tick loop, movement, components, game state
+  net/         channel, connection, snapshots, prediction, lag compensation
+  modules/     manifest, loader, ScriptRuntime interface, lua runtime, host API
+  platform/    SDL3 window, input, clipboard, timing
+  renderer/    Vulkan backend, 2D batcher, world and model rendering
+  ui/          Clay integration, console, HUD hosting
+  audio/       miniaudio wrapper
+  client/      client app main
+  server/      dedicated server main
+tools/
+  assetc/      offline asset compiler (JPEG XL -> KTX2, glTF -> packed formats)
+modules/       first-party game modules (same format community modules use)
+docs/
+```
+
+Exact names may change; the layering may not.
+
+## Simulation and time
+
+- Gameplay advances in **fixed ticks**. Default 128 Hz, set per server, sent to clients in the handshake.
+- Rendering runs at any frame rate and interpolates between ticks. Mouse look is sampled per frame and attached to input commands.
+- Input is a stream of timestamped, tick-indexed **input commands** (movement keys, view angles, buttons, buffered wheel events).
+- Simulation state is plain data without pointers so it can be sent, diffed, and stored.
+- Never read wall-clock time inside `sim`.
+
+## Player movement
+
+- Movement is a pure-ish function: `(player state, input command, params, world) -> new player state`. It is cheap and repeatable, so the client can re-run it for prediction and reconciliation.
+- Players are **not** dynamic bodies in the physics solver. Our movement code applies the velocity rules; collision resolution uses Box3D shape casts and its character mover helpers (to be verified at step 4.4). Fallback if the mover is unsuitable: plain shape casts with our own slide loop.
+- All behaviour is driven by a `MovementParams` struct (friction, accelerations, speed caps, jump and duck rules, autohop, input buffering window, and so on). Defaults aim to feel roughly like Counter-Strike 1.6: snappy, responsive, light. Servers override any value. Prefer exposing more knobs over fewer.
+- Box3D handles dynamic objects (grenades, props, corpses) and static world queries. Hitscan weapons are ray casts, not entities.
+
+## Networking
+
+Own protocol over UDP, written in Zig, no C dependency on the server.
+
+- Server-authoritative, fixed tick.
+- Client-side prediction with reconciliation for the local player.
+- Delta-compressed, bit-packed, quantized snapshots against the last acknowledged state.
+- Each packet redundantly carries recent input commands, so one lost packet costs nothing.
+- Reliable channel for events and commands; unreliable for snapshots and input.
+- Adaptive interpolation delay for remote entities.
+- Lag compensation: the server rewinds hitbox history to the shooter's view time.
+- Interest management: the server only sends entities a client could plausibly see (also blocks wallhacks).
+- Encrypted connection with connect tokens.
+- Singleplayer runs a local in-process server through the same code path.
+
+## Modules (content)
+
+A module is a directory or zip with a manifest: `id`, `version`, `engine_api_version`, `dependencies`, `entry`, content hash. It contains data and sandboxed scripts, **never native code**.
+
+- Nothing is mandatory. The server decides which modules load. Weapons, grenades, zombie and competitive rules, HUD, and AI behaviour are all modules.
+- First-party modules use exactly the same API as community modules.
+- Modules mount into the virtual filesystem in order, later mounts override earlier ones.
+- Client receives the module list and hashes during connect and loads the same set (downloading is ROADMAP).
+- The engine ships only minimal built-in content (a test map, a font, a base UI); everything else is a module.
+
+### ScriptRuntime
+
+```
+ScriptRuntime (interface)
+  - load(module)
+  - call hooks / events
+  - expose host API (generated from one canonical definition)
+  - enforce sandbox (no filesystem, no network, no OS access, instruction/memory limits)
+```
+
+Lua is the first implementation. A WASM implementation (which also covers Zig-compiled mods and other languages) is planned later. Language bindings are derived from a single host API description so they cannot drift.
+
+## Assets and maps
+
+- Source art lives in the repo (JPEG XL, glTF, WAV/OGG). The offline `assetc` tool converts to runtime formats (KTX2/BC7 with mips, packed models, packed maps). The runtime never links a JPEG XL decoder.
+- Maps are authored in Blender: render mesh (any concave geometry), separate collision mesh, entity markers via custom properties, baked lightmaps. Visibility data is designed with the server in mind.
+- Release builds read packed, memory-mapped files. Development reads loose files through the same VFS.
+
+## Rendering
+
+- Own forward renderer. Quality target: CS 1.6 look with better lighting. Baked lightmaps on static world, a few dynamic lights, optional shadow-mapped lights, skinned models, sprites, particles.
+- A 2D batcher serves Clay's output and 2D games.
+- Game code submits scenes and draw lists, never Vulkan objects. The backend is replaceable by rewriting one module.
+- SPIR-V is compiled at build time. A pipeline cache is persisted to disk.
+- Validation layers (including sync validation) are on in debug builds.
+
+## Tooling
+
+- Source-style developer console with cvars, built with our own UI.
+- Cvars cover engine and server configuration; server config files and environment variables map onto cvars.
+- Tracy profiling is optional (ask human first).
