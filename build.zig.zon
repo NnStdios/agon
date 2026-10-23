@@ -1,6 +1,12 @@
 .{
     .name = .agon,
     .version = "0.0.1",
+    .dependencies = .{
+        .zpool = .{
+            .url = "git+https://github.com/zig-gamedev/zpool.git#f99ee2483b893978492881887a9a256bead24335",
+            .hash = "zpool-0.11.0-dev-bG692RZEAQCXkpITAcuuGU-PUSJppm-C-Lcjo-p2BON6",
+        },
+    },
     .minimum_zig_version = "0.17.0",
     .paths = .{""},
     .fingerprint = 0xa729a9e8e6ca6b55,
