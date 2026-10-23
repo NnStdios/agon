@@ -1,0 +1,112 @@
+# AGENTS.md
+
+Instructions for AI coding agents working on PROJECT_NAME.
+Humans: edit the "Project settings" section freely; the rest is the stable rulebook.
+
+---
+
+## Project settings (edit me)
+
+- **Project name:** PROJECT_NAME (placeholder, will be replaced; keep it in one place so renaming is easy)
+- **Language / version:** Zig 0.17 (release). Pin the exact version in `build.zig.zon` once known.
+- **Docs location:** `docs/` at the repo root. Some subdirectories may be git submodules pointing to upstream documentation (Zig, Vulkan, SDL3, Clay, Box3D, miniaudio, Lua, ...). If a directory under `docs/` is empty, ask the human to initialise submodules instead of guessing.
+- **Zig std source:** if available locally (see `docs/ZIG_NOTES.md`), grep it before using any std API.
+- **Primary dev platform:** Linux, Wayland. Windows second. No macOS yet.
+- **Default server tick rate:** 128 Hz (configurable per server).
+
+---
+
+## What this project is
+
+A from-scratch, minimal game engine and game in the spirit of Counter-Strike 1.6, written in Zig.
+Goals: instant startup, snappy feel, a clean native engine, and all game content as modules.
+Read `docs/ARCHITECTURE.md` before touching anything structural. Read `TODO.md` to find your task.
+`ROADMAP.md` holds future ideas. Do **not** implement roadmap items unless the human asks.
+
+## Hard rules (never break these)
+
+1. **Never run `git commit`, `git push`, `git add`, branch, tag, rebase, or any other repo-management command.** The human reviews and commits everything. Do not touch licenses, CI, or repo metadata. Reading (`git status`, `git diff`, `git log`) is fine.
+2. **One step at a time.** Do exactly one step from `TODO.md`, make it pass its "Done when" checks, then **stop** and report. Do not start the next step. Do not tick the checkbox in `TODO.md` yourself unless asked; just say the step is ready for review.
+3. **Do not trust your memory of Zig.** Zig changes between versions and you were likely trained on older ones. Before using a std or build API you are not 100% sure about, look it up in `docs/` or the std source. When you hit a gotcha, add a line to `docs/ZIG_NOTES.md`.
+4. **Ask before adding any dependency** (library, tool, vendored code). Stop and propose: what it is, why it is needed, what the alternative is (often "write it ourselves, ~N lines"). Wait for approval. Dependencies already listed in `docs/ARCHITECTURE.md` are pre-approved.
+5. **Respect the layering** in `docs/ARCHITECTURE.md`. The simulation core must never import platform, renderer, or audio code. This is what makes the headless dedicated server possible. `build.zig` enforces it by only giving each module the imports it is allowed. Never "fix" a compile error by loosening these boundaries; ask instead.
+6. **Do not ask the human about things you can verify yourself** (APIs, compile errors, test failures). Ask about design choices, dependencies, and anything marked `ASK` in the TODO.
+7. **Do not invent features.** Implement what the step says. If you notice something worth doing, add a short note under "Notes for the human" in your final report, not in code.
+
+## Priorities
+
+1. **Readability and maintainability.** The human reviews and maintains all of this code.
+2. **Performance**, a very close second. Do not write slow code carelessly, but never trade clarity for a micro-optimisation without a measured reason. If you do optimise, leave a comment saying why.
+3. Cleverness is last. Prefer boring, obvious code.
+
+## Code style
+
+Follow idiomatic Zig and the official Zig style guide.
+
+- **Naming:** types `PascalCase`; functions `camelCase`; variables, fields, parameters `snake_case`; constants `snake_case` (or `SCREAMING_SNAKE` only for true compile-time constants where the std uses it); enum values `snake_case`; namespace files `snake_case.zig`.
+- **File per struct.** A struct gets its own file named `PascalCase.zig`, written as a file-level struct (`const Foo = @This();` with fields at the top). Files that are just collections of functions or constants are namespaces and use `snake_case.zig`.
+- **Separation of concerns.** A struct handles only its own concern. If a struct description needs the word "and", consider splitting it. Keep functions short and single-purpose.
+- **Errors:** use error sets and `try`; no silent catches. `catch unreachable` and `@panic` only for genuine invariants, with a comment.
+- **Memory:** pass allocators explicitly. Every struct that allocates has `init`/`deinit` and its ownership is documented in a doc comment. No hidden global allocators.
+- **No globals** except where unavoidable (e.g. a logger); document them.
+- **Comments:** explain *why*, not *what*. Every public declaration gets a `///` doc comment of one or two lines. Non-obvious algorithms get a short explanation at the top.
+- **Magic numbers:** name them. Tunable gameplay values live in parameter structs (see below), never hard-coded inside logic.
+- **Formatting:** run `zig fmt` on everything you touch.
+
+## Testing
+
+Use Zig's built-in `test` blocks, placed at the bottom of the file they test. Run with `zig build test`.
+
+The rule: **test what a careful senior developer would be nervous about.** Use common sense.
+
+Write tests for things that are easy to get subtly wrong:
+- parsing and serialization (round-trips, truncated/corrupt input, boundary values)
+- bit packing, quantization, delta compression
+- math with edge cases
+- state machines and anything with ordering or off-by-one risk
+- the virtual filesystem (mount order, overrides), config/cvar handling
+- movement and simulation behaviour, tested headlessly with scripted inputs
+- network sequencing, acks, reordering, loss
+
+Do **not** write tests for trivial getters/setters, thin wrappers, one-line glue, or code whose correctness is obvious on reading. A test that merely restates the implementation is noise.
+
+When unsure whether something is risky enough, **write the test**: a missing useful test costs more than an extra one. Keep tests small, named for the behaviour (`test "friction is skipped on the landing tick"`), and free of heavy setup.
+
+Renderer code that needs a GPU is verified by running it and by validation layers; add automated checks only where cheap.
+
+## Design rules to keep in mind from day one
+
+These are cheap now and expensive later.
+
+- **Fixed-timestep simulation.** Gameplay state advances in fixed ticks at the server's configured rate. Rendering runs at any frame rate and interpolates. Never read wall-clock time inside simulation code.
+- **Serializable, pointer-free state.** Simulation state and events must be plain data, indexed by tick, with no pointers or allocator-owned references inside replicated components. This is required for networking and for future replays (see `ROADMAP.md`, section Replays). Do not build replays now; just do not make them impossible.
+- **Versioned formats.** Every on-disk or on-wire format (config, module manifest, map, packs, network protocol, future replays) carries a version number from its first commit.
+- **Everything tunable is a parameter.** Movement, weapons, and rules are driven by parameter structs with documented defaults, overridable by server config and modules. Defaults aim to *feel roughly like Counter-Strike 1.6*: snappy and responsive, not heavy. Do not hard-code behaviour that a server operator might want to change.
+- **Engine vs modules.** The native engine (ECS, movement, collision queries, netcode, rendering, module system) is Zig. Game content and rules (weapons, grenades, game modes, HUD, AI behaviour) are modules, which load through the module system. Nothing in a first-party module may use a private API that community modules cannot use.
+- **Swappable parts.** Platform, renderer backend, audio, and script runtimes sit behind small interfaces owned by the engine. Do not spread SDL, Vulkan, Box3D, or miniaudio types through the codebase; keep them inside their wrapper modules.
+- **Instant startup.** Show the window early, load lazily, no runtime shader compilation, persist caches, push slow work (fonts, mod scanning, audio) onto background threads.
+
+## Workflow for each step
+
+1. Read the step in `TODO.md` and the relevant part of `docs/ARCHITECTURE.md`.
+2. Look up any API you are unsure of in `docs/`. Never guess.
+3. Implement the step, and only that step.
+4. Run `zig fmt`, `zig build`, `zig build test`. Fix everything.
+5. Write a short final report:
+   - what you changed (files)
+   - how you verified it
+   - gotchas added to `docs/ZIG_NOTES.md`
+   - notes for the human (questions, concerns, follow-ups)
+6. **Stop.** Wait for the human.
+
+If a step is too big or its instructions seem wrong, stop and say so instead of improvising.
+
+## Where things are
+
+| File | Purpose |
+|------|---------|
+| `TODO.md` | Step-by-step path to a working game. Your task list. |
+| `ROADMAP.md` | Future ideas, split into independent sections. Not current work. |
+| `docs/ARCHITECTURE.md` | Module layout, layering rules, key decisions. |
+| `docs/ZIG_NOTES.md` | Zig 0.17 gotchas. Read before coding, append when you learn something. |
+| `CONTRIBUTING.md` | How human contributors and their agents work on this repo. |
