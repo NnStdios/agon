@@ -10,6 +10,7 @@ const std = @import("std");
 const log = @import("log.zig");
 const Cvar = @import("Cvar.zig");
 const CvarRegistry = @import("CvarRegistry.zig");
+const tokenizer = @import("tokenizer.zig");
 
 /// Failure modes of `saveToString`: writing can fail, allocation can fail.
 pub const SaveError = std.mem.Allocator.Error || std.Io.Writer.Error;
@@ -59,23 +60,7 @@ pub fn save(reg: *CvarRegistry, w: *std.Io.Writer) std.Io.Writer.Error!void {
         if (cvar.flags.contains(.readonly)) continue;
         try w.writeAll(cvar.name);
         try w.writeByte(' ');
-        switch (cvar.value) {
-            .boolean => |v| try w.writeAll(if (v) "true" else "false"),
-            .integer => |v| try w.print("{d}", .{v}),
-            .floating => |v| try w.print("{d}", .{v}),
-            .string => |v| {
-                try w.writeByte('"');
-                for (v) |c| switch (c) {
-                    '"' => try w.writeAll("\\\""),
-                    '\\' => try w.writeAll("\\\\"),
-                    '\n' => try w.writeAll("\\n"),
-                    '\r' => try w.writeAll("\\r"),
-                    '\t' => try w.writeAll("\\t"),
-                    else => try w.writeByte(c),
-                };
-                try w.writeByte('"');
-            },
-        }
+        try writeValue(w, cvar.value);
         if (cvar.description.len > 0) {
             try w.writeAll("  # ");
             for (cvar.description) |c| {
@@ -83,6 +68,29 @@ pub fn save(reg: *CvarRegistry, w: *std.Io.Writer) std.Io.Writer.Error!void {
             }
         }
         try w.writeByte('\n');
+    }
+}
+
+/// Writes `value` exactly as a config line would (`true`, `64`, `0.5`,
+/// quoted string with escapes), so console output re-parses as config
+/// input.
+pub fn writeValue(w: *std.Io.Writer, value: Cvar.Value) std.Io.Writer.Error!void {
+    switch (value) {
+        .boolean => |v| try w.writeAll(if (v) "true" else "false"),
+        .integer => |v| try w.print("{d}", .{v}),
+        .floating => |v| try w.print("{d}", .{v}),
+        .string => |v| {
+            try w.writeByte('"');
+            for (v) |c| switch (c) {
+                '"' => try w.writeAll("\\\""),
+                '\\' => try w.writeAll("\\\\"),
+                '\n' => try w.writeAll("\\n"),
+                '\r' => try w.writeAll("\\r"),
+                '\t' => try w.writeAll("\\t"),
+                else => try w.writeByte(c),
+            };
+            try w.writeByte('"');
+        },
     }
 }
 
@@ -106,15 +114,7 @@ fn parseValueText(raw: []const u8, buf: []u8) ?[]const u8 {
         while (i < raw.len) : (i += 1) {
             const c = raw[i];
             if (c == '\\' and i + 1 < raw.len) {
-                const escaped: ?u8 = switch (raw[i + 1]) {
-                    '"' => '"',
-                    '\\' => '\\',
-                    'n' => '\n',
-                    'r' => '\r',
-                    't' => '\t',
-                    else => null,
-                };
-                if (escaped) |e| {
+                if (tokenizer.unescape(raw[i + 1])) |e| {
                     if (n >= buf.len) return null;
                     buf[n] = e;
                     n += 1;

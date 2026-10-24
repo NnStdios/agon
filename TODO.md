@@ -253,7 +253,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **5.8 Dedicated server executable**
   - Files: `src/server/main.zig`, `src/server/Server.zig`.
-  - Do: load config and cvars, run the tick loop at `sv_tickrate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. No platform, renderer, or audio links.
+  - Do: load config and cvars, run the tick loop at `sv_tickrate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. The 1.4 stdin console loop blocks on reads — move it onto a thread or polling before the tick loop depends on it. No platform, renderer, or audio links.
   - Done when: the server runs headless; the build proves it links no SDL or Vulkan; two test clients can connect.
 
 - [ ] **5.9 Client input sending**

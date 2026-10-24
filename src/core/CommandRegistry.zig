@@ -1,0 +1,603 @@
+//! Console command registry: tokenizes a line, dispatches registered
+//! commands, and treats `name value` as cvar get/set. Handlers write to a
+//! caller-supplied writer, never stdout, so the console works headless
+//! and in tests; `exec` reads files through an injected source so the
+//! 1.5 VFS can replace disk access without touching this file.
+
+const std = @import("std");
+const Cvar = @import("Cvar.zig");
+const CvarRegistry = @import("CvarRegistry.zig");
+const config_file = @import("config_file.zig");
+const tokenizer = @import("tokenizer.zig");
+
+/// Owns every registered command; names and descriptions live in an
+/// internal arena freed by `deinit`. Reaches cvars through the linked
+/// `CvarRegistry` (and, from 2.2, keybind state — handlers take the
+/// registry so they can reach whatever the console may touch).
+pub const CommandRegistry = @This();
+
+pub const Error = error{
+    DuplicateName,
+    InvalidName,
+    OutOfMemory,
+};
+
+/// Everything a dispatch can fail with; `execute` renders each as a
+/// one-line message, `exec` additionally prefixes file and line.
+pub const RunError = error{
+    Blank,
+    LineTooLong,
+    TooManyArgs,
+    UnterminatedQuote,
+    Unknown,
+    CvarUsage,
+    ReadOnly,
+    OutOfRange,
+    InvalidValue,
+    InvalidName,
+    DuplicateName,
+    OutOfMemory,
+} || std.Io.Writer.Error;
+
+/// A console command handler: `args` excludes the command name, `out` is
+/// where output belongs (already line-buffered by the caller's flush).
+pub const Handler = *const fn (self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void;
+
+/// Everything `register` needs.
+pub const Spec = struct {
+    name: []const u8,
+    description: []const u8 = "",
+    handler: Handler,
+};
+
+/// Where `exec` reads files from until the VFS lands; the host wires a
+/// source (the server reads disk) and tests inject one, so core opens no
+/// files itself.
+pub const ExecSource = struct {
+    ctx: *anyopaque,
+    /// Reads `path` fully, allocated with `allocator`; null when the file
+    /// cannot be read.
+    read: *const fn (ctx: *anyopaque, path: []const u8, allocator: std.mem.Allocator) ?[]u8,
+};
+
+/// Deepest `exec` nesting, stopping runaway recursion such as a file
+/// execing itself.
+pub const max_exec_depth: u8 = 8;
+
+allocator: std.mem.Allocator,
+arena: std.heap.ArenaAllocator,
+commands: std.StringArrayHashMapUnmanaged(Command) = .empty,
+cvars: *CvarRegistry,
+exec_source: ?ExecSource = null,
+exec_depth: u8 = 0,
+
+/// A registered console command.
+pub const Command = struct {
+    name: []const u8,
+    description: []const u8,
+    handler: Handler,
+};
+
+/// Starts an empty registry over `cvars`.
+pub fn init(allocator: std.mem.Allocator, cvars: *CvarRegistry) CommandRegistry {
+    return .{ .allocator = allocator, .arena = std.heap.ArenaAllocator.init(allocator), .cvars = cvars };
+}
+
+/// Frees the registry and every command in it.
+pub fn deinit(self: *CommandRegistry) void {
+    self.commands.deinit(self.allocator);
+    self.arena.deinit();
+}
+
+/// Registers a command. Names are `[a-zA-Z0-9_+-]` (`+`/`-` for the
+/// input impulses 2.2 adds), lookup is case-sensitive like cvars, and
+/// registering during a dispatch is safe: dispatch runs on a copy.
+pub fn register(self: *CommandRegistry, spec: Spec) Error!void {
+    if (spec.name.len == 0) return error.InvalidName;
+    for (spec.name) |c| {
+        if (!std.ascii.isAlphanumeric(c) and c != '_' and c != '+' and c != '-') return error.InvalidName;
+    }
+    if (self.commands.contains(spec.name)) return error.DuplicateName;
+
+    const a = self.arena.allocator();
+    const name = try a.dupe(u8, spec.name);
+    try self.commands.put(self.allocator, name, .{
+        .name = name,
+        .description = try a.dupe(u8, spec.description),
+        .handler = spec.handler,
+    });
+}
+
+/// Registers the built-ins: `help`, `cvarlist`, `echo`, `exec`.
+pub fn registerBuiltins(self: *CommandRegistry) Error!void {
+    try self.register(.{ .name = "help", .description = "list commands, or show one: help [name]", .handler = cmdHelp });
+    try self.register(.{ .name = "cvarlist", .description = "list cvars in registration order, optionally by prefix", .handler = cmdCvarlist });
+    try self.register(.{ .name = "echo", .description = "print the arguments", .handler = cmdEcho });
+    try self.register(.{ .name = "exec", .description = "run every line of a file as console input", .handler = cmdExec });
+}
+
+/// Sets where `exec` reads files from; call before the first `exec`.
+pub fn setExecSource(self: *CommandRegistry, source: ?ExecSource) void {
+    self.exec_source = source;
+}
+
+/// Runs one console line; errors become one-line messages on `out`.
+/// Blank lines and comments are silently skipped. Safe to call from a
+/// handler (so a command can run commands).
+pub fn execute(self: *CommandRegistry, line: []const u8, out: *std.Io.Writer) void {
+    self.run(line, out) catch |err| switch (err) {
+        error.Blank => {},
+        else => self.writeError(err, line, out) catch {},
+    };
+}
+
+fn run(self: *CommandRegistry, line: []const u8, out: *std.Io.Writer) RunError!void {
+    var args_store: [tokenizer.max_args][]const u8 = undefined;
+    var buf: [tokenizer.max_line_len]u8 = undefined;
+    const args = try tokenizer.tokenize(line, &args_store, &buf);
+    if (args.len == 0) return error.Blank;
+    try self.dispatch(args, out);
+}
+
+fn dispatch(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+    const name = args[0];
+    if (self.commands.get(name)) |command| {
+        const copy = command;
+        return copy.handler(self, args[1..], out);
+    }
+    try self.cvarLine(name, args[1..], out);
+}
+
+fn cvarLine(self: *CommandRegistry, name: []const u8, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+    const cvar = self.cvars.get(name) orelse return error.Unknown;
+    if (args.len == 0) {
+        try self.printCvar(cvar, out);
+        return;
+    }
+    if (args.len != 1) return error.CvarUsage;
+    self.cvars.setFromString(name, args[0]) catch |err| switch (err) {
+        error.ReadOnly => return error.ReadOnly,
+        error.OutOfRange => return error.OutOfRange,
+        error.InvalidValue => return error.InvalidValue,
+        error.UnknownName => return error.Unknown,
+        error.OutOfMemory => return error.OutOfMemory,
+        // setFromString never yields these; the registry's shared error set carries them.
+        error.InvalidName, error.DuplicateName => return error.Unknown,
+    };
+    try self.printCvar(cvar, out);
+}
+
+/// Prints one cvar as `name value # description (default d)`, with the
+/// value in config format so the line re-parses as input.
+fn printCvar(self: *CommandRegistry, cvar: *const Cvar, out: *std.Io.Writer) RunError!void {
+    _ = self;
+    try out.writeAll(cvar.name);
+    try out.writeByte(' ');
+    try config_file.writeValue(out, cvar.value);
+    if (cvar.description.len > 0) try out.print(" # {s}", .{cvar.description});
+    try out.writeAll(" (default ");
+    try config_file.writeValue(out, cvar.default);
+    try out.writeAll(")\n");
+}
+
+/// Renders `err` as one line on `out`; `line` supplies the offending
+/// name. A write failure propagates.
+fn writeError(self: *CommandRegistry, err: RunError, line: []const u8, out: *std.Io.Writer) std.Io.Writer.Error!void {
+    const name = firstToken(line);
+    switch (err) {
+        error.WriteFailed => return error.WriteFailed,
+        error.Blank => {},
+        error.LineTooLong => try out.print("error: line longer than {d} bytes\n", .{tokenizer.max_line_len}),
+        error.TooManyArgs => try out.print("error: more than {d} arguments\n", .{tokenizer.max_args}),
+        error.UnterminatedQuote => try out.print("error: unterminated quote in {s}\n", .{name}),
+        error.Unknown => try out.print("error: unknown command or cvar: {s}\n", .{name}),
+        error.CvarUsage => try out.print("error: {s}: expected one value (quote values with spaces)\n", .{name}),
+        error.ReadOnly => try out.print("error: {s} is readonly\n", .{name}),
+        error.OutOfRange => {
+            try out.print("error: {s} out of range [", .{name});
+            if (self.cvars.get(name)) |cvar| {
+                if (cvar.min) |m| try out.print("{d}", .{m}) else try out.writeAll("-inf");
+                try out.writeAll(", ");
+                if (cvar.max) |m| try out.print("{d}", .{m}) else try out.writeAll("inf");
+            } else {
+                try out.writeAll("?, ?");
+            }
+            try out.writeAll("]\n");
+        },
+        error.InvalidValue => try out.print("error: invalid value for {s}\n", .{name}),
+        error.InvalidName => try out.print("error: invalid command name: {s}\n", .{name}),
+        error.DuplicateName => try out.print("error: command already registered: {s}\n", .{name}),
+        error.OutOfMemory => try out.writeAll("error: out of memory\n"),
+    }
+}
+
+fn firstToken(line: []const u8) []const u8 {
+    const trimmed = std.mem.trim(u8, line, " \t\r\n");
+    const end = std.mem.indexOfAny(u8, trimmed, " \t\r\n") orelse trimmed.len;
+    return trimmed[0..end];
+}
+
+fn cmdHelp(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+    if (args.len == 0) {
+        var it = self.commands.iterator();
+        while (it.next()) |entry| {
+            try out.print("{s} - {s}\n", .{ entry.key_ptr.*, entry.value_ptr.description });
+        }
+        return;
+    }
+    if (args.len > 1) {
+        try out.writeAll("usage: help [name]\n");
+        return;
+    }
+    const command = self.commands.get(args[0]) orelse {
+        try out.print("no such command: {s}\n", .{args[0]});
+        return;
+    };
+    try out.print("{s} - {s}\n", .{ command.name, command.description });
+}
+
+fn cmdCvarlist(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+    if (args.len > 1) {
+        try out.writeAll("usage: cvarlist [prefix]\n");
+        return;
+    }
+    var it = self.cvars.cvars.iterator();
+    while (it.next()) |entry| {
+        const cvar = entry.value_ptr.*;
+        if (args.len == 1 and !std.mem.startsWith(u8, cvar.name, args[0])) continue;
+        try out.writeAll(cvar.name);
+        try out.writeByte(' ');
+        try config_file.writeValue(out, cvar.value);
+        if (cvar.description.len > 0) try out.print(" # {s}", .{cvar.description});
+        try out.writeByte('\n');
+    }
+}
+
+fn cmdEcho(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+    _ = self;
+    for (args, 0..) |arg, i| {
+        if (i > 0) try out.writeByte(' ');
+        try out.writeAll(arg);
+    }
+    try out.writeByte('\n');
+}
+
+fn cmdExec(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+    if (args.len != 1) {
+        try out.writeAll("usage: exec <file>\n");
+        return;
+    }
+    const path = args[0];
+    if (self.exec_depth >= max_exec_depth) {
+        try out.print("exec: nesting deeper than {d} files\n", .{max_exec_depth});
+        return;
+    }
+    const source = self.exec_source orelse {
+        try out.writeAll("exec: no file source configured\n");
+        return;
+    };
+    const text = source.read(source.ctx, path, self.allocator) orelse {
+        try out.print("exec: cannot read {s}\n", .{path});
+        return;
+    };
+    defer self.allocator.free(text);
+
+    self.exec_depth += 1;
+    defer self.exec_depth -= 1;
+
+    var line_no: usize = 0;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        line_no += 1;
+        self.run(line, out) catch |err| switch (err) {
+            error.Blank => {},
+            error.WriteFailed => return error.WriteFailed,
+            else => {
+                out.print("{s}:{d}: ", .{ path, line_no }) catch return error.WriteFailed;
+                self.writeError(err, line, out) catch return error.WriteFailed;
+            },
+        };
+    }
+}
+
+const Fixture = struct {
+    var seen_arg_count: usize = 0;
+
+    fn record(_: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+        seen_arg_count = args.len;
+        try out.writeAll("recorded\n");
+    }
+
+    fn late(_: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+        _ = args;
+        try out.writeAll("late!\n");
+    }
+
+    fn install(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+        _ = args;
+        try self.register(.{ .name = "late", .description = "installed at dispatch time", .handler = late });
+        try out.writeAll("installed\n");
+    }
+};
+
+/// In-memory `ExecSource` for tests: `test.cfg` reads `content`, anything
+/// else is missing.
+const FakeFs = struct {
+    content: []const u8 = "",
+    reads: usize = 0,
+
+    fn read(ctx: *anyopaque, path: []const u8, allocator: std.mem.Allocator) ?[]u8 {
+        const fs: *FakeFs = @ptrCast(@alignCast(ctx));
+        if (!std.mem.eql(u8, path, "test.cfg")) return null;
+        fs.reads += 1;
+        return allocator.dupe(u8, fs.content) catch null;
+    }
+};
+
+/// Registers the shared cvar and command fixtures into caller-owned
+/// registries (the command registry must point at the caller's cvar
+/// registry, not a helper's).
+fn setup(cvars: *CvarRegistry, commands: *CommandRegistry) !void {
+    _ = try cvars.register(.{ .name = "sv_tickrate", .description = "Simulation ticks per second", .default = .{ .integer = 128 }, .min = 1, .max = 1000 });
+    _ = try cvars.register(.{ .name = "cl_fov", .default = .{ .floating = 90.0 } });
+    _ = try cvars.register(.{ .name = "motd", .default = .{ .string = "" } });
+    try commands.registerBuiltins();
+    try commands.register(.{ .name = "record", .description = "records its args", .handler = Fixture.record });
+}
+
+fn outputOf(commands: *CommandRegistry, line: []const u8) ![]u8 {
+    var allocating = std.Io.Writer.Allocating.init(std.testing.allocator);
+    errdefer allocating.deinit();
+    commands.execute(line, &allocating.writer);
+    return allocating.toOwnedSlice();
+}
+
+test "CommandRegistry dispatches a command with its arguments" {
+    Fixture.seen_arg_count = 0;
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+
+    const got = try outputOf(&commands, "record  a \"b c\"");
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings("recorded\n", got);
+    try std.testing.expectEqual(@as(usize, 2), Fixture.seen_arg_count);
+}
+
+test "CommandRegistry rejects duplicate and invalid names" {
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+
+    try commands.register(.{ .name = "+attack", .handler = Fixture.record });
+    try commands.register(.{ .name = "-back", .handler = Fixture.record });
+    try std.testing.expectError(error.DuplicateName, commands.register(.{ .name = "echo", .handler = Fixture.record }));
+    try std.testing.expectError(error.InvalidName, commands.register(.{ .name = "", .handler = Fixture.record }));
+    try std.testing.expectError(error.InvalidName, commands.register(.{ .name = "has space", .handler = Fixture.record }));
+    try std.testing.expectError(error.InvalidName, commands.register(.{ .name = "naïve", .handler = Fixture.record }));
+}
+
+test "CommandRegistry lookup is case-sensitive" {
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+
+    const got = try outputOf(&commands, "HELP");
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings("error: unknown command or cvar: HELP\n", got);
+
+    const got2 = try outputOf(&commands, "SV_TICKRATE");
+    defer std.testing.allocator.free(got2);
+    try std.testing.expectEqualStrings("error: unknown command or cvar: SV_TICKRATE\n", got2);
+}
+
+test "CommandRegistry command name beats cvar name on collision" {
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+    try commands.register(.{ .name = "motd", .description = "a command shadowing the cvar", .handler = Fixture.record });
+
+    const got = try outputOf(&commands, "motd x");
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings("recorded\n", got);
+    try std.testing.expectEqualStrings("", cvars.get("motd").?.value.string);
+}
+
+test "CommandRegistry cvar get prints value, description, and default" {
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+
+    const got = try outputOf(&commands, "sv_tickrate");
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings("sv_tickrate 128 # Simulation ticks per second (default 128)\n", got);
+
+    const got2 = try outputOf(&commands, "cl_fov");
+    defer std.testing.allocator.free(got2);
+    try std.testing.expectEqualStrings("cl_fov 90 (default 90)\n", got2);
+}
+
+test "CommandRegistry cvar set applies and reports failures without changing the value" {
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+
+    const got = try outputOf(&commands, "sv_tickrate 64");
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings("sv_tickrate 64 # Simulation ticks per second (default 128)\n", got);
+    try std.testing.expectEqual(@as(i64, 64), cvars.get("sv_tickrate").?.value.integer);
+
+    const too_low = try outputOf(&commands, "sv_tickrate 0");
+    defer std.testing.allocator.free(too_low);
+    try std.testing.expectEqualStrings("error: sv_tickrate out of range [1, 1000]\n", too_low);
+
+    const not_int = try outputOf(&commands, "sv_tickrate abc");
+    defer std.testing.allocator.free(not_int);
+    try std.testing.expectEqualStrings("error: invalid value for sv_tickrate\n", not_int);
+
+    const extra = try outputOf(&commands, "sv_tickrate 1 2");
+    defer std.testing.allocator.free(extra);
+    try std.testing.expectEqualStrings("error: sv_tickrate: expected one value (quote values with spaces)\n", extra);
+
+    try std.testing.expectEqual(@as(i64, 64), cvars.get("sv_tickrate").?.value.integer);
+}
+
+test "CommandRegistry readonly cvar reports readonly" {
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+    _ = try cvars.register(.{
+        .name = "version",
+        .default = .{ .integer = 3 },
+        .flags = Cvar.Flags.initMany(&.{.readonly}),
+    });
+
+    const got = try outputOf(&commands, "version 4");
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings("error: version is readonly\n", got);
+    try std.testing.expectEqual(@as(i64, 3), cvars.get("version").?.value.integer);
+}
+
+test "CommandRegistry help lists and shows one command" {
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+
+    const one = try outputOf(&commands, "help echo");
+    defer std.testing.allocator.free(one);
+    try std.testing.expectEqualStrings("echo - print the arguments\n", one);
+
+    const none = try outputOf(&commands, "help nope");
+    defer std.testing.allocator.free(none);
+    try std.testing.expectEqualStrings("no such command: nope\n", none);
+
+    const usage = try outputOf(&commands, "help a b");
+    defer std.testing.allocator.free(usage);
+    try std.testing.expectEqualStrings("usage: help [name]\n", usage);
+
+    const all = try outputOf(&commands, "help");
+    defer std.testing.allocator.free(all);
+    try std.testing.expect(std.mem.indexOf(u8, all, "echo - print the arguments\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, all, "cvarlist - ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, all, "record - records its args\n") != null);
+}
+
+test "CommandRegistry cvarlist is registration-ordered with a prefix filter" {
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+    _ = try cvars.register(.{ .name = "sv_lan", .default = .{ .boolean = false } });
+
+    const filtered = try outputOf(&commands, "cvarlist sv_");
+    defer std.testing.allocator.free(filtered);
+    try std.testing.expectEqualStrings("sv_tickrate 128 # Simulation ticks per second\nsv_lan false\n", filtered);
+
+    const all = try outputOf(&commands, "cvarlist");
+    defer std.testing.allocator.free(all);
+    const tick = std.mem.indexOf(u8, all, "sv_tickrate").?;
+    const fov = std.mem.indexOf(u8, all, "cl_fov").?;
+    const motd = std.mem.indexOf(u8, all, "motd").?;
+    const lan = std.mem.indexOf(u8, all, "sv_lan").?;
+    try std.testing.expect(tick < fov and fov < motd and motd < lan);
+}
+
+test "CommandRegistry echo joins arguments and prints empty lines" {
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+
+    const joined = try outputOf(&commands, "echo a \"b c\"");
+    defer std.testing.allocator.free(joined);
+    try std.testing.expectEqualStrings("a b c\n", joined);
+
+    const empty = try outputOf(&commands, "echo");
+    defer std.testing.allocator.free(empty);
+    try std.testing.expectEqualStrings("\n", empty);
+}
+
+test "CommandRegistry exec runs file lines with per-line errors" {
+    var fs = FakeFs{ .content = "sv_tickrate 64\n\nnope 1\n" };
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+    commands.setExecSource(.{ .ctx = &fs, .read = FakeFs.read });
+
+    const got = try outputOf(&commands, "exec test.cfg");
+    defer std.testing.allocator.free(got);
+    try std.testing.expect(std.mem.indexOf(u8, got, "sv_tickrate 64 # Simulation ticks per second (default 128)\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, got, "test.cfg:3: error: unknown command or cvar: nope\n") != null);
+    try std.testing.expectEqual(@as(i64, 64), cvars.get("sv_tickrate").?.value.integer);
+    try std.testing.expectEqual(@as(usize, 1), fs.reads);
+}
+
+test "CommandRegistry exec caps self-recursion" {
+    var fs = FakeFs{ .content = "exec test.cfg\n" };
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+    commands.setExecSource(.{ .ctx = &fs, .read = FakeFs.read });
+
+    const got = try outputOf(&commands, "exec test.cfg");
+    defer std.testing.allocator.free(got);
+    try std.testing.expect(std.mem.indexOf(u8, got, "exec: nesting deeper than 8 files\n") != null);
+    try std.testing.expectEqual(@as(usize, 8), fs.reads);
+}
+
+test "CommandRegistry exec reports missing files and no source" {
+    var fs = FakeFs{};
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+
+    const no_source = try outputOf(&commands, "exec test.cfg");
+    defer std.testing.allocator.free(no_source);
+    try std.testing.expectEqualStrings("exec: no file source configured\n", no_source);
+
+    commands.setExecSource(.{ .ctx = &fs, .read = FakeFs.read });
+    const missing = try outputOf(&commands, "exec other.cfg");
+    defer std.testing.allocator.free(missing);
+    try std.testing.expectEqualStrings("exec: cannot read other.cfg\n", missing);
+}
+
+test "CommandRegistry registering during dispatch is safe" {
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+    try commands.register(.{ .name = "install", .handler = Fixture.install });
+
+    const installed = try outputOf(&commands, "install");
+    defer std.testing.allocator.free(installed);
+    try std.testing.expectEqualStrings("installed\n", installed);
+
+    const late = try outputOf(&commands, "late");
+    defer std.testing.allocator.free(late);
+    try std.testing.expectEqualStrings("late!\n", late);
+}

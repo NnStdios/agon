@@ -25,6 +25,12 @@ pub const CvarRegistry = @import("CvarRegistry.zig");
 /// The `name value` config file format.
 pub const config_file = @import("config_file.zig");
 
+/// Console-line tokenizer (quoting, escapes, comments).
+pub const tokenizer = @import("tokenizer.zig");
+
+/// Console command registry and built-ins.
+pub const CommandRegistry = @import("CommandRegistry.zig");
+
 test {
     _ = &log;
     _ = &math;
@@ -33,6 +39,8 @@ test {
     _ = &Cvar;
     _ = &CvarRegistry;
     _ = &config_file;
+    _ = &tokenizer;
+    _ = &CommandRegistry;
 }
 
 test "zmath compiles on this Zig version" {
