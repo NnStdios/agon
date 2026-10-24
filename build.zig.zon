@@ -14,6 +14,10 @@
             .url = "git+https://github.com/zig-gamedev/zaudio#44ea21152c67c8ba02de5441ac2a5d58c01ad591",
             .hash = "zaudio-0.11.0-dev-_M-91pt8QQDeq8QvBRqa2RZ6EPFLZv2onBXrHaUk9VUS",
         },
+        .zmath = .{
+            .url = "git+https://github.com/zig-gamedev/zmath#43250209495cfb8a1a8d56c2977c563139c6eafe",
+            .hash = "zmath-0.11.0-dev-wjwivaAtAwA7W0_rRXAqdwjWGigw6_pxgsYtAdjUbqUj",
+        },
     },
     .minimum_zig_version = "0.17.0",
     .paths = .{""},
