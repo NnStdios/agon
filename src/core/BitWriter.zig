@@ -8,8 +8,9 @@ const std = @import("std");
 /// Writes bits into a caller-owned buffer.
 pub const BitWriter = @This();
 
-/// Failure modes: buffer too small, a bit count above 64, a non-finite or
-/// out-of-order quantization range, or a string above `max_string_len`.
+/// Failure modes: buffer too small, a bit count above 64, a value with set
+/// bits outside its bit count, a non-finite or out-of-order quantization
+/// range, or a string above `max_string_len`.
 pub const Error = error{ Overflow, InvalidBitCount, InvalidValue, StringTooLong };
 
 /// Longest string `writeString` accepts; matches `BitReader.max_string_len`.
@@ -18,7 +19,8 @@ pub const max_string_len: usize = 65535;
 buf: []u8,
 bit_pos: usize = 0,
 
-/// Starts a writer over `buf`, clearing it.
+/// Starts a writer over `buf`, clearing it. The memset is the price of the
+/// OR-writes; packets pay it once per buffer.
 pub fn init(buf: []u8) BitWriter {
     @memset(buf, 0);
     return .{ .buf = buf };
@@ -30,15 +32,17 @@ pub fn bitsWritten(w: *const BitWriter) usize {
 }
 
 /// The bytes written so far; hand this to `BitReader.init`.
-pub fn written(w: *const BitWriter) []u8 {
+pub fn written(w: *const BitWriter) []const u8 {
     return w.buf[0 .. (w.bit_pos + 7) / 8];
 }
 
-/// Writes the low `bits` of `value`. Zero bits is a no-op; more than 64 is
-/// an error.
+/// Writes the low `bits` of `value`. Zero bits is a no-op; more than 64
+/// bits, or a value with set bits outside `bits`, is an error — never a
+/// silent mask.
 pub fn writeBits(w: *BitWriter, value: u64, bits: u8) Error!void {
     if (bits > 64) return error.InvalidBitCount;
     if (bits == 0) return;
+    if (bits < 64 and value >> @as(u6, @intCast(bits)) != 0) return error.InvalidValue;
     if (w.bit_pos + bits > w.buf.len * 8) return error.Overflow;
 
     var v = value;
@@ -81,8 +85,10 @@ pub fn writeString(w: *BitWriter, s: []const u8) Error!void {
     try w.writeBytes(s);
 }
 
-/// Writes `value` as an unsigned LEB128 varint (at most 10 bytes).
+/// Writes `value` as an unsigned LEB128 varint (at most 10 bytes), with
+/// the space for all of it checked before any byte is written.
 pub fn writeVarint(w: *BitWriter, value: u64) Error!void {
+    if (w.bit_pos + varintByteLen(value) * 8 > w.buf.len * 8) return error.Overflow;
     var v = value;
     while (true) {
         var byte: u8 = @intCast(v & 0x7F);
@@ -99,17 +105,23 @@ pub fn writeQuantizedF32(w: *BitWriter, v: f32, min: f32, max: f32, bits: u8) Er
 }
 
 /// Quantizes `v` over `[min, max]` into a `bits`-wide integer (the value
-/// `writeQuantizedF32` serializes). Out-of-range values clamp; NaN or a
-/// NaN/empty-ordered range is an error; `bits == 0` and `min == max`
-/// encode zero steps.
+/// `writeQuantizedF32` serializes). Out-of-range values clamp; NaN, a
+/// non-finite or empty-ordered range, or more than 32 bits are errors.
+/// Internals run in f64: f32 cannot resolve steps above ~24 bits, and the
+/// f64 span keeps huge finite ranges exact.
 pub fn quantizeF32(v: f32, min: f32, max: f32, bits: u8) Error!u64 {
     if (bits > 32) return error.InvalidBitCount;
     if (std.math.isNan(v) or std.math.isNan(min) or std.math.isNan(max)) return error.InvalidValue;
+    if (!std.math.isFinite(min) or !std.math.isFinite(max)) return error.InvalidValue;
     if (max < min) return error.InvalidValue;
     if (bits == 0 or min == max) return 0;
     const steps: u64 = (@as(u64, 1) << @as(u6, @intCast(bits))) - 1;
-    const t = (std.math.clamp(v, min, max) - min) / (max - min);
-    return @intFromFloat(@round(t * @as(f32, @floatFromInt(steps))));
+    const min64: f64 = min;
+    const max64: f64 = max;
+    const span = max64 - min64;
+    const t = (@as(f64, std.math.clamp(v, min, max)) - min64) / span;
+    const q: u64 = @intFromFloat(@round(t * @as(f64, @floatFromInt(steps))));
+    return @min(q, steps);
 }
 
 fn varintByteLen(value: u64) usize {
@@ -157,6 +169,28 @@ test "BitWriter rejects hostile bit counts and overflow" {
     var big: [max_string_len + 1]u8 = undefined;
     var w2 = BitWriter.init(&big);
     try std.testing.expectError(error.StringTooLong, w2.writeString(&big));
+}
+
+test "BitWriter rejects values wider than their bit count" {
+    var buf: [8]u8 = undefined;
+    var w = BitWriter.init(&buf);
+    try w.writeBits(0xFF, 8);
+    try std.testing.expectError(error.InvalidValue, w.writeBits(0x1FF, 8));
+    try std.testing.expectError(error.InvalidValue, w.writeBits(@as(u64, 1) << 32, 32));
+    try std.testing.expectEqual(@as(usize, 8), w.bitsWritten());
+
+    var w2 = BitWriter.init(&buf);
+    try w2.writeBits(std.math.maxInt(u64), 64);
+    try std.testing.expectEqual(@as(usize, 64), w2.bitsWritten());
+}
+
+test "BitWriter varint overflow leaves nothing written" {
+    var buf: [2]u8 = undefined;
+    var w = BitWriter.init(&buf);
+    try w.writeBits(0xAB, 8);
+    try std.testing.expectError(error.Overflow, w.writeVarint(300));
+    try std.testing.expectEqual(@as(usize, 8), w.bitsWritten());
+    try std.testing.expectEqual(@as(u8, 0), w.buf[1]);
 }
 
 test "BitWriter varint layout is LEB128" {

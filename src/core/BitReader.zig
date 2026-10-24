@@ -116,14 +116,25 @@ pub fn readVarint(r: *BitReader) Error!u64 {
 
 /// Reconstructs a `f32` from a `bits`-wide step over `[min, max]`, the
 /// inverse of `BitWriter.quantizeF32`: error is at most half a step, both
-/// endpoints return exactly, and out-of-range steps clamp.
-pub fn dequantizeF32(q: u64, min: f32, max: f32, bits: u8) f32 {
+/// endpoints return exactly, and out-of-range steps clamp. Like the
+/// writer, internals run in f64 so huge finite ranges stay exact.
+pub fn dequantizeF32(q: u64, min: f32, max: f32, bits: u8) Error!f32 {
+    if (bits > 32) return error.InvalidBitCount;
     if (bits == 0 or min == max) return min;
     const steps: u64 = (@as(u64, 1) << @as(u6, @intCast(bits))) - 1;
     const clamped = @min(q, steps);
     if (clamped == steps) return max;
-    const t = @as(f32, @floatFromInt(clamped)) / @as(f32, @floatFromInt(steps));
-    return min + t * (max - min);
+    const min64: f64 = min;
+    const span = @as(f64, max) - min64;
+    const t = @as(f64, @floatFromInt(clamped)) / @as(f64, @floatFromInt(steps));
+    return @floatCast(min64 + t * span);
+}
+
+/// Reads `bits` quantized over `[min, max]`; the stream-level inverse of
+/// `BitWriter.writeQuantizedF32`.
+pub fn readQuantizedF32(r: *BitReader, min: f32, max: f32, bits: u8) Error!f32 {
+    const q = try r.readBits(bits);
+    return dequantizeF32(q, min, max, bits);
 }
 
 fn rewindFail(r: *BitReader, start: usize, e: Error) Error {
@@ -221,18 +232,60 @@ test "BitReader string validates length before copying" {
     try std.testing.expectError(error.BufferTooSmall, r4.readString(&out4));
 }
 
-test "BitReader dequantization error bound and exact endpoints" {
+test "BitReader dequantization error bound via the stream" {
+    const BitWriter = @import("BitWriter.zig").BitWriter;
     const half_step = 2.0 / 255.0 / 2.0;
+    var buf: [16]u8 = undefined;
     for ([_]f32{ -1.0, -0.5, 0.0, 0.3, 0.7, 1.0 }) |v| {
-        const q = try @import("BitWriter.zig").BitWriter.quantizeF32(v, -1.0, 1.0, 8);
-        const back = BitReader.dequantizeF32(q, -1.0, 1.0, 8);
-        try std.testing.expectApproxEqAbs(v, back, half_step + 1e-6);
+        var w = BitWriter.init(&buf);
+        try w.writeQuantizedF32(v, -1.0, 1.0, 8);
+        var r = BitReader.init(w.written());
+        try std.testing.expectApproxEqAbs(v, try r.readQuantizedF32(-1.0, 1.0, 8), half_step + 1e-6);
     }
-    try std.testing.expectEqual(@as(f32, -1.0), BitReader.dequantizeF32(0, -1.0, 1.0, 8));
-    try std.testing.expectEqual(@as(f32, 1.0), BitReader.dequantizeF32(255, -1.0, 1.0, 8));
-    try std.testing.expectEqual(@as(f32, 1.0), BitReader.dequantizeF32(9999, -1.0, 1.0, 8));
-    try std.testing.expectEqual(@as(f32, 3.0), BitReader.dequantizeF32(7, 3.0, 3.0, 8));
-    try std.testing.expectEqual(@as(f32, 3.0), BitReader.dequantizeF32(7, 3.0, 4.0, 0));
+    try std.testing.expectEqual(@as(f32, -1.0), try BitReader.dequantizeF32(0, -1.0, 1.0, 8));
+    try std.testing.expectEqual(@as(f32, 1.0), try BitReader.dequantizeF32(255, -1.0, 1.0, 8));
+    try std.testing.expectEqual(@as(f32, 1.0), try BitReader.dequantizeF32(9999, -1.0, 1.0, 8));
+    try std.testing.expectEqual(@as(f32, 3.0), try BitReader.dequantizeF32(7, 3.0, 3.0, 8));
+    try std.testing.expectEqual(@as(f32, 3.0), try BitReader.dequantizeF32(7, 3.0, 4.0, 0));
+    try std.testing.expectError(error.InvalidBitCount, BitReader.dequantizeF32(0, 0, 1, 33));
+    try std.testing.expectError(error.InvalidBitCount, BitReader.dequantizeF32(0, 0, 1, 64));
+}
+
+test "BitReader stream quantization endpoints at wide bit counts" {
+    const BitWriter = @import("BitWriter.zig").BitWriter;
+    var buf: [64]u8 = undefined;
+    for ([_]u8{ 8, 25, 31, 32 }) |bits| {
+        var w_max = BitWriter.init(&buf);
+        try w_max.writeQuantizedF32(7.0, 0.0, 7.0, bits);
+        var r_max = BitReader.init(w_max.written());
+        try std.testing.expectEqual(@as(f32, 7.0), try r_max.readQuantizedF32(0.0, 7.0, bits));
+
+        var w_min = BitWriter.init(&buf);
+        try w_min.writeQuantizedF32(0.0, 0.0, 7.0, bits);
+        var r_min = BitReader.init(w_min.written());
+        try std.testing.expectEqual(@as(f32, 0.0), try r_min.readQuantizedF32(0.0, 7.0, bits));
+    }
+}
+
+test "BitReader stream quantization huge and invalid ranges" {
+    const BitWriter = @import("BitWriter.zig").BitWriter;
+    var buf: [64]u8 = undefined;
+    const lo = -std.math.floatMax(f32);
+    const hi = std.math.floatMax(f32);
+
+    var w = BitWriter.init(&buf);
+    try w.writeQuantizedF32(hi, lo, hi, 32);
+    var r = BitReader.init(w.written());
+    try std.testing.expectEqual(hi, try r.readQuantizedF32(lo, hi, 32));
+
+    var w_mid = BitWriter.init(&buf);
+    try w_mid.writeQuantizedF32(0.0, lo, hi, 32);
+    var r_mid = BitReader.init(w_mid.written());
+    try std.testing.expectApproxEqAbs(@as(f32, 0.0), try r_mid.readQuantizedF32(lo, hi, 32), 1e29);
+
+    try std.testing.expectError(error.InvalidValue, BitWriter.quantizeF32(0.0, -std.math.inf(f32), std.math.inf(f32), 8));
+    try std.testing.expectError(error.InvalidValue, BitWriter.quantizeF32(0.0, -std.math.inf(f32), 0.0, 8));
+    try std.testing.expectError(error.InvalidValue, BitWriter.quantizeF32(0.0, 0.0, std.math.inf(f32), 8));
 }
 
 test "BitWriter to BitReader random-width round trip" {
@@ -246,15 +299,14 @@ test "BitWriter to BitReader random-width round trip" {
     var w = BitWriter.init(&buf);
     for (0..256) |i| {
         bits_list[i] = rand.uintLessThan(u8, 65);
-        vals[i] = rand.int(u64);
+        const mask: u64 = if (bits_list[i] == 0) 0 else ~@as(u64, 0) >> @as(u6, @intCast(64 - bits_list[i]));
+        vals[i] = rand.int(u64) & mask;
         try w.writeBits(vals[i], bits_list[i]);
     }
 
     var r = BitReader.init(w.written());
     for (0..256) |i| {
-        const bits = bits_list[i];
-        const mask: u64 = if (bits == 0) 0 else ~@as(u64, 0) >> @as(u6, @intCast(64 - bits));
-        try std.testing.expectEqual(vals[i] & mask, try r.readBits(bits));
+        try std.testing.expectEqual(vals[i], try r.readBits(bits_list[i]));
     }
     // Only byte-alignment padding bits remain.
     try std.testing.expect(r.remainingBits() < 8);
