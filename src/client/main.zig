@@ -1,3 +1,4 @@
+/// Client entry point: the only place allowed to wire every engine layer.
 const core = @import("core");
 
 // The client wires every layer; keep each root in the compilation so a layer

@@ -143,7 +143,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **3.11 In-game console**
   - Files: `src/ui/Console.zig`, `src/ui/ConsoleHistory.zig`, `src/ui/Completion.zig`.
-  - Do: a drop-down console built with our UI: scrollback fed by the logger, input line with history, command execution through `CommandRegistry`, tab completion for commands and cvars. Toggle with a key. The logger's stderr lock serialises sink *writers* only; the render thread reading scrollback needs its own sync (ring buffer with atomic indices, or `tryLock`-and-drop since the sink must not block).
+  - Do: a drop-down console built with our UI: scrollback fed by the logger, input line with history, command execution through `CommandRegistry`, tab completion for commands and cvars. Toggle with a key. The logger's stderr lock serialises sink *writers* only; the render thread reading scrollback needs its own sync (ring buffer with atomic indices, or `tryLock`-and-drop since the sink must not block). The console sets its sink level from a cvar, not the logger's `.debug` default, so release builds stay quiet unless asked otherwise.
   - Done when: you can open the console, run `cvarlist`, change a cvar, and see log output. Tests for history and completion logic.
 
 ---

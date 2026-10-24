@@ -1,6 +1,10 @@
+//! Levelled, scoped logging to stderr, with an optional structured sink for
+//! the future in-game console.
+
 const std = @import("std");
 const builtin = @import("builtin");
 
+/// Entry severity. The enum order is also the filter order.
 pub const Level = enum(u8) {
     debug,
     info,
@@ -8,6 +12,7 @@ pub const Level = enum(u8) {
     err,
 };
 
+/// Subsystem an entry came from: one per engine layer plus the two apps.
 pub const Scope = enum {
     core,
     physics,
@@ -22,8 +27,9 @@ pub const Scope = enum {
     server,
 };
 
-/// Receives every entry at or above the sink level. Called with the stderr
-/// lock held, from whatever thread logged: must not log and must not block.
+/// Receives entries at or above the sink level, already formatted. Called
+/// with the stderr lock held, from whatever thread logged: must not log and
+/// must not block.
 pub const Sink = *const fn (level: Level, scope: Scope, elapsed_ms: u64, message: []const u8) void;
 
 const default_min_level: Level = if (builtin.mode == .debug) .debug else .info;
@@ -43,30 +49,38 @@ pub fn init() void {
     start_ms = std.Io.Timestamp.now(std.Options.debug_io, .awake).toMilliseconds();
 }
 
+/// Sets the minimum level written to stderr. Any thread.
 pub fn setLevel(level: Level) void {
     min_level.store(level, .release);
 }
 
+/// Sets the minimum level delivered to the sink (default: `debug`),
+/// independent of the stderr level. Any thread.
 pub fn setSinkLevel(level: Level) void {
     sink_min_level.store(level, .release);
 }
 
+/// Installs a sink, or removes it when `new_sink` is null. Any thread.
 pub fn setSink(new_sink: ?Sink) void {
     sink.store(new_sink, .release);
 }
 
+/// Logs at debug level; release builds drop it from stderr unless a sink wants it.
 pub fn debug(scope: Scope, comptime fmt: []const u8, args: anytype) void {
     log(.debug, scope, fmt, args);
 }
 
+/// Logs at info level.
 pub fn info(scope: Scope, comptime fmt: []const u8, args: anytype) void {
     log(.info, scope, fmt, args);
 }
 
+/// Logs a warning.
 pub fn warn(scope: Scope, comptime fmt: []const u8, args: anytype) void {
     log(.warn, scope, fmt, args);
 }
 
+/// Logs an error.
 pub fn err(scope: Scope, comptime fmt: []const u8, args: anytype) void {
     log(.err, scope, fmt, args);
 }

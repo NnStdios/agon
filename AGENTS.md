@@ -80,14 +80,16 @@ Follow idiomatic Zig and the official Zig style guide.
 - **Errors:** use error sets and `try`; no silent catches. `catch unreachable` and `@panic` only for genuine invariants, with a comment.
 - **Memory:** pass allocators explicitly. Every struct that allocates has `init`/`deinit` and its ownership is documented in a doc comment. No hidden global allocators.
 - **No globals** except where unavoidable (e.g. a logger); document them.
-- **Comments are rare.** Write code that reads clearly through good names and small functions, so it needs no comments. Add a comment only when a reader would be confused or likely to "fix" something that is intentional: an edge case, a workaround, a non-obvious invariant, a surprising ordering requirement, or a measured optimisation. Keep it to one concise line that says *why* (three lines at most). Never write comments that:
+- **Inline comments are rare; doc comments are required.** Write code that reads clearly through good names and small functions, so it needs no inline comments. Add a `//` comment only when a reader would be confused or likely to "fix" something that is intentional: an edge case, a workaround, a non-obvious invariant, a surprising ordering requirement, or a measured optimisation. Keep it to one concise line that says *why* (three lines at most). Never write comments that:
   - restate what the code does, or narrate steps ("// loop over entities", "// create the buffer")
   - label sections with banners or separators
   - document self-explanatory declarations or parameters
   - contain commented-out code
   - are TODO or note-to-self comments (put follow-ups in your final report instead)
 
-  Exceptions: tunable parameters in `MovementParams` and similar parameter structs get a short `///` comment (units and meaning), because server operators read them. Ownership of allocated memory is stated in one line on the struct's `deinit` only when it is not obvious. If you are unsure whether a comment is needed, leave it out.
+  Every **public** declaration gets a brief `///` doc comment in the style of the Zig standard library: one to three lines, written for someone *using* the engine — what it does, units, ownership, constraints, and which thread may call it. Do not repeat the name or narrate the body; write what a reader of the signature alone cannot know. Layer roots may carry a one-line `//!` header saying what belongs in that layer.
+
+  Exceptions: tunable parameters in `MovementParams` and similar parameter structs get a short `///` comment (units and meaning), because server operators read them. Ownership of allocated memory is stated in one line on the struct's `deinit` only when it is not obvious. If you are unsure whether an *inline* comment is needed, leave it out.
 - **Magic numbers:** name them. Tunable gameplay values live in parameter structs (see below), never hard-coded inside logic.
 - **Formatting:** run `zig fmt` on everything you touch.
 

@@ -23,6 +23,8 @@ const layers = [_]LayerSpec{
     .{ .name = "audio", .below = &.{"core"}, .shared = false },
 };
 
+/// Declares the layered module graph, the `client` and `server` executables,
+/// a `run` step for the client, and one test binary per layer.
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});

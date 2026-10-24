@@ -1,3 +1,4 @@
+/// Dedicated server entry point: shared layers only, never client-only modules.
 const core = @import("core");
 
 // Shared layers only: the dedicated server must fail to build if it ever
