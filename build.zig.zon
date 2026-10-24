@@ -18,6 +18,10 @@
             .url = "git+https://github.com/zig-gamedev/zmath#43250209495cfb8a1a8d56c2977c563139c6eafe",
             .hash = "zmath-0.11.0-dev-wjwivaAtAwA7W0_rRXAqdwjWGigw6_pxgsYtAdjUbqUj",
         },
+        .zmesh = .{
+            .url = "git+https://github.com/zig-gamedev/zmesh#11d6e048f42cd3ee5d08d30d143f8eeab0ae6886",
+            .hash = "zmesh-0.11.0-dev-oO3A5u4-EAB3hsnSTrpDC4M4DknrBb6HUmbUNpERxWBt",
+        },
     },
     .minimum_zig_version = "0.17.0",
     .paths = .{""},
