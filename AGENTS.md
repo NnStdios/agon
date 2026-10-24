@@ -75,7 +75,7 @@ Read the doc comments and signatures at the hit, and look at the file's `test` b
 Follow idiomatic Zig and the official Zig style guide.
 
 - **Naming:** types `PascalCase`; functions `camelCase`; variables, fields, parameters `snake_case`; constants `snake_case` (or `SCREAMING_SNAKE` only for true compile-time constants where the std uses it); enum values `snake_case`; namespace files `snake_case.zig`.
-- **File per struct.** A struct gets its own file named `PascalCase.zig`, written as a file-level struct (`const Foo = @This();` with fields at the top). Files that are just collections of functions or constants are namespaces and use `snake_case.zig`.
+- **File per struct.** A struct gets its own file named `PascalCase.zig`, written as a file-level struct (`const Foo = @This();` with fields at the top). Files that are just collections of functions or constants are namespaces and use `snake_case.zig`. Types that cross serialization, GPU, or C ABI boundaries are declared `extern struct` inside their file instead, so their layout is fixed.
 - **Separation of concerns.** A struct handles only its own concern. If a struct description needs the word "and", consider splitting it. Keep functions short and single-purpose.
 - **Errors:** use error sets and `try`; no silent catches. `catch unreachable` and `@panic` only for genuine invariants, with a comment.
 - **Memory:** pass allocators explicitly. Every struct that allocates has `init`/`deinit` and its ownership is documented in a doc comment. No hidden global allocators.

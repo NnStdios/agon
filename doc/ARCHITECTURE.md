@@ -83,6 +83,15 @@ doc/
 
 Exact names may change; the layering may not.
 
+## World conventions
+
+- **Axes:** +X right, +Y up, +Z forward, as a player sees them. No game-facing code negates these; "−Z forward" and friends stay inside renderer clip-space handling.
+- **Handedness:** the frame is left-handed (right x up = forward). View and projection matrices use zmath's `*Lh` functions (`lookAtLh`, `perspectiveFovLh`, ...). Cross products and rotations still follow zmath's right-hand algebra; derive normals and winding from the algebra, not from OpenGL habit.
+- **Units:** 1 world unit = 1 metre. `MovementParams` defaults are metric; CS 1.6 reference numbers convert at roughly 1 HL unit = 0.0254 m.
+- **View angles:** yaw 0 faces +Z, positive yaw turns right (toward +X). Pitch 0 is level, positive pitch looks up; the movement code applies pitch about the negated right axis, because right-hand rotation about +X dips the nose.
+- **Vulkan:** NDC Y points down and Z runs 0..1; absorb with a negative-height viewport (noted at TODO 3.2), never by flipping world axes.
+- **glTF:** assets are Y-up with −Z forward; import rotates them 180° about +Y (verify the Blender exporter's Y-up output at 7.3).
+
 ## Simulation and time
 
 - Gameplay advances in **fixed ticks**. Default 128 Hz, set per server, sent to clients in the handshake.
