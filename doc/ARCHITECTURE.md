@@ -90,7 +90,7 @@ Exact names may change; the layering may not.
 - **Units:** 1 world unit = 1 metre. `MovementParams` defaults are metric; CS 1.6 reference numbers convert at roughly 1 HL unit = 0.0254 m.
 - **View angles:** yaw 0 faces +Z, positive yaw turns right (toward +X). Pitch 0 is level, positive pitch looks up; the movement code applies pitch about the negated right axis, because right-hand rotation about +X dips the nose.
 - **Vulkan:** NDC Y points down and Z runs 0..1; absorb with a negative-height viewport (noted at TODO 3.2), never by flipping world axes.
-- **glTF:** assets are Y-up with −Z forward; import rotates them 180° about +Y (verify the Blender exporter's Y-up output at 7.3).
+- **glTF:** glTF is right-handed with +Y up (asset front is +Z; cameras look down −Z — verify both against the spec at 7.1). Our world is left-handed, and a rotation cannot change handedness: import reflects instead — negate X on positions, normals, and translations; map quaternions `(x, y, z, w)` to `(x, -y, -z, w)`; reverse triangle winding.
 
 ## Simulation and time
 

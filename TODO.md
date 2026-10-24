@@ -94,7 +94,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **3.2 Swapchain and frame loop** `PLAN FIRST`
   - Files: `src/renderer/vulkan/Swapchain.zig`, `FrameSync.zig`, `src/platform/` (surface creation hook, no SDL types leaking).
-  - Do: surface, swapchain with resize handling, frames in flight, command buffer per frame, dynamic rendering clear to a colour. Vulkan NDC has Y down and Z 0..1; absorb with a negative-height viewport rather than negating world axes (see `doc/ARCHITECTURE.md`, World conventions).
+  - Do: surface, swapchain with resize handling, frames in flight, command buffer per frame, dynamic rendering clear to a colour. Vulkan NDC has Y down and Z 0..1; absorb with a negative-height viewport rather than negating world axes, and remember front-face winding flips with it (see `doc/ARCHITECTURE.md`, World conventions).
   - Done when: colour clear runs with no validation errors, resizing works, startup time is logged.
 
 - [ ] **3.3 Slang shaders, first triangle, pipeline cache**
@@ -168,7 +168,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **4.4 Box3D build and wrapper**
   - Files: `src/physics/` wrapper files, `build.zig` wiring.
   - Box3D is declared in `build.zig.zon` as a source-only dependency (it has no `build.zig`). Compile its C sources from our `build.zig` and import the headers using the C-interop method documented for Zig 0.17 (check `doc/` first; record the working approach in `doc/ZIG_NOTES.md`).
-  - Do: build Box3D from C and wrap it behind our own types. No Box3D types outside `physics/`. Read its headers and docs in `doc/` first.
+  - Do: build Box3D from C and wrap it behind our own types. No Box3D types outside `physics/`. Read its headers and docs in `doc/` first. Verify it expects metre-scale objects (1 world unit = 1 m) before tuning; Box2D-lineage physics usually does, but confirm.
   - Done when: a test creates a world, steps it, and a dynamic sphere falls onto a static box.
 
 - [ ] **4.5 Box3D character mover spike** `PLAN FIRST`
@@ -337,7 +337,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **7.3 assetc: Blender map conversion**
   - Files: `tools/assetc/map_import.zig`, `doc/MAPS.md`.
-  - Do: convert a Blender-exported GLB map into the packed map format: render mesh, collision mesh, entities from custom properties. Document the Blender export conventions (naming, custom properties, collision mesh marking) in `doc/MAPS.md`. glTF is Y-up with −Z forward; import rotates assets 180° about +Y (verify the Blender exporter's Y-up output here).
+  - Do: convert a Blender-exported GLB map into the packed map format: render mesh, collision mesh, entities from custom properties. Document the Blender export conventions (naming, custom properties, collision mesh marking) in `doc/MAPS.md`. glTF is right-handed (Y up, asset front +Z); importing into our left-handed world reflects — negate X on positions/normals/translations, quaternions `(x,y,z,w) -> (x,-y,-z,w)`, reverse winding (see `doc/ARCHITECTURE.md`). Verify the Blender exporter's Y-up output and the +Z front convention against the spec here.
   - Done when: a Blender-made test map loads into both renderer and `CollisionWorld`.
 
 - [ ] **7.4 Texture pipeline**
