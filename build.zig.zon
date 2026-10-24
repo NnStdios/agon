@@ -22,6 +22,10 @@
             .url = "git+https://github.com/zig-gamedev/zmesh#11d6e048f42cd3ee5d08d30d143f8eeab0ae6886",
             .hash = "zmesh-0.11.0-dev-oO3A5u4-EAB3hsnSTrpDC4M4DknrBb6HUmbUNpERxWBt",
         },
+        .zstbi = .{
+            .url = "git+https://github.com/nnra6864/zstbi#bc96f28d341f9c7fb9cbc5dc65aa4c5cf0c8f007",
+            .hash = "zstbi-0.11.0-dev-L0Ea_3GWBwCpNHVwGU4MPR_oDd0FoQOYNrGodwvJ6Z45",
+        },
     },
     .minimum_zig_version = "0.17.0",
     .paths = .{""},
