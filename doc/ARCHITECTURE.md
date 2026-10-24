@@ -14,7 +14,7 @@ Living document. Update it when a decision changes. Keep it short.
 
 | Area | Choice | Notes |
 |------|--------|-------|
-| Language | Zig 0.17 | Verify APIs in `docs/`; never rely on memory. |
+| Language | Zig 0.17 | Verify APIs in `doc/`; never rely on memory. |
 | Windowing/input | SDL3 via zsdl | Native Wayland. Pinned to the 0.17 branch. Wrapped behind `platform`. |
 | Graphics | Vulkan 1.3 only (desktop) | Dynamic rendering, synchronization2. Bindings via vulkan-zig (confirm with human at step 3.1). |
 | UI layout | Clay | Own renderer-side drawing. Own console UI. No Dear ImGui. |
@@ -78,7 +78,7 @@ src/
 tools/
   assetc/      offline asset compiler (JPEG XL -> KTX2, glTF -> packed formats)
 modules/       first-party game modules (same format community modules use)
-docs/
+doc/
 ```
 
 Exact names may change; the layering may not.

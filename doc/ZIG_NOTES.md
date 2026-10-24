@@ -12,9 +12,9 @@ Purpose: stop agents (and humans) from repeating the same mistakes. Zig is pre-1
 
 Edit this list to match the repo:
 
-- Language reference / std docs: `docs/zig/` (may be a git submodule; run `git submodule update --init` if empty)
-- Zig std source: `docs/zig/lib/std/` or the toolchain's `lib/std` directory (find it with `zig env`)
-- Library docs (SDL3, Vulkan, Clay, Box3D, miniaudio, Lua): `docs/<name>/`
+- Language reference: `doc/generated/zig/` (one file per chapter; search across the directory, open only small chapters whole)
+- Zig std source: run `zig env` and use `.std_dir`; see AGENTS.md for the search commands
+- Library docs (SDL3, Vulkan, Clay, Box3D, miniaudio, Lua): `doc/<name>/` when present
 
 When unsure about any std function, grep the std source for its definition before using it.
 
