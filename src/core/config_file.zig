@@ -3,7 +3,8 @@
 //! `\n`, `\r` and `\t` escapes, no trailing newline required. Loading
 //! skips unknown names and bad values with a warning so a config can
 //! target a different build; saving writes every non-readonly cvar with
-//! its description (control characters sanitized) as a trailing comment.
+//! its description (non-printable bytes, including non-ASCII, become
+//! spaces) as a trailing comment.
 
 const std = @import("std");
 const log = @import("log.zig");
@@ -30,6 +31,8 @@ pub fn loadFromString(reg: *CvarRegistry, text: []const u8) usize {
         const name = trimmed[0..name_end];
         const raw = std.mem.trim(u8, trimmed[name_end..], " \t");
 
+        // Larger than any legal value, so an over-long one still parses and
+        // fails in the registry with its own length error, not as a bad line.
         var buf: [2 * Cvar.max_string_len + 2]u8 = undefined;
         const value = parseValueText(raw, &buf) orelse {
             log.warn(.core, "config: bad line for {s}", .{name});
@@ -46,7 +49,9 @@ pub fn loadFromString(reg: *CvarRegistry, text: []const u8) usize {
 }
 
 /// Writes every non-readonly cvar as `name value` (readonly values live
-/// only in code), with descriptions as trailing comments.
+/// only in code), with descriptions as trailing comments (non-printable
+/// bytes, including non-ASCII, become spaces — lossy, but a comment never
+/// breaks the line structure).
 pub fn save(reg: *CvarRegistry, w: *std.Io.Writer) std.Io.Writer.Error!void {
     var it = reg.cvars.iterator();
     while (it.next()) |entry| {

@@ -48,7 +48,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: write/read N bits, bool, quantized float (min, max, bits), varint, bytes, strings. Return errors on overflow or truncation; never read out of bounds.
   - Done when: round-trip tests including boundary values, zero-bit edge cases, truncated input, quantization error bounds.
 
-- [ ] **1.3 Cvars and config files**
+- [x] **1.3 Cvars and config files**
   - Files: `src/core/CvarRegistry.zig`, `src/core/Cvar.zig`, `src/core/config_file.zig`.
   - Do: typed variables (bool, int, float, string) with name, default, description, flags (`server`, `client`, `replicated`, `readonly`), and change callbacks. A config file format (`name value` per line, `#` comments) with load and save. Environment overrides (`AGON_<NAME>`). Register `sv_tickrate` (default 128).
   - Done when: tests for parsing, type validation, flags, env override, save/load round-trip.

@@ -78,7 +78,7 @@ pub fn registerEngineCvars(reg: *CvarRegistry) Error!void {
 /// Registers a cvar; duplicate or invalid names (empty, or outside
 /// `[a-zA-Z0-9_]`) are errors, and so are specs whose bounds do not fit
 /// their type or default.
-pub fn register(reg: *CvarRegistry, spec: Spec) Error!*Cvar {
+pub fn register(reg: *CvarRegistry, spec: Spec) Error!*const Cvar {
     if (spec.name.len == 0) return error.InvalidName;
     for (spec.name) |c| {
         if (!std.ascii.isAlphanumeric(c) and c != '_') return error.InvalidName;
@@ -172,6 +172,9 @@ fn setCvar(reg: *CvarRegistry, cvar: *Cvar, new: Cvar.Value) Error!void {
 }
 
 fn validateSpec(spec: *const Spec) Error!void {
+    // A NaN bound compares false against everything, silently unbounding the cvar.
+    if (spec.min) |m| if (!std.math.isFinite(m)) return error.InvalidValue;
+    if (spec.max) |m| if (!std.math.isFinite(m)) return error.InvalidValue;
     if (spec.min != null and spec.max != null and spec.min.? > spec.max.?) return error.InvalidValue;
     switch (spec.default) {
         .floating => |v| {
@@ -249,6 +252,22 @@ test "CvarRegistry register validates the spec" {
     }));
     const ok = try reg.register(.{ .name = "a", .default = .{ .integer = 3 }, .min = 1, .max = 5 });
     try std.testing.expectEqual(@as(i64, 3), ok.value.integer);
+}
+
+test "CvarRegistry rejects non-finite bounds" {
+    var reg = CvarRegistry.init(std.testing.allocator);
+    defer reg.deinit();
+
+    try std.testing.expectError(error.InvalidValue, reg.register(.{
+        .name = "a",
+        .default = .{ .floating = 1.0 },
+        .min = std.math.nan(f64),
+    }));
+    try std.testing.expectError(error.InvalidValue, reg.register(.{
+        .name = "a",
+        .default = .{ .floating = 1.0 },
+        .max = std.math.inf(f64),
+    }));
 }
 
 test "CvarRegistry readonly cvars take their value at registration" {
@@ -342,8 +361,7 @@ test "CvarRegistry callbacks fire only on real change" {
     var reg = CvarRegistry.init(std.testing.allocator);
     defer reg.deinit();
 
-    const cvar = try reg.register(.{ .name = "n", .default = .{ .integer = 1 }, .min = 0, .max = 10 });
-    _ = cvar;
+    _ = try reg.register(.{ .name = "n", .default = .{ .integer = 1 }, .min = 0, .max = 10 });
     try reg.addCallback("n", .{ .function = Fixture.onChanged });
 
     try reg.set("n", .{ .integer = 2 });
