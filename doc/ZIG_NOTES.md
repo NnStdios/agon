@@ -28,4 +28,7 @@ When unsure about any std function, grep the std source for its definition befor
 
 <!-- Add entries below. Format: - **topic:** what went wrong, and what is correct for 0.17. -->
 
-_(none recorded yet; step 0.1 of the TODO will add the first ones)_
+- **std.testing:** `refAllDeclsRecursive` no longer exists in 0.17; only the non-recursive `refAllDecls` is available.
+- **std.Build:** `b.getInstallPath()` no longer exists in 0.17; it breaks third-party build scripts written for older Zig (hit with zsdl 0.4.0-dev).
+- **Dependency scripts run eagerly:** every non-lazy dependency's `build.zig` runs on every `zig build`, even when nothing imports it. `.lazy = true` only defers *fetching*; if the package is already in the local package dir (`zig-pkg/`), its build script still runs.
+- **Module names in dependencies:** a package's exposed module is fetched under the name its own `build.zig` passed to `b.addModule` (e.g. zpool registers `"root"`), and the consumer aliases it freely via `mod.addImport("zpool", dep.module("root"))`.
