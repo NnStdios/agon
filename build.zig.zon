@@ -7,8 +7,8 @@
             .hash = "zpool-0.11.0-dev-bG692RZEAQCXkpITAcuuGU-PUSJppm-C-Lcjo-p2BON6",
         },
         .zsdl = .{
-            .url = "git+https://github.com/zig-gamedev/zsdl#76a542483f11d4f2d408a54a38a90c1e7331c917",
-            .hash = "zsdl-0.4.0-dev-rFpjE7jpXwDwWl70ZndFkTAlOQgRLY4-wTxNtNtxYljF",
+            .url = "git+https://github.com/nnra6864/zsdl#f9a0ee5a5281d2e20d26fc4df071fb52c7ad2418",
+            .hash = "zsdl-0.4.0-dev-rFpjE3jqXwD97QIo9z8tPfd3B-7cS7lyOvP5rmeNHxXW",
         },
     },
     .minimum_zig_version = "0.17.0",
