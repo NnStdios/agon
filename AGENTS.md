@@ -142,6 +142,8 @@ These are cheap now and expensive later.
 
 If a step is too big or its instructions seem wrong, stop and say so instead of improvising.
 
+When a file degrades mid-session — fragmented edits, stale compiler errors, reads that do not match — rewrite it whole instead of patching. In long sessions, watch for edit discipline slipping and suggest a break before it costs a step. After any confusing stretch, re-verify the real state (`git status`, `ls`, a fresh build) instead of trusting remembered results: phantom tool outputs look identical to real ones.
+
 ## Where things are
 
 | File | Purpose |
