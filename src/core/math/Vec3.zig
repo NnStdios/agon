@@ -4,79 +4,80 @@
 const std = @import("std");
 const zm = @import("zmath");
 
-/// A 3D vector with plain `f32` fields, for components and serialization.
-pub const Vec3 = @This();
+/// A 3D vector with plain `f32` fields and C layout, for components and
+/// serialization.
+pub const Vec3 = extern struct {
+    x: f32,
+    y: f32,
+    z: f32,
 
-/// The zero vector.
-pub const zero: Vec3 = .{ .x = 0, .y = 0, .z = 0 };
+    /// The zero vector.
+    pub const zero: Vec3 = .{ .x = 0, .y = 0, .z = 0 };
 
-x: f32,
-y: f32,
-z: f32,
+    /// Component-wise sum.
+    pub fn add(a: Vec3, b: Vec3) Vec3 {
+        return .{ .x = a.x + b.x, .y = a.y + b.y, .z = a.z + b.z };
+    }
 
-/// Component-wise sum.
-pub fn add(a: Vec3, b: Vec3) Vec3 {
-    return .{ .x = a.x + b.x, .y = a.y + b.y, .z = a.z + b.z };
-}
+    /// Component-wise difference `a - b`.
+    pub fn sub(a: Vec3, b: Vec3) Vec3 {
+        return .{ .x = a.x - b.x, .y = a.y - b.y, .z = a.z - b.z };
+    }
 
-/// Component-wise difference `a - b`.
-pub fn sub(a: Vec3, b: Vec3) Vec3 {
-    return .{ .x = a.x - b.x, .y = a.y - b.y, .z = a.z - b.z };
-}
+    /// Uniform scale by `s`.
+    pub fn scale(v: Vec3, s: f32) Vec3 {
+        return .{ .x = v.x * s, .y = v.y * s, .z = v.z * s };
+    }
 
-/// Uniform scale by `s`.
-pub fn scale(v: Vec3, s: f32) Vec3 {
-    return .{ .x = v.x * s, .y = v.y * s, .z = v.z * s };
-}
+    /// Negated copy.
+    pub fn neg(v: Vec3) Vec3 {
+        return .{ .x = -v.x, .y = -v.y, .z = -v.z };
+    }
 
-/// Negated copy.
-pub fn neg(v: Vec3) Vec3 {
-    return .{ .x = -v.x, .y = -v.y, .z = -v.z };
-}
+    /// Dot product.
+    pub fn dot(a: Vec3, b: Vec3) f32 {
+        return a.x * b.x + a.y * b.y + a.z * b.z;
+    }
 
-/// Dot product.
-pub fn dot(a: Vec3, b: Vec3) f32 {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
+    /// Cross product `a x b`; right-handed.
+    pub fn cross(a: Vec3, b: Vec3) Vec3 {
+        return .{
+            .x = a.y * b.z - a.z * b.y,
+            .y = a.z * b.x - a.x * b.z,
+            .z = a.x * b.y - a.y * b.x,
+        };
+    }
 
-/// Cross product `a x b`; right-handed.
-pub fn cross(a: Vec3, b: Vec3) Vec3 {
-    return .{
-        .x = a.y * b.z - a.z * b.y,
-        .y = a.z * b.x - a.x * b.z,
-        .z = a.x * b.y - a.y * b.x,
-    };
-}
+    /// Squared length.
+    pub fn lengthSq(v: Vec3) f32 {
+        return dot(v, v);
+    }
 
-/// Squared length.
-pub fn lengthSq(v: Vec3) f32 {
-    return dot(v, v);
-}
+    /// Length in world units.
+    pub fn length(v: Vec3) f32 {
+        return @sqrt(lengthSq(v));
+    }
 
-/// Length in world units.
-pub fn length(v: Vec3) f32 {
-    return @sqrt(lengthSq(v));
-}
+    /// Unit-length copy; a (near-)zero vector comes back as zero instead of NaN.
+    pub fn normalized(v: Vec3) Vec3 {
+        const min_length: f32 = 1e-8;
+        const l = length(v);
+        if (l < min_length) return zero;
+        return scale(v, 1.0 / l);
+    }
 
-/// Unit-length copy; a (near-)zero vector comes back as zero instead of NaN.
-pub fn normalized(v: Vec3) Vec3 {
-    const min_length: f32 = 1e-8;
-    const l = length(v);
-    if (l < min_length) return zero;
-    return scale(v, 1.0 / l);
-}
+    /// As a zmath vector `(x, y, z, 0)`: the `w = 0` slot gives direction
+    /// semantics (rotation and scale, no translation). Points going through
+    /// matrices use `Mat4.transformPoint` instead.
+    pub fn toF32x4(v: Vec3) zm.F32x4 {
+        return zm.f32x4(v.x, v.y, v.z, 0);
+    }
 
-/// As a zmath vector `(x, y, z, 0)`: the `w = 0` slot gives direction
-/// semantics (rotation and scale, no translation). Points going through
-/// matrices use `Mat4.transformPoint` instead.
-pub fn toF32x4(v: Vec3) zm.F32x4 {
-    return zm.f32x4(v.x, v.y, v.z, 0);
-}
-
-/// From a zmath vector; drops `w`.
-pub fn fromF32x4(s: zm.F32x4) Vec3 {
-    return .{ .x = s[0], .y = s[1], .z = s[2] };
-}
+    /// From a zmath vector; drops `w`.
+    pub fn fromF32x4(s: zm.F32x4) Vec3 {
+        return .{ .x = s[0], .y = s[1], .z = s[2] };
+    }
+};
 
 test "Vec3 round trips through zmath" {
     const v = Vec3{ .x = 1.5, .y = -2.0, .z = 3.25 };

@@ -99,7 +99,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **3.3 Slang shaders, first triangle, pipeline cache**
   - Files: `shaders/*.slang`, build step in `build.zig`, `src/renderer/vulkan/Pipeline.zig`, `PipelineCache.zig`.
-  - Do: write shaders in **Slang** from the start. Use zslang in a build step (or a small build-time tool) to compile `.slang` to SPIR-V; never compile shaders at runtime. Persist a Vulkan pipeline cache to disk and load it at startup. Draw a triangle.
+  - Do: write shaders in **Slang** from the start. Use zslang in a build step (or a small build-time tool) to compile `.slang` to SPIR-V; never compile shaders at runtime. Persist a Vulkan pipeline cache to disk and load it at startup. Draw a triangle. Verify Slang's matrix memory layout and multiplication order against our row-major, row-vector `p * M` convention (see `src/core/math/Mat4.zig`) at the first shader uniform upload.
   - ASK only if zslang does not build on 0.17 or cannot be driven from `build.zig`: stop and propose a fallback (the `slangc` binary, or GLSL with `glslc`). Do not silently fall back.
   - Done when: the triangle renders from a Slang shader; second launch loads the pipeline cache (logged).
 
