@@ -28,15 +28,22 @@ pub const Flag = enum {
     /// Sent to clients in the future network handshake; pure metadata
     /// until the netcode lands.
     replicated,
-    /// Refuses runtime changes with `error.ReadOnly`.
+    /// Refuses runtime changes with `error.ReadOnly`; registration is the
+    /// only way to give a readonly cvar its value.
     readonly,
 };
 
 /// A set of `Flag`s.
 pub const Flags = std.EnumSet(Flag);
 
+/// Longest string a cvar value or default may hold; the registry enforces
+/// it and the config format sizes its buffers from it.
+pub const max_string_len: usize = 512;
+
 /// Runs when a cvar really changes; `old` is the previous value (its
-/// string memory stays valid until the registry's `deinit`).
+/// string memory stays valid until the registry's `deinit`). Callbacks
+/// must not add or remove callbacks on the same cvar: the list can
+/// reallocate mid-dispatch.
 pub const Callback = struct {
     ctx: ?*anyopaque = null,
     function: *const fn (ctx: ?*anyopaque, cvar: *const Cvar, old: Value) void,
@@ -60,15 +67,9 @@ default: Value,
 callbacks: std.ArrayList(Callback) = .empty,
 in_callback: bool = false,
 
-/// Registers `callback` to run on real changes. Allocation comes from the
-/// registry's arena, so `deinit` frees it.
-pub fn addCallback(cvar: *Cvar, arena: std.mem.Allocator, callback: Callback) std.mem.Allocator.Error!void {
-    try cvar.callbacks.append(arena, callback);
-}
-
 /// Runs callbacks with the pre-change value. A set from inside a callback
 /// still updates the value but does not dispatch again, so a self-writing
-/// cvar cannot recurse.
+/// cvar cannot recurse — but a listener misses that follow-up change.
 pub fn notify(cvar: *Cvar, old: Value) void {
     if (cvar.in_callback) return;
     cvar.in_callback = true;
@@ -77,13 +78,13 @@ pub fn notify(cvar: *Cvar, old: Value) void {
 }
 
 /// Whether two values of the same type are equal; strings compare by
-/// content.
+/// content, floats by bit pattern (so `0.0` to `-0.0` counts as a change).
 pub fn valuesEqual(a: Value, b: Value) bool {
     if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
     return switch (a) {
         .boolean => |v| v == b.boolean,
         .integer => |v| v == b.integer,
-        .floating => |v| v == b.floating,
+        .floating => |v| @as(u64, @bitCast(v)) == @as(u64, @bitCast(b.floating)),
         .string => |v| std.mem.eql(u8, v, b.string),
     };
 }

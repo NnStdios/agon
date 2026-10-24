@@ -1,19 +1,17 @@
 //! `name value` config format: one entry per line, `#` comments (full
-//! line, or trailing after whitespace), quoted strings with `\"` and `\\`
-//! escapes, no trailing newline required. Loading skips unknown names and
-//! bad values with a warning so a config can target a different build;
-//! saving writes every cvar with its description as a trailing comment.
+//! line, or trailing after whitespace), quoted strings with `\"`, `\\`,
+//! `\n`, `\r` and `\t` escapes, no trailing newline required. Loading
+//! skips unknown names and bad values with a warning so a config can
+//! target a different build; saving writes every non-readonly cvar with
+//! its description (control characters sanitized) as a trailing comment.
 
 const std = @import("std");
 const log = @import("log.zig");
+const Cvar = @import("Cvar.zig");
 const CvarRegistry = @import("CvarRegistry.zig");
 
 /// Failure modes of `saveToString`: writing can fail, allocation can fail.
 pub const SaveError = std.mem.Allocator.Error || std.Io.Writer.Error;
-
-/// Longest value `loadFromString` accepts; longer quoted strings are
-/// warned about and skipped.
-pub const max_value_len: usize = 512;
 
 /// Applies every well-formed line; unknown names and bad values are
 /// logged and skipped so a config can target a different build. Returns
@@ -25,11 +23,14 @@ pub fn loadFromString(reg: *CvarRegistry, text: []const u8) usize {
         const trimmed = std.mem.trim(u8, line, " \t\r");
         if (trimmed.len == 0 or trimmed[0] == '#') continue;
 
-        const name_end = std.mem.indexOfAny(u8, trimmed, " \t") orelse continue;
+        const name_end = std.mem.indexOfAny(u8, trimmed, " \t") orelse {
+            log.warn(.core, "config: no value for {s}", .{trimmed});
+            continue;
+        };
         const name = trimmed[0..name_end];
         const raw = std.mem.trim(u8, trimmed[name_end..], " \t");
 
-        var buf: [max_value_len]u8 = undefined;
+        var buf: [2 * Cvar.max_string_len + 2]u8 = undefined;
         const value = parseValueText(raw, &buf) orelse {
             log.warn(.core, "config: bad line for {s}", .{name});
             continue;
@@ -44,12 +45,13 @@ pub fn loadFromString(reg: *CvarRegistry, text: []const u8) usize {
     return applied;
 }
 
-/// Writes every cvar as `name value`, with descriptions as trailing
-/// comments; floats print shortest-round-trip so save/load is exact.
+/// Writes every non-readonly cvar as `name value` (readonly values live
+/// only in code), with descriptions as trailing comments.
 pub fn save(reg: *CvarRegistry, w: *std.Io.Writer) std.Io.Writer.Error!void {
     var it = reg.cvars.iterator();
     while (it.next()) |entry| {
         const cvar = entry.value_ptr.*;
+        if (cvar.flags.contains(.readonly)) continue;
         try w.writeAll(cvar.name);
         try w.writeByte(' ');
         switch (cvar.value) {
@@ -58,16 +60,22 @@ pub fn save(reg: *CvarRegistry, w: *std.Io.Writer) std.Io.Writer.Error!void {
             .floating => |v| try w.print("{d}", .{v}),
             .string => |v| {
                 try w.writeByte('"');
-                for (v) |c| {
-                    if (c == '"' or c == '\\') try w.writeByte('\\');
-                    try w.writeByte(c);
-                }
+                for (v) |c| switch (c) {
+                    '"' => try w.writeAll("\\\""),
+                    '\\' => try w.writeAll("\\\\"),
+                    '\n' => try w.writeAll("\\n"),
+                    '\r' => try w.writeAll("\\r"),
+                    '\t' => try w.writeAll("\\t"),
+                    else => try w.writeByte(c),
+                };
                 try w.writeByte('"');
             },
         }
         if (cvar.description.len > 0) {
             try w.writeAll("  # ");
-            try w.writeAll(cvar.description);
+            for (cvar.description) |c| {
+                try w.writeByte(if (std.ascii.isPrint(c)) c else ' ');
+            }
         }
         try w.writeByte('\n');
     }
@@ -82,21 +90,32 @@ pub fn saveToString(reg: *CvarRegistry, allocator: std.mem.Allocator) SaveError!
     return allocating.toOwnedSlice();
 }
 
-/// Extracts one value: unescapes quoted strings (escapes: `\"` and `\\`)
-/// into `buf` and strips trailing comments. A `#` starts a comment when
-/// it is outside quotes and at the start or preceded by whitespace.
+/// Extracts one value: unescapes quoted strings (`\"`, `\\`, `\n`, `\r`,
+/// `\t`; any other backslash stays literal) into `buf` and strips
+/// trailing comments. A `#` starts a comment when it is outside quotes
+/// and at the start or preceded by whitespace.
 fn parseValueText(raw: []const u8, buf: []u8) ?[]const u8 {
     if (raw.len > 0 and raw[0] == '"') {
         var n: usize = 0;
         var i: usize = 1;
         while (i < raw.len) : (i += 1) {
             const c = raw[i];
-            if (c == '\\' and i + 1 < raw.len and (raw[i + 1] == '"' or raw[i + 1] == '\\')) {
-                if (n >= buf.len) return null;
-                buf[n] = raw[i + 1];
-                n += 1;
-                i += 1;
-                continue;
+            if (c == '\\' and i + 1 < raw.len) {
+                const escaped: ?u8 = switch (raw[i + 1]) {
+                    '"' => '"',
+                    '\\' => '\\',
+                    'n' => '\n',
+                    'r' => '\r',
+                    't' => '\t',
+                    else => null,
+                };
+                if (escaped) |e| {
+                    if (n >= buf.len) return null;
+                    buf[n] = e;
+                    n += 1;
+                    i += 1;
+                    continue;
+                }
             }
             if (c == '"') {
                 const rest = std.mem.trim(u8, raw[i + 1 ..], " \t");
@@ -121,7 +140,6 @@ fn parseValueText(raw: []const u8, buf: []u8) ?[]const u8 {
 }
 
 test "config_file parse handles comments, blanks, quotes, and no trailing newline" {
-    const Cvar = @import("Cvar.zig");
     var reg = CvarRegistry.init(std.testing.allocator);
     defer reg.deinit();
     try registerFixture(&reg);
@@ -134,6 +152,7 @@ test "config_file parse handles comments, blanks, quotes, and no trailing newlin
         "sv_cheats on\n" ++
         "cl_fov abc\n" ++
         "unknown_thing 5\n" ++
+        "motd\n" ++
         "sv_lan true";
 
     const applied = loadFromString(&reg, text);
@@ -143,7 +162,6 @@ test "config_file parse handles comments, blanks, quotes, and no trailing newlin
     try std.testing.expectEqualStrings("hello  world", reg.get("motd").?.value.string);
     try std.testing.expectEqual(true, reg.get("sv_cheats").?.value.boolean);
     try std.testing.expectEqual(true, reg.get("sv_lan").?.value.boolean);
-    _ = Cvar;
 }
 
 test "config_file save then load round trips exactly" {
@@ -171,6 +189,74 @@ test "config_file save then load round trips exactly" {
         @as(u64, @bitCast(src.get("cl_fov").?.value.floating)),
         @as(u64, @bitCast(dst.get("cl_fov").?.value.floating)),
     );
+}
+
+test "config_file round trips tricky float bit patterns" {
+    var src = CvarRegistry.init(std.testing.allocator);
+    defer src.deinit();
+    _ = try src.register(.{ .name = "f", .default = .{ .floating = 0.0 } });
+
+    const cases = [_]f64{
+        0.1,
+        1e300,
+        1e-300,
+        -0.0,
+        std.math.floatTrueMin(f64),
+        std.math.floatMax(f64),
+    };
+    for (cases) |v| {
+        try src.set("f", .{ .floating = v });
+        const text = try saveToString(&src, std.testing.allocator);
+        defer std.testing.allocator.free(text);
+
+        var dst = CvarRegistry.init(std.testing.allocator);
+        defer dst.deinit();
+        _ = try dst.register(.{ .name = "f", .default = .{ .floating = 0.0 } });
+        _ = loadFromString(&dst, text);
+        try std.testing.expectEqual(
+            @as(u64, @bitCast(v)),
+            @as(u64, @bitCast(dst.get("f").?.value.floating)),
+        );
+    }
+}
+
+test "config_file escapes newlines so strings cannot inject entries" {
+    var src = CvarRegistry.init(std.testing.allocator);
+    defer src.deinit();
+    _ = try src.register(.{
+        .name = "motd",
+        .default = .{ .string = "" },
+        .description = "line one\nline two",
+    });
+    try src.set("motd", .{ .string = "x\nsv_cheats on\rc\td\"e\\f" });
+
+    const text = try saveToString(&src, std.testing.allocator);
+    defer std.testing.allocator.free(text);
+
+    var dst = CvarRegistry.init(std.testing.allocator);
+    defer dst.deinit();
+    _ = try dst.register(.{ .name = "motd", .default = .{ .string = "" } });
+    _ = try dst.register(.{ .name = "sv_cheats", .default = .{ .boolean = false } });
+    const applied = loadFromString(&dst, text);
+    try std.testing.expectEqual(@as(usize, 1), applied);
+    try std.testing.expectEqualStrings("x\nsv_cheats on\rc\td\"e\\f", dst.get("motd").?.value.string);
+    try std.testing.expectEqual(false, dst.get("sv_cheats").?.value.boolean);
+}
+
+test "config_file save skips readonly cvars" {
+    var reg = CvarRegistry.init(std.testing.allocator);
+    defer reg.deinit();
+    _ = try reg.register(.{ .name = "normal", .default = .{ .integer = 1 } });
+    _ = try reg.register(.{
+        .name = "locked",
+        .default = .{ .integer = 2 },
+        .flags = Cvar.Flags.initMany(&.{.readonly}),
+    });
+
+    const text = try saveToString(&reg, std.testing.allocator);
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "locked") == null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "normal") != null);
 }
 
 test "config_file save format is stable" {

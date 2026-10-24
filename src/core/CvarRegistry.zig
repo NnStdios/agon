@@ -39,24 +39,51 @@ pub fn init(allocator: std.mem.Allocator) CvarRegistry {
     return .{ .allocator = allocator, .arena = std.heap.ArenaAllocator.init(allocator) };
 }
 
-/// Frees the registry and every cvar in it; all `*Cvar` pointers die here.
+/// Frees the registry and every cvar in it; all cvar pointers die here.
 pub fn deinit(reg: *CvarRegistry) void {
     reg.cvars.deinit(reg.allocator);
     reg.arena.deinit();
 }
 
-/// Finds a cvar by exact name.
-pub fn get(reg: *const CvarRegistry, name: []const u8) ?*Cvar {
+/// Finds a cvar by exact name; read-only, so values change only through
+/// the registry.
+pub fn get(reg: *const CvarRegistry, name: []const u8) ?*const Cvar {
     return reg.cvars.get(name);
 }
 
+fn getMutable(reg: *CvarRegistry, name: []const u8) ?*Cvar {
+    return reg.cvars.get(name);
+}
+
+/// Registers `callback` on the named cvar's real changes.
+pub fn addCallback(reg: *CvarRegistry, name: []const u8, callback: Cvar.Callback) Error!void {
+    const cvar = reg.getMutable(name) orelse return error.UnknownName;
+    try cvar.callbacks.append(reg.arena.allocator(), callback);
+}
+
+/// Registers the engine's own cvars (`sv_tickrate`, ...). Call once at
+/// startup; the definitions live here so the server and its tests cannot
+/// drift apart.
+pub fn registerEngineCvars(reg: *CvarRegistry) Error!void {
+    _ = try reg.register(.{
+        .name = "sv_tickrate",
+        .description = "Simulation ticks per second",
+        .flags = Cvar.Flags.initMany(&.{ .server, .replicated }),
+        .default = .{ .integer = 128 },
+        .min = 1,
+        .max = 1000,
+    });
+}
+
 /// Registers a cvar; duplicate or invalid names (empty, or outside
-/// `[a-zA-Z0-9_]`) are errors.
+/// `[a-zA-Z0-9_]`) are errors, and so are specs whose bounds do not fit
+/// their type or default.
 pub fn register(reg: *CvarRegistry, spec: Spec) Error!*Cvar {
     if (spec.name.len == 0) return error.InvalidName;
     for (spec.name) |c| {
         if (!std.ascii.isAlphanumeric(c) and c != '_') return error.InvalidName;
     }
+    try validateSpec(&spec);
     if (reg.cvars.contains(spec.name)) return error.DuplicateName;
 
     const a = reg.arena.allocator();
@@ -76,16 +103,18 @@ pub fn register(reg: *CvarRegistry, spec: Spec) Error!*Cvar {
 }
 
 /// Sets by name with full validation; leaves the old value untouched on
-/// any error and fires callbacks only on a real change.
+/// any error and fires callbacks only on a real change. String sets copy
+/// into the arena, so repeated sets grow it until `deinit` — fine at
+/// config rate, not for per-tick churn.
 pub fn set(reg: *CvarRegistry, name: []const u8, new: Cvar.Value) Error!void {
-    const cvar = reg.get(name) orelse return error.UnknownName;
+    const cvar = reg.getMutable(name) orelse return error.UnknownName;
     try reg.setCvar(cvar, new);
 }
 
 /// Sets from text (`"64"`, `"on"`, `"0.5"`, plain strings): the config
 /// file and environment path. Malformed values are `InvalidValue`.
 pub fn setFromString(reg: *CvarRegistry, name: []const u8, text: []const u8) Error!void {
-    const cvar = reg.get(name) orelse return error.UnknownName;
+    const cvar = reg.getMutable(name) orelse return error.UnknownName;
     const value = Cvar.parseValue(cvar.type, text) orelse return error.InvalidValue;
     try reg.setCvar(cvar, value);
 }
@@ -93,8 +122,9 @@ pub fn setFromString(reg: *CvarRegistry, name: []const u8, text: []const u8) Err
 /// Applies `AGON_<UPPERCASED NAME>` overrides from anything with a
 /// `get(name) []const u8` lookup (e.g. `std.process.Environ.Map`).
 /// Environment beats the config file, so call this after loading config.
-/// Bad values are logged and skipped, never fatal; returns the count
-/// applied.
+/// Applied values become the current value, so a later
+/// `config_file.save` persists them. Bad values are logged and skipped,
+/// never fatal; returns the count applied.
 pub fn applyEnvMap(reg: *CvarRegistry, env: anytype) usize {
     var applied: usize = 0;
     var buf: [256]u8 = undefined;
@@ -131,13 +161,37 @@ fn setCvar(reg: *CvarRegistry, cvar: *Cvar, new: Cvar.Value) Error!void {
             if (cvar.min) |m| if (f < m) return error.OutOfRange;
             if (cvar.max) |m| if (f > m) return error.OutOfRange;
         },
-        .boolean, .string => {},
+        .string => |v| if (v.len > Cvar.max_string_len) return error.InvalidValue,
+        .boolean => {},
     }
 
     if (Cvar.valuesEqual(cvar.value, new)) return;
     const old = cvar.value;
     cvar.value = try dupeValue(reg.arena.allocator(), new);
     cvar.notify(old);
+}
+
+fn validateSpec(spec: *const Spec) Error!void {
+    if (spec.min != null and spec.max != null and spec.min.? > spec.max.?) return error.InvalidValue;
+    switch (spec.default) {
+        .floating => |v| {
+            if (!std.math.isFinite(v)) return error.InvalidValue;
+            if (spec.min) |m| if (v < m) return error.OutOfRange;
+            if (spec.max) |m| if (v > m) return error.OutOfRange;
+        },
+        .integer => |v| {
+            const f: f64 = @floatFromInt(v);
+            if (spec.min) |m| if (f < m) return error.OutOfRange;
+            if (spec.max) |m| if (f > m) return error.OutOfRange;
+        },
+        .string => |v| {
+            if (spec.min != null or spec.max != null) return error.InvalidValue;
+            if (v.len > Cvar.max_string_len) return error.InvalidValue;
+        },
+        .boolean => {
+            if (spec.min != null or spec.max != null) return error.InvalidValue;
+        },
+    }
 }
 
 fn dupeValue(a: std.mem.Allocator, v: Cvar.Value) std.mem.Allocator.Error!Cvar.Value {
@@ -157,18 +211,12 @@ test "CvarRegistry register validates names and rejects duplicates" {
     try std.testing.expectError(error.InvalidName, reg.register(.{ .name = "bad name", .default = .{ .integer = 1 } }));
 }
 
-test "CvarRegistry sv_tickrate mirrors the server registration" {
+test "CvarRegistry registerEngineCvars owns the sv_tickrate definition" {
     var reg = CvarRegistry.init(std.testing.allocator);
     defer reg.deinit();
 
-    const cvar = try reg.register(.{
-        .name = "sv_tickrate",
-        .description = "Simulation ticks per second",
-        .flags = Cvar.Flags.initMany(&.{ .server, .replicated }),
-        .default = .{ .integer = 128 },
-        .min = 1,
-        .max = 1000,
-    });
+    try reg.registerEngineCvars();
+    const cvar = reg.get("sv_tickrate") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(i64, 128), cvar.value.integer);
     try std.testing.expect(cvar.flags.contains(.replicated));
     try std.testing.expect(!cvar.flags.contains(.readonly));
@@ -179,6 +227,81 @@ test "CvarRegistry sv_tickrate mirrors the server registration" {
     try reg.setFromString("sv_tickrate", "64");
     try std.testing.expectEqual(@as(i64, 64), cvar.value.integer);
     try std.testing.expectError(error.UnknownName, reg.setFromString("nope", "1"));
+}
+
+test "CvarRegistry register validates the spec" {
+    var reg = CvarRegistry.init(std.testing.allocator);
+    defer reg.deinit();
+
+    try std.testing.expectError(error.OutOfRange, reg.register(.{ .name = "a", .default = .{ .integer = 0 }, .min = 1 }));
+    try std.testing.expectError(error.OutOfRange, reg.register(.{ .name = "a", .default = .{ .floating = 2.0 }, .max = 1.0 }));
+    try std.testing.expectError(error.InvalidValue, reg.register(.{ .name = "a", .default = .{ .integer = 1 }, .min = 5, .max = 2 }));
+    try std.testing.expectError(error.InvalidValue, reg.register(.{ .name = "a", .default = .{ .floating = std.math.nan(f64) } }));
+    try std.testing.expectError(error.InvalidValue, reg.register(.{ .name = "a", .default = .{ .floating = std.math.inf(f64) } }));
+    try std.testing.expectError(error.InvalidValue, reg.register(.{ .name = "a", .default = .{ .boolean = true }, .min = 0 }));
+    try std.testing.expectError(error.InvalidValue, reg.register(.{ .name = "a", .default = .{ .string = "s" }, .max = 10 }));
+    const too_long = try std.testing.allocator.alloc(u8, Cvar.max_string_len + 1);
+    defer std.testing.allocator.free(too_long);
+    @memset(too_long, 'x');
+    try std.testing.expectError(error.InvalidValue, reg.register(.{
+        .name = "a",
+        .default = .{ .string = too_long },
+    }));
+    const ok = try reg.register(.{ .name = "a", .default = .{ .integer = 3 }, .min = 1, .max = 5 });
+    try std.testing.expectEqual(@as(i64, 3), ok.value.integer);
+}
+
+test "CvarRegistry readonly cvars take their value at registration" {
+    var reg = CvarRegistry.init(std.testing.allocator);
+    defer reg.deinit();
+
+    const cvar = try reg.register(.{
+        .name = "version",
+        .default = .{ .integer = 3 },
+        .flags = Cvar.Flags.initMany(&.{.readonly}),
+    });
+    try std.testing.expectEqual(@as(i64, 3), cvar.value.integer);
+    try std.testing.expectError(error.ReadOnly, reg.set("version", .{ .integer = 4 }));
+    try std.testing.expectEqual(@as(i64, 3), cvar.value.integer);
+}
+
+test "CvarRegistry string values are owned copies" {
+    var reg = CvarRegistry.init(std.testing.allocator);
+    defer reg.deinit();
+
+    var name: [16]u8 = undefined;
+    @memcpy(name[0..4], "name");
+    var default_buf: [8]u8 = undefined;
+    @memcpy(default_buf[0..5], "first");
+    _ = try reg.register(.{ .name = name[0..4], .default = .{ .string = default_buf[0..5] } });
+
+    var set_buf: [8]u8 = undefined;
+    @memcpy(set_buf[0..6], "second");
+    try reg.set("name", .{ .string = set_buf[0..6] });
+
+    @memset(&name, 'x');
+    @memset(&default_buf, 'x');
+    @memset(&set_buf, 'x');
+    try std.testing.expectEqualStrings("second", reg.get("name").?.value.string);
+}
+
+test "CvarRegistry string sets cap at max_string_len" {
+    var reg = CvarRegistry.init(std.testing.allocator);
+    defer reg.deinit();
+
+    _ = try reg.register(.{ .name = "s", .default = .{ .string = "" } });
+
+    const fits = try std.testing.allocator.alloc(u8, Cvar.max_string_len);
+    defer std.testing.allocator.free(fits);
+    @memset(fits, 'y');
+    try reg.set("s", .{ .string = fits });
+    try std.testing.expectEqual(@as(usize, Cvar.max_string_len), reg.get("s").?.value.string.len);
+
+    const too_long = try std.testing.allocator.alloc(u8, Cvar.max_string_len + 1);
+    defer std.testing.allocator.free(too_long);
+    @memset(too_long, 'z');
+    try std.testing.expectError(error.InvalidValue, reg.set("s", .{ .string = too_long }));
+    try std.testing.expectEqual(@as(usize, Cvar.max_string_len), reg.get("s").?.value.string.len);
 }
 
 test "CvarRegistry failed sets leave the old value" {
@@ -207,18 +330,6 @@ test "CvarRegistry readonly refuses sets" {
     try std.testing.expectEqual(true, cvar.value.boolean);
 }
 
-test "CvarRegistry string values are owned copies" {
-    var reg = CvarRegistry.init(std.testing.allocator);
-    defer reg.deinit();
-
-    var name: [16]u8 = undefined;
-    @memcpy(name[0..4], "name");
-    _ = try reg.register(.{ .name = name[0..4], .default = .{ .string = "first" } });
-    @memset(&name, 'x');
-    try reg.set("name", .{ .string = "second" });
-    try std.testing.expectEqualStrings("second", reg.get("name").?.value.string);
-}
-
 test "CvarRegistry callbacks fire only on real change" {
     const Fixture = struct {
         var calls: usize = 0;
@@ -232,7 +343,8 @@ test "CvarRegistry callbacks fire only on real change" {
     defer reg.deinit();
 
     const cvar = try reg.register(.{ .name = "n", .default = .{ .integer = 1 }, .min = 0, .max = 10 });
-    try cvar.addCallback(reg.arena.allocator(), .{ .function = Fixture.onChanged });
+    _ = cvar;
+    try reg.addCallback("n", .{ .function = Fixture.onChanged });
 
     try reg.set("n", .{ .integer = 2 });
     try std.testing.expectEqual(@as(usize, 1), Fixture.calls);
@@ -259,7 +371,7 @@ test "CvarRegistry re-entrant set from a callback does not recurse" {
     defer reg.deinit();
 
     const cvar = try reg.register(.{ .name = "r", .default = .{ .integer = 1 } });
-    try cvar.addCallback(reg.arena.allocator(), .{ .ctx = &reg, .function = Fixture.onChanged });
+    try reg.addCallback("r", .{ .ctx = &reg, .function = Fixture.onChanged });
 
     try reg.set("r", .{ .integer = 2 });
     try std.testing.expectEqual(@as(usize, 1), Fixture.calls);
