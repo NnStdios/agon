@@ -12,9 +12,11 @@ Purpose: stop agents (and humans) from repeating the same mistakes. Zig is pre-1
 
 Edit this list to match the repo:
 
+- Toolchain verified: Zig 0.17.0 (`zig version`), 2026-10-24.
 - Language reference: `doc/generated/zig/` (one file per chapter; search across the directory, open only small chapters whole)
 - Zig std source: run `zig env` and use `.std_dir`; see AGENTS.md for the search commands
-- Library docs (SDL3, Vulkan, Clay, Box3D, miniaudio, Lua): `doc/<name>/` when present
+- Library docs (Vulkan, Clay, Box3D, miniaudio, Lua): `doc/<name>/` when present
+- SDL3 API: the vendored zsdl package ships the full SDL3 headers with doc comments in `zig-pkg/zsdl-*/libs/sdl3/include/SDL3/` (the hash-named directory changes when the dependency is updated; version 3.2.26). System SDL3 headers matching the runtime (3.4.18) are at `/usr/include/SDL3/`. No wiki dump needed.
 
 When unsure about any std function, grep the std source for its definition before using it.
 
