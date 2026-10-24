@@ -55,7 +55,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **1.4 Console command system**
   - Files: `src/core/CommandRegistry.zig`, `src/core/tokenizer.zig`.
-  - Do: parse a console line (quoting, multiple args), dispatch to registered commands, treat `name value` as cvar get/set. Built-ins: `help`, `cvarlist`, `echo`, `exec <file>`. No UI yet.
+  - Do: parse a console line (quoting, multiple args), dispatch to registered commands, treat `name value` as cvar get/set. Built-ins: `help`, `cvarlist`, `echo`, `exec <file>`. No UI yet. When the server first reads real environment variables (here or at server bootstrap), verify `std.process.Environ.Map.get` matches `CvarRegistry.applyEnvMap`'s lookup against the 0.17 source.
   - Done when: tests for tokenizing/quoting and dispatch; a stdin loop in the server can run commands.
 
 - [ ] **1.5 Virtual filesystem**
