@@ -9,9 +9,17 @@ pub const log = @import("log.zig");
 /// Plain-data math types over zmath (`math.Vec3`, `math.Mat4`, ...).
 pub const math = @import("math.zig");
 
+/// Bit-level writer; LSB-first, no allocator, transactional errors.
+pub const BitWriter = @import("BitWriter.zig").BitWriter;
+
+/// Bit-level reader; the inverse of `BitWriter`.
+pub const BitReader = @import("BitReader.zig").BitReader;
+
 test {
     _ = &log;
     _ = &math;
+    _ = &BitWriter;
+    _ = &BitReader;
 }
 
 test "zmath compiles on this Zig version" {
