@@ -1,4 +1,5 @@
-//! Engine core: logging and math now; cvars, VFS, and serialization later.
+//! Engine core: logging, math, bit serialization, and cvars now; VFS and
+//! serialization formats later.
 
 const std = @import("std");
 const zmath = @import("zmath");
@@ -15,11 +16,23 @@ pub const BitWriter = @import("BitWriter.zig").BitWriter;
 /// Bit-level reader; the inverse of `BitWriter`.
 pub const BitReader = @import("BitReader.zig").BitReader;
 
+/// Cvar value types, flags, and parsing.
+pub const Cvar = @import("Cvar.zig");
+
+/// Registry of typed configuration variables.
+pub const CvarRegistry = @import("CvarRegistry.zig");
+
+/// The `name value` config file format.
+pub const config_file = @import("config_file.zig");
+
 test {
     _ = &log;
     _ = &math;
     _ = &BitWriter;
     _ = &BitReader;
+    _ = &Cvar;
+    _ = &CvarRegistry;
+    _ = &config_file;
 }
 
 test "zmath compiles on this Zig version" {
