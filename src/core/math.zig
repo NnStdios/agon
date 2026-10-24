@@ -22,6 +22,8 @@ test {
     _ = &angles;
 }
 
+// Runs only when this file is analyzed (all test builds; any code touching
+// `core.math`); builds that never use math skip it.
 comptime {
     for (.{ Vec2, Vec3, Quat, Mat4, Plane, Aabb, Ray }) |T| {
         if (@typeInfo(T).@"struct".layout != .@"extern") {

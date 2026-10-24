@@ -42,7 +42,10 @@ pub const Plane = extern struct {
         const n = Vec3.cross(ab, ac);
         // Zero-length edges give 0 <= 0 here and are rejected too.
         if (n.lengthSq() <= min_edge_sin_sq * ab.lengthSq() * ac.lengthSq()) return null;
-        return fromNormalPoint(n, a);
+        // `normalized()`'s absolute cutoff would zero tiny-but-valid normals.
+        const inv_len = 1.0 / @sqrt(n.lengthSq());
+        const normal = n.scale(inv_len);
+        return .{ .normal = normal, .d = -Vec3.dot(normal, a) };
     }
 
     /// Signed distance: positive on the `normal` side, in world units.
@@ -88,6 +91,15 @@ test "Plane fromPoints accepts small valid triangles" {
     ).?;
     try std.testing.expectApproxEqAbs(@as(f32, 1), p.normal.z, 1e-6);
     try std.testing.expectEqual(Plane.Side.front, p.sideOf(.{ .x = 0, .y = 0, .z = 0.5 }));
+}
+
+test "Plane fromPoints keeps tiny valid triangles unit-length" {
+    const p = Plane.fromPoints(
+        Vec3.zero,
+        .{ .x = 1e-5, .y = 0, .z = 0 },
+        .{ .x = 0, .y = 1e-5, .z = 0 },
+    ).?;
+    try std.testing.expectApproxEqAbs(@as(f32, 1), p.normal.z, 1e-6);
 }
 
 test "Plane fromNormalPoint normalizes its normal" {

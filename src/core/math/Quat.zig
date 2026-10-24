@@ -74,6 +74,22 @@ test "Quat quarter turn about z maps +x to +y" {
     try std.testing.expectApproxEqAbs(@as(f32, 0), r.z, 1e-6);
 }
 
+test "Quat positive yaw about +Y maps +Z toward +X" {
+    const q = Quat.fromAxisAngle(.{ .x = 0, .y = 1, .z = 0 }, std.math.pi / 2.0);
+    const r = q.rotate(.{ .x = 0, .y = 0, .z = 1 });
+    try std.testing.expectApproxEqAbs(@as(f32, 1), r.x, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), r.y, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), r.z, 1e-6);
+}
+
+test "Quat pitch up about -X maps +Z toward +Y" {
+    const q = Quat.fromAxisAngle(.{ .x = -1, .y = 0, .z = 0 }, std.math.pi / 2.0);
+    const r = q.rotate(.{ .x = 0, .y = 0, .z = 1 });
+    try std.testing.expectApproxEqAbs(@as(f32, 0), r.x, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), r.y, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), r.z, 1e-6);
+}
+
 test "Quat mul applies a then b" {
     const a = Quat.fromAxisAngle(.{ .x = 0, .y = 0, .z = 1 }, std.math.pi / 2.0);
     const b = Quat.fromAxisAngle(.{ .x = 1, .y = 0, .z = 0 }, std.math.pi / 2.0);
