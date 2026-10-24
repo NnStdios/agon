@@ -15,7 +15,7 @@ Tips for good results with weaker models:
 - Give the agent **one TODO step** per session, and paste the step number.
 - Tell it to read `AGENTS.md` first if your tool does not do so automatically.
 - If it reaches for an API it is unsure about, tell it to check `doc/` and the Zig std source.
-- Review the diff yourself. Agents are told never to commit, so you always get to review before anything enters history.
+- Review the diff yourself. Agents commit only after you accept a step's report, and they never push.
 
 ## Pull request checklist
 
