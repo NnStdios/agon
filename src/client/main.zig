@@ -1,4 +1,4 @@
-const std = @import("std");
+const core = @import("core");
 
 // The client wires every layer; keep each root in the compilation so a layer
 // is never silently pruned (which would also drop its link requirements).
@@ -15,5 +15,6 @@ comptime {
 }
 
 pub fn main() void {
-    std.debug.print("agon client\n", .{});
+    core.log.init();
+    core.log.info(.client, "agon client starting", .{});
 }

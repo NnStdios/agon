@@ -19,17 +19,17 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 ## Phase 0: Toolchain and skeleton
 
-- [ ] **0.1 Verify the toolchain**
+- [x] **0.1 Verify the toolchain**
   - Files: `build.zig`, `src/main.zig` (and `build.zig.zon` only if it does not exist yet; if it exists, leave its dependency list alone).
   - Do: run `zig version`. Create a minimal build and `main` that prints a line and has one passing `test`. Record in `doc/ZIG_NOTES.md` every API difference you hit versus what you remembered (build API, `std.Io`, allocators, printing, etc.).
   - Done when: `zig build`, `zig build run`, `zig build test` all work, and ZIG_NOTES.md has the verified version string.
 
-- [ ] **0.2 Module layout and layering enforcement**
+- [x] **0.2 Module layout and layering enforcement**
   - Files: `build.zig`, placeholder `root.zig` per directory under `src/`.
   - Do: create the directory layout from `doc/ARCHITECTURE.md`. In `build.zig`, create each layer as a named module that is only given the imports its layer allows (core; physics; sim; net; modules; platform; renderer; ui; audio; client; server). Two executables: `client` and `server` (server must not link platform, renderer, ui, or audio).
   - Done when: both executables build; a deliberate test import of `platform` from `sim` fails to compile (try it, confirm, then remove it).
 
-- [ ] **0.3 Logging**
+- [x] **0.3 Logging**
   - Files: `src/core/log.zig`.
   - Do: levels (debug, info, warn, err) and scopes (`.net`, `.render`, ...). Output to stderr. Keep the API tiny and ready to also feed the in-game console later.
   - Done when: client and server print scoped log lines.
@@ -133,7 +133,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **3.9 Fonts: system font lookup**
   - Files: `src/ui/font/SystemFonts.zig`.
   - ASK: confirm adding fontconfig (Linux) and the plan for other platforms later.
-  - Do: lazily resolve the system default font (cached; no full font scan at startup), loading on a background thread while the bundled font is used until it is ready.
+  - Do: lazily resolve the system default font (cached; no full font scan at startup), loading on a background thread while the bundled font is used until it is ready. This is the first step with a thread that logs: swap the logger (and anything else) off `std.Options.debug_io` onto the engine's own `Io` (see `doc/ZIG_NOTES.md`).
   - Done when: the UI switches to the system default font after load; startup does not block on font lookup (log timing).
 
 - [ ] **3.10 Clay integration**
@@ -143,7 +143,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **3.11 In-game console**
   - Files: `src/ui/Console.zig`, `src/ui/ConsoleHistory.zig`, `src/ui/Completion.zig`.
-  - Do: a drop-down console built with our UI: scrollback fed by the logger, input line with history, command execution through `CommandRegistry`, tab completion for commands and cvars. Toggle with a key.
+  - Do: a drop-down console built with our UI: scrollback fed by the logger, input line with history, command execution through `CommandRegistry`, tab completion for commands and cvars. Toggle with a key. The logger's stderr lock serialises sink *writers* only; the render thread reading scrollback needs its own sync (ring buffer with atomic indices, or `tryLock`-and-drop since the sink must not block).
   - Done when: you can open the console, run `cvarlist`, change a cvar, and see log output. Tests for history and completion logic.
 
 ---

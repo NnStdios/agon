@@ -1,4 +1,4 @@
-const std = @import("std");
+const core = @import("core");
 
 // Shared layers only: the dedicated server must fail to build if it ever
 // references platform, renderer, ui, or audio.
@@ -11,5 +11,6 @@ comptime {
 }
 
 pub fn main() void {
-    std.debug.print("agon server\n", .{});
+    core.log.init();
+    core.log.info(.server, "agon dedicated server starting", .{});
 }
