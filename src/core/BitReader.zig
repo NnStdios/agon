@@ -117,7 +117,9 @@ pub fn readVarint(r: *BitReader) Error!u64 {
 /// Reconstructs a `f32` from a `bits`-wide step over `[min, max]`, the
 /// inverse of `BitWriter.quantizeF32`: error is at most half a step, both
 /// endpoints return exactly, and out-of-range steps clamp. Like the
-/// writer, internals run in f64 so huge finite ranges stay exact.
+/// writer, internals run in f64 so huge finite ranges stay exact. The
+/// range comes from our code, not the wire; pass the same finite range
+/// the writer used — a NaN range yields NaN.
 pub fn dequantizeF32(q: u64, min: f32, max: f32, bits: u8) Error!f32 {
     if (bits > 32) return error.InvalidBitCount;
     if (bits == 0 or min == max) return min;
@@ -131,8 +133,10 @@ pub fn dequantizeF32(q: u64, min: f32, max: f32, bits: u8) Error!f32 {
 }
 
 /// Reads `bits` quantized over `[min, max]`; the stream-level inverse of
-/// `BitWriter.writeQuantizedF32`.
+/// `BitWriter.writeQuantizedF32`. Validates `bits` before consuming
+/// anything, so a failed call leaves the reader untouched.
 pub fn readQuantizedF32(r: *BitReader, min: f32, max: f32, bits: u8) Error!f32 {
+    if (bits > 32) return error.InvalidBitCount;
     const q = try r.readBits(bits);
     return dequantizeF32(q, min, max, bits);
 }
@@ -281,6 +285,8 @@ test "BitReader stream quantization huge and invalid ranges" {
     var w_mid = BitWriter.init(&buf);
     try w_mid.writeQuantizedF32(0.0, lo, hi, 32);
     var r_mid = BitReader.init(w_mid.written());
+    // Midpoint rounds to step 2^31, decoding ~7.9e28 above zero: inside
+    // the 1e29 tolerance, but barely — the margin is intentional.
     try std.testing.expectApproxEqAbs(@as(f32, 0.0), try r_mid.readQuantizedF32(lo, hi, 32), 1e29);
 
     try std.testing.expectError(error.InvalidValue, BitWriter.quantizeF32(0.0, -std.math.inf(f32), std.math.inf(f32), 8));
@@ -310,6 +316,17 @@ test "BitWriter to BitReader random-width round trip" {
     }
     // Only byte-alignment padding bits remain.
     try std.testing.expect(r.remainingBits() < 8);
+}
+
+test "BitReader readQuantizedF32 validates bits before consuming" {
+    const BitWriter = @import("BitWriter.zig").BitWriter;
+    var buf: [8]u8 = undefined;
+    var w = BitWriter.init(&buf);
+    try w.writeBits(0xFFFF, 16);
+    var r = BitReader.init(w.written());
+    const before = r.remainingBits();
+    try std.testing.expectError(error.InvalidBitCount, r.readQuantizedF32(0.0, 1.0, 40));
+    try std.testing.expectEqual(before, r.remainingBits());
 }
 
 test "BitReader bools round trip" {

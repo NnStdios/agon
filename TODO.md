@@ -43,7 +43,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: use **zmath** for SIMD vector, matrix, and quaternion computation. Add small plain-data types (`extern struct`s with plain float fields) for components, serialization, and public APIs, with conversion helpers to and from zmath types. Add angle helpers, plane, AABB, ray on top. Do not hand-write matrix or quaternion routines that zmath already provides.
   - Done when: tests cover only our own code (conversions, angle wrapping, ray-AABB and ray-plane edge cases). Do not test zmath internals. If zmath does not compile on 0.17, stop and report.
 
-- [ ] **1.2 Bit-level serialization**
+- [x] **1.2 Bit-level serialization**
   - Files: `src/core/BitWriter.zig`, `src/core/BitReader.zig`.
   - Do: write/read N bits, bool, quantized float (min, max, bits), varint, bytes, strings. Return errors on overflow or truncation; never read out of bounds.
   - Done when: round-trip tests including boundary values, zero-bit edge cases, truncated input, quantization error bounds.
