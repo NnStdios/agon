@@ -3,7 +3,7 @@
 Do **one step at a time**, then stop for review (see `AGENTS.md`). Steps are ordered; later ones depend on earlier ones.
 
 Each step has:
-- **Files:** where the code should live (suggested paths from `docs/ARCHITECTURE.md`; follow them unless there is a good reason, and say so).
+- **Files:** where the code should live (suggested paths from `doc/ARCHITECTURE.md`; follow them unless there is a good reason, and say so).
 - **Do:** what to build.
 - **Done when:** how to verify. Tests are written where the step says or where `AGENTS.md` says they are valuable.
 
@@ -13,7 +13,7 @@ Markers:
 
 Tick-rate default is 128 Hz everywhere; always read it from config, never hard-code it.
 
-**Dependencies** are declared in `build.zig.zon` by the human (zsdl, zaudio, zmath, zmesh, znoise, zstbi, zslang, zpool and others as listed in `docs/ARCHITECTURE.md`). You only wire them up in `build.zig`. Never add, remove, or change versions in `build.zig.zon`. If a declared dependency does not compile on Zig 0.17 or is missing, stop and report it.
+**Dependencies** are declared in `build.zig.zon` by the human (zsdl, zaudio, zmath, zmesh, znoise, zstbi, zslang, zpool and others as listed in `doc/ARCHITECTURE.md`). You only wire them up in `build.zig`. Never add, remove, or change versions in `build.zig.zon`. If a declared dependency does not compile on Zig 0.17 or is missing, stop and report it.
 
 ---
 
@@ -21,12 +21,12 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **0.1 Verify the toolchain**
   - Files: `build.zig`, `src/main.zig` (and `build.zig.zon` only if it does not exist yet; if it exists, leave its dependency list alone).
-  - Do: run `zig version`. Create a minimal build and `main` that prints a line and has one passing `test`. Record in `docs/ZIG_NOTES.md` every API difference you hit versus what you remembered (build API, `std.Io`, allocators, printing, etc.).
+  - Do: run `zig version`. Create a minimal build and `main` that prints a line and has one passing `test`. Record in `doc/ZIG_NOTES.md` every API difference you hit versus what you remembered (build API, `std.Io`, allocators, printing, etc.).
   - Done when: `zig build`, `zig build run`, `zig build test` all work, and ZIG_NOTES.md has the verified version string.
 
 - [ ] **0.2 Module layout and layering enforcement**
   - Files: `build.zig`, placeholder `root.zig` per directory under `src/`.
-  - Do: create the directory layout from `docs/ARCHITECTURE.md`. In `build.zig`, create each layer as a named module that is only given the imports its layer allows (core; physics; sim; net; modules; platform; renderer; ui; audio; client; server). Two executables: `client` and `server` (server must not link platform, renderer, ui, or audio).
+  - Do: create the directory layout from `doc/ARCHITECTURE.md`. In `build.zig`, create each layer as a named module that is only given the imports its layer allows (core; physics; sim; net; modules; platform; renderer; ui; audio; client; server). Two executables: `client` and `server` (server must not link platform, renderer, ui, or audio).
   - Done when: both executables build; a deliberate test import of `platform` from `sim` fails to compile (try it, confirm, then remove it).
 
 - [ ] **0.3 Logging**
@@ -167,13 +167,13 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **4.4 Box3D build and wrapper**
   - Files: `src/physics/` wrapper files, `build.zig` wiring.
-  - Box3D is declared in `build.zig.zon` as a source-only dependency (it has no `build.zig`). Compile its C sources from our `build.zig` and import the headers using the C-interop method documented for Zig 0.17 (check `docs/` first; record the working approach in `docs/ZIG_NOTES.md`).
-  - Do: build Box3D from C and wrap it behind our own types. No Box3D types outside `physics/`. Read its headers and docs in `docs/` first.
+  - Box3D is declared in `build.zig.zon` as a source-only dependency (it has no `build.zig`). Compile its C sources from our `build.zig` and import the headers using the C-interop method documented for Zig 0.17 (check `doc/` first; record the working approach in `doc/ZIG_NOTES.md`).
+  - Do: build Box3D from C and wrap it behind our own types. No Box3D types outside `physics/`. Read its headers and docs in `doc/` first.
   - Done when: a test creates a world, steps it, and a dynamic sphere falls onto a static box.
 
 - [ ] **4.5 Box3D character mover spike** `PLAN FIRST`
   - Files: `src/physics/` spike test.
-  - Do: a static concave triangle mesh (a ramp plus a wall), and a capsule moved with Box3D's **character mover helpers** (or shape casts plus our own slide loop if the mover is unsuitable). Verify it slides along the ramp and the wall. Report which approach worked and any API surprises (add them to `docs/ZIG_NOTES.md`).
+  - Do: a static concave triangle mesh (a ramp plus a wall), and a capsule moved with Box3D's **character mover helpers** (or shape casts plus our own slide loop if the mover is unsuitable). Verify it slides along the ramp and the wall. Report which approach worked and any API surprises (add them to `doc/ZIG_NOTES.md`).
   - Done when: the spike test passes and your report states the chosen approach.
 
 - [ ] **4.6 CollisionWorld queries**
@@ -296,7 +296,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Done when: tests for manifest parsing, dependency ordering, cycles, missing dependency, version mismatch.
 
 - [ ] **6.2 ScriptRuntime interface and host API definition**
-  - Files: `src/modules/ScriptRuntime.zig`, `src/modules/host_api.zig`, `docs/HOST_API.md`.
+  - Files: `src/modules/ScriptRuntime.zig`, `src/modules/host_api.zig`, `doc/HOST_API.md`.
   - Do: define the `ScriptRuntime` interface (load module, deliver events, tick budget, memory limit). Define the host API **once** in a single canonical description from which a runtime derives bindings. Start small: logging, cvar read, entity create/destroy, component get/set for approved components, event subscribe, timers.
   - Done when: a fake in-test runtime implements the interface and exercises the host API; the API is documented.
 
@@ -336,8 +336,8 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Done when: round-trip tests (including a bad version number and truncated data); a hand-built map file loads in the playground.
 
 - [ ] **7.3 assetc: Blender map conversion**
-  - Files: `tools/assetc/map_import.zig`, `docs/MAPS.md`.
-  - Do: convert a Blender-exported GLB map into the packed map format: render mesh, collision mesh, entities from custom properties. Document the Blender export conventions (naming, custom properties, collision mesh marking) in `docs/MAPS.md`.
+  - Files: `tools/assetc/map_import.zig`, `doc/MAPS.md`.
+  - Do: convert a Blender-exported GLB map into the packed map format: render mesh, collision mesh, entities from custom properties. Document the Blender export conventions (naming, custom properties, collision mesh marking) in `doc/MAPS.md`.
   - Done when: a Blender-made test map loads into both renderer and `CollisionWorld`.
 
 - [ ] **7.4 Texture pipeline**
@@ -478,7 +478,7 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Done when: settings persist across restarts.
 
 - [ ] **10.5 Dedicated server configuration**
-  - Files: `src/server/ServerConfig.zig`, `docs/SERVER.md`.
+  - Files: `src/server/ServerConfig.zig`, `doc/SERVER.md`.
   - Do: a documented server config file covering tick rate, max players, module list, map rotation, and movement overrides.
   - Done when: a server is fully configured from config and environment alone.
 

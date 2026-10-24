@@ -9,8 +9,8 @@ Humans: edit the "Project settings" section freely; the rest is the stable ruleb
 
 - **Project name:** Agon (the game and prose name). Repo, binaries, namespaces, and file names use lowercase `agon`; environment variables use `AGON_`.
 - **Language / version:** Zig 0.17 (release). Pin the exact version in `build.zig.zon` once known.
-- **Docs location:** `docs/` at the repo root. Some subdirectories may be git submodules pointing to upstream documentation (Zig, Vulkan, SDL3, Clay, Box3D, miniaudio, Lua, ...). If a directory under `docs/` is empty, ask the human to initialise submodules instead of guessing.
-- **Zig std source:** if available locally (see `docs/ZIG_NOTES.md`), grep it before using any std API.
+- **Docs location:** `doc/` at the repo root. The Zig language reference is split into one file per chapter in `doc/generated/zig/`. Files here can be large: follow "Reading documentation and large files" below.
+- **Zig std source:** found via `zig env` (the `.std_dir` field). Do not hard-code the path.
 - **Primary dev platform:** Linux, Wayland. Windows second. No macOS yet.
 - **Default server tick rate:** 128 Hz (configurable per server).
 
@@ -20,19 +20,49 @@ Humans: edit the "Project settings" section freely; the rest is the stable ruleb
 
 A from-scratch, minimal game engine and game in the spirit of Counter-Strike 1.6, written in Zig.
 Goals: instant startup, snappy feel, a clean native engine, and all game content as modules.
-Read `docs/ARCHITECTURE.md` before touching anything structural. Read `TODO.md` to find your task.
+Read `doc/ARCHITECTURE.md` before touching anything structural. Read `TODO.md` to find your task.
 `ROADMAP.md` holds future ideas. Do **not** implement roadmap items unless the human asks.
 
 ## Hard rules (never break these)
 
 1. **Never run `git commit`, `git push`, `git add`, branch, tag, rebase, or any other repo-management command.** The human reviews and commits everything. Do not touch licenses, CI, or repo metadata. Reading (`git status`, `git diff`, `git log`) is fine.
 2. **One step at a time.** Do exactly one step from `TODO.md`, make it pass its "Done when" checks, then **stop** and report. Do not start the next step. Do not tick the checkbox in `TODO.md` yourself unless asked; just say the step is ready for review.
-3. **Do not trust your memory of Zig.** Zig changes between versions and you were likely trained on older ones. Before using a std or build API you are not 100% sure about, look it up in `docs/` or the std source. When you hit a gotcha, add a line to `docs/ZIG_NOTES.md`.
-4. **Ask before adding any dependency** (library, tool, vendored code). Stop and propose: what it is, why it is needed, what the alternative is (often "write it ourselves, ~N lines"). Wait for approval. Dependencies already listed in `docs/ARCHITECTURE.md` are pre-approved and are declared in `build.zig.zon` by the human; you only wire them up in `build.zig` and never edit `build.zig.zon` dependencies yourself.
-5. **Respect the layering** in `docs/ARCHITECTURE.md`. The simulation core must never import platform, renderer, or audio code. This is what makes the headless dedicated server possible. `build.zig` enforces it by only giving each module the imports it is allowed. Never "fix" a compile error by loosening these boundaries; ask instead.
+3. **Do not trust your memory of Zig.** Zig changes between versions and you were likely trained on older ones. Before using a std or build API you are not 100% sure about, look it up in `doc/` or the std source. When you hit a gotcha, add a line to `doc/ZIG_NOTES.md`.
+4. **Ask before adding any dependency** (library, tool, vendored code). Stop and propose: what it is, why it is needed, what the alternative is (often "write it ourselves, ~N lines"). Wait for approval. Dependencies already listed in `doc/ARCHITECTURE.md` are pre-approved and are declared in `build.zig.zon` by the human; you only wire them up in `build.zig` and never edit `build.zig.zon` dependencies yourself.
+5. **Respect the layering** in `doc/ARCHITECTURE.md`. The simulation core must never import platform, renderer, or audio code. This is what makes the headless dedicated server possible. `build.zig` enforces it by only giving each module the imports it is allowed. Never "fix" a compile error by loosening these boundaries; ask instead.
 6. **Do not ask the human about things you can verify yourself** (APIs, compile errors, test failures). Ask about design choices, dependencies, and anything marked `ASK` in the TODO.
 7. **Do not invent features.** Implement what the step says. If you notice something worth doing, add a short note under "Notes for the human" in your final report, not in code.
 8. **Plan first for big steps.** If a step is marked `PLAN FIRST` in `TODO.md`, or you find it will touch more than about five files, post a short plan (files to create or change, key types, order of work) and wait for the human's go-ahead before writing code.
+
+## Reading documentation and large files
+
+The docs in `doc/` (the Zig language reference, library docs) and many source files are thousands of lines long. Loading them whole wastes your context and makes your work worse.
+
+**Rules**
+1. **Never open, `cat`, or view a whole large file.** This applies to files in `doc/` over about 300 lines, to Zig std source files, to vendored C headers and sources, and to any file over about 300 lines that you did not write in this session.
+2. **Search first, then read a narrow window.** (a) Search for the specific term with line numbers. (b) Read roughly 40 to 120 lines around the best hit. (c) Widen the window only if you still need more.
+3. If a search returns more than about 20 hits, refine the pattern instead of skimming them.
+4. Prefer your tool's built-in search and line-range reading. Otherwise use the shell commands below.
+
+**Searching and reading docs in `doc/`**
+```sh
+rg -n "pattern" doc/generated/zig/langref.md            # search with line numbers (rg if installed)
+grep -n "pattern" doc/generated/zig/langref.md          # fallback if rg is not installed
+rg -n "^#{1,3} " doc/generated/zig/langref.md           # outline of headings, to find the right section
+sed -n '1200,1280p' doc/generated/zig/langref.md        # read lines 1200 to 1280 only
+```
+
+**The Zig standard library: the source is the documentation**
+```sh
+ls doc/generated/zig/                              # chapter list (one file per langref section; names tell you the topic)
+rg -n "pattern" doc/generated/zig/                 # search all chapters, shows file name and line number
+rg -l "pattern" doc/generated/zig/                 # just list which chapters mention it
+grep -rn "pattern" doc/generated/zig/              # fallback if rg is not installed
+wc -l doc/generated/zig/<file>.md                  # check a chapter's size before opening it
+sed -n '120,200p' doc/generated/zig/<file>.md      # read lines 120 to 200 only
+```
+Chapters under about 300 lines may be read whole; check with `wc -l` first. For larger chapters, search for what you need and read a window around the hit.
+Read the doc comments and signatures at the hit, and look at the file's `test` blocks for usage examples. Std changes between Zig versions, so never rely on memory for a std API: look it up this way every time you are unsure.
 
 ## Priorities
 
@@ -89,14 +119,14 @@ These are cheap now and expensive later.
 
 ## Workflow for each step
 
-1. Read the step in `TODO.md` and the relevant part of `docs/ARCHITECTURE.md`.
-2. Look up any API you are unsure of in `docs/`. Never guess.
+1. Read the step in `TODO.md` and the relevant part of `doc/ARCHITECTURE.md`.
+2. Look up any API you are unsure of in `doc/`. Never guess.
 3. Implement the step, and only that step.
 4. Run `zig fmt`, `zig build`, `zig build test`. Fix everything.
 5. Write a short final report:
    - what you changed (files)
    - how you verified it
-   - gotchas added to `docs/ZIG_NOTES.md`
+   - gotchas added to `doc/ZIG_NOTES.md`
    - notes for the human (questions, concerns, follow-ups)
 6. **Stop.** Wait for the human.
 
@@ -108,6 +138,6 @@ If a step is too big or its instructions seem wrong, stop and say so instead of 
 |------|---------|
 | `TODO.md` | Step-by-step path to a working game. Your task list. |
 | `ROADMAP.md` | Future ideas, split into independent sections. Not current work. |
-| `docs/ARCHITECTURE.md` | Module layout, layering rules, key decisions. |
-| `docs/ZIG_NOTES.md` | Zig 0.17 gotchas. Read before coding, append when you learn something. |
+| `doc/ARCHITECTURE.md` | Module layout, layering rules, key decisions. |
+| `doc/ZIG_NOTES.md` | Zig 0.17 gotchas. Read before coding, append when you learn something. |
 | `CONTRIBUTING.md` | How human contributors and their agents work on this repo. |

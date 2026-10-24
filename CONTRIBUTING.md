@@ -8,13 +8,13 @@ Any agent that reads `AGENTS.md` works (opencode, Codex, Cursor, etc.). Claude C
 
 Before you start:
 1. Initialise the docs submodules if present: `git submodule update --init --recursive`.
-2. Read `AGENTS.md`, `docs/ARCHITECTURE.md`, and `docs/ZIG_NOTES.md` yourself. You are responsible for what your agent produces.
+2. Read `AGENTS.md`, `doc/ARCHITECTURE.md`, and `doc/ZIG_NOTES.md` yourself. You are responsible for what your agent produces.
 3. Pick a task from `TODO.md`, or a section from `ROADMAP.md` after discussing it with the maintainer first.
 
 Tips for good results with weaker models:
 - Give the agent **one TODO step** per session, and paste the step number.
 - Tell it to read `AGENTS.md` first if your tool does not do so automatically.
-- If it reaches for an API it is unsure about, tell it to check `docs/` and the Zig std source.
+- If it reaches for an API it is unsure about, tell it to check `doc/` and the Zig std source.
 - Review the diff yourself. Agents are told never to commit, so you always get to review before anything enters history.
 
 ## Pull request checklist
@@ -27,7 +27,7 @@ Tips for good results with weaker models:
 - [ ] No new dependency without maintainer approval
 - [ ] New on-disk or on-wire formats carry a version number
 - [ ] Gameplay values are parameters, not hard-coded
-- [ ] Any Zig gotcha you found is recorded in `docs/ZIG_NOTES.md`
+- [ ] Any Zig gotcha you found is recorded in `doc/ZIG_NOTES.md`
 
 ## Scope and style
 
