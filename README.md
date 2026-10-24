@@ -2,6 +2,10 @@
 
 Agon (Ἀγών) - Fierce combat and struggle
 
+## Info
+
+Zig 0.17
+
 # ☦
 
 ```
