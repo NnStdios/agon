@@ -6,6 +6,10 @@
             .url = "git+https://github.com/zig-gamedev/zpool.git#f99ee2483b893978492881887a9a256bead24335",
             .hash = "zpool-0.11.0-dev-bG692RZEAQCXkpITAcuuGU-PUSJppm-C-Lcjo-p2BON6",
         },
+        .zsdl = .{
+            .url = "git+https://github.com/zig-gamedev/zsdl#76a542483f11d4f2d408a54a38a90c1e7331c917",
+            .hash = "zsdl-0.4.0-dev-rFpjE7jpXwDwWl70ZndFkTAlOQgRLY4-wTxNtNtxYljF",
+        },
     },
     .minimum_zig_version = "0.17.0",
     .paths = .{""},
