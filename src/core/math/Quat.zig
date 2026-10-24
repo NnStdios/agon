@@ -20,7 +20,9 @@ pub const Quat = extern struct {
         return fromF32x4(zm.quatFromAxisAngle(axis.toF32x4(), radians));
     }
 
-    /// Composition that applies `a` first, then `b`.
+    /// Composition that applies `a` first, then `b`. Repeated composition
+    /// drifts from unit length; renormalize with `normalized` when
+    /// compounding often.
     pub fn mul(a: Quat, b: Quat) Quat {
         return fromF32x4(zm.qmul(a.toF32x4(), b.toF32x4()));
     }

@@ -38,7 +38,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 ## Phase 1: Core utilities
 
-- [ ] **1.1 Math**
+- [x] **1.1 Math**
   - Files: `src/core/math/` (`Vec2.zig`, `Vec3.zig`, `Quat.zig`, `Mat4.zig`, `Aabb.zig`, `Ray.zig`, `Plane.zig`, `angles.zig`).
   - Do: use **zmath** for SIMD vector, matrix, and quaternion computation. Add small plain-data types (`extern struct`s with plain float fields) for components, serialization, and public APIs, with conversion helpers to and from zmath types. Add angle helpers, plane, AABB, ray on top. Do not hand-write matrix or quaternion routines that zmath already provides.
   - Done when: tests cover only our own code (conversions, angle wrapping, ray-AABB and ray-plane edge cases). Do not test zmath internals. If zmath does not compile on 0.17, stop and report.

@@ -22,9 +22,9 @@ pub const Plane = extern struct {
     /// Points within this distance of the surface count as `on`.
     pub const coplanar_epsilon: f32 = 1e-4;
 
-    /// Triangles whose cross product falls below this (squared) count as
+    /// Triangles whose edge angle falls below this (squared sine) count as
     /// collinear in `fromPoints`.
-    const min_cross_length_sq: f32 = 1e-12;
+    const min_edge_sin_sq: f32 = 1e-8;
 
     /// Plane through `point` with (any nonzero) `normal`, normalized here.
     /// Degenerate (zero) normals yield a zero normal and `d = 0`.
@@ -34,10 +34,14 @@ pub const Plane = extern struct {
     }
 
     /// Plane through three points, `normal` following the right-hand rule
-    /// about `a -> b -> c`; null when the points are (near-)collinear.
+    /// about `a -> b -> c`; null when the points are (near-)collinear,
+    /// judged relative to the edge lengths.
     pub fn fromPoints(a: Vec3, b: Vec3, c: Vec3) ?Plane {
-        const n = Vec3.cross(b.sub(a), c.sub(a));
-        if (n.lengthSq() < min_cross_length_sq) return null;
+        const ab = b.sub(a);
+        const ac = c.sub(a);
+        const n = Vec3.cross(ab, ac);
+        // Zero-length edges give 0 <= 0 here and are rejected too.
+        if (n.lengthSq() <= min_edge_sin_sq * ab.lengthSq() * ac.lengthSq()) return null;
         return fromNormalPoint(n, a);
     }
 
@@ -74,6 +78,16 @@ test "Plane fromPoints rejects collinear points" {
     const b = Vec3{ .x = 1, .y = 0, .z = 0 };
     try std.testing.expect(Plane.fromPoints(a, b, a) == null);
     try std.testing.expect(Plane.fromPoints(a, b, .{ .x = 2, .y = 0, .z = 0 }) == null);
+}
+
+test "Plane fromPoints accepts small valid triangles" {
+    const p = Plane.fromPoints(
+        .{ .x = 0, .y = 0, .z = 0 },
+        .{ .x = 0.001, .y = 0, .z = 0 },
+        .{ .x = 0, .y = 0.001, .z = 0 },
+    ).?;
+    try std.testing.expectApproxEqAbs(@as(f32, 1), p.normal.z, 1e-6);
+    try std.testing.expectEqual(Plane.Side.front, p.sideOf(.{ .x = 0, .y = 0, .z = 0.5 }));
 }
 
 test "Plane fromNormalPoint normalizes its normal" {

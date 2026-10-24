@@ -48,7 +48,8 @@ pub const Mat4 = extern struct {
 
     /// Inverse, or null when `m` is singular: zero or non-finite
     /// determinant, or a non-finite result. Small but valid scales invert
-    /// fine.
+    /// fine; a tiny-but-nonzero determinant inverts to large values instead
+    /// of returning null.
     pub fn invert(m: Mat4) ?Mat4 {
         var det: zm.F32x4 = undefined;
         const inv = zm.inverseDet(m.toZmath(), &det);
