@@ -23,8 +23,8 @@
             .hash = "zstbi-0.11.0-dev-L0Ea_3GWBwCpNHVwGU4MPR_oDd0FoQOYNrGodwvJ6Z45",
         },
         .zsdl = .{
-            .url = "git+https://github.com/zig-gamedev/zsdl#85ecb2fbadc1c425bc25ee61d1c7a42f750262e5",
-            .hash = "zsdl-0.4.0-dev-rFpjEy7sXwCOWt95UHDoPwe-hhPH6sk1y9wh1sadSIRw",
+            .url = "git+https://github.com/nnra6864/zsdl?ref=agon#a20a60399ea987352ea992aae215a61b354e44b4",
+            .hash = "zsdl-0.4.0-dev-rFpjEzXsXwCYJIHOuBQttpdHyfHwMLtiKBgBGsrUR2O0",
         },
     },
     .minimum_zig_version = "0.17.0",
