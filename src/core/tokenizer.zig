@@ -171,6 +171,12 @@ test "tokenizer caps argument count" {
     const ok = try tokenize(fits, &args, &buf);
     try std.testing.expectEqual(max_args - 1, ok.len);
 
+    const exact = try std.testing.allocator.alloc(u8, 2 * max_args - 1);
+    defer std.testing.allocator.free(exact);
+    for (exact, 0..) |*b, i| b.* = if (i % 2 == 0) 'a' else ' ';
+    const at_cap = try tokenize(exact, &args, &buf);
+    try std.testing.expectEqual(max_args, at_cap.len);
+
     const too_many = try std.testing.allocator.alloc(u8, 2 * (max_args + 1) - 1);
     defer std.testing.allocator.free(too_many);
     for (too_many, 0..) |*b, i| b.* = if (i % 2 == 0) 'a' else ' ';

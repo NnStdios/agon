@@ -90,14 +90,18 @@ pub fn deinit(self: *CommandRegistry) void {
 }
 
 /// Registers a command. Names are `[a-zA-Z0-9_+-]` (`+`/`-` for the
-/// input impulses 2.2 adds), lookup is case-sensitive like cvars, and
-/// registering during a dispatch is safe: dispatch runs on a copy.
+/// input impulses 2.2 adds) and lookup is case-sensitive like cvars. A
+/// name already taken by a cvar is rejected too, so a command cannot
+/// silently shadow it — register cvars first, since the cvar registry
+/// cannot see commands. Registering during a dispatch is safe: dispatch
+/// runs on a copy.
 pub fn register(self: *CommandRegistry, spec: Spec) Error!void {
     if (spec.name.len == 0) return error.InvalidName;
     for (spec.name) |c| {
         if (!std.ascii.isAlphanumeric(c) and c != '_' and c != '+' and c != '-') return error.InvalidName;
     }
     if (self.commands.contains(spec.name)) return error.DuplicateName;
+    if (self.cvars.get(spec.name) != null) return error.DuplicateName;
 
     const a = self.arena.allocator();
     const name = try a.dupe(u8, spec.name);
@@ -123,20 +127,32 @@ pub fn setExecSource(self: *CommandRegistry, source: ?ExecSource) void {
 
 /// Runs one console line; errors become one-line messages on `out`.
 /// Blank lines and comments are silently skipped. Safe to call from a
-/// handler (so a command can run commands).
+/// handler (so a command can run commands; only `exec` bounds nesting).
 pub fn execute(self: *CommandRegistry, line: []const u8, out: *std.Io.Writer) void {
-    self.run(line, out) catch |err| switch (err) {
-        error.Blank => {},
-        else => self.writeError(err, line, out) catch {},
-    };
+    self.executeLocated(line, null, out) catch {};
 }
 
-fn run(self: *CommandRegistry, line: []const u8, out: *std.Io.Writer) RunError!void {
+/// Where an error happened, for `exec`'s `file:line` prefixes.
+const Location = struct {
+    path: []const u8,
+    line_no: usize,
+};
+
+/// Runs one line and reports failures on `out`, prefixed with `location`
+/// when given; a writer failure propagates so a broken output pipe stops
+/// an exec file instead of running it blind.
+fn executeLocated(self: *CommandRegistry, line: []const u8, location: ?Location, out: *std.Io.Writer) std.Io.Writer.Error!void {
     var args_store: [tokenizer.max_args][]const u8 = undefined;
     var buf: [tokenizer.max_line_len]u8 = undefined;
-    const args = try tokenizer.tokenize(line, &args_store, &buf);
-    if (args.len == 0) return error.Blank;
-    try self.dispatch(args, out);
+    const args = tokenizer.tokenize(line, &args_store, &buf) catch |err| {
+        self.writeError(err, firstToken(line), location, out) catch |write_err| return write_err;
+        return;
+    };
+    if (args.len == 0) return;
+    self.dispatch(args, out) catch |err| {
+        // The tokenized name, not the raw line: quoted names still resolve for cvar bounds.
+        self.writeError(err, args[0], location, out) catch |write_err| return write_err;
+    };
 }
 
 fn dispatch(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
@@ -180,10 +196,10 @@ fn printCvar(self: *CommandRegistry, cvar: *const Cvar, out: *std.Io.Writer) Run
     try out.writeAll(")\n");
 }
 
-/// Renders `err` as one line on `out`; `line` supplies the offending
-/// name. A write failure propagates.
-fn writeError(self: *CommandRegistry, err: RunError, line: []const u8, out: *std.Io.Writer) std.Io.Writer.Error!void {
-    const name = firstToken(line);
+/// Renders `err` as one line on `out`, prefixed with `location`'s
+/// `file:line` when present. A write failure propagates.
+fn writeError(self: *CommandRegistry, err: RunError, name: []const u8, location: ?Location, out: *std.Io.Writer) std.Io.Writer.Error!void {
+    if (location) |loc| try out.print("{s}:{d}: ", .{ loc.path, loc.line_no });
     switch (err) {
         error.WriteFailed => return error.WriteFailed,
         error.Blank => {},
@@ -221,7 +237,7 @@ fn cmdHelp(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer
     if (args.len == 0) {
         var it = self.commands.iterator();
         while (it.next()) |entry| {
-            try out.print("{s} - {s}\n", .{ entry.key_ptr.*, entry.value_ptr.description });
+            try writeCommandLine(entry.key_ptr.*, entry.value_ptr.description, out);
         }
         return;
     }
@@ -233,7 +249,15 @@ fn cmdHelp(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer
         try out.print("no such command: {s}\n", .{args[0]});
         return;
     };
-    try out.print("{s} - {s}\n", .{ command.name, command.description });
+    try writeCommandLine(command.name, command.description, out);
+}
+
+fn writeCommandLine(name: []const u8, description: []const u8, out: *std.Io.Writer) std.Io.Writer.Error!void {
+    if (description.len == 0) {
+        try out.print("{s}\n", .{name});
+    } else {
+        try out.print("{s} - {s}\n", .{ name, description });
+    }
 }
 
 fn cmdCvarlist(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
@@ -289,14 +313,7 @@ fn cmdExec(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |line| {
         line_no += 1;
-        self.run(line, out) catch |err| switch (err) {
-            error.Blank => {},
-            error.WriteFailed => return error.WriteFailed,
-            else => {
-                out.print("{s}:{d}: ", .{ path, line_no }) catch return error.WriteFailed;
-                self.writeError(err, line, out) catch return error.WriteFailed;
-            },
-        };
+        self.executeLocated(line, .{ .path = path, .line_no = line_no }, out) catch return error.WriteFailed;
     }
 }
 
@@ -331,6 +348,28 @@ const FakeFs = struct {
         if (!std.mem.eql(u8, path, "test.cfg")) return null;
         fs.reads += 1;
         return allocator.dupe(u8, fs.content) catch null;
+    }
+};
+
+/// A sink that fails every drain, to exercise `WriteFailed` paths.
+const FailingWriter = struct {
+    writer: std.Io.Writer,
+
+    fn init(buffer: []u8) FailingWriter {
+        return .{ .writer = .{
+            .vtable = &.{ .drain = drain, .sendFile = sendFile },
+            .buffer = buffer,
+        } };
+    }
+
+    fn drain(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
+        _ = .{ w, data, splat };
+        return error.WriteFailed;
+    }
+
+    fn sendFile(w: *std.Io.Writer, file_reader: *std.Io.File.Reader, limit: std.Io.Limit) std.Io.Writer.FileError!usize {
+        _ = .{ w, file_reader, limit };
+        return error.Unimplemented;
     }
 };
 
@@ -397,18 +436,19 @@ test "CommandRegistry lookup is case-sensitive" {
     try std.testing.expectEqualStrings("error: unknown command or cvar: SV_TICKRATE\n", got2);
 }
 
-test "CommandRegistry command name beats cvar name on collision" {
+test "CommandRegistry rejects names shadowing a cvar" {
     var cvars = CvarRegistry.init(std.testing.allocator);
     defer cvars.deinit();
     var commands = CommandRegistry.init(std.testing.allocator, &cvars);
     defer commands.deinit();
     try setup(&cvars, &commands);
-    try commands.register(.{ .name = "motd", .description = "a command shadowing the cvar", .handler = Fixture.record });
 
-    const got = try outputOf(&commands, "motd x");
+    try std.testing.expectError(error.DuplicateName, commands.register(.{ .name = "motd", .handler = Fixture.record }));
+    try std.testing.expectError(error.DuplicateName, commands.register(.{ .name = "sv_tickrate", .handler = Fixture.record }));
+
+    const got = try outputOf(&commands, "motd hello");
     defer std.testing.allocator.free(got);
-    try std.testing.expectEqualStrings("recorded\n", got);
-    try std.testing.expectEqualStrings("", cvars.get("motd").?.value.string);
+    try std.testing.expectEqualStrings("motd \"hello\" (default \"\")\n", got);
 }
 
 test "CommandRegistry cvar get prints value, description, and default" {
@@ -425,6 +465,10 @@ test "CommandRegistry cvar get prints value, description, and default" {
     const got2 = try outputOf(&commands, "cl_fov");
     defer std.testing.allocator.free(got2);
     try std.testing.expectEqualStrings("cl_fov 90 (default 90)\n", got2);
+
+    const got3 = try outputOf(&commands, "motd");
+    defer std.testing.allocator.free(got3);
+    try std.testing.expectEqualStrings("motd \"\" (default \"\")\n", got3);
 }
 
 test "CommandRegistry cvar set applies and reports failures without changing the value" {
@@ -450,6 +494,20 @@ test "CommandRegistry cvar set applies and reports failures without changing the
     const extra = try outputOf(&commands, "sv_tickrate 1 2");
     defer std.testing.allocator.free(extra);
     try std.testing.expectEqualStrings("error: sv_tickrate: expected one value (quote values with spaces)\n", extra);
+
+    const quoted = try outputOf(&commands, "\"sv_tickrate\" 0");
+    defer std.testing.allocator.free(quoted);
+    try std.testing.expectEqualStrings("error: sv_tickrate out of range [1, 1000]\n", quoted);
+
+    _ = try cvars.register(.{ .name = "rate", .default = .{ .integer = 25000 }, .min = 1 });
+    const min_only = try outputOf(&commands, "rate 0");
+    defer std.testing.allocator.free(min_only);
+    try std.testing.expectEqualStrings("error: rate out of range [1, inf]\n", min_only);
+
+    _ = try cvars.register(.{ .name = "fov_max", .default = .{ .floating = 90.0 }, .max = 100.0 });
+    const max_only = try outputOf(&commands, "fov_max 200");
+    defer std.testing.allocator.free(max_only);
+    try std.testing.expectEqualStrings("error: fov_max out of range [-inf, 100]\n", max_only);
 
     try std.testing.expectEqual(@as(i64, 64), cvars.get("sv_tickrate").?.value.integer);
 }
@@ -491,11 +549,17 @@ test "CommandRegistry help lists and shows one command" {
     defer std.testing.allocator.free(usage);
     try std.testing.expectEqualStrings("usage: help [name]\n", usage);
 
+    try commands.register(.{ .name = "nodesc", .handler = Fixture.record });
+    const bare = try outputOf(&commands, "help nodesc");
+    defer std.testing.allocator.free(bare);
+    try std.testing.expectEqualStrings("nodesc\n", bare);
+
     const all = try outputOf(&commands, "help");
     defer std.testing.allocator.free(all);
     try std.testing.expect(std.mem.indexOf(u8, all, "echo - print the arguments\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, all, "cvarlist - ") != null);
     try std.testing.expect(std.mem.indexOf(u8, all, "record - records its args\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, all, "\nnodesc\n") != null);
 }
 
 test "CommandRegistry cvarlist is registration-ordered with a prefix filter" {
@@ -583,6 +647,70 @@ test "CommandRegistry exec reports missing files and no source" {
     const missing = try outputOf(&commands, "exec other.cfg");
     defer std.testing.allocator.free(missing);
     try std.testing.expectEqualStrings("exec: cannot read other.cfg\n", missing);
+}
+
+test "CommandRegistry renders tokenizer failures as messages" {
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+
+    const unterminated = try outputOf(&commands, "echo \"abc");
+    defer std.testing.allocator.free(unterminated);
+    try std.testing.expectEqualStrings("error: unterminated quote in echo\n", unterminated);
+
+    const many = try std.testing.allocator.alloc(u8, 2 * (tokenizer.max_args + 1) - 1);
+    defer std.testing.allocator.free(many);
+    for (many, 0..) |*b, i| b.* = if (i % 2 == 0) 'a' else ' ';
+    const too_many_args = try outputOf(&commands, many);
+    defer std.testing.allocator.free(too_many_args);
+    try std.testing.expectEqualStrings("error: more than 64 arguments\n", too_many_args);
+
+    const long = try std.testing.allocator.alloc(u8, tokenizer.max_line_len + 1);
+    defer std.testing.allocator.free(long);
+    @memset(long, 'a');
+    const too_long = try outputOf(&commands, long);
+    defer std.testing.allocator.free(too_long);
+    try std.testing.expectEqualStrings("error: line longer than 1024 bytes\n", too_long);
+}
+
+test "CommandRegistry exec prefixes tokenizer failures with file and line" {
+    var content: std.ArrayList(u8) = .empty;
+    defer content.deinit(std.testing.allocator);
+    try content.appendSlice(std.testing.allocator, "echo \"unterminated\n");
+    for (0..tokenizer.max_args + 1) |_| try content.appendSlice(std.testing.allocator, "a ");
+    try content.append(std.testing.allocator, '\n');
+    for (0..tokenizer.max_line_len + 1) |_| try content.append(std.testing.allocator, 'a');
+
+    var fs = FakeFs{ .content = content.items };
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+    commands.setExecSource(.{ .ctx = &fs, .read = FakeFs.read });
+
+    const got = try outputOf(&commands, "exec test.cfg");
+    defer std.testing.allocator.free(got);
+    try std.testing.expect(std.mem.indexOf(u8, got, "test.cfg:1: error: unterminated quote in echo\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, got, "test.cfg:2: error: more than 64 arguments\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, got, "test.cfg:3: error: line longer than 1024 bytes\n") != null);
+}
+
+test "CommandRegistry exec stops the file when the writer fails" {
+    var fs = FakeFs{ .content = "echo aaaaaaaaaaaaaaaa\nsv_tickrate 64\n" };
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try setup(&cvars, &commands);
+    commands.setExecSource(.{ .ctx = &fs, .read = FakeFs.read });
+
+    var buf: [8]u8 = undefined;
+    var failing = FailingWriter.init(&buf);
+    commands.execute("exec test.cfg", &failing.writer);
+    try std.testing.expectEqual(@as(i64, 128), cvars.get("sv_tickrate").?.value.integer);
 }
 
 test "CommandRegistry registering during dispatch is safe" {

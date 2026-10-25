@@ -24,6 +24,17 @@ fn readExecFile(ctx: *anyopaque, path: []const u8, allocator: std.mem.Allocator)
     return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_exec_file_bytes)) catch null;
 }
 
+/// Runs one console line and flushes; over-long lines are logged and
+/// skipped.
+fn runConsoleLine(commands: *core.CommandRegistry, stdout: *std.Io.File.Writer, line: []const u8, overflow: bool) void {
+    if (overflow) {
+        core.log.err(.server, "console line exceeded {d} bytes, skipped", .{core.tokenizer.max_line_len});
+        return;
+    }
+    commands.execute(line, &stdout.interface);
+    stdout.flush() catch {};
+}
+
 pub fn main() u8 {
     core.log.init();
 
@@ -48,28 +59,27 @@ pub fn main() u8 {
     var out_buf: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writer(io, &out_buf);
 
-    core.log.info(.server, "agon dedicated server starting (tickrate {d})", .{registry.get("sv_tickrate").?.value.integer});
+    const sv_tickrate = registry.get("sv_tickrate") orelse {
+        core.log.err(.server, "sv_tickrate missing after registration", .{});
+        return 1;
+    };
+    core.log.info(.server, "agon dedicated server starting (tickrate {d})", .{sv_tickrate.value.integer});
     core.log.info(.server, "console ready: help, cvarlist, exec <file>; EOF shuts down", .{});
 
     // Simple blocking loop; 5.8 moves the console off the tick loop.
     var line: [core.tokenizer.max_line_len]u8 = undefined;
     var len: usize = 0;
     var overflow = false;
-    while (true) {
+    read: while (true) {
         const byte = stdin.interface.takeByte() catch |err| switch (err) {
-            error.EndOfStream => break,
+            error.EndOfStream => break :read,
             error.ReadFailed => {
                 core.log.err(.server, "stdin failed: {}", .{err});
                 return 1;
             },
         };
         if (byte == '\n') {
-            if (overflow) {
-                core.log.err(.server, "console line exceeded {d} bytes, skipped", .{line.len});
-            } else {
-                commands.execute(line[0..len], &stdout.interface);
-            }
-            stdout.flush() catch {};
+            runConsoleLine(&commands, &stdout, line[0..len], overflow);
             len = 0;
             overflow = false;
             continue;
@@ -83,6 +93,8 @@ pub fn main() u8 {
             }
         }
     }
+    // A final line without a trailing newline still runs.
+    if (len > 0) runConsoleLine(&commands, &stdout, line[0..len], overflow);
 
     core.log.info(.server, "console closed, shutting down", .{});
     return 0;
