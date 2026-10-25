@@ -60,7 +60,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **1.5 Virtual filesystem**
   - Files: `src/core/Vfs.zig`, `src/core/vfs_path.zig`.
-  - Do: ordered mounts (directory now; zip/pack mount later behind the same interface). Later mounts override earlier ones. API: read whole file, exists, list directory. Paths are `/`-separated and normalised; reject `..` escapes.
+  - Do: ordered mounts (directory now; zip/pack mount later behind the same interface). Later mounts override earlier ones. API: read whole file, exists, list directory. Paths are `/`-separated and normalised; reject `..` escapes. The console's `exec` switches its `ExecSource` to the VFS: relative game paths only, no `..` and no absolute paths (today's source reads any cwd path).
   - Done when: tests for override order, missing files, path traversal rejection.
 
 ---
@@ -253,7 +253,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **5.8 Dedicated server executable**
   - Files: `src/server/main.zig`, `src/server/Server.zig`.
-  - Do: load config and cvars, run the tick loop at `sv_tickrate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. The 1.4 stdin console loop blocks on reads — move it onto a thread or polling before the tick loop depends on it. When the server first reads real environment variables, verify `std.process.Environ.Map.get` matches `CvarRegistry.applyEnvMap`'s lookup against the 0.17 source. No platform, renderer, or audio links.
+  - Do: load config and cvars, run the tick loop at `sv_tickrate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. The 1.4 stdin console loop blocks on reads — move it onto a thread that only pushes complete lines into a queue the tick thread drains and executes (`CvarRegistry`, `CommandRegistry`, and cvar callbacks are not thread-safe, so the console thread must not run commands itself). When the server first reads real environment variables, verify `std.process.Environ.Map.get` matches `CvarRegistry.applyEnvMap`'s lookup against the 0.17 source. No platform, renderer, or audio links.
   - Done when: the server runs headless; the build proves it links no SDL or Vulkan; two test clients can connect.
 
 - [ ] **5.9 Client input sending**
