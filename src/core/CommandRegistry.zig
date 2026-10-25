@@ -1,8 +1,8 @@
 //! Console command registry: tokenizes a line, dispatches registered
 //! commands, and treats `name value` as cvar get/set. Handlers write to a
 //! caller-supplied writer, never stdout, so the console works headless
-//! and in tests; `exec` reads files through an injected source so the
-//! 1.5 VFS can replace disk access without touching this file.
+//! and in tests; `exec` reads files through an injected source (the
+//! host routes it through the VFS), so core opens no files itself.
 
 const std = @import("std");
 const Cvar = @import("Cvar.zig");
@@ -49,9 +49,8 @@ pub const Spec = struct {
     handler: Handler,
 };
 
-/// Where `exec` reads files from until the VFS lands; the host wires a
-/// source (the server reads disk) and tests inject one, so core opens no
-/// files itself.
+/// Where `exec` reads files from; the host wires a source (the server
+/// routes it through the VFS) and tests inject one.
 pub const ExecSource = struct {
     ctx: *anyopaque,
     /// Reads `path` fully, allocated with `allocator`; null when the file
