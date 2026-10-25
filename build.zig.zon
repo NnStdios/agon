@@ -23,8 +23,8 @@
             .hash = "zstbi-0.11.0-dev-L0Ea_3GWBwCpNHVwGU4MPR_oDd0FoQOYNrGodwvJ6Z45",
         },
         .zsdl = .{
-            .url = "git+https://github.com/nnra6864/zsdl?ref=agon#e9721b1cc2511dda59d087afd9c3c4e31b9eac72",
-            .hash = "zsdl-0.4.0-dev-rFpjE97uXwAMc5KasM7c6uTuvGaoqwdCeV7eh1PAJGkW",
+            .url = "git+https://github.com/nnra6864/zsdl?ref=agon#19f1ed86a959cd41eb2da2cf06f8b7a47fe20890",
+            .hash = "zsdl-0.4.0-dev-rFpjE7rvXwCfZqkrgiOSutrVnWDpCEeq_pmJ5nIuAi1p",
         },
     },
     .minimum_zig_version = "0.17.0",
