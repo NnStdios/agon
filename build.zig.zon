@@ -6,10 +6,6 @@
             .url = "git+https://github.com/zig-gamedev/zpool.git#f99ee2483b893978492881887a9a256bead24335",
             .hash = "zpool-0.11.0-dev-bG692RZEAQCXkpITAcuuGU-PUSJppm-C-Lcjo-p2BON6",
         },
-        .zsdl = .{
-            .url = "git+https://github.com/nnra6864/zsdl#f9a0ee5a5281d2e20d26fc4df071fb52c7ad2418",
-            .hash = "zsdl-0.4.0-dev-rFpjE3jqXwD97QIo9z8tPfd3B-7cS7lyOvP5rmeNHxXW",
-        },
         .zaudio = .{
             .url = "git+https://github.com/zig-gamedev/zaudio#44ea21152c67c8ba02de5441ac2a5d58c01ad591",
             .hash = "zaudio-0.11.0-dev-_M-91pt8QQDeq8QvBRqa2RZ6EPFLZv2onBXrHaUk9VUS",
@@ -25,6 +21,10 @@
         .zstbi = .{
             .url = "git+https://github.com/nnra6864/zstbi#bc96f28d341f9c7fb9cbc5dc65aa4c5cf0c8f007",
             .hash = "zstbi-0.11.0-dev-L0Ea_3GWBwCpNHVwGU4MPR_oDd0FoQOYNrGodwvJ6Z45",
+        },
+        .zsdl = .{
+            .url = "git+https://github.com/zig-gamedev/zsdl#85ecb2fbadc1c425bc25ee61d1c7a42f750262e5",
+            .hash = "zsdl-0.4.0-dev-rFpjEy7sXwCOWt95UHDoPwe-hhPH6sk1y9wh1sadSIRw",
         },
     },
     .minimum_zig_version = "0.17.0",
