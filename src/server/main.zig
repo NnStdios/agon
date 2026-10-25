@@ -12,17 +12,21 @@ comptime {
     _ = @import("modules");
 }
 
-/// Size cap on files `exec` will read; the 1.5 VFS replaces this whole source.
-const max_exec_file_bytes: usize = 1 << 20;
+/// `exec` policy on top of the VFS: relative game paths only — no
+/// absolute paths, no `..` — resolved against the "/" mount, so the
+/// console cannot reach outside the game tree.
+const ConsoleExec = struct {
+    vfs: *core.Vfs,
 
-/// `exec` file source: reads from the working directory until the VFS
-/// lands. Any read failure (missing file, too large, out of memory)
-/// reports as "cannot read".
-fn readExecFile(ctx: *anyopaque, path: []const u8, allocator: std.mem.Allocator) ?[]u8 {
-    _ = ctx;
-    const io = std.Options.debug_io;
-    return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_exec_file_bytes)) catch null;
-}
+    fn read(ctx: *anyopaque, path: []const u8, allocator: std.mem.Allocator) ?[]u8 {
+        const self: *ConsoleExec = @ptrCast(@alignCast(ctx));
+        if (!core.vfs_path.isSafeRelative(path)) return null;
+        var full: [core.vfs_path.max_path_len]u8 = undefined;
+        full[0] = '/';
+        @memcpy(full[1 .. 1 + path.len], path);
+        return self.vfs.read(full[0 .. 1 + path.len], allocator);
+    }
+};
 
 /// Runs one console line and flushes; over-long lines are logged and
 /// skipped.
@@ -51,9 +55,26 @@ pub fn main() u8 {
         core.log.err(.server, "command registration failed: {}", .{err});
         return 1;
     };
-    commands.setExecSource(.{ .ctx = &commands, .read = readExecFile });
 
     const io = std.Options.debug_io;
+    // The game tree is the working directory for now; opened with iterate
+    // so VFS listings work (cwd() itself cannot iterate).
+    var game_dir = std.Io.Dir.cwd().openDir(io, ".", .{ .iterate = true }) catch |err| {
+        core.log.err(.server, "cannot open game directory: {}", .{err});
+        return 1;
+    };
+    defer game_dir.close(io);
+
+    var dir_source = core.Vfs.DirSource{ .io = io, .dir = game_dir };
+    var vfs = core.Vfs.init(std.heap.smp_allocator);
+    defer vfs.deinit();
+    vfs.mount("/", dir_source.source()) catch |err| {
+        core.log.err(.server, "vfs mount failed: {}", .{err});
+        return 1;
+    };
+    var console_exec = ConsoleExec{ .vfs = &vfs };
+    commands.setExecSource(.{ .ctx = &console_exec, .read = ConsoleExec.read });
+
     var in_buf: [4096]u8 = undefined;
     var stdin = std.Io.File.stdin().reader(io, &in_buf);
     var out_buf: [4096]u8 = undefined;

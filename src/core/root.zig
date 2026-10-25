@@ -31,6 +31,12 @@ pub const tokenizer = @import("tokenizer.zig");
 /// Console command registry and built-ins.
 pub const CommandRegistry = @import("CommandRegistry.zig");
 
+/// Virtual filesystem over ordered mounts.
+pub const Vfs = @import("Vfs.zig");
+
+/// VFS path rules (normalisation, `..` rejection).
+pub const vfs_path = @import("vfs_path.zig");
+
 test {
     _ = &log;
     _ = &math;
@@ -41,6 +47,8 @@ test {
     _ = &config_file;
     _ = &tokenizer;
     _ = &CommandRegistry;
+    _ = &Vfs;
+    _ = &vfs_path;
 }
 
 test "zmath compiles on this Zig version" {
