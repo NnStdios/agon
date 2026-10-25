@@ -1,4 +1,4 @@
-# Agon codebase tour — where things stand after step 1.4
+# Agon codebase tour — where things stand after step 1.5
 
 A walk through everything that exists and works today, why it is shaped that
 way, and what you can poke at. Read `doc/ARCHITECTURE.md` for the rules and
@@ -99,8 +99,36 @@ String round-trips are exact — including values containing newlines (they
 are escaped, so a crafted `motd` value can't inject extra entries) and
 tricky float bit patterns (`1e300`, denormals, `-0.0`).
 
-Note: this is **string-level only** right now. Nothing reads or writes the
-config from disk; the VFS (step 1.5) is the planned hookup.
+Note: this is **string-level only** right now — nothing reads or writes
+the config from disk. The VFS below is the intended source; wiring it up
+(and a VFS write path, which does not exist yet) is noted on step 5.8.
+
+### Virtual filesystem — `src/core/Vfs.zig` + `src/core/vfs_path.zig`
+
+The engine's file layer, built for the CS-style mod pattern: **ordered
+mounts with overlay semantics**. A newer mount shadows an older one
+file-by-file, and a miss falls through — so a mod mounted over the base
+game replaces exactly the files it carries and nothing else. `exists`
+checks every covering mount; `list` returns the sorted, deduplicated
+union across them.
+
+- Mounts go through a `Source` vtable (`read`/`exists`/`list`). Only
+  `DirSource` (a real directory tree) exists today; zip/pack mounts will
+  implement the same interface, and callers won't change.
+- `vfs_path.zig` owns the path rules once: `/`-separated, normalised
+  (`//` and `.` collapse, `..` cancels but never climbs past the root),
+  and `\`, `:`, NUL rejected outright — so Windows separators and drive
+  letters can't smuggle an escape. Everything is bounded: paths cap at
+  1024 bytes, dir-source reads at 1 MiB.
+- The server mounts the working directory at `/`, and the console's
+  `exec` goes through it with **relative game paths only** — `exec
+  /etc/passwd` and `exec ../x` are refused before the VFS even looks.
+- Known rough edge, documented in the code: `read` returning null covers
+  "missing" and "unreadable" alike, so a broken newer override silently
+  serves the older mount's copy — a real error union is planned when mods
+  exist. Mount points are also not synthesised as directories, and
+  `DirSource` follows symlinks (fine for local content, revisited before
+  serving downloaded mods).
 
 ### Console tokenizer — `src/core/tokenizer.zig`
 
@@ -158,11 +186,10 @@ still runs:
 printf 'cvarlist sv_\necho hi' | ./zig-out/bin/server
 ```
 
-`exec` reads real files from the working directory (≤1 MiB each) — create a
-`test.cfg` with `echo hello` and one broken line, run `exec test.cfg`, and
-you'll see the per-line error format. Until the VFS lands this source reads
-*any* path (`exec ../../etc/passwd` just produces unknown-command errors);
-step 1.5 restricts it to game paths.
+`exec` reads through the VFS above — create a `test.cfg` in the working
+directory with `echo hello` and one broken line, run `exec test.cfg`, and
+you'll see the per-line error format. Absolute paths and `..` are refused
+(`exec /etc/passwd` just reports "cannot read").
 
 Startup is deliberately boring: register engine cvars, register built-ins,
 log the tickrate, serve the console, exit 0 on EOF. It blocks on stdin —
@@ -171,8 +198,11 @@ tick-loop design (the registries are not thread-safe).
 
 ## What deliberately does not work yet
 
-- **No VFS** (1.5): config load/save and `exec` are the two things waiting
-  for it.
+- **No config disk I/O**: the VFS exists but nothing loads or saves
+  configs through it yet, and `Vfs` has no write path — both noted on
+  step 5.8.
+- **No pack/zip mounts**: directory mounts only; the `Source` interface
+  is the seam they will slot into.
 - **No real-environment cvar overrides**: `applyEnvMap` exists and is
   tested, nothing calls it (noted on 5.8).
 - **Client, renderer, audio, input**: client is a stub; phases 2–3.
@@ -190,7 +220,7 @@ so nothing gets lost between sessions.
 - `doc/ZIG_NOTES.md` — read before writing Zig here. 0.17 removed `**`,
   moved the filesystem into `std.Io`, reshaped `std.Io.Writer` errors; every
   entry was hit and verified against the std source.
-- `TODO.md` — the step list; steps 0.1–1.4 are done.
-- Tests: `zig build test` runs 119 of them, and they double as usage
+- `TODO.md` — the step list; steps 0.1–1.5 are done.
+- Tests: `zig build test` runs 133 of them, and they double as usage
   examples (e.g. the `CommandRegistry` tests show every error message
   verbatim).
