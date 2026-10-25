@@ -26,7 +26,7 @@ Read `doc/ARCHITECTURE.md` before touching anything structural. Read `TODO.md` t
 ## Hard rules (never break these)
 
 1. **Never push, and never run branch, tag, rebase, amend, or other repo-management commands.** Committing is required: commit each step's work as soon as it is done and verified, so the human always has a clean commit to review and forward; review fixes (e.g. the external reviewer's corrections) land as a separate follow-up commit, never amended into the step's own commit. Match the human's commit style from `git log` (`feat:`, `fix:`, `docs:`, `chore:`, `style:`, ... plus a short capitalized description, one line), splitting sensibly by type. The human still reviews everything; a local commit is reversible, a push is not. Do not touch licenses, CI, or repo metadata. Reading (`git status`, `git diff`, `git log`) is fine.
-2. **One step at a time.** Do exactly one step from `TODO.md`, make it pass its "Done when" checks, then **stop** and report. Do not start the next step. Do not tick the checkbox in `TODO.md` yourself unless asked; just say the step is ready for review.
+2. **One step at a time.** Do exactly one step from `TODO.md`, make it pass its "Done when" checks, then **stop** and report. Do not start the next step. Tick the step's checkbox in `TODO.md` yourself once it is fully done: every "Done when" check passes, nothing is waiting on the human (a dependency fix, an `ASK`), and you are confident the implementation is right. Commit the tick with the step's final work. If anything is still pending, leave it unticked and say what is missing.
 3. **Do not trust your memory of Zig.** Zig changes between versions and you were likely trained on older ones. Before using a std or build API you are not 100% sure about, look it up in `doc/` or the std source. When you hit a gotcha, add a line to `doc/ZIG_NOTES.md`.
 4. **Ask before adding any dependency** (library, tool, vendored code). Stop and propose: what it is, why it is needed, what the alternative is (often "write it ourselves, ~N lines"). Wait for approval. Dependencies already listed in `doc/ARCHITECTURE.md` are pre-approved and are declared in `build.zig.zon` by the human; you only wire them up in `build.zig` and never edit `build.zig.zon` dependencies yourself.
 5. **Respect the layering** in `doc/ARCHITECTURE.md`. The simulation core must never import platform, renderer, or audio code. This is what makes the headless dedicated server possible. `build.zig` enforces it by only giving each module the imports it is allowed. Never "fix" a compile error by loosening these boundaries; ask instead.
@@ -132,7 +132,7 @@ These are cheap now and expensive later.
 2. Look up any API you are unsure of in `doc/`. Never guess.
 3. Implement the step, and only that step.
 4. Run `zig fmt`, `zig build`, `zig build test`. Fix everything.
-5. Commit the finished work (see rule 1).
+5. Tick the step in `TODO.md` if it is fully done (see rule 2), then commit the finished work (see rule 1).
 6. Write a short final report:
    - what you changed (files)
    - how you verified it
