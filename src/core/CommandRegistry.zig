@@ -25,7 +25,6 @@ pub const Error = error{
 /// Everything a dispatch can fail with; `execute` renders each as a
 /// one-line message, `exec` additionally prefixes file and line.
 pub const RunError = error{
-    Blank,
     LineTooLong,
     TooManyArgs,
     UnterminatedQuote,
@@ -145,13 +144,13 @@ fn executeLocated(self: *CommandRegistry, line: []const u8, location: ?Location,
     var args_store: [tokenizer.max_args][]const u8 = undefined;
     var buf: [tokenizer.max_line_len]u8 = undefined;
     const args = tokenizer.tokenize(line, &args_store, &buf) catch |err| {
-        self.writeError(err, firstToken(line), location, out) catch |write_err| return write_err;
+        try self.writeError(err, firstToken(line), location, out);
         return;
     };
     if (args.len == 0) return;
     self.dispatch(args, out) catch |err| {
         // The tokenized name, not the raw line: quoted names still resolve for cvar bounds.
-        self.writeError(err, args[0], location, out) catch |write_err| return write_err;
+        try self.writeError(err, args[0], location, out);
     };
 }
 
@@ -202,7 +201,6 @@ fn writeError(self: *CommandRegistry, err: RunError, name: []const u8, location:
     if (location) |loc| try out.print("{s}:{d}: ", .{ loc.path, loc.line_no });
     switch (err) {
         error.WriteFailed => return error.WriteFailed,
-        error.Blank => {},
         error.LineTooLong => try out.print("error: line longer than {d} bytes\n", .{tokenizer.max_line_len}),
         error.TooManyArgs => try out.print("error: more than {d} arguments\n", .{tokenizer.max_args}),
         error.UnterminatedQuote => try out.print("error: unterminated quote in {s}\n", .{name}),
