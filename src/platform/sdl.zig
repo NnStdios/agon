@@ -1,6 +1,5 @@
-//! The platform layer's single view of SDL3: zsdl's bindings plus the few
-//! SDL3 functions zsdl does not bind yet (drop each once zsdl has it).
-//! Only `platform/` imports this.
+//! The platform layer's single view of SDL3: the zsdl bindings it uses.
+//! Only `platform/` imports this; missing bindings go into the zsdl fork.
 
 const zsdl3 = @import("zsdl3");
 
@@ -16,13 +15,10 @@ pub const destroyWindow = zsdl3.destroyWindow;
 pub const getWindowSize = zsdl3.getWindowSize;
 pub const getWindowSizeInPixels = zsdl3.getWindowSizeInPixels;
 pub const getCurrentVideoDriver = zsdl3.getCurrentVideoDriver;
+pub const getWindowDisplayScale = zsdl3.getWindowDisplayScale;
 pub const createRenderer = zsdl3.createRenderer;
 pub const destroyRenderer = zsdl3.destroyRenderer;
 pub const renderClear = zsdl3.renderClear;
 pub const renderPresent = zsdl3.renderPresent;
 pub const pollEvent = zsdl3.pollEvent;
 pub const delay = zsdl3.delay;
-
-/// Content scale the user expects for this window (2.0 = 200%); 0 on
-/// failure. Main thread only.
-pub extern fn SDL_GetWindowDisplayScale(window: *Window) f32;

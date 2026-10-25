@@ -9,8 +9,10 @@ const sdl = @import("sdl.zig");
 
 const log = core.log;
 
+/// The one game window; create with `init`, release with `deinit`.
 pub const Window = @This();
 
+/// Startup failures; the SDL reason is logged before returning.
 pub const Error = error{ VideoInitFailed, WindowCreateFailed, PlaceholderFailed };
 
 /// A size in logical units (`Window.size`) or physical pixels
@@ -155,12 +157,10 @@ fn refreshPixelSize(window: *Window) void {
 }
 
 fn refreshDisplayScale(window: *Window) void {
-    const scale = sdl.SDL_GetWindowDisplayScale(window.handle);
-    if (scale <= 0) {
+    window.display_scale = sdl.getWindowDisplayScale(window.handle) orelse {
         log.warn(.platform, "querying display scale failed: {s}", .{sdlError()});
         return;
-    }
-    window.display_scale = scale;
+    };
 }
 
 fn logDriver() void {

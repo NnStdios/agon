@@ -67,7 +67,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 ## Phase 2: Platform
 
-- [ ] **2.1 SDL3 window**
+- [x] **2.1 SDL3 window**
   - Files: `src/platform/Window.zig`.
   - Do: using zsdl, create an SDL3 window on native Wayland (verify the Wayland driver is in use and log it), handling close, resize, and DPI scale. Show the window **before** other initialisation. SDL and zsdl types must not appear outside `platform/`.
   - Done when: a window opens, resizes, closes cleanly; the log states the video driver in use.
