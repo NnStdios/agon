@@ -53,7 +53,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: typed variables (bool, int, float, string) with name, default, description, flags (`server`, `client`, `replicated`, `readonly`), and change callbacks. A config file format (`name value` per line, `#` comments) with load and save. Environment overrides (`AGON_<NAME>`). Register `sv_tickrate` (default 128).
   - Done when: tests for parsing, type validation, flags, env override, save/load round-trip.
 
-- [ ] **1.4 Console command system**
+- [x] **1.4 Console command system**
   - Files: `src/core/CommandRegistry.zig`, `src/core/tokenizer.zig`.
   - Do: parse a console line (quoting, multiple args), dispatch to registered commands, treat `name value` as cvar get/set. Built-ins: `help`, `cvarlist`, `echo`, `exec <file>`. No UI yet.
   - Done when: tests for tokenizing/quoting and dispatch; a stdin loop in the server can run commands.
@@ -74,7 +74,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **2.2 Input events and bindings**
   - Files: `src/platform/InputEvent.zig`, `src/platform/input.zig`, `src/client/Bindings.zig`.
-  - Do: translate SDL events into our own input events (keys, mouse buttons, wheel, relative mouse motion, text input; gamepad can wait). Relative mouse mode toggle. Wheel events are queued, never dropped, so the sim can buffer them. Add `bind <key> <command>` and `unbind` commands on top of `CommandRegistry`.
+  - Do: translate SDL events into our own input events (keys, mouse buttons, wheel, relative mouse motion, text input; gamepad can wait). Relative mouse mode toggle. Wheel events are queued, never dropped, so the sim can buffer them. Add `bind <key> <command>` and `unbind` commands on top of `CommandRegistry`. Two console follow-ups land here: move the `exec_depth` guard from `cmdExec` into `executeLocated` so any command-running-command path is depth-capped (binds would otherwise recurse unbounded), and add `CommandRegistry.verifyNoShadows()` (no command name may be a cvar) called once at bootstrap, since a cvar registered after a same-named command is still silently shadowed.
   - Done when: a debug log shows events; bind/unbind work; every wheel event is captured. Test the binding table.
 
 - [ ] **2.3 Main loop and timing**
