@@ -1,4 +1,4 @@
-# Agon codebase tour — where things stand after step 1.5
+# Agon codebase tour
 
 A walk through everything that exists and works today, why it is shaped that
 way, and what you can poke at. Read `doc/ARCHITECTURE.md` for the rules and
