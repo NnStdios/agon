@@ -64,7 +64,10 @@ pub fn mount(vfs: *Vfs, point: []const u8, source: Source) Error!void {
 /// Reads the whole file at absolute `path`: the newest covering mount
 /// that has it wins, older mounts catch the misses. Null when the path is
 /// not absolute, escapes the root (`..`), is over-long, is not mounted,
-/// or is unreadable. The caller frees the result.
+/// or is unreadable — null covers all of those alike, so a broken newer
+/// override (unreadable, over-size) silently serves the older mount's
+/// copy; give `Source.read` a real error union when mods land. The caller
+/// frees the result.
 pub fn read(vfs: *Vfs, path: []const u8, allocator: std.mem.Allocator) ?[]u8 {
     var buf: [vfs_path.max_path_len]u8 = undefined;
     const normalized = normalizedAbsolute(path, &buf) orelse return null;
@@ -97,8 +100,10 @@ pub fn exists(vfs: *Vfs, path: []const u8) bool {
 
 /// Lists the directory at absolute `path`: the sorted, deduplicated union
 /// of every covering mount that lists it (newest mounts shadow by name,
-/// not by hiding the base). The caller frees each name and the slice.
-/// Null when no covering mount lists the path.
+/// not by hiding the base). A file in one mount and a same-named
+/// directory in another still merge to a single name — reconcile that
+/// when pack mounts land. The caller frees each name and the slice. Null
+/// when no covering mount lists the path.
 pub fn list(vfs: *Vfs, path: []const u8, allocator: std.mem.Allocator) ?[][]u8 {
     var buf: [vfs_path.max_path_len]u8 = undefined;
     const normalized = normalizedAbsolute(path, &buf) orelse return null;
@@ -348,7 +353,7 @@ test "Vfs reads through the newest covering mount" {
     try std.testing.expectEqualStrings("new", new.?);
 }
 
-test "Vfs mount points strip component-wise and later roots override" {
+test "Vfs newer root mount shadows an older deeper point where it has the file" {
     var root_files = [_]FakeSource.File{
         .{ .path = "x.cfg", .data = "root" },
         .{ .path = "game/x.cfg", .data = "root-game" },
@@ -449,7 +454,7 @@ test "Vfs strips a lone non-root mount point component-wise" {
     try std.testing.expect(vfs.exists("/game"));
 }
 
-test "Vfs lists one directory level with the newest mount" {
+test "Vfs lists one directory level, sorted and deduplicated" {
     var files = [_]FakeSource.File{
         .{ .path = "a/one.cfg", .data = "" },
         .{ .path = "a/two.cfg", .data = "" },
