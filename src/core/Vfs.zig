@@ -1,6 +1,8 @@
-//! Ordered virtual filesystem: mounts over injectable sources, where
-//! later mounts override earlier ones. Directory mounts read a real tree
-//! today (`DirSource`); zip/pack mounts reuse the same `Source` interface
+//! Ordered virtual filesystem with overlay semantics: later mounts
+//! shadow earlier ones file-by-file, and a miss falls through to the
+//! older mounts, so a mod mounted over the base game replaces only the
+//! files it carries. Directory mounts read a real tree today
+//! (`DirSource`); zip/pack mounts reuse the same `Source` interface
 //! later, so callers never change.
 
 const std = @import("std");
@@ -49,8 +51,9 @@ pub fn deinit(vfs: *Vfs) void {
 }
 
 /// Mounts `source` at `point`, an absolute VFS path (normalised first, so
-/// "/game/" is "/game"). The newest mount whose point covers a path wins,
-/// so mounting "/" again after "/game" overrides it everywhere.
+/// "/game/" is "/game"). Lookups consult mounts newest-first and fall
+/// through on a miss, so mounting "/" again after "/game" shadows it only
+/// where the newer mount has the file.
 pub fn mount(vfs: *Vfs, point: []const u8, source: Source) Error!void {
     var buf: [vfs_path.max_path_len]u8 = undefined;
     const normalized = normalizePoint(point, &buf) orelse return error.InvalidMountPoint;
@@ -58,44 +61,106 @@ pub fn mount(vfs: *Vfs, point: []const u8, source: Source) Error!void {
     try vfs.mounts.append(vfs.allocator, .{ .point = try a.dupe(u8, normalized), .source = source });
 }
 
-/// Reads the whole file at absolute `path`; null when the path is not
-/// absolute, escapes the root (`..`), is not mounted, or is unreadable.
-/// The caller frees the result.
+/// Reads the whole file at absolute `path`: the newest covering mount
+/// that has it wins, older mounts catch the misses. Null when the path is
+/// not absolute, escapes the root (`..`), is over-long, is not mounted,
+/// or is unreadable. The caller frees the result.
 pub fn read(vfs: *Vfs, path: []const u8, allocator: std.mem.Allocator) ?[]u8 {
     var buf: [vfs_path.max_path_len]u8 = undefined;
-    const found = vfs.resolve(path, &buf) orelse return null;
-    return found.source.read(found.source.ctx, found.rest, allocator);
-}
-
-/// Whether `path` resolves to an existing file or directory (including a
-/// mount point itself).
-pub fn exists(vfs: *Vfs, path: []const u8) bool {
-    var buf: [vfs_path.max_path_len]u8 = undefined;
-    const found = vfs.resolve(path, &buf) orelse return false;
-    return found.source.exists(found.source.ctx, found.rest);
-}
-
-/// Lists the entry names of the directory at absolute `path`; the caller
-/// frees each name and the slice. Null when it is not a readable
-/// directory.
-pub fn list(vfs: *Vfs, path: []const u8, allocator: std.mem.Allocator) ?[][]u8 {
-    var buf: [vfs_path.max_path_len]u8 = undefined;
-    const found = vfs.resolve(path, &buf) orelse return null;
-    return found.source.list(found.source.ctx, found.rest, allocator);
-}
-
-fn resolve(vfs: *Vfs, path: []const u8, buf: *[vfs_path.max_path_len]u8) ?struct { source: Source, rest: []const u8 } {
-    const normalized = vfs_path.normalize(path, buf) orelse return null;
-    if (normalized.len == 0 or normalized[0] != '/') return null;
+    const normalized = normalizedAbsolute(path, &buf) orelse return null;
     var i = vfs.mounts.items.len;
     while (i > 0) {
         i -= 1;
         const m = vfs.mounts.items[i];
-        if (remainderUnder(m.point, normalized)) |rest| {
-            return .{ .source = m.source, .rest = rest };
-        }
+        const rest = remainderUnder(m.point, normalized) orelse continue;
+        if (m.source.read(m.source.ctx, rest, allocator)) |data| return data;
     }
     return null;
+}
+
+/// Whether `path` resolves to an existing file or directory in any
+/// covering mount (including a mount point that holds content). Mount
+/// points are not synthesised: with only `/game/sub` mounted,
+/// `exists("/game")` is false.
+pub fn exists(vfs: *Vfs, path: []const u8) bool {
+    var buf: [vfs_path.max_path_len]u8 = undefined;
+    const normalized = normalizedAbsolute(path, &buf) orelse return false;
+    var i = vfs.mounts.items.len;
+    while (i > 0) {
+        i -= 1;
+        const m = vfs.mounts.items[i];
+        const rest = remainderUnder(m.point, normalized) orelse continue;
+        if (m.source.exists(m.source.ctx, rest)) return true;
+    }
+    return false;
+}
+
+/// Lists the directory at absolute `path`: the sorted, deduplicated union
+/// of every covering mount that lists it (newest mounts shadow by name,
+/// not by hiding the base). The caller frees each name and the slice.
+/// Null when no covering mount lists the path.
+pub fn list(vfs: *Vfs, path: []const u8, allocator: std.mem.Allocator) ?[][]u8 {
+    var buf: [vfs_path.max_path_len]u8 = undefined;
+    const normalized = normalizedAbsolute(path, &buf) orelse return null;
+
+    var names: std.ArrayList([]u8) = .empty;
+    var listed_any = false;
+    var ok = true;
+    var i = vfs.mounts.items.len;
+    while (i > 0) {
+        i -= 1;
+        const m = vfs.mounts.items[i];
+        const rest = remainderUnder(m.point, normalized) orelse continue;
+        const part = m.source.list(m.source.ctx, rest, allocator) orelse continue;
+        listed_any = true;
+
+        var j: usize = 0;
+        while (j < part.len) : (j += 1) {
+            const name = part[j];
+            var duplicate = false;
+            for (names.items) |kept| {
+                if (std.mem.eql(u8, kept, name)) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (duplicate) {
+                allocator.free(name);
+                continue;
+            }
+            names.append(allocator, name) catch {
+                allocator.free(name);
+                j += 1;
+                while (j < part.len) : (j += 1) allocator.free(part[j]);
+                ok = false;
+                break;
+            };
+        }
+        allocator.free(part);
+        if (!ok) break;
+    }
+
+    if (!ok or !listed_any) {
+        DirSource.freeNames(allocator, names.items);
+        names.deinit(allocator);
+        return null;
+    }
+    std.mem.sort([]u8, names.items, {}, nameLessThan);
+    return names.toOwnedSlice(allocator) catch {
+        DirSource.freeNames(allocator, names.items);
+        names.deinit(allocator);
+        return null;
+    };
+}
+
+fn nameLessThan(_: void, a: []u8, b: []u8) bool {
+    return std.mem.order(u8, a, b) == .lt;
+}
+
+fn normalizedAbsolute(path: []const u8, buf: *[vfs_path.max_path_len]u8) ?[]const u8 {
+    const normalized = vfs_path.normalize(path, buf) orelse return null;
+    if (normalized.len == 0 or normalized[0] != '/') return null;
+    return normalized;
 }
 
 /// The part of `path` under `point`, or null when the point does not
@@ -118,7 +183,9 @@ fn normalizePoint(point: []const u8, buf: []u8) ?[]const u8 {
 
 /// Mount backend reading one real directory tree. The handle must be
 /// opened with `.{ .iterate = true }` — `std.Io.Dir.cwd()` cannot iterate,
-/// so open it via `openDir(io, ".", .{ .iterate = true })` first.
+/// so open it via `openDir(io, ".", .{ .iterate = true })` first. Follows
+/// symlinks by default, so a link inside the tree can reach outside it:
+/// fine for local content, revisit before serving downloaded mods.
 pub const DirSource = struct {
     io: std.Io,
     dir: std.Io.Dir,
@@ -156,7 +223,12 @@ pub const DirSource = struct {
 
         var names: std.ArrayList([]u8) = .empty;
         var it = dir.iterate();
-        while (it.next(self.io) catch null) |entry| {
+        while (true) {
+            const entry = it.next(self.io) catch {
+                DirSource.freeNames(allocator, names.items);
+                names.deinit(allocator);
+                return null;
+            } orelse break;
             const name = allocator.dupe(u8, entry.name) catch {
                 freeNames(allocator, names.items);
                 names.deinit(allocator);
@@ -299,7 +371,7 @@ test "Vfs mount points strip component-wise and later roots override" {
     try std.testing.expectEqualStrings("root", other.?);
 }
 
-test "Vfs rejects escaping, non-absolute, and unknown paths" {
+test "Vfs rejects escaping, non-absolute, unknown, and over-long paths" {
     var files = [_]FakeSource.File{.{ .path = "a.cfg", .data = "a" }};
     var source = FakeSource{ .files = &files };
 
@@ -314,6 +386,67 @@ test "Vfs rejects escaping, non-absolute, and unknown paths" {
     try std.testing.expect(!vfs.exists("/missing.cfg"));
     try std.testing.expect(vfs.exists("/a.cfg"));
     try std.testing.expect(vfs.exists("/"));
+
+    const long = try std.testing.allocator.alloc(u8, vfs_path.max_path_len + 1);
+    defer std.testing.allocator.free(long);
+    @memset(long, 'a');
+    try std.testing.expect(vfs.read(long, std.testing.allocator) == null);
+    try std.testing.expect(!vfs.exists(long));
+    try std.testing.expect(vfs.list(long, std.testing.allocator) == null);
+}
+
+test "Vfs falls through to older mounts on a miss" {
+    var base_files = [_]FakeSource.File{
+        .{ .path = "base.cfg", .data = "base" },
+        .{ .path = "shared.cfg", .data = "from base" },
+    };
+    var mod_files = [_]FakeSource.File{
+        .{ .path = "mod.cfg", .data = "mod" },
+        .{ .path = "shared.cfg", .data = "from mod" },
+    };
+    var base = FakeSource{ .files = &base_files };
+    var mod = FakeSource{ .files = &mod_files };
+
+    var vfs = Vfs.init(std.testing.allocator);
+    defer vfs.deinit();
+    try vfs.mount("/", base.source());
+    try vfs.mount("/", mod.source());
+
+    const shared = vfs.read("/shared.cfg", std.testing.allocator);
+    defer std.testing.allocator.free(shared.?);
+    try std.testing.expectEqualStrings("from mod", shared.?);
+
+    const base_file = vfs.read("/base.cfg", std.testing.allocator);
+    defer std.testing.allocator.free(base_file.?);
+    try std.testing.expectEqualStrings("base", base_file.?);
+
+    const mod_file = vfs.read("/mod.cfg", std.testing.allocator);
+    defer std.testing.allocator.free(mod_file.?);
+    try std.testing.expectEqualStrings("mod", mod_file.?);
+
+    const listing = vfs.list("/", std.testing.allocator) orelse return error.TestUnexpectedResult;
+    defer freeListing(std.testing.allocator, listing);
+    try std.testing.expectEqual(@as(usize, 3), listing.len);
+    try std.testing.expectEqualStrings("base.cfg", listing[0]);
+    try std.testing.expectEqualStrings("mod.cfg", listing[1]);
+    try std.testing.expectEqualStrings("shared.cfg", listing[2]);
+}
+
+test "Vfs strips a lone non-root mount point component-wise" {
+    var files = [_]FakeSource.File{.{ .path = "x.cfg", .data = "game" }};
+    var game = FakeSource{ .files = &files };
+
+    var vfs = Vfs.init(std.testing.allocator);
+    defer vfs.deinit();
+    try vfs.mount("/game", game.source());
+
+    const hit = vfs.read("/game/x.cfg", std.testing.allocator);
+    defer std.testing.allocator.free(hit.?);
+    try std.testing.expectEqualStrings("game", hit.?);
+
+    try std.testing.expect(vfs.read("/game2/x.cfg", std.testing.allocator) == null);
+    try std.testing.expect(vfs.read("/x.cfg", std.testing.allocator) == null);
+    try std.testing.expect(vfs.exists("/game"));
 }
 
 test "Vfs lists one directory level with the newest mount" {
@@ -333,8 +466,8 @@ test "Vfs lists one directory level with the newest mount" {
     defer freeListing(std.testing.allocator, listing);
     try std.testing.expectEqual(@as(usize, 3), listing.len);
     try std.testing.expectEqualStrings("one.cfg", listing[0]);
-    try std.testing.expectEqualStrings("two.cfg", listing[1]);
-    try std.testing.expectEqualStrings("sub", listing[2]);
+    try std.testing.expectEqualStrings("sub", listing[1]);
+    try std.testing.expectEqualStrings("two.cfg", listing[2]);
 
     try std.testing.expect(vfs.list("/missing", std.testing.allocator) == null);
 }
@@ -347,6 +480,11 @@ test "Vfs rejects invalid mount points" {
     defer vfs.deinit();
     try std.testing.expectError(error.InvalidMountPoint, vfs.mount("game", source.source()));
     try std.testing.expectError(error.InvalidMountPoint, vfs.mount("/../x", source.source()));
+
+    const long = try std.testing.allocator.alloc(u8, vfs_path.max_path_len + 1);
+    defer std.testing.allocator.free(long);
+    @memset(long, 'a');
+    try std.testing.expectError(error.InvalidMountPoint, vfs.mount(long, source.source()));
 }
 
 test "Vfs DirSource reads, stats, and lists a real tree" {
