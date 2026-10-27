@@ -207,11 +207,11 @@ tick-loop design (the registries are not thread-safe).
   is the seam they will slot into.
 - **No real-environment cvar overrides**: `applyEnvMap` exists and is
   tested, nothing calls it (noted on 5.8).
-- **Renderer only draws a test triangle**: the client opens a Vulkan
-  window, runs input, binds, and the tick loop, and presents a clear plus
-  one hard-coded Slang triangle every loop (swapchain rebuilt on resize,
-  vsync only, pipeline cache in the user data folder). No buffers,
-  textures, or renderer interface yet (3.4–3.6), no audio.
+- **Renderer only draws solid quads**: the client fills a `DrawList`
+  with a few test quads each frame and hands it to `Renderer`, the only
+  public renderer type (swapchain rebuilt on resize, vsync only, pipeline
+  cache in the user data folder). Each quad is its own draw call fed by
+  push constants; no buffers or textures yet (3.5–3.6), no audio.
 - **No simulation**: fixed-tick loop, movement, ECS are phase 4–5.
 - **`BitWriter`/`BitReader` unused** until netcode (phase 5).
 

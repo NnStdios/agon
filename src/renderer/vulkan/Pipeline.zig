@@ -1,6 +1,6 @@
-//! A graphics pipeline that draws triangles from one SPIR-V module into a
-//! single colour attachment with dynamic rendering. Viewport and scissor
-//! are dynamic, so a window resize does not rebuild it.
+//! A graphics pipeline that draws triangles from one SPIR-V module, with no
+//! vertex buffers, into a single colour attachment with dynamic rendering.
+//! Viewport and scissor are dynamic, so a window resize does not rebuild it.
 
 const std = @import("std");
 const core = @import("core");
@@ -23,6 +23,10 @@ pub const Desc = struct {
     vertex_entry: [:0]const u8,
     fragment_entry: [:0]const u8,
     color_format: vk.Format,
+    /// Bytes of push constants the vertex stage reads, starting at offset 0.
+    vertex_push_constant_size: u32 = 0,
+    /// Blends output over the target by its alpha (straight, not premultiplied).
+    alpha_blend: bool = false,
     /// For the log.
     name: []const u8,
 };
@@ -42,7 +46,16 @@ pub fn init(device: *const Device, cache: vk.PipelineCache, desc: Desc) Error!Pi
     // A shader module is only read while pipelines are created.
     defer vkd.destroyShaderModule(module, null);
 
-    const layout = vkd.createPipelineLayout(&.{}, null) catch |err| return failed(desc.name, "vkCreatePipelineLayout", err);
+    const push_constants = [_]vk.PushConstantRange{.{
+        .stage_flags = .{ .vertex = true },
+        .offset = 0,
+        .size = desc.vertex_push_constant_size,
+    }};
+    const push_constant_count: u32 = if (desc.vertex_push_constant_size > 0) push_constants.len else 0;
+    const layout = vkd.createPipelineLayout(&.{
+        .push_constant_range_count = push_constant_count,
+        .p_push_constant_ranges = &push_constants,
+    }, null) catch |err| return failed(desc.name, "vkCreatePipelineLayout", err);
     errdefer vkd.destroyPipelineLayout(layout, null);
 
     const stages = [_]vk.PipelineShaderStageCreateInfo{
@@ -58,12 +71,12 @@ pub fn init(device: *const Device, cache: vk.PipelineCache, desc: Desc) Error!Pi
         .stencil_attachment_format = .undefined,
     };
     const blend_attachments = [_]vk.PipelineColorBlendAttachmentState{.{
-        .blend_enable = .false,
-        .src_color_blend_factor = .one,
-        .dst_color_blend_factor = .zero,
+        .blend_enable = if (desc.alpha_blend) .true else .false,
+        .src_color_blend_factor = .src_alpha,
+        .dst_color_blend_factor = .one_minus_src_alpha,
         .color_blend_op = .add,
         .src_alpha_blend_factor = .one,
-        .dst_alpha_blend_factor = .zero,
+        .dst_alpha_blend_factor = .one_minus_src_alpha,
         .alpha_blend_op = .add,
         .color_write_mask = .{ .r = true, .g = true, .b = true, .a = true },
     }};

@@ -103,7 +103,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - ASK only if zslang does not build on 0.17 or cannot be driven from `build.zig`: stop and propose a fallback (the `slangc` binary, or GLSL with `glslc`). Do not silently fall back.
   - Done when: the triangle renders from a Slang shader; second launch loads the pipeline cache (logged).
 
-- [ ] **3.4 Renderer interface**
+- [x] **3.4 Renderer interface**
   - Files: `src/renderer/Renderer.zig`, `src/renderer/DrawList.zig`.
   - Do: define the boundary: the game side submits draw lists (2D quads first, meshes later) and never touches Vulkan objects. Document the boundary at the top of `Renderer.zig`.
   - Done when: client code draws through the interface only; no Vulkan types appear outside `renderer/`.
@@ -118,6 +118,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Files: `src/renderer/Batcher2d.zig`.
   - Do: batched quads (position, uv, colour, texture, clip rect) written to one dynamic vertex buffer per frame, split only on texture or clip change.
   - Do: the projection matrix is the first matrix a shader receives: verify Slang's matrix memory layout and multiplication order against our row-major, row-vector `p * M` convention (see `src/core/math/Mat4.zig`). Shaders compile row-major (zslang's session default); upload `Mat4` as-is and multiply as `mul(p, M)` in Slang, and check a known point lands where expected.
+  - Do: replace the backend's one-draw-per-quad push-constant path (`QuadConstants` in `vulkan/Backend.zig`, `shaders/quad.slang`) with the batcher's vertex buffer.
   - Done when: textured and coloured quads draw in one or a few draw calls; a CPU-side test covers batch splitting.
 
 - [ ] **3.7 Fonts: bundled font and glyph atlas**
@@ -142,6 +143,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **3.10 Clay integration**
   - Files: `src/ui/Ui.zig`, `src/ui/clay_render.zig`.
   - Do: wrap Clay: per-frame layout, text-measure callback using `TextMeasure`, translate Clay render commands into batcher calls, route input (hover, click, scroll, text input) to Clay.
+  - Do: replace the client's `buildTestScene` quads with the test screen.
   - Done when: a test screen with panels, text, and a clickable button works.
 
 - [ ] **3.11 In-game console**

@@ -12,6 +12,7 @@ const Swapchain = @import("Swapchain.zig");
 const FrameSync = @import("FrameSync.zig");
 const Pipeline = @import("Pipeline.zig");
 const PipelineCache = @import("PipelineCache.zig");
+const DrawList = @import("../DrawList.zig");
 
 const log = core.log;
 
@@ -26,9 +27,6 @@ pub const Error = Context.Error || Swapchain.Error || FrameSync.Error || Pipelin
 /// Drawing failures that end rendering (device lost, out of memory, ...);
 /// the reason is logged before returning.
 pub const DrawError = error{GpuFailed} || Swapchain.Error || Pipeline.Error;
-
-/// An RGBA colour in linear space, each channel 0..1.
-pub const Color = [4]f32;
 
 /// Where the backend keeps files between launches.
 pub const Storage = struct {
@@ -47,7 +45,7 @@ swapchain: ?Swapchain = null,
 frames: FrameSync,
 pipeline_cache: PipelineCache,
 /// Built with the first swapchain, since it needs the swapchain's format.
-triangle: ?Pipeline = null,
+quad_pipeline: ?Pipeline = null,
 /// Set when present or acquire reports the swapchain no longer matches.
 stale: bool = false,
 
@@ -84,7 +82,7 @@ pub fn destroy(backend: *Backend) void {
     const device = &context.device;
     device.api().deviceWaitIdle() catch |err| log.warn(.render, "vkDeviceWaitIdle failed during shutdown: {t}", .{err});
     if (backend.storage.dir) |dir| backend.pipeline_cache.save(backend.gpa, backend.storage.io, device, dir);
-    if (backend.triangle) |*pipeline| pipeline.deinit(device);
+    if (backend.quad_pipeline) |*pipeline| pipeline.deinit(device);
     backend.pipeline_cache.deinit(device);
     if (backend.swapchain) |*swapchain| swapchain.deinit(backend.gpa, context);
     backend.frames.deinit(device);
@@ -94,10 +92,9 @@ pub fn destroy(backend: *Backend) void {
     gpa.destroy(backend);
 }
 
-/// Draws one frame, the window cleared to `clear` with the triangle on top,
-/// and presents it. Returns false without drawing when the window has no
-/// drawable area.
-pub fn drawFrame(backend: *Backend, clear: Color) DrawError!bool {
+/// Draws `list` and presents it. Returns false without drawing when the
+/// window has no drawable area.
+pub fn drawFrame(backend: *Backend, list: *const DrawList) DrawError!bool {
     const swapchain = try backend.readySwapchain() orelse return false;
     const vkd = backend.context.device.api();
     const frame = backend.frames.current();
@@ -115,7 +112,7 @@ pub fn drawFrame(backend: *Backend, clear: Color) DrawError!bool {
     vkd.resetFences(&.{frame.done}) catch |err| return gpuFailed("resetting a fence", err);
 
     const image = acquired.image_index;
-    backend.recordFrame(frame, swapchain, image, clear) catch |err| return gpuFailed("recording a frame", err);
+    backend.recordFrame(frame, swapchain, image, list) catch |err| return gpuFailed("recording a frame", err);
 
     const wait = [_]vk.SemaphoreSubmitInfo{.{
         .semaphore = frame.image_acquired,
@@ -185,25 +182,35 @@ fn rebuildSwapchain(backend: *Backend, extent: vk.Extent2D) DrawError!void {
 
 /// (Re)builds the pipelines when there are none yet or the swapchain format changed.
 fn matchPipelines(backend: *Backend, format: vk.Format) Pipeline.Error!void {
-    if (backend.triangle) |pipeline| {
+    if (backend.quad_pipeline) |pipeline| {
         if (pipeline.color_format == format) return;
     }
     const device = &backend.context.device;
     const io = backend.storage.io;
     const start = std.Io.Timestamp.now(io, .awake);
     const fresh = try Pipeline.init(device, backend.pipeline_cache.handle, .{
-        .spirv = &shaders.triangle,
+        .spirv = &shaders.quad,
         .vertex_entry = "vertexMain",
         .fragment_entry = "fragmentMain",
         .color_format = format,
-        .name = "triangle",
+        .vertex_push_constant_size = @sizeOf(QuadConstants),
+        .alpha_blend = true,
+        .name = "quad",
     });
-    if (backend.triangle) |*old| old.deinit(device);
-    backend.triangle = fresh;
-    log.debug(.render, "triangle pipeline built in {d} us", .{start.untilNow(io, .awake).toMicroseconds()});
+    if (backend.quad_pipeline) |*old| old.deinit(device);
+    backend.quad_pipeline = fresh;
+    log.debug(.render, "quad pipeline built in {d} us", .{start.untilNow(io, .awake).toMicroseconds()});
 }
 
-fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *const Swapchain, image: u32, clear: Color) !void {
+/// One quad's push constants; must match `QuadConstants` in `shaders/quad.slang`.
+const QuadConstants = extern struct {
+    color: DrawList.Color,
+    rect_min: [2]f32,
+    rect_size: [2]f32,
+    target_size: [2]f32,
+};
+
+fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *const Swapchain, image: u32, list: *const DrawList) !void {
     const vkd = backend.context.device.api();
     const command_buffer = frame.command_buffer;
     try vkd.resetCommandPool(frame.command_pool, .{});
@@ -224,7 +231,7 @@ fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *con
         .resolve_image_layout = .undefined,
         .load_op = .clear,
         .store_op = .store,
-        .clear_value = .{ .color = .{ .float_32 = clear } },
+        .clear_value = .{ .color = .{ .float_32 = list.clear_color } },
     }};
     const area: vk.Rect2D = .{ .offset = .{ .x = 0, .y = 0 }, .extent = swapchain.extent };
     vkd.cmdBeginRendering(command_buffer, &.{
@@ -234,10 +241,21 @@ fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *con
         .color_attachment_count = attachments.len,
         .p_color_attachments = &attachments,
     });
-    vkd.cmdBindPipeline(command_buffer, .graphics, backend.triangle.?.handle);
+    const pipeline = backend.quad_pipeline.?;
+    vkd.cmdBindPipeline(command_buffer, .graphics, pipeline.handle);
     vkd.cmdSetViewport(command_buffer, 0, &.{Pipeline.flippedViewport(swapchain.extent)});
     vkd.cmdSetScissor(command_buffer, 0, &.{area});
-    vkd.cmdDraw(command_buffer, 3, 1, 0, 0);
+    const target_size: [2]f32 = .{ @floatFromInt(swapchain.extent.width), @floatFromInt(swapchain.extent.height) };
+    for (list.quads.items) |quad| {
+        const constants: QuadConstants = .{
+            .color = quad.color,
+            .rect_min = .{ quad.rect.x, quad.rect.y },
+            .rect_size = .{ quad.rect.width, quad.rect.height },
+            .target_size = target_size,
+        };
+        vkd.cmdPushConstants(command_buffer, pipeline.layout, .{ .vertex = true }, 0, @sizeOf(QuadConstants), &constants);
+        vkd.cmdDraw(command_buffer, 6, 1, 0, 0);
+    }
     vkd.cmdEndRendering(command_buffer);
     transition(vkd, command_buffer, swapchain.images[image], .{
         .src_stage_mask = .{ .color_attachment_output = true },

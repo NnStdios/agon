@@ -24,7 +24,7 @@ comptime {
 const max_catch_up_ticks = 8;
 
 /// The colour the window clears to until the game draws something.
-const clear_color: renderer.vulkan.Backend.Color = .{ 0.02, 0.02, 0.025, 1.0 };
+const clear_color: renderer.DrawList.Color = .{ 0.02, 0.02, 0.025, 1.0 };
 
 /// Run at startup when present in the game tree.
 const autoexec_path = "autoexec.cfg";
@@ -47,9 +47,12 @@ pub fn main() u8 {
 
     var vulkan_library = platform.VulkanLibrary.init() catch return 1;
     defer vulkan_library.deinit();
-    const backend = renderer.vulkan.Backend.create(gpa, .{ .io = io, .dir = user_data }, &vulkan_library, &window) catch return 1;
-    defer backend.destroy();
-    _ = backend.drawFrame(clear_color) catch return 1;
+    var gfx = renderer.Renderer.create(gpa, .{ .io = io, .dir = user_data }, &vulkan_library, &window) catch return 1;
+    defer gfx.destroy();
+    var draw_list = renderer.DrawList.init(gpa);
+    defer draw_list.deinit();
+    draw_list.reset(clear_color);
+    _ = gfx.draw(&draw_list) catch return 1;
     const first_frame = std.Io.Timestamp.now(io, .awake);
 
     var cvars = core.CvarRegistry.init(gpa);
@@ -118,11 +121,26 @@ pub fn main() u8 {
         for (0..step.ticks) |_| tick(&rate_log);
         rate_log.frame(elapsed_ns);
         // step.alpha feeds render interpolation once something is drawn.
-        _ = backend.drawFrame(clear_color) catch return 1;
+        buildTestScene(&draw_list, window.pixel_size) catch {
+            core.log.err(.client, "out of memory building the draw list", .{});
+            return 1;
+        };
+        _ = gfx.draw(&draw_list) catch return 1;
         platform.Clock.sleep(accumulator.nsUntilNextTick());
     }
     core.log.info(.client, "window closed, shutting down", .{});
     return 0;
+}
+
+/// Two overlapping panels and a corner marker, so placement, ordering, and
+/// alpha blending are visible until the UI draws real content.
+fn buildTestScene(list: *renderer.DrawList, size: platform.Window.Size) std.mem.Allocator.Error!void {
+    list.reset(clear_color);
+    const width: f32 = @floatFromInt(size.width);
+    const height: f32 = @floatFromInt(size.height);
+    try list.quad(.{ .x = 0, .y = 0, .width = 32, .height = 32 }, .{ 1.0, 1.0, 1.0, 1.0 });
+    try list.quad(.{ .x = width * 0.2, .y = height * 0.2, .width = width * 0.4, .height = height * 0.4 }, .{ 0.8, 0.15, 0.1, 1.0 });
+    try list.quad(.{ .x = width * 0.4, .y = height * 0.4, .width = width * 0.4, .height = height * 0.4 }, .{ 0.1, 0.3, 0.9, 0.5 });
 }
 
 fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {

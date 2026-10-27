@@ -1,18 +1,19 @@
-//! Renderer layer: the Vulkan backend and, later, the drawing interface the
-//! game uses. Vulkan types never leave this layer once that interface exists.
+//! Renderer layer: the drawing interface the game uses, and the Vulkan
+//! backend behind it. Only the interface is public, so Vulkan types never
+//! leave this layer.
 
 const std = @import("std");
 const zpool = @import("zpool");
 const vulkan_bindings = @import("vulkan");
 
-/// The Vulkan backend.
-pub const vulkan = struct {
-    /// Device context, surface, swapchain, pipelines, and frames for one window.
-    pub const Backend = @import("vulkan/Backend.zig");
-};
+/// Draws a window's frames from draw lists.
+pub const Renderer = @import("Renderer.zig");
+/// One frame's drawing, filled by the game.
+pub const DrawList = @import("DrawList.zig");
 
 test {
-    _ = &vulkan.Backend;
+    _ = &Renderer;
+    _ = @import("vulkan/Backend.zig");
     _ = @import("vulkan/Context.zig");
     _ = @import("vulkan/PhysicalDevice.zig");
     _ = @import("vulkan/Swapchain.zig");
