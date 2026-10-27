@@ -7,11 +7,15 @@ const sdl3 = @import("sdl3");
 /// The game window (SDL video lifetime, close, resize, display scale).
 pub const Window = @import("Window.zig");
 
+/// Monotonic nanosecond clock for the client loop.
+pub const Clock = @import("Clock.zig");
+
 /// One input event (keys, mouse, wheel, text) in engine terms.
 pub const InputEvent = @import("InputEvent.zig");
 
 test {
     _ = &Window;
+    _ = &Clock;
     _ = &InputEvent;
     _ = @import("input.zig");
 }

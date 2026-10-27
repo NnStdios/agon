@@ -3,6 +3,7 @@ const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
 const Bindings = @import("Bindings.zig");
+const TickAccumulator = @import("TickAccumulator.zig");
 
 // The client wires every layer; keep each root in the compilation so a layer
 // is never silently pruned (which would also drop its link requirements).
@@ -18,9 +19,8 @@ comptime {
     _ = @import("audio");
 }
 
-/// Event polling interval until the tick loop lands; short enough that
-/// resizing feels live.
-const idle_poll_ms = 10;
+/// Most ticks simulated per frame before the loop drops time instead.
+const max_catch_up_ticks = 8;
 
 /// Run at startup when present in the game tree.
 const autoexec_path = "autoexec.cfg";
@@ -80,18 +80,27 @@ pub fn main() u8 {
 
     var events: std.ArrayList(platform.InputEvent) = .empty;
     defer events.deinit(gpa);
+    var accumulator = TickAccumulator.init(tickRate(&cvars), max_catch_up_ticks);
+    var rate_log = TickRateLog{};
+    var clock = platform.Clock.init();
     while (!window.close_requested) {
-        window.idleEvents(idle_poll_ms, &events, gpa) catch {
+        window.pollEvents(&events, gpa) catch {
             core.log.err(.client, "out of memory queueing input events", .{});
             return 1;
         };
-        for (events.items) |event| {
-            logEvent(event);
-            bindings.handle(event, &commands, console);
-        }
+        for (events.items) |event| bindings.handle(event, &commands, console);
         events.clearRetainingCapacity();
         console.flush() catch {};
         syncRelativeMouse(&window, &cvars);
+
+        accumulator.setRate(tickRate(&cvars));
+        const elapsed_ns = clock.lap();
+        const step = accumulator.advance(elapsed_ns);
+        if (step.dropped > 0) core.log.warn(.client, "fell behind, dropped {d} ticks", .{step.dropped});
+        for (0..step.ticks) |_| tick(&rate_log);
+        rate_log.frame(elapsed_ns);
+        // step.alpha feeds render interpolation once the renderer exists.
+        platform.Clock.sleep(accumulator.nsUntilNextTick());
     }
     core.log.info(.client, "window closed, shutting down", .{});
     return 0;
@@ -116,13 +125,28 @@ fn syncRelativeMouse(window: *platform.Window, cvars: *const core.CvarRegistry) 
     if (wanted != window.relative_mouse) window.setRelativeMouse(wanted);
 }
 
-fn logEvent(event: platform.InputEvent) void {
-    switch (event.kind) {
-        .key => |k| if (!k.repeat) core.log.debug(.client, "input: {s} {s}", .{ @tagName(k.key), if (k.down) "down" else "up" }),
-        .mouse_motion => |m| core.log.debug(.client, "input: mouse motion {d:.1} {d:.1}", .{ m.dx, m.dy }),
-        .wheel => |w| core.log.debug(.client, "input: wheel {d} {d}", .{ w.x, w.y }),
-        .text => |*t| core.log.debug(.client, "input: text \"{s}\"", .{t.slice()}),
+/// One fixed simulation tick; the simulation hooks in here.
+fn tick(rate_log: *TickRateLog) void {
+    rate_log.ticks += 1;
+}
+
+/// Logs the measured tick rate once per second, so a steady loop is visible.
+const TickRateLog = struct {
+    ticks: u32 = 0,
+    window_ns: u64 = 0,
+
+    fn frame(log: *TickRateLog, elapsed_ns: u64) void {
+        log.window_ns += elapsed_ns;
+        if (log.window_ns < std.time.ns_per_s) return;
+        const seconds = @as(f64, @floatFromInt(log.window_ns)) / std.time.ns_per_s;
+        core.log.debug(.client, "{d} ticks in {d:.3} s", .{ log.ticks, seconds });
+        log.* = .{};
     }
+};
+
+fn tickRate(cvars: *const core.CvarRegistry) u32 {
+    const cvar = cvars.get("sv_tickrate") orelse unreachable; // registered by registerEngineCvars
+    return @intCast(cvar.value.integer);
 }
 
 test {

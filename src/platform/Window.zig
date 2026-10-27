@@ -109,13 +109,6 @@ pub fn pollEvents(window: *Window, out: *std.ArrayList(InputEvent), gpa: std.mem
     }
 }
 
-/// Sleeps `ms` milliseconds, then polls like `pollEvents`. For idle loops
-/// with nothing else to do; the tick loop (TODO 2.3) replaces it.
-pub fn idleEvents(window: *Window, ms: u32, out: *std.ArrayList(InputEvent), gpa: std.mem.Allocator) std.mem.Allocator.Error!void {
-    sdl.delay(ms);
-    try window.pollEvents(out, gpa);
-}
-
 /// Hides and confines the cursor and reports raw motion (for mouselook),
 /// or restores the normal cursor. Failure is logged and leaves it as is.
 pub fn setRelativeMouse(window: *Window, enabled: bool) void {

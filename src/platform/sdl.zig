@@ -30,4 +30,5 @@ pub const button_x2 = c.button_x2;
 pub const setWindowRelativeMouseMode = c.setWindowRelativeMouseMode;
 pub const startTextInput = c.startTextInput;
 pub const stopTextInput = c.stopTextInput;
-pub const delay = c.delay;
+pub const getTicksNS = c.getTicksNS;
+pub const delayPrecise = c.delayPrecise;
