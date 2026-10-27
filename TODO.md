@@ -86,7 +86,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 ## Phase 3: Renderer and UI
 
-- [ ] **3.1 Vulkan instance and device** `PLAN FIRST`
+- [x] **3.1 Vulkan instance and device** `PLAN FIRST`
   - Files: `src/renderer/vulkan/Instance.zig`, `Device.zig`, `PhysicalDevice.zig`.
   - Decided: bindings are vulkan-zig (wired to `renderer` as `vulkan`, generated from the pinned Vulkan-Headers). GPU memory uses our own Zig sub-allocator (no VMA, no C++), behind a small renderer-owned interface so it can be swapped later; the plan for 3.1 or the first step that allocates GPU memory says where it lands.
   - Do: instance with validation layers and sync validation (debug builds only), debug messenger, physical device selection (require Vulkan 1.3 with dynamic rendering and synchronization2; clear error otherwise), logical device with graphics and present queues.
@@ -94,7 +94,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **3.2 Swapchain and frame loop** `PLAN FIRST`
   - Files: `src/renderer/vulkan/Swapchain.zig`, `FrameSync.zig`, `src/platform/` (surface creation hook, no SDL types leaking).
-  - Do: surface, swapchain with resize handling, frames in flight, command buffer per frame, dynamic rendering clear to a colour. Find where the ~110 ms of `Window.init` goes (the client logs `startup: window shown in ...`; strace shows SDL loading the NVIDIA GL stack) and cut what the Vulkan window does not need. Vulkan NDC has Y down and Z 0..1; absorb with a negative-height viewport rather than negating world axes, and remember front-face winding flips with it (see `doc/ARCHITECTURE.md`, World conventions).
+  - Do: surface, swapchain with resize handling, frames in flight, command buffer per frame, dynamic rendering clear to a colour. Find where the ~110 ms of `Window.init` goes (the client logs `startup: window shown in ...`; strace shows SDL loading the NVIDIA GL stack) and cut what the Vulkan window does not need. Vulkan bring-up then costs another ~105 ms between instance and device creation even in release (mostly NVIDIA driver init in GPU queries); measure it and move `renderer.vulkan.Context.create` off the main thread's critical path if that keeps the window responsive. Vulkan NDC has Y down and Z 0..1; absorb with a negative-height viewport rather than negating world axes, and remember front-face winding flips with it (see `doc/ARCHITECTURE.md`, World conventions).
   - Done when: colour clear runs with no validation errors, resizing works, startup time is logged.
 
 - [ ] **3.3 Slang shaders, first triangle, pipeline cache**

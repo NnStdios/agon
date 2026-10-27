@@ -2,6 +2,7 @@
 const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
+const renderer = @import("renderer");
 const Bindings = @import("Bindings.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
 
@@ -37,6 +38,11 @@ pub fn main() u8 {
     const window_shown = std.Io.Timestamp.now(io, .awake);
 
     const gpa = std.heap.smp_allocator;
+
+    var vulkan_library = platform.VulkanLibrary.init() catch return 1;
+    defer vulkan_library.deinit();
+    const gpu = renderer.vulkan.Context.create(gpa, &vulkan_library) catch return 1;
+    defer gpu.destroy(gpa);
 
     var cvars = core.CvarRegistry.init(gpa);
     defer cvars.deinit();

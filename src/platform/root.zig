@@ -13,10 +13,14 @@ pub const Clock = @import("Clock.zig");
 /// One input event (keys, mouse, wheel, text) in engine terms.
 pub const InputEvent = @import("InputEvent.zig");
 
+/// The Vulkan loader entry point and windowing-system queries for the renderer.
+pub const VulkanLibrary = @import("VulkanLibrary.zig");
+
 test {
     _ = &Window;
     _ = &Clock;
     _ = &InputEvent;
+    _ = &VulkanLibrary;
     _ = @import("input.zig");
 }
 

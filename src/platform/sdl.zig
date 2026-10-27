@@ -32,3 +32,4 @@ pub const startTextInput = c.startTextInput;
 pub const stopTextInput = c.stopTextInput;
 pub const getTicksNS = c.getTicksNS;
 pub const delayPrecise = c.delayPrecise;
+pub const vk = c.vk;
