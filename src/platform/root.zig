@@ -7,8 +7,13 @@ const sdl3 = @import("sdl3");
 /// The game window (SDL video lifetime, close, resize, display scale).
 pub const Window = @import("Window.zig");
 
+/// One input event (keys, mouse, wheel, text) in engine terms.
+pub const InputEvent = @import("InputEvent.zig");
+
 test {
     _ = &Window;
+    _ = &InputEvent;
+    _ = @import("input.zig");
 }
 
 test "zig-sdl3 compiles on this Zig version" {

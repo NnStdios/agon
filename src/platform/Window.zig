@@ -6,6 +6,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const core = @import("core");
 const sdl = @import("sdl.zig");
+const input = @import("input.zig");
+const InputEvent = @import("InputEvent.zig");
 
 const log = core.log;
 
@@ -41,6 +43,9 @@ pixel_size: Size,
 display_scale: f32,
 /// Set once the user or the OS asks the window to close.
 close_requested: bool = false,
+/// Whether the cursor is hidden and motion reported raw (`setRelativeMouse`).
+relative_mouse: bool = false,
+wheel_remainder: input.WheelRemainder = .{},
 
 /// Initialises SDL video and opens a visible, resizable, high-DPI window.
 /// Call this first at startup so the window appears before slow work.
@@ -95,17 +100,38 @@ pub fn deinit(window: *Window) void {
     sdl.quit();
 }
 
-/// Handles every queued event without blocking.
-pub fn pollEvents(window: *Window) void {
+/// Handles every queued event without blocking, appending input events
+/// to `out` in arrival order; `gpa` only grows `out`, so none is dropped.
+pub fn pollEvents(window: *Window, out: *std.ArrayList(InputEvent), gpa: std.mem.Allocator) std.mem.Allocator.Error!void {
     var event: sdl.Event = undefined;
-    while (sdl.pollEvent(&event)) window.handleEvent(&event);
+    while (sdl.pollEvent(&event)) {
+        window.handleEvent(&event);
+        try input.translate(&event, &window.wheel_remainder, out, gpa);
+    }
 }
 
-/// Sleeps `ms` milliseconds, then handles every queued event. For idle
-/// loops with nothing else to do; the tick loop (TODO 2.3) replaces it.
-pub fn idleEvents(window: *Window, ms: u32) void {
+/// Sleeps `ms` milliseconds, then polls like `pollEvents`. For idle loops
+/// with nothing else to do; the tick loop (TODO 2.3) replaces it.
+pub fn idleEvents(window: *Window, ms: u32, out: *std.ArrayList(InputEvent), gpa: std.mem.Allocator) std.mem.Allocator.Error!void {
     sdl.delay(ms);
-    window.pollEvents();
+    try window.pollEvents(out, gpa);
+}
+
+/// Hides and confines the cursor and reports raw motion (for mouselook),
+/// or restores the normal cursor. Failure is logged and leaves it as is.
+pub fn setRelativeMouse(window: *Window, enabled: bool) void {
+    sdl.setWindowRelativeMouseMode(window.handle, enabled) catch {
+        log.warn(.platform, "relative mouse mode change failed: {s}", .{sdlError()});
+        return;
+    };
+    window.relative_mouse = enabled;
+}
+
+/// Starts or stops text events (`InputEvent.Kind.text`); off by default,
+/// since it can open an on-screen keyboard or IME. Failure is logged.
+pub fn setTextInput(window: *Window, enabled: bool) void {
+    const result = if (enabled) sdl.startTextInput(window.handle) else sdl.stopTextInput(window.handle);
+    result catch log.warn(.platform, "text input change failed: {s}", .{sdlError()});
 }
 
 fn handleEvent(window: *Window, event: *const sdl.Event) void {

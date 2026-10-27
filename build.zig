@@ -24,7 +24,7 @@ const layers = [_]LayerSpec{
 };
 
 /// Declares the layered module graph, the `client` and `server` executables,
-/// a `run` step for the client, and one test binary per layer.
+/// a `run` step for the client, and test binaries per layer and for the client.
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -90,6 +90,8 @@ pub fn build(b: *std.Build) void {
         const layer_tests = b.addTest(.{ .root_module = layer_mods[i] });
         test_step.dependOn(&b.addRunArtifact(layer_tests).step);
     }
+    const client_tests = b.addTest(.{ .root_module = client_mod });
+    test_step.dependOn(&b.addRunArtifact(client_tests).step);
 }
 
 fn layerModule(specs: []const LayerSpec, mods: []*std.Build.Module, name: []const u8) *std.Build.Module {
