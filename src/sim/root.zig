@@ -16,9 +16,13 @@ pub const InputCommand = @import("InputCommand.zig").InputCommand;
 /// Index of a player slot in the `World`.
 pub const PlayerId = @import("components.zig").PlayerId;
 
+/// Every tunable movement value, with module and cvar overrides.
+pub const MovementParams = @import("MovementParams.zig").MovementParams;
+
 test {
     _ = @import("World.zig");
     _ = @import("InputCommand.zig");
+    _ = @import("MovementParams.zig");
     _ = @import("ecs/sparse_set.zig");
     _ = @import("ecs/ecs.zig");
 }

@@ -183,7 +183,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: `World` holds the ECS, tick counter, and players. `tick(inputs)` advances one fixed step. Define `InputCommand` (tick, move axes, view angles, buttons bitset, buffered wheel/jump events) with bit-level serialization. No platform imports.
   - Done when: a test advances N ticks; `InputCommand` round-trip test passes.
 
-- [ ] **4.3 MovementParams**
+- [x] **4.3 MovementParams**
   - Files: `src/sim/MovementParams.zig`.
   - Do: a struct holding every tunable movement value with doc comments and defaults, plus a way to override fields from cvars or a module-provided table. Prefer more knobs over fewer: gravity, ground and air acceleration, friction and stop speed, speed caps, jump rules, duck rules, autohop on/off, input buffering window, step height, slope limits. Defaults feel roughly like Counter-Strike 1.6 (snappy, light). Do not write the movement algorithm here.
   - Done when: struct compiles, defaults are documented, override mechanism is tested.
@@ -206,7 +206,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **4.7 Movement: ground**
   - Files: `src/sim/movement/PlayerState.zig`, `PlayerMover.zig`, `ground.zig`.
-  - Do: `PlayerMover.step(PlayerState, InputCommand, MovementParams, CollisionWorld) -> PlayerState`. Implement ground movement only: acceleration, friction, stop speed, speed cap, ground detection. Parameters only, no wall-clock time, no globals. Register `PlayerState` as a component in `src/sim/components.zig` and run the mover from `World.tick`.
+  - Do: `PlayerMover.step(PlayerState, InputCommand, MovementParams, CollisionWorld) -> PlayerState`. Implement ground movement only: acceleration, friction, stop speed, speed cap, ground detection. Parameters only, no wall-clock time, no globals. Register `PlayerState` as a component in `src/sim/components.zig` and run the mover from `World.tick`, with the `MovementParams` taken from a new `World.Config` field.
   - Done when: headless tests with scripted inputs: standing still, accelerating to the cap, friction stopping, results identical for identical inputs. (Feel is judged by the human at step 10.2.)
 
 - [ ] **4.8 Movement: air, jump, input buffering**
@@ -510,7 +510,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 
 - [ ] **10.5 Dedicated server configuration**
   - Files: `src/server/ServerConfig.zig`, `doc/SERVER.md`.
-  - Do: a documented server config file covering tick rate, max players, module list, map rotation, and movement overrides. Tick rate and max players feed `World.Config`.
+  - Do: a documented server config file covering tick rate, max players, module list, map rotation, and movement overrides. Tick rate and max players feed `World.Config`. Movement overrides: apply module tables with `MovementParams.set`, pass the result to `MovementParams.registerCvars` as the base, and build the world's params with `MovementParams.fromCvars` after the config file and environment load.
   - Done when: a server is fully configured from config and environment alone.
 
 - [ ] **10.6 Remote admin console**
