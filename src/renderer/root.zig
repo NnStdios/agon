@@ -23,6 +23,7 @@ test {
     _ = @import("vulkan/RangeAllocator.zig");
     _ = @import("vulkan/Textures.zig");
     _ = &Texture;
+    _ = @import("Batcher2d.zig");
 }
 
 test "zpool compiles on this Zig version" {

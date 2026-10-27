@@ -140,9 +140,10 @@ pub fn main() u8 {
     return 0;
 }
 
-/// Two overlapping panels, a corner marker, and a texture over them, so
-/// placement, ordering, alpha blending, and sampling are visible until the
-/// UI draws real content.
+/// Two overlapping panels, a corner marker, a texture over them, and a
+/// clipped copy of it in the bottom-left corner, so placement, ordering,
+/// alpha blending, sampling, and clipping are visible until the UI draws
+/// real content.
 fn buildTestScene(list: *renderer.DrawList, size: platform.Window.Size, texture: ?renderer.Texture) std.mem.Allocator.Error!void {
     list.reset(clear_color);
     const width: f32 = @floatFromInt(size.width);
@@ -153,6 +154,9 @@ fn buildTestScene(list: *renderer.DrawList, size: platform.Window.Size, texture:
     const shown = texture orelse return;
     const side = 256;
     try list.texturedQuad(.{ .x = width * 0.5 - side / 2, .y = height * 0.5 - side / 2, .width = side, .height = side }, shown, .full_uv, .{ 1, 1, 1, 1 });
+    list.setClip(.{ .x = 0, .y = height - side / 2, .width = side / 2, .height = side / 2 });
+    try list.texturedQuad(.{ .x = 0, .y = height - side, .width = side, .height = side }, shown, .full_uv, .{ 1, 1, 1, 1 });
+    list.setClip(null);
 }
 
 /// A texture from a PNG in the game tree, or null (logged) when it is

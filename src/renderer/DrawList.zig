@@ -32,6 +32,8 @@ pub const Quad = struct {
     texture: ?Texture = null,
     /// The part of `texture` to show, 0..1 from its top-left.
     uv: Rect = Rect.full_uv,
+    /// Only pixels inside this window-pixel rectangle are drawn; null draws anywhere.
+    clip: ?Rect = null,
 };
 
 gpa: std.mem.Allocator,
@@ -39,6 +41,8 @@ gpa: std.mem.Allocator,
 clear_color: Color = .{ 0, 0, 0, 1 },
 /// Drawn in order, later quads over earlier ones.
 quads: std.ArrayList(Quad) = .empty,
+/// Given to every quad added from now on; see `setClip`.
+clip: ?Rect = null,
 
 /// An empty list cleared to black.
 pub fn init(gpa: std.mem.Allocator) DrawList {
@@ -53,17 +57,24 @@ pub fn deinit(list: *DrawList) void {
 /// Empties the list for a new frame cleared to `clear_color`, keeping its memory.
 pub fn reset(list: *DrawList, clear_color: Color) void {
     list.clear_color = clear_color;
+    list.clip = null;
     list.quads.clearRetainingCapacity();
+}
+
+/// Clips every quad added after this call to `clip` (window pixels), or
+/// stops clipping when null. Quads added before keep their own clip.
+pub fn setClip(list: *DrawList, clip: ?Rect) void {
+    list.clip = clip;
 }
 
 /// Adds a solid quad on top of everything added so far.
 pub fn quad(list: *DrawList, rect: Rect, color: Color) std.mem.Allocator.Error!void {
-    try list.quads.append(list.gpa, .{ .rect = rect, .color = color });
+    try list.quads.append(list.gpa, .{ .rect = rect, .color = color, .clip = list.clip });
 }
 
 /// Adds the `uv` part of `texture`, tinted by `color` (white shows it
 /// as is), on top of everything added so far. `texture` must stay alive
 /// until the list is drawn.
 pub fn texturedQuad(list: *DrawList, rect: Rect, texture: Texture, uv: Rect, color: Color) std.mem.Allocator.Error!void {
-    try list.quads.append(list.gpa, .{ .rect = rect, .color = color, .texture = texture, .uv = uv });
+    try list.quads.append(list.gpa, .{ .rect = rect, .color = color, .texture = texture, .uv = uv, .clip = list.clip });
 }

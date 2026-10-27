@@ -114,7 +114,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: this is the first GPU allocation, so add the GPU memory allocator here: a small renderer-owned interface (`src/renderer/vulkan/GpuAllocator.zig`) and our own block sub-allocator behind it (see `doc/ARCHITECTURE.md`, Graphics), with tests for its block splitting and freeing.
   - Done when: a texture loaded from PNG draws; a test shows a stale handle is rejected after free and reuse (a thin test of our usage is enough if zpool already provides it).
 
-- [ ] **3.6 2D batcher**
+- [x] **3.6 2D batcher**
   - Files: `src/renderer/Batcher2d.zig`.
   - Do: batched quads (position, uv, colour, texture, clip rect) written to one dynamic vertex buffer per frame, split only on texture or clip change.
   - Do: textures are bindless (3.5), so put the texture slot (`Textures.descriptorIndex`) in each vertex and split batches on clip changes only; `quad.slang` already samples with `NonUniformResourceIndex`. Take the vertex buffer memory from `GpuAllocator` (`.host_visible`, one region per frame in flight).

@@ -1,5 +1,5 @@
 //! The Vulkan backend for one window: device context, surface, swapchain,
-//! GPU memory, textures, pipelines, and frames in flight. Rebuilds the swapchain when the window
+//! GPU memory, textures, pipelines, frames in flight, and the 2D batches. Rebuilds the swapchain when the window
 //! resizes or the driver reports it stale, and skips drawing while minimised.
 
 const std = @import("std");
@@ -14,11 +14,14 @@ const Pipeline = @import("Pipeline.zig");
 const PipelineCache = @import("PipelineCache.zig");
 const GpuAllocator = @import("GpuAllocator.zig");
 const Textures = @import("Textures.zig");
+const DynamicBuffer = @import("DynamicBuffer.zig");
 const barrier = @import("barrier.zig");
+const Batcher2d = @import("../Batcher2d.zig");
 const DrawList = @import("../DrawList.zig");
 const Texture = @import("../Texture.zig");
 
 const log = core.log;
+const Mat4 = core.math.Mat4;
 
 /// Heap-allocated (it holds the context's pointer-stable dispatch tables);
 /// create with `create`, free with `destroy` before the window and Vulkan
@@ -33,7 +36,7 @@ pub const TextureError = Textures.Error;
 
 /// Drawing failures that end rendering (device lost, out of memory, ...);
 /// the reason is logged before returning.
-pub const DrawError = error{GpuFailed} || Swapchain.Error || Pipeline.Error;
+pub const DrawError = error{GpuFailed} || Swapchain.Error || Pipeline.Error || DynamicBuffer.Error;
 
 /// Where the backend keeps files between launches.
 pub const Storage = struct {
@@ -53,6 +56,9 @@ frames: FrameSync,
 pipeline_cache: PipelineCache,
 gpu_allocator: GpuAllocator,
 textures: Textures,
+batcher: Batcher2d,
+/// One per frame in flight, so the CPU never writes vertices the GPU is still reading.
+vertex_buffers: [FrameSync.frames_in_flight]DynamicBuffer = @splat(.init(.{ .vertex_buffer = true })),
 /// Built with the first swapchain, since it needs the swapchain's format.
 quad_pipeline: ?Pipeline = null,
 /// Set when present or acquire reports the swapchain no longer matches.
@@ -85,6 +91,7 @@ pub fn create(gpa: std.mem.Allocator, storage: Storage, library: *const platform
         .pipeline_cache = pipeline_cache,
         .gpu_allocator = .init(gpa, context),
         .textures = undefined,
+        .batcher = .init(gpa),
     };
     errdefer backend.gpu_allocator.deinit();
     backend.textures = try .init(gpa, context, &backend.gpu_allocator);
@@ -99,6 +106,8 @@ pub fn destroy(backend: *Backend) void {
     device.api().deviceWaitIdle() catch |err| log.warn(.render, "vkDeviceWaitIdle failed during shutdown: {t}", .{err});
     if (backend.storage.dir) |dir| backend.pipeline_cache.save(backend.gpa, backend.storage.io, device, dir);
     if (backend.quad_pipeline) |*pipeline| pipeline.deinit(device);
+    for (&backend.vertex_buffers) |*buffer| buffer.deinit(context, &backend.gpu_allocator);
+    backend.batcher.deinit();
     backend.textures.deinit(context, &backend.gpu_allocator);
     backend.gpu_allocator.deinit();
     backend.pipeline_cache.deinit(device);
@@ -128,6 +137,8 @@ pub fn drawFrame(backend: *Backend, list: *const DrawList) DrawError!bool {
     const frame = backend.frames.current();
 
     _ = vkd.waitForFences(&.{frame.done}, .true, std.math.maxInt(u64)) catch |err| return gpuFailed("waiting for a frame", err);
+    // After the fence wait: the GPU is done with this frame's vertex buffer.
+    const vertex_buffer = try backend.uploadVertices(list);
     const acquired = vkd.acquireNextImageKHR(swapchain.handle, std.math.maxInt(u64), frame.image_acquired, .null) catch |err| switch (err) {
         error.OutOfDateKHR => {
             backend.stale = true;
@@ -140,7 +151,7 @@ pub fn drawFrame(backend: *Backend, list: *const DrawList) DrawError!bool {
     vkd.resetFences(&.{frame.done}) catch |err| return gpuFailed("resetting a fence", err);
 
     const image = acquired.image_index;
-    backend.recordFrame(frame, swapchain, image, list) catch |err| return gpuFailed("recording a frame", err);
+    backend.recordFrame(frame, swapchain, image, list.clear_color, vertex_buffer) catch |err| return gpuFailed("recording a frame", err);
 
     const wait = [_]vk.SemaphoreSubmitInfo{.{
         .semaphore = frame.image_acquired,
@@ -221,6 +232,8 @@ fn matchPipelines(backend: *Backend, format: vk.Format) Pipeline.Error!void {
         .vertex_entry = "vertexMain",
         .fragment_entry = "fragmentMain",
         .color_format = format,
+        .vertex_attributes = &vertex_attributes,
+        .vertex_stride = @sizeOf(Batcher2d.Vertex),
         .vertex_push_constant_size = @sizeOf(QuadConstants),
         .set_layouts = &.{backend.textures.set_layout},
         .alpha_blend = true,
@@ -231,18 +244,32 @@ fn matchPipelines(backend: *Backend, format: vk.Format) Pipeline.Error!void {
     log.debug(.render, "quad pipeline built in {d} us", .{start.untilNow(io, .awake).toMicroseconds()});
 }
 
-/// One quad's push constants; must match `QuadConstants` in `shaders/quad.slang`.
+/// The quad pipeline's push constants; must match `QuadConstants` in `shaders/quad.slang`.
 const QuadConstants = extern struct {
-    color: DrawList.Color,
-    rect_min: [2]f32,
-    rect_size: [2]f32,
-    target_size: [2]f32,
-    uv_min: [2]f32,
-    uv_size: [2]f32,
-    texture: u32,
+    /// Window pixels to clip space; uploaded as-is, see the shader's header.
+    projection: Mat4,
 };
 
-fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *const Swapchain, image: u32, list: *const DrawList) !void {
+/// `Batcher2d.Vertex` as the quad shader reads it.
+const vertex_attributes = [_]vk.VertexInputAttributeDescription{
+    .{ .location = 0, .binding = 0, .format = .r32g32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "position") },
+    .{ .location = 1, .binding = 0, .format = .r32g32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "uv") },
+    .{ .location = 2, .binding = 0, .format = .r32g32b32a32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "color") },
+    .{ .location = 3, .binding = 0, .format = .r32_uint, .offset = @offsetOf(Batcher2d.Vertex, "texture") },
+};
+
+/// Batches `list` and copies its vertices into the current frame's
+/// buffer, which the GPU must be done with. Returns that buffer.
+fn uploadVertices(backend: *Backend, list: *const DrawList) DrawError!vk.Buffer {
+    try backend.batcher.build(list, backend);
+    const bytes = std.mem.sliceAsBytes(backend.batcher.vertices.items);
+    const buffer = &backend.vertex_buffers[backend.frames.index];
+    const mapped = try buffer.reserve(backend.context, &backend.gpu_allocator, bytes.len);
+    @memcpy(mapped[0..bytes.len], bytes);
+    return buffer.handle;
+}
+
+fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *const Swapchain, image: u32, clear_color: DrawList.Color, vertex_buffer: vk.Buffer) !void {
     const vkd = backend.context.device.api();
     const command_buffer = frame.command_buffer;
     try vkd.resetCommandPool(frame.command_pool, .{});
@@ -263,7 +290,7 @@ fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *con
         .resolve_image_layout = .undefined,
         .load_op = .clear,
         .store_op = .store,
-        .clear_value = .{ .color = .{ .float_32 = list.clear_color } },
+        .clear_value = .{ .color = .{ .float_32 = clear_color } },
     }};
     const area: vk.Rect2D = .{ .offset = .{ .x = 0, .y = 0 }, .extent = swapchain.extent };
     vkd.cmdBeginRendering(command_buffer, &.{
@@ -277,20 +304,18 @@ fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *con
     vkd.cmdBindPipeline(command_buffer, .graphics, pipeline.handle);
     vkd.cmdBindDescriptorSets(command_buffer, .graphics, pipeline.layout, 0, &.{backend.textures.set}, null);
     vkd.cmdSetViewport(command_buffer, 0, &.{Pipeline.flippedViewport(swapchain.extent)});
-    vkd.cmdSetScissor(command_buffer, 0, &.{area});
-    const target_size: [2]f32 = .{ @floatFromInt(swapchain.extent.width), @floatFromInt(swapchain.extent.height) };
-    for (list.quads.items) |quad| {
-        const constants: QuadConstants = .{
-            .color = quad.color,
-            .rect_min = .{ quad.rect.x, quad.rect.y },
-            .rect_size = .{ quad.rect.width, quad.rect.height },
-            .target_size = target_size,
-            .uv_min = .{ quad.uv.x, quad.uv.y },
-            .uv_size = .{ quad.uv.width, quad.uv.height },
-            .texture = backend.textureIndex(quad.texture),
-        };
-        vkd.cmdPushConstants(command_buffer, pipeline.layout, .{ .vertex = true }, 0, @sizeOf(QuadConstants), &constants);
-        vkd.cmdDraw(command_buffer, 6, 1, 0, 0);
+    vkd.cmdBindVertexBuffers(command_buffer, 0, &.{vertex_buffer}, &.{0});
+    const width: f32 = @floatFromInt(swapchain.extent.width);
+    const height: f32 = @floatFromInt(swapchain.extent.height);
+    const constants: QuadConstants = .{ .projection = .orthographic(0, width, 0, height, 0, 1) };
+    vkd.cmdPushConstants(command_buffer, pipeline.layout, .{ .vertex = true }, 0, @sizeOf(QuadConstants), &constants);
+    for (backend.batcher.batches.items) |batch| {
+        const clip = Batcher2d.clipPixels(batch.clip, swapchain.extent.width, swapchain.extent.height);
+        vkd.cmdSetScissor(command_buffer, 0, &.{.{
+            .offset = .{ .x = @intCast(clip.x), .y = @intCast(clip.y) },
+            .extent = .{ .width = clip.width, .height = clip.height },
+        }});
+        vkd.cmdDraw(command_buffer, batch.vertex_count, 1, batch.first_vertex, 0);
     }
     vkd.cmdEndRendering(command_buffer);
     barrier.transition(vkd, command_buffer, swapchain.images[image], .{
@@ -302,9 +327,9 @@ fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *con
     try vkd.endCommandBuffer(command_buffer);
 }
 
-/// The descriptor slot for `texture`, falling back to white (logged once)
+/// The descriptor slot for `texture` (`Batcher2d.build` calls it), falling back to white (logged once)
 /// for a texture that was destroyed while a draw list still held it.
-fn textureIndex(backend: *Backend, texture: ?Texture) u32 {
+pub fn textureIndex(backend: *Backend, texture: ?Texture) u32 {
     return backend.textures.descriptorIndex(texture) orelse {
         if (!backend.warned_stale_texture) {
             log.warn(.render, "a draw list used destroyed texture {f}; drawing it white (logged once)", .{texture.?.handle});

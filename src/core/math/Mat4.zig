@@ -36,6 +36,13 @@ pub const Mat4 = extern struct {
         return fromZmath(zm.quatToMat(q.toF32x4()));
     }
 
+    /// Orthographic projection for a +Y-up clip space with depth 0..1: x maps
+    /// `left..right` to -1..1, y maps `top..bottom` to 1..-1, and z maps
+    /// `near..far` to 0..1. `near` and `far` must differ.
+    pub fn orthographic(left: f32, right: f32, top: f32, bottom: f32, near: f32, far: f32) Mat4 {
+        return fromZmath(zm.orthographicOffCenterLh(left, right, top, bottom, near, far));
+    }
+
     /// Composition that applies `a` first, then `b`.
     pub fn mul(a: Mat4, b: Mat4) Mat4 {
         return fromZmath(zm.mul(a.toZmath(), b.toZmath()));
@@ -140,6 +147,22 @@ test "Mat4 fromQuat matches Quat rotate" {
     try std.testing.expectApproxEqAbs(want.x, r.x, 1e-5);
     try std.testing.expectApproxEqAbs(want.y, r.y, 1e-5);
     try std.testing.expectApproxEqAbs(want.z, r.z, 1e-5);
+}
+
+test "Mat4 orthographic maps a pixel rectangle with +Y down onto clip space" {
+    const o = Mat4.orthographic(0, 800, 0, 600, 0, 1);
+    const top_left = o.transformPoint(.{ .x = 0, .y = 0, .z = 0 });
+    try std.testing.expectApproxEqAbs(@as(f32, -1), top_left.x, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), top_left.y, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), top_left.z, 1e-6);
+    const bottom_right = o.transformPoint(.{ .x = 800, .y = 600, .z = 1 });
+    try std.testing.expectApproxEqAbs(@as(f32, 1), bottom_right.x, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, -1), bottom_right.y, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), bottom_right.z, 1e-6);
+    const center = o.transformPoint(.{ .x = 400, .y = 300, .z = 0.5 });
+    try std.testing.expectApproxEqAbs(@as(f32, 0), center.x, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), center.y, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), center.z, 1e-6);
 }
 
 test "Mat4 invert undoes translation" {
