@@ -139,6 +139,7 @@ These are cheap now and expensive later.
    - how you verified it
    - gotchas added to `doc/ZIG_NOTES.md`
    - notes for the human (questions, concerns, follow-ups)
+   - whether now is a good point to compact the conversation: recommend it when the step is committed, nothing is pending, and its history would not help the next step (the next step reads `TODO.md` and the code fresh). Say so when it is not (an open review, a half-verified fix, a question awaiting an answer).
 7. **Stop.** Wait for the human. Review feedback is implemented as a new commit on top.
 
 If a step is too big or its instructions seem wrong, stop and say so instead of improvising.
