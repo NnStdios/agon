@@ -45,7 +45,6 @@ display_scale: f32,
 close_requested: bool = false,
 /// Whether the cursor is hidden and motion reported raw (`setRelativeMouse`).
 relative_mouse: bool = false,
-wheel_remainder: input.WheelRemainder = .{},
 
 /// Initialises SDL video and opens a visible, resizable, high-DPI window.
 /// Call this first at startup so the window appears before slow work.
@@ -106,7 +105,7 @@ pub fn pollEvents(window: *Window, out: *std.ArrayList(InputEvent), gpa: std.mem
     var event: sdl.Event = undefined;
     while (sdl.pollEvent(&event)) {
         window.handleEvent(&event);
-        try input.translate(&event, &window.wheel_remainder, out, gpa);
+        try input.translate(&event, out, gpa);
     }
 }
 

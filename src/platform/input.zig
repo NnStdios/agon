@@ -7,14 +7,10 @@ const InputEvent = @import("InputEvent.zig");
 
 const Key = InputEvent.Key;
 
-/// Fractional wheel travel not yet worth a whole notch, per axis.
-pub const WheelRemainder = struct { x: f32 = 0, y: f32 = 0 };
-
 /// Appends the input events `event` produces to `out`; non-input events
 /// append nothing. Allocates through `gpa` only to grow `out`.
 pub fn translate(
     event: *const sdl.Event,
-    wheel: *WheelRemainder,
     out: *std.ArrayList(InputEvent),
     gpa: std.mem.Allocator,
 ) std.mem.Allocator.Error!void {
@@ -39,9 +35,10 @@ pub fn translate(
             .dy = event.motion.yrel,
         } } }),
         .mouse_wheel => {
-            const sign: f32 = if (event.wheel.direction == .flipped) -1 else 1;
-            const x = takeNotches(&wheel.x, sign * event.wheel.x);
-            const y = takeNotches(&wheel.y, sign * event.wheel.y);
+            // SDL accumulates smooth scrolling into whole notches, so no notch is lost.
+            const sign: i32 = if (event.wheel.direction == .flipped) -1 else 1;
+            const x = sign * event.wheel.integer_x;
+            const y = sign * event.wheel.integer_y;
             if (x == 0 and y == 0) return;
             try out.append(gpa, .{ .time_ns = event.wheel.timestamp, .kind = .{ .wheel = .{ .x = x, .y = y } } });
         },
@@ -51,15 +48,6 @@ pub fn translate(
         },
         else => {},
     }
-}
-
-/// Adds `delta` to `remainder` and removes the whole notches it now holds,
-/// so smooth-scrolling devices still produce every notch exactly once.
-fn takeNotches(remainder: *f32, delta: f32) i32 {
-    remainder.* += delta;
-    const notches = @trunc(remainder.*);
-    remainder.* -= notches;
-    return @intFromFloat(notches);
 }
 
 fn appendText(text: []const u8, time_ns: u64, out: *std.ArrayList(InputEvent), gpa: std.mem.Allocator) std.mem.Allocator.Error!void {
@@ -117,33 +105,23 @@ const scancode_keys = blk: {
     break :blk table;
 };
 
-test "takeNotches carries fractions so smooth scrolling loses no notch" {
-    var remainder: f32 = 0;
-    try std.testing.expectEqual(@as(i32, 0), takeNotches(&remainder, 0.5));
-    try std.testing.expectEqual(@as(i32, 1), takeNotches(&remainder, 0.75));
-    try std.testing.expectEqual(@as(i32, 3), takeNotches(&remainder, 2.75));
-    try std.testing.expectEqual(@as(i32, -1), takeNotches(&remainder, -1.5));
-    try std.testing.expectEqual(@as(i32, 0), takeNotches(&remainder, 0));
-}
-
 test "translate queues every wheel event and splits long text" {
     const gpa = std.testing.allocator;
     var out: std.ArrayList(InputEvent) = .empty;
     defer out.deinit(gpa);
-    var wheel: WheelRemainder = .{};
 
     var event: sdl.Event = undefined;
     event.wheel = std.mem.zeroes(@TypeOf(event.wheel));
     event.wheel.type = .mouse_wheel;
-    event.wheel.y = 1;
-    for (0..100) |_| try translate(&event, &wheel, &out, gpa);
+    event.wheel.integer_y = 1;
+    for (0..100) |_| try translate(&event, &out, gpa);
     try std.testing.expectEqual(@as(usize, 100), out.items.len);
 
     out.clearRetainingCapacity();
     event.text = std.mem.zeroes(@TypeOf(event.text));
     event.text.type = .text_input;
     event.text.text = "0123456789abcdefghij";
-    try translate(&event, &wheel, &out, gpa);
+    try translate(&event, &out, gpa);
     try std.testing.expectEqual(@as(usize, 2), out.items.len);
     try std.testing.expectEqualStrings("0123456789abcde", out.items[0].kind.text.slice());
     try std.testing.expectEqualStrings("fghij", out.items[1].kind.text.slice());

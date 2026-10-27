@@ -72,14 +72,14 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: using zsdl, create an SDL3 window on native Wayland (verify the Wayland driver is in use and log it), handling close, resize, and DPI scale. Show the window **before** other initialisation. SDL and zsdl types must not appear outside `platform/`.
   - Done when: a window opens, resizes, closes cleanly; the log states the video driver in use.
 
-- [ ] **2.2 Input events and bindings**
+- [x] **2.2 Input events and bindings**
   - Files: `src/platform/InputEvent.zig`, `src/platform/input.zig`, `src/client/Bindings.zig`.
   - Do: translate SDL events into our own input events (keys, mouse buttons, wheel, relative mouse motion, text input; gamepad can wait). Relative mouse mode toggle. Wheel events are queued, never dropped, so the sim can buffer them. Add `bind <key> <command>` and `unbind` commands on top of `CommandRegistry`. Two console follow-ups land here: move the `exec_depth` guard from `cmdExec` into `executeLocated` so any command-running-command path is depth-capped (binds would otherwise recurse unbounded), and add `CommandRegistry.verifyNoShadows()` (no command name may be a cvar) called once at bootstrap, since a cvar registered after a same-named command is still silently shadowed.
   - Done when: a debug log shows events; bind/unbind work; every wheel event is captured. Test the binding table.
 
 - [ ] **2.3 Main loop and timing**
   - Files: `src/platform/Clock.zig`, `src/client/TickAccumulator.zig`, `src/client/main.zig`.
-  - Do: a client main loop with a high-resolution clock and a fixed-tick accumulator producing `tick` callbacks at `sv_tickrate` plus a render interpolation alpha. Cap on catch-up ticks to avoid a spiral of death.
+  - Do: a client main loop with a high-resolution clock and a fixed-tick accumulator producing `tick` callbacks at `sv_tickrate` plus a render interpolation alpha. Cap on catch-up ticks to avoid a spiral of death. Drop the client's temporary per-event input debug log from 2.2 (`logEvent` in `src/client/main.zig`; mouse motion floods it).
   - Done when: tests for the accumulator (exact tick counts over simulated time, alpha range, catch-up cap); a log shows steady ticks while the window runs.
 
 ---
