@@ -30,6 +30,10 @@
             .url = "git+https://github.com/nnra6864/zig-box3d#b5fb3c35f472b8275c708d8c85b14c6ccdd76dfb",
             .hash = "zig_box3d-0.1.0-55P_xs3kBgBiULpFIajVeOZbISuo7JZdI3_saPtTDRiU",
         },
+        .vulkan = .{
+            .url = "git+https://github.com/Snektron/vulkan-zig?ref=zig-0.17-compat#1fa628fd49d89468241c2cab14bad41a312e79fc",
+            .hash = "vulkan-0.0.0-r7Ytxy2BAwCPqBJUCXp6XXMwWqFD3DNrMLWWQvRRSXOC",
+        },
     },
     .minimum_zig_version = "0.17.0",
     .paths = .{""},
