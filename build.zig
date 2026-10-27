@@ -56,7 +56,8 @@ pub fn build(b: *std.Build) void {
     platform_mod.addImport("sdl3", b.dependency("zig_sdl3", .{
         .target = target,
         .optimize = optimize,
-        .system_sdl = true,
+        // Linux distributions ship SDL; elsewhere it is built from source.
+        .system_sdl = target.result.os.tag == .linux,
     }).module("sdl3"));
     layerModule(&layers, &layer_mods, "physics").addImport("box3d", b.dependency("zig_box3d", .{
         .target = target,
@@ -113,34 +114,56 @@ pub fn build(b: *std.Build) void {
     }
     const client_tests = b.addTest(.{ .root_module = client_mod });
     test_step.dependOn(&b.addRunArtifact(client_tests).step);
-    const shaderc_tests = b.addTest(.{ .root_module = shaderc.root_module });
-    test_step.dependOn(&b.addRunArtifact(shaderc_tests).step);
+    const shaderc_tests = b.addTest(.{ .root_module = shaderc.exe.root_module });
+    test_step.dependOn(&shaderc.run(b, shaderc_tests).step);
 }
 
 /// The build-time Slang compiler (`tools/shaderc`). It runs on the build
 /// machine, so it is built for the host whatever the game's target.
-fn addShaderCompiler(b: *std.Build) *std.Build.Step.Compile {
+const ShaderCompiler = struct {
+    exe: *std.Build.Step.Compile,
+    /// Slang's shared libraries, which programs linking Slang load at startup.
+    slang_runtime_dir: std.Build.LazyPath,
+
+    /// A command running `artifact`, a host program linking Slang. Windows
+    /// has no rpath but finds DLLs beside the program first, so there the
+    /// command runs a copy of `artifact` placed next to Slang's DLLs.
+    fn run(compiler: ShaderCompiler, b: *std.Build, artifact: *std.Build.Step.Compile) *std.Build.Step.Run {
+        if (b.graph.host.result.os.tag != .windows) return b.addRunArtifact(artifact);
+        const bundle = b.addWriteFiles();
+        _ = bundle.addCopyDirectory(compiler.slang_runtime_dir, "", .{ .include_extensions = &.{".dll"} });
+        const program = bundle.addCopyFile(artifact.getEmittedBin(), artifact.out_filename);
+        const command = std.Build.Step.Run.create(b, b.fmt("run {s}", .{artifact.name}));
+        command.addFileArg(program);
+        return command;
+    }
+};
+
+fn addShaderCompiler(b: *std.Build) ShaderCompiler {
     const host = b.graph.host;
     const zslang = b.dependency("zslang", .{ .target = host, .optimize = .safe });
-    return b.addExecutable(.{
-        .name = "shaderc",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tools/shaderc/main.zig"),
-            .target = host,
-            .optimize = .safe,
-            .imports = &.{.{ .name = "slang", .module = zslang.module("slang") }},
+    return .{
+        .exe = b.addExecutable(.{
+            .name = "shaderc",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/shaderc/main.zig"),
+                .target = host,
+                .optimize = .safe,
+                .imports = &.{.{ .name = "slang", .module = zslang.module("slang") }},
+            }),
         }),
-    });
+        .slang_runtime_dir = zslang.namedLazyPath("slang-runtime-dir"),
+    };
 }
 
 /// Compiles every shader in `shader_names` and returns a module exposing
 /// each one's SPIR-V as a 4-byte-aligned array, as Vulkan requires.
-fn addShaders(b: *std.Build, shaderc: *std.Build.Step.Compile) *std.Build.Module {
+fn addShaders(b: *std.Build, shaderc: ShaderCompiler) *std.Build.Module {
     const files = b.addWriteFiles();
     var root: []const u8 = "//! SPIR-V for each shader in `shaders/`, compiled at build time.\n";
     for (shader_names) |name| {
         const spv_name = b.fmt("{s}.spv", .{name});
-        const compile = b.addRunArtifact(shaderc);
+        const compile = shaderc.run(b, shaderc.exe);
         compile.addFileArg2(b.path(b.fmt("shaders/{s}.slang", .{name})), .{});
         const spv = compile.addOutputFileArg2(spv_name, .{});
         _ = compile.addDepFileOutputArg2(b.fmt("{s}.d", .{name}), .{});
