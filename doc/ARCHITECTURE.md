@@ -90,7 +90,7 @@ Exact names may change; the layering may not.
 
 - **Axes:** +X right, +Y up, +Z forward, as a player sees them. No game-facing code negates these; "−Z forward" and friends stay inside renderer clip-space handling.
 - **Handedness:** the frame is left-handed (right x up = forward). View and projection matrices use zmath's `*Lh` functions (`lookAtLh`, `perspectiveFovLh`, ...). Cross products and rotations still follow zmath's right-hand algebra; derive normals and winding from the algebra, not from OpenGL habit.
-- **Units:** 1 world unit = 1 metre. `MovementParams` defaults are round metric values (a player is 1.8 m tall), tuned to feel like CS 1.6 rather than converted from its units; maps are built at the same real-world scale.
+- **Units:** 1 world unit = 1 metre. `MovementParams` defaults are round metric values (a player is 1.8 m tall), tuned to feel like CS 1.6 rather than converted from its units; maps are built at the same real-world scale. `doc/CS_CONVERSION.md` converts CS 1.6 maps, coordinates, and movement cvars.
 - **View angles:** yaw 0 faces +Z, positive yaw turns right (toward +X). Pitch 0 is level, positive pitch looks up; the movement code applies pitch about the negated right axis, because right-hand rotation about +X dips the nose.
 - **Matrices in shaders:** Slang compiles row-major (zslang's default), so a `core.math.Mat4` uploads as-is; points are row vectors, `mul(float4(p, 1), M)` in Slang, matching `Mat4.transformPoint`. Checked on screen with the 2D projection (3.6).
 - **Vulkan:** NDC Y points down and Z runs 0..1; absorb with a negative-height viewport (noted at TODO 3.2), never by flipping world axes.

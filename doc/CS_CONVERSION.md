@@ -1,0 +1,101 @@
+# Converting from Counter-Strike 1.6
+
+How to bring GoldSrc (Half-Life / CS 1.6) maps, coordinates, and server
+movement configs over to Agon. Agon is metric, uses different axes, and
+runs movement on a fixed server tick, but the movement model is close
+enough that converted values behave almost the same.
+
+## Units
+
+One GoldSrc unit is one inch: **1 u = 0.0254 m** (1 m ≈ 39.37 u).
+
+| Quantity | GoldSrc | Agon | Convert |
+|---|---|---|---|
+| Length | u | m | × 0.0254 |
+| Speed | u/s | m/s | × 0.0254 |
+| Acceleration | u/s² | m/s² | × 0.0254 |
+| Multipliers (`sv_accelerate`, `sv_friction`, ...) | — | — | unchanged |
+| Time | s | s | unchanged |
+| Angles | degrees | degrees | unchanged (signs flip, see Axes) |
+
+## Maps
+
+Scale the whole map by **0.0254**. Agon's default player fits CS
+geometry: every CS corridor, vent, doorway, stair, and walkable ramp
+works at default settings.
+
+| | CS 1.6 | in metres | Agon default |
+|---|---|---|---|
+| Standing hull height | 72 u | 1.829 | 1.8 |
+| Ducked hull height | 36 u | 0.914 | 0.9 |
+| Hull width | 32 u (box) | 0.813 | 0.8 (capsule diameter) |
+| Step height | 18 u | 0.457 | 0.46 |
+| Walkable slope | normal y ≥ 0.7 | 45.57° | 45.6° |
+| Jump height | 45 u | 1.143 | 1.16 |
+
+Agon's capsule is round where the CS hull is a box. Agon fits through
+everything CS fits through, and it slides around corners a CS player
+would catch on.
+
+## Axes
+
+GoldSrc is right-handed and Z-up: +X forward, +Y left, +Z up. Agon is
+left-handed and Y-up: +X right, +Y up, +Z forward (see
+`doc/ARCHITECTURE.md`, World conventions).
+
+```
+agon.x = -cs.y * 0.0254
+agon.y =  cs.z * 0.0254
+agon.z =  cs.x * 0.0254
+```
+
+The mapping is a reflection, so triangle winding flips. Reverse each
+triangle's vertex order and check the result against Agon's front-face
+rule, as with glTF import.
+
+View angles: GoldSrc yaw grows to the left and its pitch is positive
+looking down. In Agon both point the other way:
+
+```
+agon.yaw   = -cs.yaw
+agon.pitch = -cs.pitch
+```
+
+## Movement cvars
+
+Agon's cvars are the `MovementParams` fields with an `sv_` prefix (see
+`src/sim/MovementParams.zig`).
+
+| CS 1.6 | Agon | Convert | CS default → Agon |
+|---|---|---|---|
+| `sv_gravity` | `sv_gravity` | × 0.0254 | 800 → 20.32 |
+| `sv_maxspeed` | `sv_max_speed` | × 0.0254 | 320 → 8.128 |
+| `sv_maxvelocity` | `sv_max_velocity` | × 0.0254 | 2000 → 50.8 |
+| `sv_stopspeed` | `sv_stop_speed` | × 0.0254 | 75 → 1.905 |
+| `sv_accelerate` | `sv_ground_accel` | unchanged | 5 |
+| `sv_airaccelerate` | `sv_air_accel` | unchanged | 10 |
+| `sv_friction` | `sv_friction` | unchanged | 4 |
+| `edgefriction` | `sv_edge_friction` | unchanged | 2 |
+| weapon max speed (knife 250) | `sv_run_speed` | × 0.0254 | 250 → 6.35 |
+| air wish speed cap (fixed 30) | `sv_air_speed_cap` | × 0.0254 | 30 → 0.762 |
+| jump speed (fixed 268.3) | `sv_jump_speed` | × 0.0254 | 268.3 → 6.816 |
+| bunnyhop cap (fixed 1.2 × maxspeed, keeps 0.65) | `sv_bhop_cap_scale`, `sv_bhop_cap_kept` | unchanged | 1.2, 0.65 |
+| jump stamina (fixed) | `sv_landing_slowdown`, `sv_landing_recovery_seconds` | — | 0.19, 1.315 |
+| duck time (fixed 0.4 s) | `sv_duck_seconds` | unchanged | 0.4 |
+
+Values marked "fixed" are hard-coded in CS (servers change them only
+through plugins); in Agon they are ordinary cvars. Agon's own defaults are
+rounded versions of the right-hand column.
+
+Example: a surf server running `sv_airaccelerate 150`,
+`sv_maxvelocity 3500`, and `sv_gravity 800` becomes `sv_air_accel 150`,
+`sv_max_velocity 88.9`, and `sv_gravity 20.32`. Surf servers usually also
+disable the bunnyhop cap: `sv_bhop_cap_scale 0`.
+
+## Tick rate
+
+CS 1.6 runs player movement once per client command, so the client's
+frame rate (usually `fps_max 100`) sets the step size. Agon steps
+movement once per server tick. For the closest match to a 100 fps CS
+server, use `sv_tickrate 100`. The default 128 behaves almost the same,
+slightly smoother.
