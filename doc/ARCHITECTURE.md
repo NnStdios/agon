@@ -15,7 +15,7 @@ Living document. Update it when a decision changes. Keep it short.
 | Area | Choice | Notes |
 |------|--------|-------|
 | Language | Zig 0.17 | Verify APIs in `doc/`; never rely on memory. |
-| Windowing/input | SDL3 via zsdl | Native Wayland. Pinned to the 0.17 branch. Wrapped behind `platform`. |
+| Windowing/input | SDL3 via zig-sdl3 (user's fork) | Native Wayland. Links the system SDL3 (`system_sdl = true`). Wrapped behind `platform`. |
 | Graphics | Vulkan 1.3 only (desktop) | Dynamic rendering, synchronization2. Bindings via vulkan-zig (confirm with human at step 3.1). |
 | UI layout | Clay | Own renderer-side drawing. Own console UI. No Dear ImGui. |
 | Physics / queries | Box3D | World collision (concave triangle meshes), queries, dynamic objects. See "Player movement". Verify API at steps 4.4 and 4.5. |

@@ -2,7 +2,7 @@
 //! leave this layer.
 
 const std = @import("std");
-const zsdl3 = @import("zsdl3");
+const sdl3 = @import("sdl3");
 
 /// The game window (SDL video lifetime, close, resize, display scale).
 pub const Window = @import("Window.zig");
@@ -11,8 +11,10 @@ test {
     _ = &Window;
 }
 
-test "zsdl compiles on this Zig version" {
-    std.testing.refAllDecls(zsdl3);
+test "zig-sdl3 compiles on this Zig version" {
+    // zig-sdl3 binds every SDL header, far past the default comptime branch quota.
+    @setEvalBranchQuota(100_000);
+    std.testing.refAllDecls(sdl3);
     // refAllDecls skips type layouts; this catches broken event bindings.
-    std.mem.doNotOptimizeAway(@sizeOf(zsdl3.Event));
+    std.mem.doNotOptimizeAway(@sizeOf(sdl3.Event));
 }

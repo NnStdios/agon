@@ -16,7 +16,7 @@ Edit this list to match the repo:
 - Language reference: `doc/generated/zig/` (one file per chapter; search across the directory, open only small chapters whole)
 - Zig std source: run `zig env` and use `.std_dir`; see AGENTS.md for the search commands
 - Library docs (Vulkan, Clay, Box3D, miniaudio, Lua): `doc/<name>/` when present
-- SDL3 API: the vendored zsdl package ships the full SDL3 headers with doc comments in `zig-pkg/zsdl-*/libs/sdl3/include/SDL3/` (the hash-named directory changes when the dependency is updated; version 3.2.26). System SDL3 headers matching the runtime (3.4.18) are at `/usr/include/SDL3/`. No wiki dump needed.
+- SDL3 API: zig-sdl3 has one Zig file per SDL header, with SDL's doc comments, in `zig-pkg/zig_sdl3-*/src/sdl3/` (the hash-named directory changes when the dependency is updated). It targets SDL 3.4.18, the same as the system runtime; system headers are at `/usr/include/SDL3/`. Search these instead of a wiki dump.
 
 When unsure about any std function, grep the std source for its definition before using it.
 
@@ -52,5 +52,6 @@ When unsure about any std function, grep the std source for its definition befor
 - **`Reader.takeDelimiterExclusive` leaves stream state unmodified on `error.StreamTooLong`:** retrying it immediately loops forever (the oversized line is still pending). Drain the line or read bytewise instead.
 - **`std.Io.Dir.cwd()` cannot iterate:** iterating the returned handle is *illegal behavior with no error* (documented in `std/Io/Dir.zig`), not a runtime failure. Open a real handle with `openDir(io, ".", .{ .iterate = true })` before mounting or listing.
 - **`std.Io.Dir` shape notes:** `openDir` rejects an empty sub_path, so handle a mount point itself directly; mkdir -p is `createDirPath(io, path)`; `writeFile(io, .{ .sub_path, .data })` does not create parent directories.
-- **Empty exhaustive enums are rejected:** `enum(u16) { pub const a: u16 = 1; }` (no fields, only decls) fails with "empty exhaustive enums must be backed by 'noreturn'". Add `_,` to make it non-exhaustive (verified: still usable as an `extern struct` field). Hit in zsdl's `Keymod`.
-- **`refAllDecls` does not prove a binding compiles:** it references top-level decls but does not lay out every type, so zsdl's "compiles on this Zig version" test passed while `sdl.Event` (which embeds the broken `Keymod`) failed. Force layouts with `@sizeOf(T)` on the types you depend on.
+- **Empty exhaustive enums are rejected:** `enum(u16) { pub const a: u16 = 1; }` (no fields, only decls) fails with "empty exhaustive enums must be backed by 'noreturn'". Add `_,` to make it non-exhaustive (verified: still usable as an `extern struct` field). Hit in zsdl's `Keymod` (since replaced by zig-sdl3).
+- **`refAllDecls` does not prove a binding compiles:** it references top-level decls but does not lay out every type, so the old zsdl "compiles on this Zig version" test passed while `sdl.Event` (which embeds the broken `Keymod`) failed. Force layouts with `@sizeOf(T)` on the types you depend on.
+- **`refAllDecls` on a big binding hits the comptime branch quota:** "evaluation exceeded 1000 backwards branches" inside `std.testing`. Put `@setEvalBranchQuota(100_000)` in the test before the call. Hit with zig-sdl3.

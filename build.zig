@@ -48,9 +48,11 @@ pub fn build(b: *std.Build) void {
         b.dependency("zmath", .{}).module("root"),
     );
     const platform_mod = layerModule(&layers, &layer_mods, "platform");
-    platform_mod.addImport("zsdl3", b.dependency("zsdl", .{}).module("zsdl3"));
-    platform_mod.link_libc = true;
-    platform_mod.linkSystemLibrary("SDL3", .{});
+    platform_mod.addImport("sdl3", b.dependency("zig_sdl3", .{
+        .target = target,
+        .optimize = optimize,
+        .system_sdl = true,
+    }).module("sdl3"));
     layerModule(&layers, &layer_mods, "renderer").addImport(
         "zpool",
         b.dependency("zpool", .{}).module("root"),

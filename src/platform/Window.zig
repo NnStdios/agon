@@ -45,8 +45,9 @@ close_requested: bool = false,
 /// Initialises SDL video and opens a visible, resizable, high-DPI window.
 /// Call this first at startup so the window appears before slow work.
 pub fn init(config: Config) Error!Window {
-    // Normal priority, so a user's SDL_VIDEO_DRIVER environment variable still wins.
-    if (builtin.os.tag == .linux) _ = sdl.setHint("SDL_VIDEO_DRIVER", "wayland,x11");
+    // Normal priority, so a user's SDL_VIDEO_DRIVER environment variable still wins;
+    // SDL reports that override as a failure, which is expected and ignored.
+    if (builtin.os.tag == .linux) sdl.setHint("SDL_VIDEO_DRIVER", "wayland,x11") catch {};
     sdl.init(.{ .video = true, .events = true }) catch {
         log.err(.platform, "SDL video init failed: {s}", .{sdlError()});
         return error.VideoInitFailed;
@@ -133,7 +134,8 @@ fn presentPlaceholder(window: *Window) void {
         log.warn(.platform, "placeholder clear failed: {s}", .{sdlError()});
         return;
     };
-    sdl.renderPresent(window.placeholder);
+    sdl.renderPresent(window.placeholder) catch
+        log.warn(.platform, "placeholder present failed: {s}", .{sdlError()});
 }
 
 fn refreshSize(window: *Window) void {
@@ -172,5 +174,5 @@ fn logDriver() void {
 }
 
 fn sdlError() []const u8 {
-    return sdl.getError() orelse "unknown error";
+    return sdl.getError();
 }

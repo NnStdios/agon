@@ -1,24 +1,24 @@
-//! The platform layer's single view of SDL3: the zsdl bindings it uses.
-//! Only `platform/` imports this; missing bindings go into the zsdl fork.
+//! The platform layer's single view of SDL3: the zig-sdl3 bindings it uses.
+//! Only `platform/` imports this; missing bindings go into the zig-sdl3 fork.
 
-const zsdl3 = @import("zsdl3");
+const c = @import("sdl3");
 
-pub const Window = zsdl3.Window;
-pub const Renderer = zsdl3.Renderer;
-pub const Event = zsdl3.Event;
-pub const init = zsdl3.init;
-pub const quit = zsdl3.quit;
-pub const setHint = zsdl3.setHint;
-pub const getError = zsdl3.getError;
-pub const createWindow = zsdl3.createWindow;
-pub const destroyWindow = zsdl3.destroyWindow;
-pub const getWindowSize = zsdl3.getWindowSize;
-pub const getWindowSizeInPixels = zsdl3.getWindowSizeInPixels;
-pub const getCurrentVideoDriver = zsdl3.getCurrentVideoDriver;
-pub const getWindowDisplayScale = zsdl3.getWindowDisplayScale;
-pub const createRenderer = zsdl3.createRenderer;
-pub const destroyRenderer = zsdl3.destroyRenderer;
-pub const renderClear = zsdl3.renderClear;
-pub const renderPresent = zsdl3.renderPresent;
-pub const pollEvent = zsdl3.pollEvent;
-pub const delay = zsdl3.delay;
+pub const Window = c.Window;
+pub const Renderer = c.Renderer;
+pub const Event = c.Event;
+pub const init = c.init;
+pub const quit = c.quit;
+pub const setHint = c.setHint;
+pub const getError = c.getError;
+pub const createWindow = c.createWindow;
+pub const destroyWindow = c.destroyWindow;
+pub const getWindowSize = c.getWindowSize;
+pub const getWindowSizeInPixels = c.getWindowSizeInPixels;
+pub const getCurrentVideoDriver = c.getCurrentVideoDriver;
+pub const getWindowDisplayScale = c.getWindowDisplayScale;
+pub const createRenderer = c.createRenderer;
+pub const destroyRenderer = c.destroyRenderer;
+pub const renderClear = c.renderClear;
+pub const renderPresent = c.renderPresent;
+pub const pollEvent = c.pollEvent;
+pub const delay = c.delay;
