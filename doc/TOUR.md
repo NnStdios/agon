@@ -217,7 +217,15 @@ tick-loop design (the registries are not thread-safe).
   The window switches between windowed, borderless, and exclusive
   fullscreen at runtime from `vid_mode`, `vid_width`, and `vid_height`
   (exclusive keeps the desktop resolution; Wayland falls back to
-  borderless). No audio.
+  borderless). Draw lists are in *content* pixels: by default the content
+  follows the window, but `renderer.scaling.Scaling` (from code, or the
+  `vid_content_width/height` and `vid_scale_mode/resolution/filter` cvars)
+  fixes a content size and places it by stretch, fit (bars), center
+  (1:1, cropped when larger), or whole-number integer scale. `sharp` draws
+  straight into the window inside that rectangle at full resolution;
+  `fixed` draws at the content size offscreen and blits it with nearest
+  or linear filtering, in the same command buffer. `Renderer.contentPoint`
+  maps window pixels back to content (null over bars). No audio.
 - **No simulation**: fixed-tick loop, movement, ECS are phase 4–5.
 - **`BitWriter`/`BitReader` unused** until netcode (phase 5).
 

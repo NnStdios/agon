@@ -1,4 +1,4 @@
-// Batched 2D quads: textured, tinted triangles in window pixels (top-left
+// Batched 2D quads: textured, tinted triangles in content pixels (top-left
 // origin, +Y down), from one vertex buffer per frame. The projection maps
 // pixels to clip space with +Y up (the renderer flips the viewport).
 //

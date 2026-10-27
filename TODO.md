@@ -127,7 +127,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: windowed, borderless fullscreen, and exclusive fullscreen, switchable at runtime from cvars (mode, plus size for windowed) without restarting or recreating the device. Exclusive fullscreen keeps the display's current mode: resolution changes happen in the renderer (3.8), never by changing the monitor's mode or relying on driver scaling. Where an OS has no exclusive mode (Wayland), fall back to borderless and log it once.
   - Done when: switching modes at runtime works on Linux (Wayland and X11) with no validation errors; Windows is checked by the human.
 
-- [ ] **3.8 Content resolution and scale modes** `PLAN FIRST`
+- [x] **3.8 Content resolution and scale modes** `PLAN FIRST`
   - Files: `src/renderer/vulkan/RenderTarget.zig`, `Backend.zig`, `Renderer.zig`, a pure scaling-rect namespace with tests (e.g. `src/renderer/scaling.zig`).
   - Do: the content resolution is independent of the window. The game (world and UI) renders into an offscreen colour target at the content resolution; a final pass places it in the swapchain image by scale mode: `native` (content follows the window; no extra pass), `stretch` (fills the window, aspect ignored), `fit` (aspect kept, black bars), `center` (1:1 pixels, black bars, cropped when larger). Filter is selectable (nearest or linear). Content size, mode, and filter are cvars applied at runtime. All of it is done in our renderer, so it behaves the same in every window mode (3.7) and on every OS.
   - Do: draw lists and the UI work in content pixels. The renderer exposes the content size and a window-to-content mapping for cursor positions (points over the black bars fall outside the content). Relative mouse deltas (mouselook) are left untouched, so aim feel does not change with stretching.
@@ -158,7 +158,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Files: `src/ui/Ui.zig`, `src/ui/clay_render.zig`.
   - Do: wrap Clay: per-frame layout, text-measure callback using `TextMeasure`, translate Clay render commands into batcher calls, route input (hover, click, scroll, text input) to Clay.
   - Do: replace the client's `buildTestScene` quads with the test screen.
-  - Do: map cursor positions to content pixels with the renderer's mapping (3.8) before routing them to Clay.
+  - Do: map cursor positions to content pixels with `Renderer.contentPoint` (3.8) before routing them to Clay; it takes window pixels, so scale SDL's logical cursor position by `pixel_size / size` first, and drop clicks that land on the black bars (null).
   - Done when: a test screen with panels, text, and a clickable button works.
 
 - [ ] **3.13 In-game console**

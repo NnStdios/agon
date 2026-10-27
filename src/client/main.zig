@@ -122,6 +122,7 @@ pub fn main() u8 {
         console.flush() catch {};
         syncRelativeMouse(&window, &cvars);
         syncWindowMode(&window, &cvars);
+        gfx.setScaling(scalingFromCvars(&cvars));
 
         accumulator.setRate(tickRate(&cvars));
         const elapsed_ns = clock.lap();
@@ -130,7 +131,7 @@ pub fn main() u8 {
         for (0..step.ticks) |_| tick(&rate_log);
         rate_log.frame(elapsed_ns);
         // step.alpha feeds render interpolation once something is drawn.
-        buildTestScene(&draw_list, window.pixel_size, test_texture) catch {
+        buildTestScene(&draw_list, gfx.contentSize(), test_texture) catch {
             core.log.err(.client, "out of memory building the draw list", .{});
             return 1;
         };
@@ -145,7 +146,7 @@ pub fn main() u8 {
 /// clipped copy of it in the bottom-left corner, so placement, ordering,
 /// alpha blending, sampling, and clipping are visible until the UI draws
 /// real content.
-fn buildTestScene(list: *renderer.DrawList, size: platform.Window.Size, texture: ?renderer.Texture) std.mem.Allocator.Error!void {
+fn buildTestScene(list: *renderer.DrawList, size: renderer.scaling.Size, texture: ?renderer.Texture) std.mem.Allocator.Error!void {
     list.reset(clear_color);
     const width: f32 = @floatFromInt(size.width);
     const height: f32 = @floatFromInt(size.height);
@@ -213,7 +214,49 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .min = min_window_size,
         .max = max_window_size,
     });
+    const content = default_scaling.content_size;
+    _ = try cvars.register(.{
+        .name = "vid_content_width",
+        .description = "Width the game is laid out in, in pixels; 0 follows the window",
+        .default = .{ .integer = if (content) |size| size.width else follow_window },
+        .min = follow_window,
+        .max = max_window_size,
+    });
+    _ = try cvars.register(.{
+        .name = "vid_content_height",
+        .description = "Height the game is laid out in, in pixels; 0 follows the window",
+        .default = .{ .integer = if (content) |size| size.height else follow_window },
+        .min = follow_window,
+        .max = max_window_size,
+    });
+    _ = try cvars.register(.{
+        .name = "vid_scale_mode",
+        .description = "How content fits the window: 0 stretch, 1 fit with bars, 2 center 1:1, 3 whole-number scale",
+        .default = .{ .integer = @backingInt(default_scaling.mode) },
+        .min = 0,
+        .max = @backingInt(renderer.scaling.Mode.integer),
+    });
+    _ = try cvars.register(.{
+        .name = "vid_scale_resolution",
+        .description = "0 draws sharp at the window resolution, 1 draws at the content size and scales it",
+        .default = .{ .integer = @backingInt(default_scaling.resolution) },
+        .min = 0,
+        .max = @backingInt(renderer.scaling.Resolution.fixed),
+    });
+    _ = try cvars.register(.{
+        .name = "vid_scale_filter",
+        .description = "Scaling filter for vid_scale_resolution 1: 0 nearest (blocky), 1 linear (smooth)",
+        .default = .{ .integer = @backingInt(default_scaling.filter) },
+        .min = 0,
+        .max = @backingInt(renderer.scaling.Filter.linear),
+    });
 }
+
+/// The game's scaling, which the `vid_content_*` and `vid_scale_*` defaults match.
+const default_scaling: renderer.scaling.Scaling = .{};
+
+/// The `vid_content_*` value that follows the window.
+const follow_window = 0;
 
 /// The window size the `vid_width` and `vid_height` defaults match.
 const default_window: platform.Window.Config = .{};
@@ -241,6 +284,19 @@ fn syncWindowMode(window: *platform.Window, cvars: *const core.CvarRegistry) voi
         .height = @intCast(intCvar(cvars, "vid_height")),
     };
     if (mode != window.mode or !std.meta.eql(size, window.windowed_size)) window.setMode(mode, size);
+}
+
+/// The scaling the `vid_content_*` and `vid_scale_*` cvars ask for.
+fn scalingFromCvars(cvars: *const core.CvarRegistry) renderer.scaling.Scaling {
+    const width: u32 = @intCast(intCvar(cvars, "vid_content_width"));
+    const height: u32 = @intCast(intCvar(cvars, "vid_content_height"));
+    // The enum casts are range-checked by the cvars.
+    return .{
+        .content_size = if (width == follow_window or height == follow_window) null else .{ .width = width, .height = height },
+        .mode = @fromBackingInt(@intCast(intCvar(cvars, "vid_scale_mode"))),
+        .resolution = @fromBackingInt(@intCast(intCvar(cvars, "vid_scale_resolution"))),
+        .filter = @fromBackingInt(@intCast(intCvar(cvars, "vid_scale_filter"))),
+    };
 }
 
 fn intCvar(cvars: *const core.CvarRegistry, name: []const u8) i64 {

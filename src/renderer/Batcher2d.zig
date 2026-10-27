@@ -13,7 +13,7 @@ pub const Batcher2d = @This();
 
 /// One corner of a quad; must match `VertexInput` in `shaders/quad.slang`.
 pub const Vertex = extern struct {
-    /// Window pixels, origin top-left, +Y down.
+    /// Content pixels, origin top-left, +Y down.
     position: [2]f32,
     uv: [2]f32,
     color: DrawList.Color,
@@ -25,16 +25,8 @@ pub const Vertex = extern struct {
 pub const Batch = struct {
     first_vertex: u32,
     vertex_count: u32,
-    /// Window pixels; null draws anywhere.
+    /// Content pixels; null draws anywhere.
     clip: ?DrawList.Rect,
-};
-
-/// A clip rectangle in whole pixels, inside the target.
-pub const PixelRect = struct {
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
 };
 
 /// Two triangles, no index buffer.
@@ -105,22 +97,6 @@ fn sameClip(a: ?DrawList.Rect, b: ?DrawList.Rect) bool {
     const x = a orelse return b == null;
     const y = b orelse return false;
     return std.meta.eql(x, y);
-}
-
-/// `clip` as whole pixels inside a `width` x `height` target: partly
-/// covered pixels count as inside, and parts outside the target are cut
-/// off (to an empty rectangle when nothing is left). Null covers the target.
-pub fn clipPixels(clip: ?DrawList.Rect, width: u32, height: u32) PixelRect {
-    const rect = clip orelse return .{ .x = 0, .y = 0, .width = width, .height = height };
-    const x0 = clampPixel(@floor(rect.x), width);
-    const y0 = clampPixel(@floor(rect.y), height);
-    const x1 = clampPixel(@ceil(rect.x + rect.width), width);
-    const y1 = clampPixel(@ceil(rect.y + rect.height), height);
-    return .{ .x = x0, .y = y0, .width = x1 -| x0, .height = y1 -| y0 };
-}
-
-fn clampPixel(value: f32, limit: u32) u32 {
-    return @intFromFloat(std.math.clamp(value, 0, @as(f32, @floatFromInt(limit))));
 }
 
 /// Gives every texture slot 7, and white slot 0.
@@ -223,12 +199,4 @@ test "reset stops clipping" {
     list.reset(.{ 0, 0, 0, 1 });
     try list.quad(.{ .x = 0, .y = 0, .width = 1, .height = 1 }, .{ 1, 1, 1, 1 });
     try std.testing.expectEqual(null, list.quads.items[0].clip);
-}
-
-test "clipPixels rounds outwards and cuts to the target" {
-    try std.testing.expectEqual(PixelRect{ .x = 0, .y = 0, .width = 800, .height = 600 }, clipPixels(null, 800, 600));
-    try std.testing.expectEqual(PixelRect{ .x = 10, .y = 20, .width = 31, .height = 41 }, clipPixels(.{ .x = 10.5, .y = 20, .width = 30, .height = 40.2 }, 800, 600));
-    try std.testing.expectEqual(PixelRect{ .x = 0, .y = 0, .width = 50, .height = 600 }, clipPixels(.{ .x = -100, .y = -5, .width = 150, .height = 1000 }, 800, 600));
-    try std.testing.expectEqual(PixelRect{ .x = 800, .y = 100, .width = 0, .height = 10 }, clipPixels(.{ .x = 900, .y = 100, .width = 50, .height = 10 }, 800, 600));
-    try std.testing.expectEqual(PixelRect{ .x = 10, .y = 10, .width = 0, .height = 0 }, clipPixels(.{ .x = 10, .y = 10, .width = -5, .height = 0 }, 800, 600));
 }

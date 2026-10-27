@@ -12,6 +12,8 @@ pub const Renderer = @import("Renderer.zig");
 pub const DrawList = @import("DrawList.zig");
 /// A handle to a texture on the GPU.
 pub const Texture = @import("Texture.zig");
+/// Content size and scale modes: how the game's content maps onto the window.
+pub const scaling = @import("scaling.zig");
 
 test {
     _ = &Renderer;
@@ -24,6 +26,7 @@ test {
     _ = @import("vulkan/Textures.zig");
     _ = &Texture;
     _ = @import("Batcher2d.zig");
+    _ = &scaling;
 }
 
 test "zpool compiles on this Zig version" {

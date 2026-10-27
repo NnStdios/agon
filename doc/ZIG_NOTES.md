@@ -69,3 +69,5 @@ When unsure about any std function, grep the std source for its definition befor
 - **Zig 0.17 Windows programs under wine 10 cannot open relative paths** (`OBJECT_PATH_SYNTAX_BAD`, shown as `error.Unexpected` in safe builds). When testing a Windows exe under wine, pass absolute `Z:\...` paths; real Windows is fine.
 - **`+- run test w` plus `failed command:` is not a failure:** the 0.17 build runner prints a passing step that wrote to stderr this way (`w` = wrote output). Check the `Build Summary` line and the exit code instead.
 - **Struct `@typeInfo` has no `.fields` in 0.17:** `@typeInfo(T).@"struct"` holds parallel slices `field_names`, `field_types`, `field_attrs` (plus `decl_names`); `@Struct(layout, backing, names, types, attrs)` builds one back.
+- **Builtins are not function values:** `@floor` / `@ceil` cannot be passed as a `fn (f32) f32` argument (`expected parameter list`); pass a small enum and `switch` to the builtin instead.
+- **A field may not share a name with a file-level declaration:** in a file-struct, `const scaling = @import(...)` plus a field `scaling: scaling.Scaling` is `duplicate struct member name`; rename the field.

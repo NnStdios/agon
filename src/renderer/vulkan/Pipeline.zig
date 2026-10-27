@@ -149,14 +149,14 @@ pub fn deinit(pipeline: *Pipeline, device: *const Device) void {
     vkd.destroyPipelineLayout(pipeline.layout, null);
 }
 
-/// A viewport covering `extent` with +Y up: Vulkan's clip space points Y
-/// down, so the viewport starts at the bottom edge with a negative height.
-pub fn flippedViewport(extent: vk.Extent2D) vk.Viewport {
-    const height: f32 = @floatFromInt(extent.height);
+/// A viewport covering `rect` with +Y up: Vulkan's clip space points Y
+/// down, so the viewport starts at the rectangle's bottom edge with a negative height.
+pub fn flippedViewport(rect: vk.Rect2D) vk.Viewport {
+    const height: f32 = @floatFromInt(rect.extent.height);
     return .{
-        .x = 0,
-        .y = height,
-        .width = @floatFromInt(extent.width),
+        .x = @floatFromInt(rect.offset.x),
+        .y = @as(f32, @floatFromInt(rect.offset.y)) + height,
+        .width = @floatFromInt(rect.extent.width),
         .height = -height,
         .min_depth = 0,
         .max_depth = 1,

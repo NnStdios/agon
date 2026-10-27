@@ -25,14 +25,14 @@ pub const Rect = struct {
 
 /// A rectangle filled with part of a texture, tinted by `color`.
 pub const Quad = struct {
-    /// In window pixels.
+    /// In content pixels (`Renderer.contentSize`).
     rect: Rect,
     color: Color,
     /// Null draws solid `color`.
     texture: ?Texture = null,
     /// The part of `texture` to show, 0..1 from its top-left.
     uv: Rect = Rect.full_uv,
-    /// Only pixels inside this window-pixel rectangle are drawn; null draws anywhere.
+    /// Only pixels inside this content-pixel rectangle are drawn; null draws anywhere.
     clip: ?Rect = null,
 };
 
@@ -61,7 +61,7 @@ pub fn reset(list: *DrawList, clear_color: Color) void {
     list.quads.clearRetainingCapacity();
 }
 
-/// Clips every quad added after this call to `clip` (window pixels), or
+/// Clips every quad added after this call to `clip` (content pixels), or
 /// stops clipping when null. Quads added before keep their own clip.
 pub fn setClip(list: *DrawList, clip: ?Rect) void {
     list.clip = clip;

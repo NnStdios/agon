@@ -18,6 +18,9 @@ pub const Error = error{ SwapchainCreateFailed, PresentUnsupported } || std.mem.
 handle: vk.SwapchainKHR,
 format: vk.Format,
 extent: vk.Extent2D,
+/// Whether the images accept transfer writes (clears and blits), which the
+/// scaling pass needs; only colour-attachment use is guaranteed.
+transfer_dst: bool,
 images: []vk.Image,
 views: []vk.ImageView,
 /// Signalled when rendering to the image with the same index is done.
@@ -50,6 +53,7 @@ pub fn init(
 
     const surface_format = chooseFormat(formats);
     const extent = chooseExtent(caps, wanted);
+    const transfer_dst = caps.supported_usage_flags.transfer_dst;
     const families = [_]u32{ gpu.queues.graphics, gpu.queues.present };
     const shared = gpu.queues.graphics != gpu.queues.present;
     const handle = vkd.createSwapchainKHR(&.{
@@ -59,7 +63,7 @@ pub fn init(
         .image_color_space = surface_format.color_space,
         .image_extent = extent,
         .image_array_layers = 1,
-        .image_usage = .{ .color_attachment = true },
+        .image_usage = .{ .color_attachment = true, .transfer_dst = transfer_dst },
         .image_sharing_mode = if (shared) .concurrent else .exclusive,
         .queue_family_index_count = if (shared) families.len else 0,
         .p_queue_family_indices = &families,
@@ -104,6 +108,7 @@ pub fn init(
         .handle = handle,
         .format = surface_format.format,
         .extent = extent,
+        .transfer_dst = transfer_dst,
         .images = images,
         .views = views,
         .render_finished = render_finished,

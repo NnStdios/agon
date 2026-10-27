@@ -3,8 +3,10 @@
 //! no backend type appears in this file's public API. Everything behind it
 //! (`vulkan/`) can be replaced without touching callers.
 //!
-//! Conventions callers rely on: 2D draws are in window pixels, origin
-//! top-left, +Y down; colours are linear RGBA 0..1. Textures are handles
+//! Conventions callers rely on: 2D draws are in content pixels
+//! (`contentSize`), origin top-left, +Y down; colours are linear RGBA 0..1.
+//! How content maps onto the window (stretched, fitted, centred; drawn
+//! sharp or at a fixed resolution) is set with `setScaling`. Textures are handles
 //! (`Texture`) the renderer owns; a stale handle is detected, never drawn
 //! as another texture. Later steps add meshes and scenes to the draw list.
 
@@ -13,6 +15,7 @@ const platform = @import("platform");
 const Backend = @import("vulkan/Backend.zig");
 const DrawList = @import("DrawList.zig");
 const Texture = @import("Texture.zig");
+const scaling = @import("scaling.zig");
 
 /// Create with `create`, free with `destroy` before the window and the
 /// Vulkan library go. Main thread only.
@@ -62,4 +65,25 @@ pub fn destroyTexture(renderer: *Renderer, texture: Texture) void {
 /// window has no drawable area (minimised). `list` is only read during the call.
 pub fn draw(renderer: *Renderer, list: *const DrawList) DrawError!bool {
     return renderer.backend.drawFrame(list);
+}
+
+/// Changes how content is placed in the window and drawn; applies from the
+/// next frame. Cheap, except that a new content size for `fixed`
+/// resolution rebuilds an offscreen image (a short GPU wait).
+pub fn setScaling(renderer: *Renderer, settings: scaling.Scaling) void {
+    renderer.backend.setScaling(settings);
+}
+
+/// The size draw lists are laid out in, in content pixels: the scaling's
+/// content size, or the window's drawable size when it follows the window.
+pub fn contentSize(renderer: *const Renderer) scaling.Size {
+    return renderer.backend.contentSize();
+}
+
+/// The content point under `window_point` (window pixels, not logical
+/// units), or null over the black bars or while minimised. For cursor
+/// positions; relative mouse motion should stay unmapped.
+pub fn contentPoint(renderer: *const Renderer, window_point: [2]f32) ?[2]f32 {
+    const placed = renderer.backend.placement() orelse return null;
+    return placed.toContent(window_point);
 }
