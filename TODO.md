@@ -111,6 +111,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **3.5 Textures and resource handles**
   - Files: `src/renderer/Texture.zig`, `src/renderer/vulkan/ImageUpload.zig`, resource pool wiring.
   - Do: texture upload (staging buffer, layout transitions, mips if present) with `Texture` handles. For resource handles, use **zpool** (index plus generation, stale handle detection) if it builds on 0.17; otherwise ASK before writing our own small `core/HandlePool`. Use zstbi to load PNGs for development textures; the runtime format becomes KTX2 later (step 7.4).
+  - Do: this is the first GPU allocation, so add the GPU memory allocator here: a small renderer-owned interface (`src/renderer/vulkan/GpuAllocator.zig`) and our own block sub-allocator behind it (see `doc/ARCHITECTURE.md`, Graphics), with tests for its block splitting and freeing.
   - Done when: a texture loaded from PNG draws; a test shows a stale handle is rejected after free and reuse (a thin test of our usage is enough if zpool already provides it).
 
 - [ ] **3.6 2D batcher**
@@ -122,6 +123,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Files: `src/ui/font/FontFace.zig`, `GlyphAtlas.zig`, bundled font under `assets/`.
   - ASK: confirm adding FreeType and how it is built.
   - Do: load a bundled fallback font, rasterise glyphs on demand into an atlas texture (with eviction or growth documented), draw text with the batcher.
+  - Do: emit one quad per glyph with its own transform and colour, so per-character text effects (ROADMAP 12) stay possible without a redesign.
   - Done when: text renders on screen; a test covers atlas packing (no overlaps, growth behaviour).
 
 - [ ] **3.8 Fonts: shaping and measuring**
@@ -269,6 +271,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **5.11 Remote entity interpolation**
   - Files: `src/client/Interpolation.zig`.
   - Do: remote entities are interpolated between snapshots with a configurable delay, handling missing snapshots with a short documented extrapolation limit.
+  - Do: expose the smoothing as client cvars (CS 1.6 `cl_interp`/`ex_interp` style) so players choose between choppier but more precise positions and smoother motion, within server-set bounds.
   - Done when: tests for interpolation at, between, and beyond snapshot times; two clients see each other moving smoothly.
 
 - [ ] **5.12 Singleplayer through the server path**

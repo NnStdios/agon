@@ -7,6 +7,7 @@ Living document. Update it when a decision changes. Keep it short.
 - Instant startup, snappy feel, minimal footprint.
 - A clean native engine; all game content is modules.
 - The same codebase builds the client and a headless dedicated server.
+- Always works offline: nothing but joining a remote server needs the network (no online checks, no required downloads).
 - Parts (platform, renderer, audio, script runtime) are swappable behind small interfaces.
 - Readability and maintainability first, performance a close second.
 
