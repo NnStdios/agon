@@ -40,17 +40,21 @@ const writes_stderr = !builtin.is_test;
 
 const truncation_marker = "...(log message truncated)";
 
-// The logger is the sanctioned global. All fields are atomics so any thread
-// can log once `init` has run; the epoch is write-once at startup.
+// The logger is the sanctioned global. The levels and sink are atomics so
+// any thread can log once `init` has run; `io` and the epoch are write-once
+// at startup. Until then (and in tests) std's debug `Io` stands in.
 var min_level = std.atomic.Value(Level).init(default_min_level);
 var sink_min_level = std.atomic.Value(Level).init(Level.debug);
 var sink = std.atomic.Value(?Sink).init(null);
+var io: std.Io = std.Options.debug_io;
 var start_ms: i64 = 0;
 
-/// Captures the uptime epoch. Call once, before any thread that logs starts.
-/// Without it, elapsed time counts from system boot (harmless in tests).
-pub fn init() void {
-    start_ms = std.Io.Timestamp.now(std.Options.debug_io, .awake).toMilliseconds();
+/// Makes the logger use `engine_io` for stderr and time, and captures the
+/// uptime epoch. Call once, before any thread that logs starts. Without it,
+/// elapsed time counts from system boot (harmless in tests).
+pub fn init(engine_io: std.Io) void {
+    io = engine_io;
+    start_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
 }
 
 /// Sets the minimum level written to stderr. Any thread.
@@ -114,7 +118,7 @@ fn log(level: Level, scope: Scope, comptime fmt: []const u8, args: anytype) void
 
     const elapsed = uptimeMillis();
     var stderr_buf: [256]u8 = undefined;
-    const stderr = std.debug.lockStderr(&stderr_buf);
+    const stderr = lockStderr(&stderr_buf);
     // The sink runs under the stderr lock so entries stay ordered and sink
     // calls are serialised without the sink needing its own lock.
     if (sink_wants) active_sink.?(level, scope, elapsed, message);
@@ -124,7 +128,16 @@ fn log(level: Level, scope: Scope, comptime fmt: []const u8, args: anytype) void
         // Best effort: a failing stderr write must never take the caller down.
         stderr.file_writer.interface.writeAll(line) catch {};
     }
-    std.debug.unlockStderr();
+    io.unlockStderr();
+}
+
+/// Logging must not be cut short by a cancel request on the calling task.
+fn lockStderr(buffer: []u8) std.Io.LockedStderr {
+    const previous = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(previous);
+    return io.lockStderr(buffer, null) catch |e| switch (e) {
+        error.Canceled => unreachable, // cancel protection is on
+    };
 }
 
 fn formatLine(buf: []u8, elapsed_ms: u64, level: Level, scope: Scope, message: []const u8) []const u8 {
@@ -138,7 +151,7 @@ fn formatLine(buf: []u8, elapsed_ms: u64, level: Level, scope: Scope, message: [
 }
 
 fn uptimeMillis() u64 {
-    const now = std.Io.Timestamp.now(std.Options.debug_io, .awake).toMilliseconds();
+    const now = std.Io.Timestamp.now(io, .awake).toMilliseconds();
     return @intCast(now - start_ms);
 }
 

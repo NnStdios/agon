@@ -25,9 +25,10 @@ their phases.
 
 Scoped, timestamped lines: `log.info(.server, "connected {}", .{addr})`.
 Scopes mirror the layers (`core`, `server`, `net`, `platform`, ...). Call
-`log.init()` once before any logging. Neat detail: it works in all build
-modes because it rides std's own `std.Options.debug_io` singleton — one of
-many 0.17 quirks recorded in `doc/ZIG_NOTES.md`.
+`log.init(io)` once in `main`, with the `Io` std hands to
+`main(init: std.process.Init)`, before any thread logs. Until then (and in
+tests) it falls back to std's `std.Options.debug_io` — one of many 0.17
+quirks recorded in `doc/ZIG_NOTES.md`.
 
 ### Math — `src/core/math/` (re-exported from `src/core/math.zig`)
 
@@ -229,15 +230,18 @@ tick-loop design (the registries are not thread-safe).
   `fixed` draws at the content size offscreen and blits it with nearest
   or linear filtering, in the same command buffer. `Renderer.contentPoint`
   maps window pixels back to content (null over bars). No audio.
-- **Only the bundled font**: `ui.FontFace` opens a font with FreeType
-  (rasterising) and HarfBuzz (shaping), both built from source.
+- **One system font, Linux only**: `ui.FontFace` opens a font with
+  FreeType (rasterising) and HarfBuzz (shaping), both built from source.
   `ui.GlyphAtlas` rasterises glyphs on first use into 1024x1024 coverage
   pages (a new page when full, up to 4, then it evicts everything and
   refills). `ui.Shaper` shapes each line, falling back through the faces
   in `ui.FontSet` for missing glyphs; `ui.text.draw` adds one quad per
   shaped glyph and `ui.TextMeasure` measures the same layout. Maple Mono
-  (OFL, licence in `assets/fonts/`) is embedded in the binary and is the
-  only face until system font lookup (3.11).
+  (OFL, licence in `assets/fonts/`) is embedded in the binary and draws
+  until `ui.SystemFonts` finds the user's default `sans-serif` font on a
+  worker thread (fontconfig, linked from the system); the bundled face
+  stays as the fallback. Windows and macOS have no lookup yet, and
+  fontconfig's own per-character fallback list is not used.
 - **No simulation**: fixed-tick loop, movement, ECS are phase 4–5.
 - **`BitWriter`/`BitReader` unused** until netcode (phase 5).
 

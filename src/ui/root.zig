@@ -12,6 +12,8 @@ pub const FontSet = @import("font/FontSet.zig");
 pub const Shaper = @import("font/Shaper.zig");
 /// Measures text as `text.draw` would lay it out.
 pub const TextMeasure = @import("font/TextMeasure.zig");
+/// Finds and reads the system's default font in the background.
+pub const SystemFonts = @import("font/SystemFonts.zig");
 /// Rasterised glyphs cached in GPU textures.
 pub const GlyphAtlas = @import("font/GlyphAtlas.zig");
 /// Draws strings into a draw list, one quad per glyph.
@@ -26,6 +28,7 @@ test {
     _ = &Shaper;
     _ = &TextMeasure;
     _ = &GlyphAtlas;
+    _ = &SystemFonts;
     _ = &text;
     _ = @import("font/ShelfPacker.zig");
 }

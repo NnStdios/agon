@@ -23,8 +23,9 @@ fn runConsoleLine(commands: *core.CommandRegistry, stdout: *std.Io.File.Writer, 
     stdout.flush() catch {};
 }
 
-pub fn main() u8 {
-    core.log.init();
+pub fn main(init: std.process.Init) u8 {
+    const io = init.io;
+    core.log.init(io);
 
     var registry = core.CvarRegistry.init(std.heap.smp_allocator);
     defer registry.deinit();
@@ -40,7 +41,6 @@ pub fn main() u8 {
         return 1;
     };
 
-    const io = std.Options.debug_io;
     // The game tree is the working directory for now; opened with iterate
     // so VFS listings work (cwd() itself cannot iterate).
     var game_dir = std.Io.Dir.cwd().openDir(io, ".", .{ .iterate = true }) catch |err| {

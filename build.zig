@@ -83,6 +83,8 @@ pub fn build(b: *std.Build) void {
     ui_mod.addImport("freetype", freetypeModule(b, target, optimize));
     ui_mod.addImport("harfbuzz", harfbuzzModule(b, target, optimize));
     ui_mod.addImport("bundled_font", embedFile(b, bundled_font));
+    // Only Linux finds system fonts through fontconfig; `ui` never imports it elsewhere.
+    if (target.result.os.tag == .linux) ui_mod.addImport("fontconfig", fontconfigModule(b, target, optimize));
 
     const client_mod = b.createModule(.{
         .root_source_file = b.path("src/client/main.zig"),
@@ -220,6 +222,19 @@ fn harfbuzzModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
     const module = translate.createModule();
     module.linkLibrary(library);
     return module;
+}
+
+/// The system's fontconfig, with its C API translated to Zig. Every Linux
+/// desktop ships it and its configuration, so it is never built from source.
+fn fontconfigModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    const translate = b.addTranslateC(.{
+        .root_source_file = b.addWriteFiles().add("fontconfig_c.h", "#include <fontconfig/fontconfig.h>\n"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    translate.linkSystemLibrary("fontconfig", .{});
+    return translate.createModule();
 }
 
 /// Compiles every shader in `shader_names` and returns a module exposing

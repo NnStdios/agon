@@ -149,7 +149,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: draw shaped runs through `ui.text`: HarfBuzz glyph indices and positions replace the per-codepoint lookup and FreeType advances in `text.draw`; `GlyphAtlas.glyph` already takes glyph indices.
   - Done when: tests for measuring (known widths, empty string, multi-line, missing glyph fallback).
 
-- [ ] **3.11 Fonts: system font lookup**
+- [x] **3.11 Fonts: system font lookup**
   - Files: `src/ui/font/SystemFonts.zig`.
   - ASK: confirm adding fontconfig (Linux) and the plan for other platforms later.
   - Do: lazily resolve the system default font (cached; no full font scan at startup), loading on a background thread while the bundled font is used until it is ready. This is the first step with a thread that logs: swap the logger (and anything else) off `std.Options.debug_io` onto the engine's own `Io` (see `doc/ZIG_NOTES.md`).

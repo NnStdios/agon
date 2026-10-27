@@ -50,13 +50,18 @@ size: u32 = 0,
 /// Opens the font in `bytes` (TrueType, OpenType, ...). `bytes` must
 /// outlive the face; FreeType reads glyphs from it on demand.
 pub fn init(bytes: []const u8, name: []const u8) Error!FontFace {
+    return initInCollection(bytes, 0, name);
+}
+
+/// Like `init`, for face `index` of a collection (`.ttc`); 0 for single fonts.
+pub fn initInCollection(bytes: []const u8, index: u32, name: []const u8) Error!FontFace {
     var library: ft.FT_Library = null;
     if (ft.FT_Init_FreeType(&library) != 0) return loadFailed(name, "starting FreeType");
     errdefer _ = ft.FT_Done_FreeType(library);
     var face: ft.FT_Face = null;
-    if (ft.FT_New_Memory_Face(library, bytes.ptr, @intCast(bytes.len), 0, &face) != 0) return loadFailed(name, "reading the font");
+    if (ft.FT_New_Memory_Face(library, bytes.ptr, @intCast(bytes.len), @intCast(index), &face) != 0) return loadFailed(name, "reading the font");
     errdefer _ = ft.FT_Done_Face(face);
-    const shaping = try shapingFont(bytes, name);
+    const shaping = try shapingFont(bytes, index, name);
     log.debug(.ui, "font {s}: {s} {s}, {d} glyphs", .{ name, std.mem.span(face.*.family_name), std.mem.span(face.*.style_name), face.*.num_glyphs });
     return .{ .library = library, .face = face, .shaping = shaping };
 }
@@ -105,10 +110,10 @@ pub fn render(face: *FontFace, glyph_index: u32, size: u32) Error!Glyph {
 }
 
 /// A HarfBuzz font over `bytes`; the blob borrows them, it does not copy.
-fn shapingFont(bytes: []const u8, name: []const u8) Error!*hb.hb_font_t {
+fn shapingFont(bytes: []const u8, index: u32, name: []const u8) Error!*hb.hb_font_t {
     const blob = hb.hb_blob_create(bytes.ptr, @intCast(bytes.len), hb.HB_MEMORY_MODE_READONLY, null, null);
     defer hb.hb_blob_destroy(blob);
-    const hb_face = hb.hb_face_create(blob, 0);
+    const hb_face = hb.hb_face_create(blob, index);
     defer hb.hb_face_destroy(hb_face);
     // HarfBuzz returns its shared empty font instead of null when it fails.
     const font = hb.hb_font_create(hb_face) orelse return loadFailed(name, "opening the font for shaping");

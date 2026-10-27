@@ -34,10 +34,10 @@ const autoexec_path = "autoexec.cfg";
 /// Drawn by the test scene, so texture upload and sampling are visible.
 const test_texture_path = "/assets/dev/checker.png";
 
-pub fn main() u8 {
-    const io = std.Options.debug_io;
+pub fn main(init: std.process.Init) u8 {
+    const io = init.io;
     const start = std.Io.Timestamp.now(io, .awake);
-    core.log.init();
+    core.log.init(io);
     core.log.info(.client, "agon client starting", .{});
 
     // Window and first frame come before anything else, so the window shows early.
@@ -61,6 +61,9 @@ pub fn main() u8 {
     draw_list.reset(clear_color);
     _ = gfx.draw(&draw_list) catch return 1;
     const first_frame = std.Io.Timestamp.now(io, .awake);
+    var system_fonts = ui.SystemFonts.init(gpa, io);
+    defer system_fonts.deinit();
+    system_fonts.start() catch |err| core.log.warn(.client, "cannot start the system font lookup: {t}", .{err});
 
     var cvars = core.CvarRegistry.init(gpa);
     defer cvars.deinit();
@@ -96,9 +99,11 @@ pub fn main() u8 {
     defer if (test_texture) |texture| gfx.destroyTexture(texture);
     var font = ui.FontFace.init(ui.bundled_font, "bundled") catch return 1;
     defer font.deinit();
+    var system_face: ?ui.FontFace = null;
+    defer if (system_face) |*face| face.deinit();
     var fonts = ui.FontSet.init(gpa);
     defer fonts.deinit();
-    const font_id = fonts.add(&font) catch return 1;
+    var font_id = fonts.add(&font) catch return 1;
     var glyphs = ui.GlyphAtlas.init(gpa, &fonts);
     defer glyphs.deinit(&gfx);
     var shaper = ui.Shaper.init(gpa, &fonts) catch return 1;
@@ -145,6 +150,7 @@ pub fn main() u8 {
             core.log.err(.client, "out of memory building the draw list", .{});
             return 1;
         };
+        if (system_fonts.poll()) |found| font_id = addSystemFont(&system_face, &fonts, found) orelse font_id;
         glyphs.beginFrame();
         drawTestText(&draw_list, &gfx, &glyphs, &shaper, font_id) catch |err| {
             core.log.err(.client, "drawing the test text failed: {t}", .{err});
@@ -199,6 +205,20 @@ fn drawTestText(list: *renderer.DrawList, gfx: *renderer.Renderer, glyphs: *ui.G
         \\   ☦
     ;
     try ui.text.draw(list, gfx, glyphs, shaper, .{ .face = font, .size = 16, .color = white }, dedication, .{ 48, 200 });
+}
+
+/// Opens `found` into `slot` and adds it to `fonts`, so text drawn with
+/// the returned face falls back to the bundled one; null (logged) on failure.
+fn addSystemFont(slot: *?ui.FontFace, fonts: *ui.FontSet, found: ui.SystemFonts.Font) ?ui.FontSet.FaceId {
+    slot.* = ui.FontFace.initInCollection(found.bytes, found.index, found.path) catch return null;
+    const id = fonts.add(&slot.*.?) catch {
+        core.log.err(.client, "out of memory adding the system font", .{});
+        slot.*.?.deinit();
+        slot.* = null;
+        return null;
+    };
+    core.log.info(.client, "text now uses the system font {s}", .{found.path});
+    return id;
 }
 
 /// A texture from a PNG in the game tree, or null (logged) when it is

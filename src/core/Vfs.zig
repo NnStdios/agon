@@ -493,7 +493,7 @@ test "Vfs rejects invalid mount points" {
 }
 
 test "Vfs DirSource reads, stats, and lists a real tree" {
-    const io = std.Options.debug_io;
+    const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     try tmp.dir.writeFile(io, .{ .sub_path = "a.cfg", .data = "real" });
