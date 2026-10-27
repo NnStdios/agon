@@ -26,15 +26,17 @@ const max_catch_up_ticks = 8;
 const autoexec_path = "autoexec.cfg";
 
 pub fn main() u8 {
+    const io = std.Options.debug_io;
+    const start = std.Io.Timestamp.now(io, .awake);
     core.log.init();
     core.log.info(.client, "agon client starting", .{});
 
     // Opened first so the window shows before any slow initialisation.
     var window = platform.Window.init(.{}) catch return 1;
     defer window.deinit();
+    const window_shown = std.Io.Timestamp.now(io, .awake);
 
     const gpa = std.heap.smp_allocator;
-    const io = std.Options.debug_io;
 
     var cvars = core.CvarRegistry.init(gpa);
     defer cvars.deinit();
@@ -77,6 +79,8 @@ pub fn main() u8 {
         commands.execute("exec " ++ autoexec_path, console);
         console.flush() catch {};
     }
+
+    logStartup(start, window_shown, std.Io.Timestamp.now(io, .awake));
 
     var events: std.ArrayList(platform.InputEvent) = .empty;
     defer events.deinit(gpa);
@@ -123,6 +127,19 @@ fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings) core.C
 fn syncRelativeMouse(window: *platform.Window, cvars: *const core.CvarRegistry) void {
     const wanted = (cvars.get("m_relative") orelse return).value.boolean;
     if (wanted != window.relative_mouse) window.setRelativeMouse(wanted);
+}
+
+/// Logs how long startup took from `main`, so regressions are visible in
+/// every run: until the window was shown, and until the loop could start.
+fn logStartup(start: std.Io.Timestamp, window_shown: std.Io.Timestamp, ready: std.Io.Timestamp) void {
+    core.log.info(.client, "startup: window shown in {d:.1} ms, ready in {d:.1} ms", .{
+        msBetween(start, window_shown), msBetween(start, ready),
+    });
+}
+
+fn msBetween(from: std.Io.Timestamp, to: std.Io.Timestamp) f64 {
+    const ns: f64 = @floatFromInt(from.durationTo(to).nanoseconds);
+    return ns / std.time.ns_per_ms;
 }
 
 /// One fixed simulation tick; the simulation hooks in here.

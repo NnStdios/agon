@@ -94,7 +94,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **3.2 Swapchain and frame loop** `PLAN FIRST`
   - Files: `src/renderer/vulkan/Swapchain.zig`, `FrameSync.zig`, `src/platform/` (surface creation hook, no SDL types leaking).
-  - Do: surface, swapchain with resize handling, frames in flight, command buffer per frame, dynamic rendering clear to a colour. Vulkan NDC has Y down and Z 0..1; absorb with a negative-height viewport rather than negating world axes, and remember front-face winding flips with it (see `doc/ARCHITECTURE.md`, World conventions).
+  - Do: surface, swapchain with resize handling, frames in flight, command buffer per frame, dynamic rendering clear to a colour. Find where the ~110 ms of `Window.init` goes (the client logs `startup: window shown in ...`; strace shows SDL loading the NVIDIA GL stack) and cut what the Vulkan window does not need. Vulkan NDC has Y down and Z 0..1; absorb with a negative-height viewport rather than negating world axes, and remember front-face winding flips with it (see `doc/ARCHITECTURE.md`, World conventions).
   - Done when: colour clear runs with no validation errors, resizing works, startup time is logged.
 
 - [ ] **3.3 Slang shaders, first triangle, pipeline cache**
