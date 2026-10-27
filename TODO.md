@@ -88,7 +88,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **3.1 Vulkan instance and device** `PLAN FIRST`
   - Files: `src/renderer/vulkan/Instance.zig`, `Device.zig`, `PhysicalDevice.zig`.
-  - ASK: confirm the Vulkan binding approach (vulkan-zig vs minimal handwritten bindings) and the memory allocation approach (VMA vs a small own sub-allocator).
+  - ASK: confirm the memory allocation approach (VMA vs a small own sub-allocator). Bindings are decided: vulkan-zig, wired to `renderer` as `vulkan`.
   - Do: instance with validation layers and sync validation (debug builds only), debug messenger, physical device selection (require Vulkan 1.3 with dynamic rendering and synchronization2; clear error otherwise), logical device with graphics and present queues.
   - Done when: it logs the chosen device and runs with no validation errors. No swapchain yet.
 
@@ -167,8 +167,8 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **4.4 Box3D build and wrapper**
   - Files: `src/physics/` wrapper files, `build.zig` wiring.
-  - Box3D is declared in `build.zig.zon` as a source-only dependency (it has no `build.zig`). Compile its C sources from our `build.zig` and import the headers using the C-interop method documented for Zig 0.17 (check `doc/` first; record the working approach in `doc/ZIG_NOTES.md`).
-  - Do: build Box3D from C and wrap it behind our own types. No Box3D types outside `physics/`. Read its headers and docs in `doc/` first. Verify it expects metre-scale objects (1 world unit = 1 m) before tuning; Box2D-lineage physics usually does, but confirm.
+  - Box3D comes through zig-box3d (the user's fork), already wired to `physics` as `box3d`; it builds Box3D from source. Missing bindings or bugs go into the fork.
+  - Do: wrap Box3D behind our own types. No Box3D types outside `physics/`. Read its headers and docs in `doc/` first. Verify it expects metre-scale objects (1 world unit = 1 m) before tuning; Box2D-lineage physics usually does, but confirm.
   - Done when: a test creates a world, steps it, and a dynamic sphere falls onto a static box.
 
 - [ ] **4.5 Box3D character mover spike** `PLAN FIRST`

@@ -16,9 +16,9 @@ Living document. Update it when a decision changes. Keep it short.
 |------|--------|-------|
 | Language | Zig 0.17 | Verify APIs in `doc/`; never rely on memory. |
 | Windowing/input | SDL3 via zig-sdl3 (user's fork) | Native Wayland. Links the system SDL3 (`system_sdl = true`). Wrapped behind `platform`. |
-| Graphics | Vulkan 1.3 only (desktop) | Dynamic rendering, synchronization2. Bindings via vulkan-zig (confirm with human at step 3.1). |
+| Graphics | Vulkan 1.3 only (desktop) | Dynamic rendering, synchronization2. Bindings via vulkan-zig, generated at build time from `vk.xml` (default: the system vulkan-headers copy; override with `-Dvk_registry=`). |
 | UI layout | Clay | Own renderer-side drawing. Own console UI. No Dear ImGui. |
-| Physics / queries | Box3D | World collision (concave triangle meshes), queries, dynamic objects. See "Player movement". Verify API at steps 4.4 and 4.5. |
+| Physics / queries | Box3D via zig-box3d (user's fork) | Built from source by the binding. World collision (concave triangle meshes), queries, dynamic objects. See "Player movement". Verify API at steps 4.4 and 4.5. |
 | Audio | miniaudio via zaudio | Wrapped behind `audio`. |
 | Scripting | Lua first | Behind a `ScriptRuntime` interface. Others later (see ROADMAP). |
 | Fonts | FreeType + HarfBuzz, fontconfig on Linux | Ask human before adding each. |

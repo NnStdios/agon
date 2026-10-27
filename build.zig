@@ -53,10 +53,20 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .system_sdl = true,
     }).module("sdl3"));
-    layerModule(&layers, &layer_mods, "renderer").addImport(
-        "zpool",
-        b.dependency("zpool", .{}).module("root"),
-    );
+    layerModule(&layers, &layer_mods, "physics").addImport("box3d", b.dependency("zig_box3d", .{
+        .target = target,
+        .optimize = optimize,
+    }).module("box3d"));
+    const renderer_mod = layerModule(&layers, &layer_mods, "renderer");
+    renderer_mod.addImport("zpool", b.dependency("zpool", .{}).module("root"));
+    const vk_registry = b.option(
+        std.Build.LazyPath,
+        "vk_registry",
+        "Vulkan registry (vk.xml) to generate bindings from (default: the system vulkan-headers copy)",
+    ) orelse std.Build.LazyPath{ .cwd_relative = "/usr/share/vulkan/registry/vk.xml" };
+    renderer_mod.addImport("vulkan", b.dependency("vulkan", .{
+        .registry = vk_registry,
+    }).module("vulkan-zig"));
 
     const client_mod = b.createModule(.{
         .root_source_file = b.path("src/client/main.zig"),
