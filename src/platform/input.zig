@@ -33,6 +33,8 @@ pub fn translate(
         .mouse_motion => try out.append(gpa, .{ .time_ns = event.motion.timestamp, .kind = .{ .mouse_motion = .{
             .dx = event.motion.xrel,
             .dy = event.motion.yrel,
+            .x = event.motion.x,
+            .y = event.motion.y,
         } } }),
         .mouse_wheel => {
             // SDL accumulates smooth scrolling into whole notches, so no notch is lost.

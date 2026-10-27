@@ -18,6 +18,12 @@ pub const SystemFonts = @import("font/SystemFonts.zig");
 pub const GlyphAtlas = @import("font/GlyphAtlas.zig");
 /// Draws strings into a draw list, one quad per glyph.
 pub const text = @import("font/text.zig");
+/// One Clay layout instance: per-frame input, layout, and drawing.
+pub const Ui = @import("Ui.zig");
+/// Turns Clay render commands into draw-list quads.
+pub const clay_render = @import("clay_render.zig");
+/// A screen of panels, text, and a button that exercises the UI.
+pub const TestScreen = @import("TestScreen.zig");
 /// The font built into the engine (Maple Mono, SIL Open Font License 1.1),
 /// used whenever no other font is loaded.
 pub const bundled_font: []const u8 = @import("bundled_font").data;
@@ -30,6 +36,9 @@ test {
     _ = &GlyphAtlas;
     _ = &SystemFonts;
     _ = &text;
+    _ = &Ui;
+    _ = &clay_render;
+    _ = &TestScreen;
     _ = @import("font/ShelfPacker.zig");
 }
 

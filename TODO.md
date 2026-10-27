@@ -156,7 +156,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: `GlyphAtlas` cannot drop one face's glyphs; add that if a face is unloaded after the switch.
   - Done when: the UI switches to the system default font after load; startup does not block on font lookup (log timing).
 
-- [ ] **3.12 Clay integration**
+- [x] **3.12 Clay integration**
   - Files: `src/ui/Ui.zig`, `src/ui/clay_render.zig`.
   - Do: wrap Clay: per-frame layout, text-measure callback using `TextMeasure`, translate Clay render commands into batcher calls, route input (hover, click, scroll, text input) to Clay.
   - Do: replace the client's `buildTestScene` quads with the test screen.
@@ -495,6 +495,9 @@ All of these are **modules** using only the public module API. If the API lacks 
 - [ ] **10.3 Main menu**
   - Files: `src/client/menu/MainMenu.zig`.
   - Do: connect by address, start singleplayer, quit.
+  - Do: draw Clay's `corner_radius` (rectangles, borders, images) if the menu uses rounded corners; `src/ui/clay_render.zig` draws them square.
+  - Do: apply Clay's `letter_spacing` and `line_height` in `TextMeasure.measure` and `text.draw` if the menu sets them; both ignore them.
+  - Do: remove `src/ui/TestScreen.zig` and the client's test screen once the menu replaces it.
   - Done when: a match can be started without the console.
 
 - [ ] **10.4 Settings screen and persistence**

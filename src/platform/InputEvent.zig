@@ -17,12 +17,22 @@ kind: Kind,
 /// What happened.
 pub const Kind = union(enum) {
     key: KeyChange,
-    /// Raw relative motion in mouse units; unaffected by pointer clamping.
-    mouse_motion: struct { dx: f32, dy: f32 },
+    mouse_motion: MouseMotion,
     /// Whole wheel notches, never zero on both axes; positive `y` is away
     /// from the user, positive `x` to the right.
     wheel: struct { x: i32, y: i32 },
     text: Text,
+};
+
+/// The mouse moved.
+pub const MouseMotion = struct {
+    /// Raw relative motion in mouse units; unaffected by pointer clamping.
+    dx: f32,
+    dy: f32,
+    /// The cursor's new position in window coordinates (`Window.size` units,
+    /// origin top-left); meaningless while relative mouse mode is on.
+    x: f32,
+    y: f32,
 };
 
 /// A key or mouse button going down or up.

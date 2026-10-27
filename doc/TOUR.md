@@ -208,9 +208,8 @@ tick-loop design (the registries are not thread-safe).
   is the seam they will slot into.
 - **No real-environment cvar overrides**: `applyEnvMap` exists and is
   tested, nothing calls it (noted on 5.8).
-- **Renderer only draws quads**: the client fills a `DrawList` with a
-  few test quads and one PNG texture each frame and hands it to
-  `Renderer` (swapchain rebuilt on resize, vsync only, pipeline cache in
+- **Renderer only draws quads**: the client fills a `DrawList` from the
+  UI each frame and hands it to `Renderer` (swapchain rebuilt on resize, vsync only, pipeline cache in
   the user data folder). Textures are bindless handles; GPU memory comes
   from our own block sub-allocator. `Batcher2d` packs the quads into one
   vertex buffer per frame and splits draw calls only on clip changes.
@@ -242,6 +241,17 @@ tick-loop design (the registries are not thread-safe).
   worker thread (fontconfig, linked from the system); the bundled face
   stays as the fallback. Windows and macOS have no lookup yet, and
   fontconfig's own per-character fallback list is not used.
+- **One test screen, no real menus**: `ui.Ui` runs a Clay layout per
+  frame (`begin`, declarations, `end`), measuring text with
+  `ui.TextMeasure`; `ui.clay_render` turns its commands into quads
+  (rectangles, inset borders, text, images, clipping; corners stay
+  square). Colours given to Clay are linear 0..1 like `DrawList`'s, and a
+  text `font_id` is a `FontSet.FaceId`. The client's `UiInput` maps the
+  cursor into content pixels (null over bars or in relative mouse mode)
+  and gathers mouse1, wheel, and typed text into `ui.Ui.Input`.
+  `ui.TestScreen` shows a panel, text, the checker PNG, a scrolling list,
+  and a button that counts clicks. Clay keeps a global current context,
+  which `Ui` sets on every call.
 - **No simulation**: fixed-tick loop, movement, ECS are phase 4–5.
 - **`BitWriter`/`BitReader` unused** until netcode (phase 5).
 

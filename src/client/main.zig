@@ -7,6 +7,7 @@ const ui = @import("ui");
 const zstbi = @import("zstbi");
 const Bindings = @import("Bindings.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
+const UiInput = @import("UiInput.zig");
 
 // The client wires every layer; keep each root in the compilation so a layer
 // is never silently pruned (which would also drop its link requirements).
@@ -31,7 +32,7 @@ const clear_color: renderer.DrawList.Color = .{ 0.02, 0.02, 0.025, 1.0 };
 /// Run at startup when present in the game tree.
 const autoexec_path = "autoexec.cfg";
 
-/// Drawn by the test scene, so texture upload and sampling are visible.
+/// Shown on the test screen, so texture upload and sampling are visible.
 const test_texture_path = "/assets/dev/checker.png";
 
 pub fn main(init: std.process.Init) u8 {
@@ -108,6 +109,11 @@ pub fn main(init: std.process.Init) u8 {
     defer glyphs.deinit(&gfx);
     var shaper = ui.Shaper.init(gpa, &fonts) catch return 1;
     defer shaper.deinit();
+    var layout: ui.Ui = undefined;
+    layout.init(gpa, &shaper) catch return 1;
+    defer layout.deinit();
+    var test_screen: ui.TestScreen = .{ .texture = test_texture };
+    var ui_input: UiInput = .{};
     var console_exec = core.ConsoleExec{ .vfs = &vfs };
     commands.setExecSource(console_exec.source());
 
@@ -132,7 +138,10 @@ pub fn main(init: std.process.Init) u8 {
             core.log.err(.client, "out of memory queueing input events", .{});
             return 1;
         };
-        for (events.items) |event| bindings.handle(event, &commands, console);
+        for (events.items) |event| {
+            ui_input.handle(event);
+            bindings.handle(event, &commands, console);
+        }
         events.clearRetainingCapacity();
         console.flush() catch {};
         syncRelativeMouse(&window, &cvars);
@@ -146,65 +155,25 @@ pub fn main(init: std.process.Init) u8 {
         for (0..step.ticks) |_| tick(&rate_log);
         rate_log.frame(elapsed_ns);
         // step.alpha feeds render interpolation once something is drawn.
-        buildTestScene(&draw_list, gfx.contentSize(), test_texture) catch {
-            core.log.err(.client, "out of memory building the draw list", .{});
-            return 1;
-        };
-        if (system_fonts.poll()) |found| font_id = addSystemFont(&system_face, &fonts, found) orelse font_id;
+        if (system_fonts.poll()) |found| {
+            font_id = addSystemFont(&system_face, &fonts, found) orelse font_id;
+            layout.fontsChanged();
+        }
+        draw_list.reset(clear_color);
         glyphs.beginFrame();
-        drawTestText(&draw_list, &gfx, &glyphs, &shaper, font_id) catch |err| {
-            core.log.err(.client, "drawing the test text failed: {t}", .{err});
+        const dt = @as(f32, @floatFromInt(elapsed_ns)) / std.time.ns_per_s;
+        layout.begin(gfx.contentSize(), ui_input.frame(&window, &gfx, dt));
+        test_screen.declare(&layout, font_id);
+        layout.end(&draw_list, &gfx, &glyphs) catch |err| {
+            core.log.err(.client, "drawing the UI failed: {t}", .{err});
             return 1;
         };
+        ui_input.clear();
         _ = gfx.draw(&draw_list) catch return 1;
         platform.Clock.sleep(accumulator.nsUntilNextTick());
     }
     core.log.info(.client, "window closed, shutting down", .{});
     return 0;
-}
-
-/// Two overlapping panels, a corner marker, a texture over them, and a
-/// clipped copy of it in the bottom-left corner, so placement, ordering,
-/// alpha blending, sampling, and clipping are visible until the UI draws
-/// real content.
-fn buildTestScene(list: *renderer.DrawList, size: renderer.scaling.Size, texture: ?renderer.Texture) std.mem.Allocator.Error!void {
-    list.reset(clear_color);
-    const width: f32 = @floatFromInt(size.width);
-    const height: f32 = @floatFromInt(size.height);
-    try list.quad(.{ .x = 0, .y = 0, .width = 32, .height = 32 }, .{ 1.0, 1.0, 1.0, 1.0 });
-    try list.quad(.{ .x = width * 0.2, .y = height * 0.2, .width = width * 0.4, .height = height * 0.4 }, .{ 0.8, 0.15, 0.1, 1.0 });
-    try list.quad(.{ .x = width * 0.4, .y = height * 0.4, .width = width * 0.4, .height = height * 0.4 }, .{ 0.1, 0.3, 0.9, 0.5 });
-    const shown = texture orelse return;
-    const side = 256;
-    try list.texturedQuad(.{ .x = width * 0.5 - side / 2, .y = height * 0.5 - side / 2, .width = side, .height = side }, shown, .full_uv, .{ 1, 1, 1, 1 });
-    list.setClip(.{ .x = 0, .y = height - side / 2, .width = side / 2, .height = side / 2 });
-    try list.texturedQuad(.{ .x = 0, .y = height - side, .width = side, .height = side }, shown, .full_uv, .{ 1, 1, 1, 1 });
-    list.setClip(null);
-}
-
-/// Text at a few sizes and colours, with multiple lines and Nerd Font
-/// icons, ligatures, a measured box behind the small line, and the README's
-/// dedication (polytonic Greek, combining overlines, box drawing), so
-/// shaping, measuring, atlas uploads, and blending are visible.
-fn drawTestText(list: *renderer.DrawList, gfx: *renderer.Renderer, glyphs: *ui.GlyphAtlas, shaper: *ui.Shaper, font: ui.FontSet.FaceId) ui.GlyphAtlas.Error!void {
-    const white: renderer.DrawList.Color = .{ 1, 1, 1, 1 };
-    const amber: renderer.DrawList.Color = .{ 1.0, 0.6, 0.1, 1 };
-    try ui.text.draw(list, gfx, glyphs, shaper, .{ .face = font, .size = 40, .color = white }, "Agon \u{f120} \u{f0e7} \u{e7a8}", .{ 48, 48 });
-    const lines = "The quick brown fox jumps over the lazy dog.\n0123456789 -> != == <= >= {} [] () \"quotes\" \u{e9}t\u{e9}";
-    try ui.text.draw(list, gfx, glyphs, shaper, .{ .face = font, .size = 20, .color = amber }, lines, .{ 48, 110 });
-    const small = "12 px: small text stays crisp at whole-pixel positions.";
-    const size = (ui.TextMeasure{ .shaper = shaper }).measure(font, 12, small);
-    try list.quad(.{ .x = 48, .y = 170, .width = size.width, .height = size.height }, .{ 0.2, 0.3, 0.5, 0.5 });
-    try ui.text.draw(list, gfx, glyphs, shaper, .{ .face = font, .size = 12, .color = .{ 0.6, 0.8, 1.0, 0.8 } }, small, .{ 48, 170 });
-    const dedication =
-        \\   Ὤ
-        \\ Ὁ   Ν
-        \\Ι̅Ϲ̅ │ Χ̅Ϲ̅
-        \\───┼───
-        \\ΝΙ │ ΚΑ
-        \\   ☦
-    ;
-    try ui.text.draw(list, gfx, glyphs, shaper, .{ .face = font, .size = 16, .color = white }, dedication, .{ 48, 200 });
 }
 
 /// Opens `found` into `slot` and adds it to `fonts`, so text drawn with
@@ -415,4 +384,6 @@ fn tickRate(cvars: *const core.CvarRegistry) u32 {
 
 test {
     _ = Bindings;
+    _ = TickAccumulator;
+    _ = UiInput;
 }
