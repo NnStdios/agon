@@ -92,7 +92,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: instance with validation layers and sync validation (debug builds only), debug messenger, physical device selection (require Vulkan 1.3 with dynamic rendering and synchronization2; clear error otherwise), logical device with graphics and present queues.
   - Done when: it logs the chosen device and runs with no validation errors. No swapchain yet.
 
-- [ ] **3.2 Swapchain and frame loop** `PLAN FIRST`
+- [x] **3.2 Swapchain and frame loop** `PLAN FIRST`
   - Files: `src/renderer/vulkan/Swapchain.zig`, `FrameSync.zig`, `src/platform/` (surface creation hook, no SDL types leaking).
   - Do: surface, swapchain with resize handling, frames in flight, command buffer per frame, dynamic rendering clear to a colour. Make the window a Vulkan window and drop the SDL placeholder renderer: on Wayland it can only paint through OpenGL, which loaded the NVIDIA GL/EGL and Mesa stacks for ~96 ms. The window then shows on the first presented frame, so present one right after the backend is up.
   - Done when: colour clear runs with no validation errors, resizing works, startup time is logged.
