@@ -42,6 +42,10 @@
             .url = "git+https://github.com/KhronosGroup/Vulkan-Headers?ref=v1.4.366#73814d006638aa00bd553215b054f0f02e457e22",
             .hash = "N-V-__8AAFOXiQJm2niapwlfcDuQxKKSbS6BJkr-Yud5uZGS",
         },
+        .zslang = .{
+            .url = "git+https://github.com/zig-gamedev/zslang#b596cff7ac714c53832be5fa236e7e55aa5abca1",
+            .hash = "zslang-2026.14.0-dev-c7-3i8uIAQAoRc4Zp-WzdhZ4VCjTxMZGEDIMe67gTjXk",
+        },
     },
     .minimum_zig_version = "0.17.0",
     .paths = .{""},

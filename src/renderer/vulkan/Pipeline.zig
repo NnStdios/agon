@@ -1,0 +1,141 @@
+//! A graphics pipeline that draws triangles from one SPIR-V module into a
+//! single colour attachment with dynamic rendering. Viewport and scissor
+//! are dynamic, so a window resize does not rebuild it.
+
+const std = @import("std");
+const core = @import("core");
+const vk = @import("vulkan");
+const Device = @import("Device.zig");
+
+const log = core.log;
+
+/// Owns the pipeline and its layout; free with `deinit` once the GPU is
+/// done with them. Main thread only.
+pub const Pipeline = @This();
+
+/// Creation failures; the reason is logged before returning.
+pub const Error = error{PipelineCreateFailed};
+
+/// What to build.
+pub const Desc = struct {
+    /// One SPIR-V module holding both entry points.
+    spirv: []align(4) const u8,
+    vertex_entry: [:0]const u8,
+    fragment_entry: [:0]const u8,
+    color_format: vk.Format,
+    /// For the log.
+    name: []const u8,
+};
+
+handle: vk.Pipeline,
+layout: vk.PipelineLayout,
+/// The attachment format it was built for; a swapchain with another format needs a new pipeline.
+color_format: vk.Format,
+
+/// Builds the pipeline through `cache`, so a cached build is fast.
+pub fn init(device: *const Device, cache: vk.PipelineCache, desc: Desc) Error!Pipeline {
+    const vkd = device.api();
+    const module = vkd.createShaderModule(&.{
+        .code_size = desc.spirv.len,
+        .p_code = @ptrCast(desc.spirv.ptr),
+    }, null) catch |err| return failed(desc.name, "vkCreateShaderModule", err);
+    // A shader module is only read while pipelines are created.
+    defer vkd.destroyShaderModule(module, null);
+
+    const layout = vkd.createPipelineLayout(&.{}, null) catch |err| return failed(desc.name, "vkCreatePipelineLayout", err);
+    errdefer vkd.destroyPipelineLayout(layout, null);
+
+    const stages = [_]vk.PipelineShaderStageCreateInfo{
+        .{ .stage = .{ .vertex = true }, .module = module, .p_name = desc.vertex_entry },
+        .{ .stage = .{ .fragment = true }, .module = module, .p_name = desc.fragment_entry },
+    };
+    const color_formats = [_]vk.Format{desc.color_format};
+    const rendering: vk.PipelineRenderingCreateInfo = .{
+        .view_mask = 0,
+        .color_attachment_count = color_formats.len,
+        .p_color_attachment_formats = &color_formats,
+        .depth_attachment_format = .undefined,
+        .stencil_attachment_format = .undefined,
+    };
+    const blend_attachments = [_]vk.PipelineColorBlendAttachmentState{.{
+        .blend_enable = .false,
+        .src_color_blend_factor = .one,
+        .dst_color_blend_factor = .zero,
+        .color_blend_op = .add,
+        .src_alpha_blend_factor = .one,
+        .dst_alpha_blend_factor = .zero,
+        .alpha_blend_op = .add,
+        .color_write_mask = .{ .r = true, .g = true, .b = true, .a = true },
+    }};
+    const dynamic_states = [_]vk.DynamicState{ .viewport, .scissor };
+
+    var handle: vk.Pipeline = .null;
+    _ = vkd.createGraphicsPipelines(cache, &.{.{
+        .p_next = &rendering,
+        .stage_count = stages.len,
+        .p_stages = &stages,
+        .p_vertex_input_state = &.{},
+        .p_input_assembly_state = &.{ .topology = .triangle_list, .primitive_restart_enable = .false },
+        .p_viewport_state = &.{ .viewport_count = 1, .scissor_count = 1 },
+        .p_rasterization_state = &.{
+            .depth_clamp_enable = .false,
+            .rasterizer_discard_enable = .false,
+            .polygon_mode = .fill,
+            .cull_mode = .{ .back = true },
+            // Vulkan judges winding in framebuffer space. The flipped viewport
+            // keeps that matching +Y-up clip space, where front faces wind CCW.
+            .front_face = .counter_clockwise,
+            .depth_bias_enable = .false,
+            .depth_bias_constant_factor = 0,
+            .depth_bias_clamp = 0,
+            .depth_bias_slope_factor = 0,
+            .line_width = 1,
+        },
+        .p_multisample_state = &.{
+            .rasterization_samples = .{ .@"1" = true },
+            .sample_shading_enable = .false,
+            .min_sample_shading = 0,
+            .alpha_to_coverage_enable = .false,
+            .alpha_to_one_enable = .false,
+        },
+        .p_color_blend_state = &.{
+            .logic_op_enable = .false,
+            .logic_op = .copy,
+            .attachment_count = blend_attachments.len,
+            .p_attachments = &blend_attachments,
+            .blend_constants = @splat(0),
+        },
+        .p_dynamic_state = &.{ .dynamic_state_count = dynamic_states.len, .p_dynamic_states = &dynamic_states },
+        .layout = layout,
+        .subpass = 0,
+        .base_pipeline_index = -1,
+    }}, null, (&handle)[0..1]) catch |err| return failed(desc.name, "vkCreateGraphicsPipelines", err);
+
+    return .{ .handle = handle, .layout = layout, .color_format = desc.color_format };
+}
+
+/// Destroys the pipeline and its layout. The GPU must be done with them.
+pub fn deinit(pipeline: *Pipeline, device: *const Device) void {
+    const vkd = device.api();
+    vkd.destroyPipeline(pipeline.handle, null);
+    vkd.destroyPipelineLayout(pipeline.layout, null);
+}
+
+/// A viewport covering `extent` with +Y up: Vulkan's clip space points Y
+/// down, so the viewport starts at the bottom edge with a negative height.
+pub fn flippedViewport(extent: vk.Extent2D) vk.Viewport {
+    const height: f32 = @floatFromInt(extent.height);
+    return .{
+        .x = 0,
+        .y = height,
+        .width = @floatFromInt(extent.width),
+        .height = -height,
+        .min_depth = 0,
+        .max_depth = 1,
+    };
+}
+
+fn failed(name: []const u8, what: []const u8, err: anyerror) Error {
+    log.err(.render, "building the {s} pipeline failed in {s}: {t}", .{ name, what, err });
+    return error.PipelineCreateFailed;
+}

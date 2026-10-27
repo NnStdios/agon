@@ -23,6 +23,11 @@ const layers = [_]LayerSpec{
     .{ .name = "audio", .below = &.{"core"}, .shared = false },
 };
 
+/// Every shader in `shaders/`, by file name without `.slang`. Each one is
+/// compiled to SPIR-V at build time and reaches the renderer as
+/// `@import("shaders").<name>`.
+const shader_names = [_][]const u8{"triangle"};
+
 /// Declares the layered module graph, the `client` and `server` executables,
 /// a `run` step for the client, and test binaries per layer and for the client.
 pub fn build(b: *std.Build) void {
@@ -67,6 +72,8 @@ pub fn build(b: *std.Build) void {
     renderer_mod.addImport("vulkan", b.dependency("vulkan", .{
         .registry = vk_registry,
     }).module("vulkan-zig"));
+    const shaderc = addShaderCompiler(b);
+    renderer_mod.addImport("shaders", addShaders(b, shaderc));
     layerModule(&layers, &layer_mods, "ui").addImport("zclay", b.dependency("zclay", .{
         .target = target,
         .optimize = optimize,
@@ -106,6 +113,46 @@ pub fn build(b: *std.Build) void {
     }
     const client_tests = b.addTest(.{ .root_module = client_mod });
     test_step.dependOn(&b.addRunArtifact(client_tests).step);
+    const shaderc_tests = b.addTest(.{ .root_module = shaderc.root_module });
+    test_step.dependOn(&b.addRunArtifact(shaderc_tests).step);
+}
+
+/// The build-time Slang compiler (`tools/shaderc`). It runs on the build
+/// machine, so it is built for the host whatever the game's target.
+fn addShaderCompiler(b: *std.Build) *std.Build.Step.Compile {
+    const host = b.graph.host;
+    const zslang = b.dependency("zslang", .{ .target = host, .optimize = .safe });
+    return b.addExecutable(.{
+        .name = "shaderc",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/shaderc/main.zig"),
+            .target = host,
+            .optimize = .safe,
+            .imports = &.{.{ .name = "slang", .module = zslang.module("slang") }},
+        }),
+    });
+}
+
+/// Compiles every shader in `shader_names` and returns a module exposing
+/// each one's SPIR-V as a 4-byte-aligned array, as Vulkan requires.
+fn addShaders(b: *std.Build, shaderc: *std.Build.Step.Compile) *std.Build.Module {
+    const files = b.addWriteFiles();
+    var root: []const u8 = "//! SPIR-V for each shader in `shaders/`, compiled at build time.\n";
+    for (shader_names) |name| {
+        const spv_name = b.fmt("{s}.spv", .{name});
+        const compile = b.addRunArtifact(shaderc);
+        compile.addFileArg2(b.path(b.fmt("shaders/{s}.slang", .{name})), .{});
+        const spv = compile.addOutputFileArg2(spv_name, .{});
+        _ = compile.addDepFileOutputArg2(b.fmt("{s}.d", .{name}), .{});
+        _ = files.addCopyFile(spv, spv_name);
+        root = b.fmt(
+            \\{s}
+            \\/// `shaders/{s}.slang`, every entry point in one SPIR-V module.
+            \\pub const {s} align(4) = @embedFile("{s}").*;
+            \\
+        , .{ root, name, name, spv_name });
+    }
+    return b.createModule(.{ .root_source_file = files.add("root.zig", root) });
 }
 
 fn layerModule(specs: []const LayerSpec, mods: []*std.Build.Module, name: []const u8) *std.Build.Module {

@@ -16,11 +16,15 @@ pub const InputEvent = @import("InputEvent.zig");
 /// The Vulkan loader entry point and windowing-system queries for the renderer.
 pub const VulkanLibrary = @import("VulkanLibrary.zig");
 
+/// Per-user folders the engine writes to.
+pub const paths = @import("paths.zig");
+
 test {
     _ = &Window;
     _ = &Clock;
     _ = &InputEvent;
     _ = &VulkanLibrary;
+    _ = &paths;
     _ = @import("input.zig");
 }
 

@@ -28,3 +28,5 @@ pub const stopTextInput = c.stopTextInput;
 pub const getTicksNS = c.getTicksNS;
 pub const delayPrecise = c.delayPrecise;
 pub const vk = c.vk;
+pub const getPrefPath = c.getPrefPath;
+pub const free = c.free;

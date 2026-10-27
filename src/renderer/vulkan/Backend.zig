@@ -1,14 +1,17 @@
 //! The Vulkan backend for one window: device context, surface, swapchain,
-//! and frames in flight. Rebuilds the swapchain when the window resizes or
-//! the driver reports it stale, and skips drawing while minimised.
+//! pipelines, and frames in flight. Rebuilds the swapchain when the window
+//! resizes or the driver reports it stale, and skips drawing while minimised.
 
 const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
 const vk = @import("vulkan");
+const shaders = @import("shaders");
 const Context = @import("Context.zig");
 const Swapchain = @import("Swapchain.zig");
 const FrameSync = @import("FrameSync.zig");
+const Pipeline = @import("Pipeline.zig");
+const PipelineCache = @import("PipelineCache.zig");
 
 const log = core.log;
 
@@ -18,28 +21,39 @@ const log = core.log;
 pub const Backend = @This();
 
 /// Startup failures; the reason is logged before returning.
-pub const Error = Context.Error || Swapchain.Error || FrameSync.Error || platform.Window.Error;
+pub const Error = Context.Error || Swapchain.Error || FrameSync.Error || PipelineCache.Error || platform.Window.Error;
 
 /// Drawing failures that end rendering (device lost, out of memory, ...);
 /// the reason is logged before returning.
-pub const DrawError = error{GpuFailed} || Swapchain.Error;
+pub const DrawError = error{GpuFailed} || Swapchain.Error || Pipeline.Error;
 
 /// An RGBA colour in linear space, each channel 0..1.
 pub const Color = [4]f32;
 
+/// Where the backend keeps files between launches.
+pub const Storage = struct {
+    io: std.Io,
+    /// The user data folder; null keeps nothing on disk.
+    dir: ?std.Io.Dir,
+};
+
 gpa: std.mem.Allocator,
+storage: Storage,
 window: *platform.Window,
 context: *Context,
 surface: vk.SurfaceKHR,
 /// Null while the window has no drawable area (minimised).
 swapchain: ?Swapchain = null,
 frames: FrameSync,
+pipeline_cache: PipelineCache,
+/// Built with the first swapchain, since it needs the swapchain's format.
+triangle: ?Pipeline = null,
 /// Set when present or acquire reports the swapchain no longer matches.
 stale: bool = false,
 
-/// Brings up Vulkan for `window`. `library` and `window` must outlive the
-/// backend; `gpa` owns it and its swapchain arrays.
-pub fn create(gpa: std.mem.Allocator, library: *const platform.VulkanLibrary, window: *platform.Window) Error!*Backend {
+/// Brings up Vulkan for `window`. `library`, `window`, and `storage.dir`
+/// must outlive the backend; `gpa` owns it and its swapchain arrays.
+pub fn create(gpa: std.mem.Allocator, storage: Storage, library: *const platform.VulkanLibrary, window: *platform.Window) Error!*Backend {
     const context = try Context.create(gpa, library);
     errdefer context.destroy(gpa);
     const instance = @intFromPtr(context.instance.handle);
@@ -47,32 +61,42 @@ pub fn create(gpa: std.mem.Allocator, library: *const platform.VulkanLibrary, wi
     errdefer window.destroyVulkanSurface(instance, @backingInt(surface));
     var frames = try FrameSync.init(&context.device, context.gpu.queues.graphics);
     errdefer frames.deinit(&context.device);
+    var pipeline_cache = try PipelineCache.init(gpa, storage.io, &context.device, .of(context.gpu.properties), storage.dir);
+    errdefer pipeline_cache.deinit(&context.device);
 
     const backend = try gpa.create(Backend);
     backend.* = .{
         .gpa = gpa,
+        .storage = storage,
         .window = window,
         .context = context,
         .surface = surface,
         .frames = frames,
+        .pipeline_cache = pipeline_cache,
     };
     return backend;
 }
 
-/// Waits for the GPU, then destroys everything in reverse order.
+/// Waits for the GPU, saves the pipeline cache, then destroys everything
+/// in reverse order.
 pub fn destroy(backend: *Backend) void {
     const context = backend.context;
-    context.device.api().deviceWaitIdle() catch |err| log.warn(.render, "vkDeviceWaitIdle failed during shutdown: {t}", .{err});
+    const device = &context.device;
+    device.api().deviceWaitIdle() catch |err| log.warn(.render, "vkDeviceWaitIdle failed during shutdown: {t}", .{err});
+    if (backend.storage.dir) |dir| backend.pipeline_cache.save(backend.gpa, backend.storage.io, device, dir);
+    if (backend.triangle) |*pipeline| pipeline.deinit(device);
+    backend.pipeline_cache.deinit(device);
     if (backend.swapchain) |*swapchain| swapchain.deinit(backend.gpa, context);
-    backend.frames.deinit(&context.device);
+    backend.frames.deinit(device);
     backend.window.destroyVulkanSurface(@intFromPtr(context.instance.handle), @backingInt(backend.surface));
     const gpa = backend.gpa;
     context.destroy(gpa);
     gpa.destroy(backend);
 }
 
-/// Draws one frame that clears the window to `clear`, and presents it.
-/// Returns false without drawing when the window has no drawable area.
+/// Draws one frame, the window cleared to `clear` with the triangle on top,
+/// and presents it. Returns false without drawing when the window has no
+/// drawable area.
 pub fn drawFrame(backend: *Backend, clear: Color) DrawError!bool {
     const swapchain = try backend.readySwapchain() orelse return false;
     const vkd = backend.context.device.api();
@@ -91,7 +115,7 @@ pub fn drawFrame(backend: *Backend, clear: Color) DrawError!bool {
     vkd.resetFences(&.{frame.done}) catch |err| return gpuFailed("resetting a fence", err);
 
     const image = acquired.image_index;
-    recordClear(backend, frame.command_buffer, frame.command_pool, swapchain, image, clear) catch |err| return gpuFailed("recording a frame", err);
+    backend.recordFrame(frame, swapchain, image, clear) catch |err| return gpuFailed("recording a frame", err);
 
     const wait = [_]vk.SemaphoreSubmitInfo{.{
         .semaphore = frame.image_acquired,
@@ -156,18 +180,33 @@ fn rebuildSwapchain(backend: *Backend, extent: vk.Extent2D) DrawError!void {
     if (backend.swapchain) |*swapchain| swapchain.deinit(backend.gpa, context);
     backend.swapchain = fresh;
     backend.stale = false;
+    try backend.matchPipelines(fresh.format);
 }
 
-fn recordClear(
-    backend: *Backend,
-    command_buffer: vk.CommandBuffer,
-    command_pool: vk.CommandPool,
-    swapchain: *const Swapchain,
-    image: u32,
-    clear: Color,
-) !void {
+/// (Re)builds the pipelines when there are none yet or the swapchain format changed.
+fn matchPipelines(backend: *Backend, format: vk.Format) Pipeline.Error!void {
+    if (backend.triangle) |pipeline| {
+        if (pipeline.color_format == format) return;
+    }
+    const device = &backend.context.device;
+    const io = backend.storage.io;
+    const start = std.Io.Timestamp.now(io, .awake);
+    const fresh = try Pipeline.init(device, backend.pipeline_cache.handle, .{
+        .spirv = &shaders.triangle,
+        .vertex_entry = "vertexMain",
+        .fragment_entry = "fragmentMain",
+        .color_format = format,
+        .name = "triangle",
+    });
+    if (backend.triangle) |*old| old.deinit(device);
+    backend.triangle = fresh;
+    log.debug(.render, "triangle pipeline built in {d} us", .{start.untilNow(io, .awake).toMicroseconds()});
+}
+
+fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *const Swapchain, image: u32, clear: Color) !void {
     const vkd = backend.context.device.api();
-    try vkd.resetCommandPool(command_pool, .{});
+    const command_buffer = frame.command_buffer;
+    try vkd.resetCommandPool(frame.command_pool, .{});
     try vkd.beginCommandBuffer(command_buffer, &.{ .flags = .{ .one_time_submit = true } });
 
     // The acquire semaphore wait happens at colour output, so the barrier starts there too.
@@ -187,13 +226,18 @@ fn recordClear(
         .store_op = .store,
         .clear_value = .{ .color = .{ .float_32 = clear } },
     }};
+    const area: vk.Rect2D = .{ .offset = .{ .x = 0, .y = 0 }, .extent = swapchain.extent };
     vkd.cmdBeginRendering(command_buffer, &.{
-        .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = swapchain.extent },
+        .render_area = area,
         .layer_count = 1,
         .view_mask = 0,
         .color_attachment_count = attachments.len,
         .p_color_attachments = &attachments,
     });
+    vkd.cmdBindPipeline(command_buffer, .graphics, backend.triangle.?.handle);
+    vkd.cmdSetViewport(command_buffer, 0, &.{Pipeline.flippedViewport(swapchain.extent)});
+    vkd.cmdSetScissor(command_buffer, 0, &.{area});
+    vkd.cmdDraw(command_buffer, 3, 1, 0, 0);
     vkd.cmdEndRendering(command_buffer);
     transition(vkd, command_buffer, swapchain.images[image], .{
         .src_stage_mask = .{ .color_attachment_output = true },

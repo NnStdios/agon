@@ -42,9 +42,12 @@ pub fn main() u8 {
 
     const gpa = std.heap.smp_allocator;
 
+    var user_data = openUserData(gpa, io);
+    defer if (user_data) |*dir| dir.close(io);
+
     var vulkan_library = platform.VulkanLibrary.init() catch return 1;
     defer vulkan_library.deinit();
-    const backend = renderer.vulkan.Backend.create(gpa, &vulkan_library, &window) catch return 1;
+    const backend = renderer.vulkan.Backend.create(gpa, .{ .io = io, .dir = user_data }, &vulkan_library, &window) catch return 1;
     defer backend.destroy();
     _ = backend.drawFrame(clear_color) catch return 1;
     const first_frame = std.Io.Timestamp.now(io, .awake);
@@ -144,6 +147,17 @@ fn syncRelativeMouse(window: *platform.Window, cvars: *const core.CvarRegistry) 
 /// Logs how long startup took from `main`, so regressions are visible in
 /// every run: until the window existed, until its first frame was presented
 /// (when it becomes visible), and until the loop could start.
+/// The per-user folder for caches and settings, or null (logged) when the
+/// engine has to run without one.
+fn openUserData(gpa: std.mem.Allocator, io: std.Io) ?std.Io.Dir {
+    const path = platform.paths.userData(gpa) catch return null;
+    defer gpa.free(path);
+    return std.Io.Dir.cwd().openDir(io, path, .{}) catch |err| {
+        core.log.warn(.client, "cannot open user data folder {s}: {t}", .{ path, err });
+        return null;
+    };
+}
+
 fn logStartup(start: std.Io.Timestamp, window_created: std.Io.Timestamp, first_frame: std.Io.Timestamp, ready: std.Io.Timestamp) void {
     core.log.info(.client, "startup: window created in {d:.1} ms, first frame in {d:.1} ms, ready in {d:.1} ms", .{
         msBetween(start, window_created), msBetween(start, first_frame), msBetween(start, ready),

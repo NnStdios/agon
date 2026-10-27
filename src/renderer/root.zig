@@ -7,7 +7,7 @@ const vulkan_bindings = @import("vulkan");
 
 /// The Vulkan backend.
 pub const vulkan = struct {
-    /// Device context, surface, swapchain, and frames for one window.
+    /// Device context, surface, swapchain, pipelines, and frames for one window.
     pub const Backend = @import("vulkan/Backend.zig");
 };
 
@@ -16,6 +16,7 @@ test {
     _ = @import("vulkan/Context.zig");
     _ = @import("vulkan/PhysicalDevice.zig");
     _ = @import("vulkan/Swapchain.zig");
+    _ = @import("vulkan/PipelineCache.zig");
 }
 
 test "zpool compiles on this Zig version" {
