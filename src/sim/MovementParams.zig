@@ -7,8 +7,9 @@ const Cvar = core.Cvar;
 const CvarRegistry = core.CvarRegistry;
 
 /// Plain data in metres, seconds, and degrees. Defaults are round values
-/// tuned to feel like Counter-Strike 1.6, not converted from it. The client
-/// must predict with the server's values, so the cvars are replicated.
+/// tuned to feel like Counter-Strike 1.6; `doc/CS_CONVERSION.md` maps CS
+/// cvars onto them. The client must predict with the server's values, so
+/// the cvars are replicated.
 pub const MovementParams = @This();
 
 /// Downward acceleration, m/s². About twice real gravity: short, snappy jumps.
@@ -72,9 +73,9 @@ standing_eye_height: f32 = 1.65,
 ducked_eye_height: f32 = 0.8,
 
 /// Tallest ledge walked up without jumping, m.
-step_height: f32 = 0.45,
+step_height: f32 = 0.46,
 /// Steepest walkable slope, degrees; steeper ground slides the player.
-max_slope_degrees: f32 = 45,
+max_slope_degrees: f32 = 45.6,
 /// Highest pitch up or down, degrees.
 max_pitch_degrees: f32 = 89,
 
