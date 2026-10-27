@@ -9,6 +9,7 @@ pub const PhysicsWorld = @import("PhysicsWorld.zig");
 
 test {
     _ = &PhysicsWorld;
+    _ = @import("mover_spike_test.zig");
 }
 
 test "Box3D bindings compile on this Zig version" {

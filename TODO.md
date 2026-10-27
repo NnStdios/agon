@@ -194,7 +194,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: wrap Box3D behind our own types. No Box3D types outside `physics/`. Read the binding's doc comments (and Box3D's headers and `docs/` where they fall short) first. Verify it expects metre-scale objects (1 world unit = 1 m) before tuning; Box2D-lineage physics usually does, but confirm.
   - Done when: a test creates a world, steps it, and a dynamic sphere falls onto a static box.
 
-- [ ] **4.5 Box3D character mover spike** `PLAN FIRST`
+- [x] **4.5 Box3D character mover spike** `PLAN FIRST`
   - Files: `src/physics/` spike test.
   - Do: a static concave triangle mesh (a ramp plus a wall), and a capsule moved with Box3D's **character mover helpers** (or shape casts plus our own slide loop if the mover is unsuitable). Verify it slides along the ramp and the wall. Report which approach worked and any API surprises (add them to `doc/ZIG_NOTES.md`).
   - Done when: the spike test passes and your report states the chosen approach.
@@ -202,11 +202,14 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **4.6 CollisionWorld queries**
   - Files: `src/physics/CollisionWorld.zig`.
   - Do: load static triangle meshes and expose the queries the sim needs: ray cast, shape cast (capsule/box), overlap. Document a hitbox-history hook for lag compensation (design only).
+  - Do: expose the capsule move from the 4.5 spike (`Mover.step` in `physics/mover_spike_test.zig`: collide, solve planes, cast, clip velocity) as a `CollisionWorld` query taking our own types, returning the new position, clipped velocity, and the touching planes' normals, so sim never sees Box3D.
+  - Do: keep each `MeshData` alive until its shape is destroyed, and wind triangles so `(b - a) x (c - a)` points to the solid side's outside (meshes are one-sided).
   - Done when: tests for ray hits/misses, shape cast against concave geometry, overlap.
 
 - [ ] **4.7 Movement: ground**
   - Files: `src/sim/movement/PlayerState.zig`, `PlayerMover.zig`, `ground.zig`.
   - Do: `PlayerMover.step(PlayerState, InputCommand, MovementParams, CollisionWorld) -> PlayerState`. Implement ground movement only: acceleration, friction, stop speed, speed cap, ground detection. Parameters only, no wall-clock time, no globals. Register `PlayerState` as a component in `src/sim/components.zig` and run the mover from `World.tick`, with the `MovementParams` taken from a new `World.Config` field.
+  - Do: ground detection must accept the player resting up to 5 mm inside the floor (Box3D's mover slop, see `doc/ZIG_NOTES.md`).
   - Done when: headless tests with scripted inputs: standing still, accelerating to the cap, friction stopping, results identical for identical inputs. (Feel is judged by the human at step 10.2.)
 
 - [ ] **4.8 Movement: air, jump, input buffering**
@@ -222,6 +225,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **4.10 Movement: steps and slopes**
   - Files: `src/sim/movement/step.zig`, `slide.zig`.
   - Do: step-up using `step_height`, slope walking limit and sliding on steep slopes, wall sliding, using the collision approach chosen in step 4.5.
+  - Do: delete `src/physics/mover_spike_test.zig` and its import in `physics/root.zig` once these tests and `CollisionWorld`'s cover wall, ramp, corner, and surf sliding.
   - Done when: tests: step up a stair, step up a CS 18 u stair (0.4572 m) and walk a 45.57° CS ramp at default params, blocked by a too-tall step, slide on a steep slope, no sticking in corners.
 
 - [ ] **4.11 Playground: rendering a test level**

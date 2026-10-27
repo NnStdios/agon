@@ -107,7 +107,7 @@ Exact names may change; the layering may not.
 ## Player movement
 
 - Movement is a pure-ish function: `(player state, input command, params, world) -> new player state`. It is cheap and repeatable, so the client can re-run it for prediction and reconciliation.
-- Players are **not** dynamic bodies in the physics solver. Our movement code applies the velocity rules; collision resolution uses Box3D shape casts and its character mover helpers (to be verified at step 4.5). Fallback if the mover is unsuitable: plain shape casts with our own slide loop.
+- Players are **not** dynamic bodies in the physics solver. Our movement code applies the velocity rules; collision resolution uses Box3D's character mover: per tick, up to 5 rounds of `collideMover` (touching planes), `solvePlanes` (push out), and `castMover` (sweep), then `clipVector` on the velocity. The step 4.5 spike (`physics/mover_spike_test.zig`) verified it slides along walls, up ramps, into corners, and along 60° surf ramps without losing sideways speed.
 - All behaviour is driven by a `MovementParams` struct (friction, accelerations, speed caps, jump and duck rules, autohop, input buffering window, and so on). Defaults aim to feel roughly like Counter-Strike 1.6: snappy, responsive, light. Servers override any value. Prefer exposing more knobs over fewer.
 - Box3D handles dynamic objects (grenades, props, corpses) and static world queries. Hitscan weapons are ray casts, not entities.
 
