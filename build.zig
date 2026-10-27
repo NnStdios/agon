@@ -67,6 +67,10 @@ pub fn build(b: *std.Build) void {
     renderer_mod.addImport("vulkan", b.dependency("vulkan", .{
         .registry = vk_registry,
     }).module("vulkan-zig"));
+    layerModule(&layers, &layer_mods, "ui").addImport("zclay", b.dependency("zclay", .{
+        .target = target,
+        .optimize = optimize,
+    }).module("zclay"));
 
     const client_mod = b.createModule(.{
         .root_source_file = b.path("src/client/main.zig"),
