@@ -100,7 +100,7 @@ Sections:
 
 **Web:** cannot use Vulkan; needs a WebGPU renderer backend and a different transport (WebSocket or WebTransport instead of raw UDP). The renderer boundary exists to make this possible.
 
-**Outline:** 1) Windows build; 2) macOS decision; 3) Android build and touch input; 4) texture format pipeline for mobile; 5) web renderer backend and transport (only if wanted).
+**Outline:** 1) Windows build; 2) macOS decision (if yes, include a Core Text lookup for the system default font in `SystemFonts`, as Linux uses fontconfig); 3) Android build and touch input; 4) texture format pipeline for mobile; 5) web renderer backend and transport (only if wanted).
 
 ---
 

@@ -514,6 +514,12 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Do: an RCON-style remote admin console with a password and basic rate limiting.
   - Done when: a remote client can run server commands; tests for auth failure and rate limiting.
 
+- [ ] **10.7 Fonts: system font lookup on Windows**
+  - Files: `src/ui/font/SystemFonts.zig`.
+  - ASK: confirm the approach: DirectWrite (system COM API, no new dependency; also offers per-character fallback) or the system UI font name plus the registry's font list.
+  - Do: give `SystemFonts` a Windows lookup for the default UI font, on the same background worker as the Linux fontconfig lookup; other OSes keep reporting no font.
+  - Done when: the Windows client logs the system font it found and switches to it; Linux and the Wine smoke run are unaffected.
+
 ---
 
 Container images, module downloading, replays, voice chat, bots, anti-cheat and more are in `ROADMAP.md`.
