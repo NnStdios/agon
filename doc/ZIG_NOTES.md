@@ -64,5 +64,4 @@ When unsure about any std function, grep the std source for its definition befor
 - **`std.fs.path` is a deprecated shim:** path helpers (`dirname`, `stem`, `basename`) live in `std.Io.Dir.path`.
 - **0.17 `main` can take `std.process.Init`:** `pub fn main(init: std.process.Init) !u8` gives `init.gpa`, `init.io`, `init.arena`, and args via `init.minimal.args.toSlice(arena)`.
 - **Build `Run` args have `2` variants:** `addFileArg`, `addOutputFileArg`, `addDepFileOutputArg` are deprecated for `addFileArg2(lp, .{})`, `addOutputFileArg2(name, .{})`, `addDepFileOutputArg2(name, .{})`. A tool writing a Make-style `.d` file gets its extra inputs (e.g. Slang imports) tracked.
-- **vulkan-zig `DeviceProxy.getPipelineCacheDataAlloc` is mistyped:** it declares `[]void` but forwards the wrapper's `[]u8`. Call `device.wrapper.getPipelineCacheDataAlloc(device.handle, cache, gpa)` instead.
 - **Aligned `@embedFile`:** `pub const spv align(4) = @embedFile("x.spv").*;` copies the bytes into a 4-byte-aligned array at comptime; `&spv` coerces to `[]align(4) const u8` (SPIR-V needs u32 alignment).

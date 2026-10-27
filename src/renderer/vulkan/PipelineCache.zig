@@ -88,8 +88,7 @@ pub fn deinit(cache: *PipelineCache, device: *const Device) void {
 /// Writes the cache to `dir` when it changed since loading. Failures are
 /// logged and otherwise ignored: the next launch just builds from scratch.
 pub fn save(cache: *const PipelineCache, gpa: std.mem.Allocator, io: std.Io, device: *const Device, dir: std.Io.Dir) void {
-    // The proxy's getPipelineCacheDataAlloc is mistyped ([]void) in vulkan-zig; the wrapper's is right.
-    const data = device.wrapper.getPipelineCacheDataAlloc(device.handle, cache.handle, gpa) catch |err| {
+    const data = device.api().getPipelineCacheDataAlloc(cache.handle, gpa) catch |err| {
         log.warn(.render, "reading the pipeline cache from the driver failed: {t}", .{err});
         return;
     };
