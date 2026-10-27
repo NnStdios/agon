@@ -26,6 +26,10 @@
             .url = "git+https://github.com/nnra6864/zig-sdl3#4e92fc7aae1b1ce1cbcff005c7fffae2d94cfeba",
             .hash = "zig_sdl3-0.1.0-rU_aujzpEwDk-WISAsN0bJW92f1ZDIQvibRh9-IPvDhT",
         },
+        .zig_box3d = .{
+            .url = "git+https://github.com/nnra6864/zig-box3d#b5fb3c35f472b8275c708d8c85b14c6ccdd76dfb",
+            .hash = "zig_box3d-0.1.0-55P_xs3kBgBiULpFIajVeOZbISuo7JZdI3_saPtTDRiU",
+        },
     },
     .minimum_zig_version = "0.17.0",
     .paths = .{""},
