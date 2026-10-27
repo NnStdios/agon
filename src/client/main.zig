@@ -191,27 +191,12 @@ fn drawTestText(list: *renderer.DrawList, gfx: *renderer.Renderer, glyphs: *ui.G
     try list.quad(.{ .x = 48, .y = 170, .width = size.width, .height = size.height }, .{ 0.2, 0.3, 0.5, 0.5 });
     try ui.text.draw(list, gfx, glyphs, shaper, .{ .face = font, .size = 12, .color = .{ 0.6, 0.8, 1.0, 0.8 } }, small, .{ 48, 170 });
     const dedication =
-        \\☦
-        \\
         \\   Ὤ
         \\ Ὁ   Ν
         \\Ι̅Ϲ̅ │ Χ̅Ϲ̅
         \\───┼───
         \\ΝΙ │ ΚΑ
         \\   ☦
-        \\
-        \\Εἰς δόξαν τοῦ Θεοῦ
-        \\To the glory of God
-        \\
-        \\Τῇ Ὑπεραγίᾳ Θεοτόκῳ δόξα
-        \\Glory to the Most Holy Theotokos
-        \\
-        \\Δόξα τῷ Θεῷ πάντων ἕνεκεν
-        \\Glory to God for all things
-        \\
-        \\ΑΜΗΝ
-        \\
-        \\☦
     ;
     try ui.text.draw(list, gfx, glyphs, shaper, .{ .face = font, .size = 16, .color = white }, dedication, .{ 48, 200 });
 }
