@@ -4,6 +4,7 @@
 const std = @import("std");
 const b3 = @import("box3d");
 const Vec3 = @import("core").math.Vec3;
+const convert = @import("convert.zig");
 
 /// Owns one Box3D world; free with `deinit`. Units are metres, kilograms,
 /// and seconds, which Box3D is tuned for (moving shapes 0.1 to 10 m).
@@ -51,7 +52,7 @@ pub fn step(world: *PhysicsWorld, seconds: f32) void {
 /// the centre along each axis.
 pub fn addStaticBox(world: *PhysicsWorld, center: Vec3, half_extents: Vec3) BodyId {
     var def = b3.defaultBodyDef();
-    def.position = b3.toPos(toB3(center));
+    def.position = convert.toPos(center);
     const body = world.id.createBody(&def);
     const box = b3.makeBoxHull(half_extents.x, half_extents.y, half_extents.z);
     _ = body.createHullShape(&b3.defaultShapeDef(), box.hull());
@@ -62,7 +63,7 @@ pub fn addStaticBox(world: *PhysicsWorld, center: Vec3, half_extents: Vec3) Body
 pub fn addDynamicSphere(world: *PhysicsWorld, center: Vec3, radius: f32, density: f32) BodyId {
     var def = b3.defaultBodyDef();
     def.type = .dynamic;
-    def.position = b3.toPos(toB3(center));
+    def.position = convert.toPos(center);
     const body = world.id.createBody(&def);
     var shape_def = b3.defaultShapeDef();
     shape_def.density = density;
@@ -79,13 +80,13 @@ pub fn removeBody(world: *PhysicsWorld, id: BodyId) void {
 /// The body's origin in world space.
 pub fn position(world: *const PhysicsWorld, id: BodyId) Vec3 {
     _ = world;
-    return fromB3(b3.toVec3(toBody(id).getPosition()));
+    return convert.fromPos(toBody(id).getPosition());
 }
 
 /// The body's velocity in m/s.
 pub fn linearVelocity(world: *const PhysicsWorld, id: BodyId) Vec3 {
     _ = world;
-    return fromB3(toBody(id).getLinearVelocity());
+    return convert.fromB3(toBody(id).getLinearVelocity());
 }
 
 fn toBody(id: BodyId) b3.Body {
@@ -94,14 +95,6 @@ fn toBody(id: BodyId) b3.Body {
 
 fn fromBody(body: b3.Body) BodyId {
     return @fromBackingInt(@intCast(body.store()));
-}
-
-fn toB3(v: Vec3) b3.Vec3 {
-    return .init(v.x, v.y, v.z);
-}
-
-fn fromB3(v: b3.Vec3) Vec3 {
-    return .{ .x = v.x, .y = v.y, .z = v.z };
 }
 
 const testing = std.testing;

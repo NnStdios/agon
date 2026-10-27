@@ -107,7 +107,7 @@ Exact names may change; the layering may not.
 ## Player movement
 
 - Movement is a pure-ish function: `(player state, input command, params, world) -> new player state`. It is cheap and repeatable, so the client can re-run it for prediction and reconciliation.
-- Players are **not** dynamic bodies in the physics solver. Our movement code applies the velocity rules; collision resolution uses Box3D's character mover: per tick, up to 5 rounds of `collideMover` (touching planes), `solvePlanes` (push out), and `castMover` (sweep), then `clipVector` on the velocity. The step 4.5 spike (`physics/mover_spike_test.zig`) verified it slides along walls, up ramps, into corners, and along 60° surf ramps without losing sideways speed.
+- Players are **not** dynamic bodies in the physics solver. Our movement code applies the velocity rules; collision resolution uses Box3D's character mover: per tick, up to 5 rounds of `collideMover` (touching planes), `solvePlanes` (push out), and `castMover` (sweep), then `clipVector` on the velocity. `CollisionWorld.moveCapsule` wraps this loop; its tests show it slides along walls, up ramps, into corners, and along 60° surf ramps without losing sideways speed.
 - All behaviour is driven by a `MovementParams` struct (friction, accelerations, speed caps, jump and duck rules, autohop, input buffering window, and so on). Defaults aim to feel roughly like Counter-Strike 1.6: snappy, responsive, light. Servers override any value. Prefer exposing more knobs over fewer.
 - Box3D handles dynamic objects (grenades, props, corpses) and static world queries. Hitscan weapons are ray casts, not entities.
 
@@ -121,7 +121,7 @@ Own protocol over UDP, written in Zig, no C dependency on the server.
 - Each packet redundantly carries recent input commands, so one lost packet costs nothing.
 - Reliable channel for events and commands; unreliable for snapshots and input.
 - Adaptive interpolation delay for remote entities.
-- Lag compensation: the server rewinds hitbox history to the shooter's view time.
+- Lag compensation: the server rewinds hitbox history to the shooter's view time. Hitboxes are not in the `CollisionWorld`: a shot ray-casts the world first, then tests the rewound hitboxes up to the world hit (see `physics/CollisionWorld.zig`).
 - Interest management: the server only sends entities a client could plausibly see (also blocks wallhacks).
 - Encrypted connection with connect tokens.
 - Singleplayer runs a local in-process server through the same code path.

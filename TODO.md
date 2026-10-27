@@ -199,7 +199,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: a static concave triangle mesh (a ramp plus a wall), and a capsule moved with Box3D's **character mover helpers** (or shape casts plus our own slide loop if the mover is unsuitable). Verify it slides along the ramp and the wall. Report which approach worked and any API surprises (add them to `doc/ZIG_NOTES.md`).
   - Done when: the spike test passes and your report states the chosen approach.
 
-- [ ] **4.6 CollisionWorld queries**
+- [x] **4.6 CollisionWorld queries**
   - Files: `src/physics/CollisionWorld.zig`.
   - Do: load static triangle meshes and expose the queries the sim needs: ray cast, shape cast (capsule/box), overlap. Document a hitbox-history hook for lag compensation (design only).
   - Do: expose the capsule move from the 4.5 spike (`Mover.step` in `physics/mover_spike_test.zig`: collide, solve planes, cast, clip velocity) as a `CollisionWorld` query taking our own types, returning the new position, clipped velocity, and the touching planes' normals, so sim never sees Box3D.
@@ -225,7 +225,6 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **4.10 Movement: steps and slopes**
   - Files: `src/sim/movement/step.zig`, `slide.zig`.
   - Do: step-up using `step_height`, slope walking limit and sliding on steep slopes, wall sliding, using the collision approach chosen in step 4.5.
-  - Do: delete `src/physics/mover_spike_test.zig` and its import in `physics/root.zig` once these tests and `CollisionWorld`'s cover wall, ramp, corner, and surf sliding.
   - Done when: tests: step up a stair, step up a CS 18 u stair (0.4572 m) and walk a 45.57° CS ramp at default params, blocked by a too-tall step, slide on a steep slope, no sticking in corners.
 
 - [ ] **4.11 Playground: rendering a test level**
@@ -444,6 +443,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 - [ ] **9.5 Grenades: throwing and physics**
   - Files: `modules/grenades/`, a host API addition for spawning physics bodies (documented).
   - Do: thrown grenades as Box3D dynamic bodies with fuse timers. Create the `PhysicsWorld` with `gravity` from `MovementParams.gravity`, so grenades and players fall alike.
+  - Do: load the map's collision meshes into the `PhysicsWorld` as well; it is a separate Box3D world from `CollisionWorld`, so grenades would otherwise fall through the map.
   - Done when: grenades are thrown, bounce, and replicate to clients.
 
 - [ ] **9.6 Explosions**
