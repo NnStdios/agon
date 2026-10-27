@@ -173,8 +173,8 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 ## Phase 4: Simulation, movement, physics
 
-- [ ] **4.1 ECS**
-  - Files: `src/sim/ecs/` (`Entity.zig`, `Ecs.zig`, sparse-set storage file).
+- [x] **4.1 ECS**
+  - Files: `src/sim/ecs/` (`Entity.zig`, `ecs.zig`, `sparse_set.zig`).
   - Do: a small sparse-set ECS: generational entity handles, comptime-declared component sets, create/destroy, add/remove/get, iteration over one or more components. Components are plain data. Readable over clever. The ECS has its own entity handles (do not use zpool here).
   - Done when: tests for stale-handle detection, destroy during iteration (documented behaviour), add/remove, iteration correctness.
 
