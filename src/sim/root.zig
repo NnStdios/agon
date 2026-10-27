@@ -7,7 +7,18 @@ pub const Entity = @import("ecs/Entity.zig").Entity;
 /// The entity-component store over a comptime component set.
 pub const Ecs = @import("ecs/ecs.zig").Ecs;
 
+/// The simulation state, advanced one fixed tick at a time.
+pub const World = @import("World.zig").World;
+
+/// One player's input for one tick, with its wire form.
+pub const InputCommand = @import("InputCommand.zig").InputCommand;
+
+/// Index of a player slot in the `World`.
+pub const PlayerId = @import("components.zig").PlayerId;
+
 test {
+    _ = @import("World.zig");
+    _ = @import("InputCommand.zig");
     _ = @import("ecs/sparse_set.zig");
     _ = @import("ecs/ecs.zig");
 }

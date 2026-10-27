@@ -178,8 +178,8 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: a small sparse-set ECS: generational entity handles, comptime-declared component sets, create/destroy, add/remove/get, iteration over one or more components. Components are plain data. Readable over clever. The ECS has its own entity handles (do not use zpool here).
   - Done when: tests for stale-handle detection, destroy during iteration (documented behaviour), add/remove, iteration correctness.
 
-- [ ] **4.2 World, tick loop, InputCommand**
-  - Files: `src/sim/World.zig`, `src/sim/InputCommand.zig`.
+- [x] **4.2 World, tick loop, InputCommand**
+  - Files: `src/sim/World.zig`, `src/sim/InputCommand.zig`, `src/sim/components.zig`.
   - Do: `World` holds the ECS, tick counter, and players. `tick(inputs)` advances one fixed step. Define `InputCommand` (tick, move axes, view angles, buttons bitset, buffered wheel/jump events) with bit-level serialization. No platform imports.
   - Done when: a test advances N ticks; `InputCommand` round-trip test passes.
 
@@ -206,7 +206,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **4.7 Movement: ground**
   - Files: `src/sim/movement/PlayerState.zig`, `PlayerMover.zig`, `ground.zig`.
-  - Do: `PlayerMover.step(PlayerState, InputCommand, MovementParams, CollisionWorld) -> PlayerState`. Implement ground movement only: acceleration, friction, stop speed, speed cap, ground detection. Parameters only, no wall-clock time, no globals.
+  - Do: `PlayerMover.step(PlayerState, InputCommand, MovementParams, CollisionWorld) -> PlayerState`. Implement ground movement only: acceleration, friction, stop speed, speed cap, ground detection. Parameters only, no wall-clock time, no globals. Register `PlayerState` as a component in `src/sim/components.zig` and run the mover from `World.tick`.
   - Done when: headless tests with scripted inputs: standing still, accelerating to the cap, friction stopping, results identical for identical inputs. (Feel is judged by the human at step 10.2.)
 
 - [ ] **4.8 Movement: air, jump, input buffering**
@@ -231,7 +231,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **4.12 Playground: walking around**
   - Files: `src/client/Camera.zig`, `src/client/LocalPlayer.zig`.
-  - Do: mouse look sampled per frame, input sampled into `InputCommand`s per tick, local sim stepping with `PlayerMover`, render interpolation between ticks, movement cvars exposed in the console.
+  - Do: mouse look sampled per frame, input sampled into `InputCommand`s per tick, local sim stepping with `PlayerMover`, render interpolation between ticks, movement cvars exposed in the console. Build commands with `InputCommand`'s quantizing helpers (`axisFromFloat`, `yawFromRadians`, `pitchFromRadians`) and count jump/duck presses per tick, saturating at 15; predict from the quantized command, not the raw mouse angles.
   - Done when: you can walk, jump, duck, and strafe in the test level at any frame rate with smooth rendering.
 
 ---
