@@ -6,8 +6,8 @@ const Entity = @import("ecs/Entity.zig").Entity;
 const InputCommand = @import("InputCommand.zig").InputCommand;
 const components = @import("components.zig");
 
-/// Owns its ECS; free with `deinit`. Never reads wall-clock time: the
-/// caller decides when a tick is due. Not thread-safe.
+/// Owns its ECS and player slots; free with `deinit`. Never reads
+/// wall-clock time: the caller decides when a tick is due. Not thread-safe.
 pub const World = @This();
 
 /// The ECS over the simulation's components.
@@ -15,11 +15,16 @@ pub const Ecs = @import("ecs/ecs.zig").Ecs(components.Components);
 
 pub const PlayerId = components.PlayerId;
 
-/// Player slots the world has room for; a server's own limit may be lower.
-pub const max_players = 64;
+/// Server-chosen settings, fixed for the world's lifetime.
+pub const Config = struct {
+    /// Fixed steps per second; nonzero.
+    tick_rate_hz: u32 = 128,
+    /// Player slots; nonzero, at most `max_player_limit`.
+    max_players: u16 = 32,
+};
 
-/// Each player slot's command for the tick, or null when none arrived.
-pub const Inputs = [max_players]?InputCommand;
+/// The most player slots a world can have, set by the width of `PlayerId`.
+pub const max_player_limit = std.math.maxInt(PlayerId);
 
 /// A connected player.
 pub const Player = struct {
@@ -29,22 +34,27 @@ pub const Player = struct {
     input: InputCommand = .{},
 };
 
+gpa: std.mem.Allocator,
 ecs: Ecs,
 /// Ticks advanced so far; the next `tick` runs tick number `tick_count`.
 /// Wraps after 2^32 ticks (about 388 days at 128 Hz).
 tick_count: u32 = 0,
-/// Fixed steps per second.
 tick_rate_hz: u32,
-players: [max_players]?Player = @splat(null),
+/// One entry per slot, indexed by `PlayerId`; null when the slot is free.
+players: []?Player,
 
-/// An empty world stepping at `tick_rate_hz` (nonzero).
-pub fn init(gpa: std.mem.Allocator, tick_rate_hz: u32) World {
-    std.debug.assert(tick_rate_hz > 0);
-    return .{ .ecs = .init(gpa), .tick_rate_hz = tick_rate_hz };
+/// An empty world with `config.max_players` free slots.
+pub fn init(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!World {
+    std.debug.assert(config.tick_rate_hz > 0);
+    std.debug.assert(config.max_players > 0 and config.max_players <= max_player_limit);
+    const players = try gpa.alloc(?Player, config.max_players);
+    @memset(players, null);
+    return .{ .gpa = gpa, .ecs = .init(gpa), .tick_rate_hz = config.tick_rate_hz, .players = players };
 }
 
 pub fn deinit(world: *World) void {
     world.ecs.deinit();
+    world.gpa.free(world.players);
 }
 
 /// Length of one tick in seconds.
@@ -71,11 +81,14 @@ pub fn removePlayer(world: *World, id: PlayerId) void {
     world.players[id] = null;
 }
 
-/// Advances one fixed step. A player without a command this tick keeps
-/// holding the previous command's buttons and axes, but its presses are
-/// not repeated. Inputs for free slots are ignored.
-pub fn tick(world: *World, inputs: *const Inputs) void {
-    for (&world.players, inputs) |*slot, input| {
+/// Advances one fixed step. `inputs[id]` is player `id`'s command for this
+/// tick, or null when none arrived; its length must equal `players.len`.
+/// A player without a command keeps holding the previous command's buttons
+/// and axes, but its presses are not repeated. Inputs for free slots are
+/// ignored.
+pub fn tick(world: *World, inputs: []const ?InputCommand) void {
+    std.debug.assert(inputs.len == world.players.len);
+    for (world.players, inputs) |*slot, input| {
         if (slot.*) |*player| {
             player.input = input orelse repeated(player.input);
             player.input.tick = world.tick_count;
@@ -93,11 +106,11 @@ fn repeated(previous: InputCommand) InputCommand {
 const testing = std.testing;
 
 test "the world advances one tick per call and applies each player's command" {
-    var world = World.init(testing.allocator, 128);
+    var world = try World.init(testing.allocator, .{ .max_players = 2 });
     defer world.deinit();
     const a = try world.addPlayer();
     const b = try world.addPlayer();
-    var inputs: Inputs = @splat(null);
+    var inputs: [2]?InputCommand = @splat(null);
     for (0..1000) |i| {
         inputs[a] = .{ .tick = @intCast(i), .forward = @intCast(i % 128) };
         inputs[b] = if (i % 2 == 0) .{ .tick = @intCast(i), .yaw = @intCast(i) } else null;
@@ -110,11 +123,10 @@ test "the world advances one tick per call and applies each player's command" {
 }
 
 test "a missing command repeats held input but not presses" {
-    var world = World.init(testing.allocator, 64);
+    var world = try World.init(testing.allocator, .{ .tick_rate_hz = 64, .max_players = 1 });
     defer world.deinit();
     const id = try world.addPlayer();
-    var inputs: Inputs = @splat(null);
-    inputs[id] = .{ .forward = 127, .buttons = .{ .jump = true }, .presses = .{ .jump = 2 } };
+    var inputs: [1]?InputCommand = .{.{ .forward = 127, .buttons = .{ .jump = true }, .presses = .{ .jump = 2 } }};
     world.tick(&inputs);
     inputs[id] = null;
     world.tick(&inputs);
@@ -125,9 +137,10 @@ test "a missing command repeats held input but not presses" {
 }
 
 test "player slots fill lowest first, reuse freed slots, and own their entity" {
-    var world = World.init(testing.allocator, 128);
+    const slots = 10;
+    var world = try World.init(testing.allocator, .{ .max_players = slots });
     defer world.deinit();
-    for (0..max_players) |i| try testing.expectEqual(i, try world.addPlayer());
+    for (0..slots) |i| try testing.expectEqual(i, try world.addPlayer());
     try testing.expectError(error.WorldFull, world.addPlayer());
     const entity = world.players[5].?.entity;
     try testing.expectEqual(5, world.ecs.get(entity, .player).?.*);
@@ -135,5 +148,5 @@ test "player slots fill lowest first, reuse freed slots, and own their entity" {
     world.removePlayer(5);
     try testing.expect(!world.ecs.isAlive(entity));
     try testing.expectEqual(5, try world.addPlayer());
-    try testing.expectEqual(max_players, world.ecs.count());
+    try testing.expectEqual(slots, world.ecs.count());
 }

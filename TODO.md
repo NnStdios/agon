@@ -510,7 +510,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 
 - [ ] **10.5 Dedicated server configuration**
   - Files: `src/server/ServerConfig.zig`, `doc/SERVER.md`.
-  - Do: a documented server config file covering tick rate, max players, module list, map rotation, and movement overrides.
+  - Do: a documented server config file covering tick rate, max players, module list, map rotation, and movement overrides. Tick rate and max players feed `World.Config`.
   - Done when: a server is fully configured from config and environment alone.
 
 - [ ] **10.6 Remote admin console**
