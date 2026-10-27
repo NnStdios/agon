@@ -498,6 +498,7 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Files: `src/client/menu/Settings.zig`.
   - Do: sensitivity, volume, keybinds, video basics, saved to the config file.
   - Do: a present-mode cvar (vsync on as FIFO; off as MAILBOX, else IMMEDIATE where supported) applied by rebuilding the swapchain; it is fixed to FIFO in `src/renderer/vulkan/Swapchain.zig`.
+  - Do: load the saved `vid_mode`, `vid_width`, and `vid_height` before creating the window and open it in that mode, so a fullscreen setting does not first show a windowed frame (the client applies them on the first loop frame today).
   - Done when: settings persist across restarts.
 
 - [ ] **10.5 Dedicated server configuration**
