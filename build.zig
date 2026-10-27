@@ -62,8 +62,8 @@ pub fn build(b: *std.Build) void {
     const vk_registry = b.option(
         std.Build.LazyPath,
         "vk_registry",
-        "Vulkan registry (vk.xml) to generate bindings from (default: the system vulkan-headers copy)",
-    ) orelse std.Build.LazyPath{ .cwd_relative = "/usr/share/vulkan/registry/vk.xml" };
+        "Vulkan registry (vk.xml) to generate bindings from (default: the pinned Vulkan-Headers)",
+    ) orelse b.dependency("vulkan_headers", .{}).path("registry/vk.xml");
     renderer_mod.addImport("vulkan", b.dependency("vulkan", .{
         .registry = vk_registry,
     }).module("vulkan-zig"));

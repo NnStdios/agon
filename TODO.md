@@ -88,7 +88,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **3.1 Vulkan instance and device** `PLAN FIRST`
   - Files: `src/renderer/vulkan/Instance.zig`, `Device.zig`, `PhysicalDevice.zig`.
-  - ASK: confirm the memory allocation approach (VMA vs a small own sub-allocator). Bindings are decided: vulkan-zig, wired to `renderer` as `vulkan`.
+  - Decided: bindings are vulkan-zig (wired to `renderer` as `vulkan`, generated from the pinned Vulkan-Headers). GPU memory uses our own Zig sub-allocator (no VMA, no C++), behind a small renderer-owned interface so it can be swapped later; the plan for 3.1 or the first step that allocates GPU memory says where it lands.
   - Do: instance with validation layers and sync validation (debug builds only), debug messenger, physical device selection (require Vulkan 1.3 with dynamic rendering and synchronization2; clear error otherwise), logical device with graphics and present queues.
   - Done when: it logs the chosen device and runs with no validation errors. No swapchain yet.
 
