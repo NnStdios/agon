@@ -1,11 +1,17 @@
 //! UI layer: Clay layout, fonts and text, the console, and HUD hosting.
-//! Clay and FreeType types never leave this layer.
+//! Clay, FreeType, and HarfBuzz types never leave this layer.
 
 const std = @import("std");
 const zclay = @import("zclay");
 
 /// One font file: glyph lookup, rasterising, and line metrics.
 pub const FontFace = @import("font/FontFace.zig");
+/// The faces text draws with, in fallback order.
+pub const FontSet = @import("font/FontSet.zig");
+/// Shapes lines of text into positioned glyphs.
+pub const Shaper = @import("font/Shaper.zig");
+/// Measures text as `text.draw` would lay it out.
+pub const TextMeasure = @import("font/TextMeasure.zig");
 /// Rasterised glyphs cached in GPU textures.
 pub const GlyphAtlas = @import("font/GlyphAtlas.zig");
 /// Draws strings into a draw list, one quad per glyph.
@@ -16,6 +22,9 @@ pub const bundled_font: []const u8 = @import("bundled_font").data;
 
 test {
     _ = &FontFace;
+    _ = &FontSet;
+    _ = &Shaper;
+    _ = &TextMeasure;
     _ = &GlyphAtlas;
     _ = &text;
     _ = @import("font/ShelfPacker.zig");
@@ -29,10 +38,10 @@ test "zclay compiles on this Zig version" {
 test "the bundled font loads and has the glyphs the engine relies on" {
     var face: FontFace = try .init(bundled_font, "bundled");
     defer face.deinit();
-    for ("Aa0?") |char| try std.testing.expect(face.glyphIndex(char) != 0);
+    for ("Aa0?") |char| try std.testing.expect(face.glyphIndex(char) != null);
     const metrics = try face.metrics(16);
     try std.testing.expect(metrics.ascent > 0 and metrics.descent > 0);
     try std.testing.expect(metrics.line_height > 0);
-    const glyph = try face.render(face.glyphIndex('A'), 16);
-    try std.testing.expect(glyph.width > 0 and glyph.height > 0 and glyph.advance > 0);
+    const glyph = try face.render(face.glyphIndex('A').?, 16);
+    try std.testing.expect(glyph.width > 0 and glyph.height > 0);
 }

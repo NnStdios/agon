@@ -229,13 +229,15 @@ tick-loop design (the registries are not thread-safe).
   `fixed` draws at the content size offscreen and blits it with nearest
   or linear filtering, in the same command buffer. `Renderer.contentPoint`
   maps window pixels back to content (null over bars). No audio.
-- **Text without shaping yet**: `ui.FontFace` wraps FreeType (built from
-  source), `ui.GlyphAtlas` rasterises glyphs on first use into 1024x1024
-  coverage pages (a new page when full, up to 4, then it evicts everything
-  and refills), and `ui.text.draw` adds one quad per glyph. The fallback
-  font, Maple Mono (OFL, licence in `assets/fonts/`), is embedded in the
-  binary. Kerning, ligatures, and missing-glyph fallback arrive with
-  HarfBuzz (3.10).
+- **Only the bundled font**: `ui.FontFace` opens a font with FreeType
+  (rasterising) and HarfBuzz (shaping), both built from source.
+  `ui.GlyphAtlas` rasterises glyphs on first use into 1024x1024 coverage
+  pages (a new page when full, up to 4, then it evicts everything and
+  refills). `ui.Shaper` shapes each line, falling back through the faces
+  in `ui.FontSet` for missing glyphs; `ui.text.draw` adds one quad per
+  shaped glyph and `ui.TextMeasure` measures the same layout. Maple Mono
+  (OFL, licence in `assets/fonts/`) is embedded in the binary and is the
+  only face until system font lookup (3.11).
 - **No simulation**: fixed-tick loop, movement, ECS are phase 4–5.
 - **`BitWriter`/`BitReader` unused** until netcode (phase 5).
 

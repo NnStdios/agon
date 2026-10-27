@@ -1,15 +1,16 @@
-//! One font file through FreeType: finds glyphs, rasterises one glyph at a
-//! pixel size into a coverage bitmap, and reports line metrics. Glyphs are
-//! addressed by the font's own glyph index, which is what shaping produces.
+//! One font file, opened twice from the same bytes: FreeType rasterises
+//! glyphs and reports line metrics, HarfBuzz reads it for shaping. Glyphs
+//! are addressed by the font's own glyph index, which is what shaping produces.
 
 const std = @import("std");
 const core = @import("core");
 const ft = @import("freetype");
+const hb = @import("harfbuzz");
 
 const log = core.log;
 
 /// Owns its own FreeType library, so faces on different threads never
-/// share one; free with `deinit`. One thread at a time.
+/// share one, and its HarfBuzz font; free with `deinit`. One thread at a time.
 pub const FontFace = @This();
 
 /// Load or rasterise failures; the reason is logged before returning.
@@ -37,12 +38,12 @@ pub const Glyph = struct {
     left: i32,
     /// From the baseline up to the bitmap's top edge.
     top: i32,
-    /// How far the pen moves after this glyph.
-    advance: f32,
 };
 
 library: ft.FT_Library,
 face: ft.FT_Face,
+/// The same font for HarfBuzz, with its own OpenType loader.
+shaping: *hb.hb_font_t,
 /// The pixel size last set on `face`, so a run at one size sets it once.
 size: u32 = 0,
 
@@ -54,19 +55,24 @@ pub fn init(bytes: []const u8, name: []const u8) Error!FontFace {
     errdefer _ = ft.FT_Done_FreeType(library);
     var face: ft.FT_Face = null;
     if (ft.FT_New_Memory_Face(library, bytes.ptr, @intCast(bytes.len), 0, &face) != 0) return loadFailed(name, "reading the font");
+    errdefer _ = ft.FT_Done_Face(face);
+    const shaping = try shapingFont(bytes, name);
     log.debug(.ui, "font {s}: {s} {s}, {d} glyphs", .{ name, std.mem.span(face.*.family_name), std.mem.span(face.*.style_name), face.*.num_glyphs });
-    return .{ .library = library, .face = face };
+    return .{ .library = library, .face = face, .shaping = shaping };
 }
 
-/// Closes the face and its FreeType library.
+/// Closes the face, its FreeType library, and its HarfBuzz font.
 pub fn deinit(face: *FontFace) void {
+    hb.hb_font_destroy(face.shaping);
     _ = ft.FT_Done_Face(face.face);
     _ = ft.FT_Done_FreeType(face.library);
 }
 
-/// The glyph for `codepoint`, or 0 (the font's "missing glyph" box) when the font has none.
-pub fn glyphIndex(face: *const FontFace, codepoint: u21) u32 {
-    return ft.FT_Get_Char_Index(face.face, codepoint);
+/// The glyph for `codepoint`, or null when the font has none.
+pub fn glyphIndex(face: *const FontFace, codepoint: u21) ?u32 {
+    var glyph: hb.hb_codepoint_t = 0;
+    if (hb.hb_font_get_nominal_glyph(face.shaping, codepoint, &glyph) == 0) return null;
+    return glyph;
 }
 
 /// Line metrics at `size` pixels.
@@ -95,8 +101,22 @@ pub fn render(face: *FontFace, glyph_index: u32, size: u32) Error!Glyph {
         .pitch = pitch,
         .left = slot.*.bitmap_left,
         .top = slot.*.bitmap_top,
-        .advance = fromFixed(slot.*.advance.x),
     };
+}
+
+/// A HarfBuzz font over `bytes`; the blob borrows them, it does not copy.
+fn shapingFont(bytes: []const u8, name: []const u8) Error!*hb.hb_font_t {
+    const blob = hb.hb_blob_create(bytes.ptr, @intCast(bytes.len), hb.HB_MEMORY_MODE_READONLY, null, null);
+    defer hb.hb_blob_destroy(blob);
+    const hb_face = hb.hb_face_create(blob, 0);
+    defer hb.hb_face_destroy(hb_face);
+    // HarfBuzz returns its shared empty font instead of null when it fails.
+    const font = hb.hb_font_create(hb_face) orelse return loadFailed(name, "opening the font for shaping");
+    if (hb.hb_face_get_glyph_count(hb_face) == 0) {
+        hb.hb_font_destroy(font);
+        return loadFailed(name, "opening the font for shaping");
+    }
+    return font;
 }
 
 fn setSize(face: *FontFace, size: u32) Error!void {

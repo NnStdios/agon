@@ -81,6 +81,7 @@ pub fn build(b: *std.Build) void {
     }).module("zclay"));
     const ui_mod = layerModule(&layers, &layer_mods, "ui");
     ui_mod.addImport("freetype", freetypeModule(b, target, optimize));
+    ui_mod.addImport("harfbuzz", harfbuzzModule(b, target, optimize));
     ui_mod.addImport("bundled_font", embedFile(b, bundled_font));
 
     const client_mod = b.createModule(.{
@@ -190,6 +191,27 @@ fn freetypeModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
             \\#include FT_FREETYPE_H
             \\
         ),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    translate.addIncludePath(library.getEmittedIncludeTree());
+    const module = translate.createModule();
+    module.linkLibrary(library);
+    return module;
+}
+
+/// HarfBuzz built from source as a static library, with its C API
+/// translated to Zig. Its FreeType integration is off: it reads fonts with
+/// its own OpenType loader, so it never builds a second FreeType of its own.
+fn harfbuzzModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    const library = b.dependency("harfbuzz", .{
+        .target = target,
+        .optimize = optimize,
+        .@"enable-freetype" = false,
+    }).artifact("harfbuzz");
+    const translate = b.addTranslateC(.{
+        .root_source_file = b.addWriteFiles().add("harfbuzz_c.h", "#include <hb.h>\n"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,

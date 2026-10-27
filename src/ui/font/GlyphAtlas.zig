@@ -12,6 +12,7 @@ const std = @import("std");
 const core = @import("core");
 const renderer = @import("renderer");
 const FontFace = @import("FontFace.zig");
+const FontSet = @import("FontSet.zig");
 const ShelfPacker = @import("ShelfPacker.zig");
 
 const log = core.log;
@@ -19,7 +20,7 @@ const Renderer = renderer.Renderer;
 const Texture = renderer.Texture;
 const Rect = renderer.DrawList.Rect;
 
-/// Owns its pages, cache, and packers; it does not own the faces. Free
+/// Owns its pages, cache, and packers; it borrows the faces. Free
 /// with `deinit`. Main thread only, like the renderer it uploads through.
 pub const GlyphAtlas = @This();
 
@@ -35,9 +36,6 @@ const padding = 1;
 /// Failures that stop text drawing; the reason is logged before returning.
 pub const Error = std.mem.Allocator.Error || Renderer.TextureError || Renderer.TextureUpdateError;
 
-/// A face added with `addFace`.
-pub const FaceId = enum(u16) { _ };
-
 /// One cached glyph at one size.
 pub const Glyph = struct {
     /// The page holding it; null for glyphs with nothing to draw (spaces).
@@ -50,12 +48,10 @@ pub const Glyph = struct {
     left: i16,
     /// From the baseline up to the bitmap's top edge, in pixels.
     top: i16,
-    /// How far the pen moves after it, in pixels.
-    advance: f32,
 };
 
 const Key = struct {
-    face: FaceId,
+    face: FontSet.FaceId,
     size: u16,
     glyph: u32,
 };
@@ -67,7 +63,7 @@ const Placement = struct {
 };
 
 gpa: std.mem.Allocator,
-faces: std.ArrayList(*FontFace) = .empty,
+fonts: *const FontSet,
 packers: std.ArrayList(ShelfPacker) = .empty,
 /// One per packer, created when the packer is first used.
 pages: std.ArrayList(Texture) = .empty,
@@ -77,9 +73,10 @@ full: bool = false,
 /// One glyph's coverage with its rows packed tight, for the upload.
 scratch: std.ArrayList(u8) = .empty,
 
-/// An empty atlas; pages are created as glyphs need them.
-pub fn init(gpa: std.mem.Allocator) GlyphAtlas {
-    return .{ .gpa = gpa };
+/// An empty atlas for the faces in `fonts`, which must outlive it; pages
+/// are created as glyphs need them.
+pub fn init(gpa: std.mem.Allocator, fonts: *const FontSet) GlyphAtlas {
+    return .{ .gpa = gpa, .fonts = fonts };
 }
 
 /// Destroys the pages through `gfx` and frees the cache.
@@ -92,20 +89,8 @@ fn freeCpu(atlas: *GlyphAtlas) void {
     for (atlas.packers.items) |*packer| packer.deinit();
     atlas.packers.deinit(atlas.gpa);
     atlas.pages.deinit(atlas.gpa);
-    atlas.faces.deinit(atlas.gpa);
     atlas.glyphs.deinit(atlas.gpa);
     atlas.scratch.deinit(atlas.gpa);
-}
-
-/// Registers `face` for drawing. `face` must outlive the atlas.
-pub fn addFace(atlas: *GlyphAtlas, face: *FontFace) std.mem.Allocator.Error!FaceId {
-    try atlas.faces.append(atlas.gpa, face);
-    return @fromBackingInt(@intCast(atlas.faces.items.len - 1));
-}
-
-/// The face registered as `id`.
-pub fn faceOf(atlas: *const GlyphAtlas, id: FaceId) *FontFace {
-    return atlas.faces.items[@backingInt(id)];
 }
 
 /// Call before drawing a frame's text: evicts every glyph if the last
@@ -119,22 +104,22 @@ pub fn beginFrame(atlas: *GlyphAtlas) void {
 /// The glyph `index` of `face_id` at `size` pixels, rasterised and queued
 /// for upload on first use. Null when it cannot be drawn this frame (the
 /// atlas is full); glyphs that fail to rasterise are cached as empty.
-pub fn glyph(atlas: *GlyphAtlas, gfx: *Renderer, face_id: FaceId, size: u16, index: u32) Error!?Glyph {
+pub fn glyph(atlas: *GlyphAtlas, gfx: *Renderer, face_id: FontSet.FaceId, size: u16, index: u32) Error!?Glyph {
     const key: Key = .{ .face = face_id, .size = size, .glyph = index };
     if (atlas.glyphs.get(key)) |cached| return cached;
     if (atlas.full) return null;
     try atlas.glyphs.ensureUnusedCapacity(atlas.gpa, 1);
 
-    const rendered = atlas.faceOf(face_id).render(index, size) catch {
-        atlas.glyphs.putAssumeCapacity(key, empty(0));
-        return atlas.glyphs.get(key);
+    const rendered = atlas.fonts.get(face_id).render(index, size) catch {
+        atlas.glyphs.putAssumeCapacity(key, empty);
+        return empty;
     };
     if (rendered.width == 0 or rendered.height == 0 or rendered.width > max_glyph_size or rendered.height > max_glyph_size) {
         if (rendered.width > max_glyph_size or rendered.height > max_glyph_size) {
             log.warn(.ui, "glyph {d} at {d} px is {d}x{d}, larger than an atlas page", .{ index, size, rendered.width, rendered.height });
         }
-        atlas.glyphs.putAssumeCapacity(key, empty(rendered.advance));
-        return atlas.glyphs.get(key);
+        atlas.glyphs.putAssumeCapacity(key, empty);
+        return empty;
     }
 
     const placed = try atlas.place(rendered.width, rendered.height) orelse {
@@ -150,7 +135,6 @@ pub fn glyph(atlas: *GlyphAtlas, gfx: *Renderer, face_id: FaceId, size: u16, ind
         .height = @intCast(rendered.height),
         .left = std.math.lossyCast(i16, rendered.left),
         .top = std.math.lossyCast(i16, rendered.top),
-        .advance = rendered.advance,
     };
     atlas.glyphs.putAssumeCapacity(key, cached);
     return cached;
@@ -206,9 +190,7 @@ fn upload(atlas: *GlyphAtlas, gfx: *Renderer, page: Texture, rect: ShelfPacker.R
     try gfx.updateTexture(page, .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height }, atlas.scratch.items);
 }
 
-fn empty(advance: f32) Glyph {
-    return .{ .texture = null, .uv = .{ .x = 0, .y = 0, .width = 0, .height = 0 }, .width = 0, .height = 0, .left = 0, .top = 0, .advance = advance };
-}
+const empty: Glyph = .{ .texture = null, .uv = .{ .x = 0, .y = 0, .width = 0, .height = 0 }, .width = 0, .height = 0, .left = 0, .top = 0 };
 
 fn uvRect(rect: ShelfPacker.Rect) Rect {
     const size: f32 = page_size;
@@ -221,9 +203,10 @@ fn uvRect(rect: ShelfPacker.Rect) Rect {
 }
 
 const testing = std.testing;
+const no_fonts: FontSet = .init(testing.allocator);
 
 test "the atlas grows a page at a time up to its limit, then refuses until evicted" {
-    var atlas: GlyphAtlas = .init(testing.allocator);
+    var atlas: GlyphAtlas = .init(testing.allocator, &no_fonts);
     defer atlas.freeCpu();
     const big = page_size / 2 - 12;
     const per_page = 4;
@@ -235,7 +218,7 @@ test "the atlas grows a page at a time up to its limit, then refuses until evict
     try testing.expectEqual(@as(?Placement, null), try atlas.place(big, big));
 
     atlas.full = true;
-    atlas.glyphs.putNoClobber(testing.allocator, .{ .face = @fromBackingInt(@intCast(0)), .size = 12, .glyph = 1 }, empty(1)) catch unreachable;
+    atlas.glyphs.putNoClobber(testing.allocator, .{ .face = @fromBackingInt(@intCast(0)), .size = 12, .glyph = 1 }, empty) catch unreachable;
     atlas.beginFrame();
     try testing.expect(!atlas.full);
     try testing.expectEqual(@as(u32, 0), atlas.glyphs.count());
@@ -245,7 +228,7 @@ test "the atlas grows a page at a time up to its limit, then refuses until evict
 }
 
 test "small glyphs fill gaps in earlier pages before later ones" {
-    var atlas: GlyphAtlas = .init(testing.allocator);
+    var atlas: GlyphAtlas = .init(testing.allocator, &no_fonts);
     defer atlas.freeCpu();
     _ = (try atlas.place(max_glyph_size, max_glyph_size - 40)).?;
     try testing.expectEqual(@as(u32, 1), (try atlas.place(max_glyph_size, 64)).?.page);

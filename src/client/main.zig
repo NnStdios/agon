@@ -96,9 +96,13 @@ pub fn main() u8 {
     defer if (test_texture) |texture| gfx.destroyTexture(texture);
     var font = ui.FontFace.init(ui.bundled_font, "bundled") catch return 1;
     defer font.deinit();
-    var glyphs = ui.GlyphAtlas.init(gpa);
+    var fonts = ui.FontSet.init(gpa);
+    defer fonts.deinit();
+    const font_id = fonts.add(&font) catch return 1;
+    var glyphs = ui.GlyphAtlas.init(gpa, &fonts);
     defer glyphs.deinit(&gfx);
-    const font_id = glyphs.addFace(&font) catch return 1;
+    var shaper = ui.Shaper.init(gpa, &fonts) catch return 1;
+    defer shaper.deinit();
     var console_exec = core.ConsoleExec{ .vfs = &vfs };
     commands.setExecSource(console_exec.source());
 
@@ -142,7 +146,7 @@ pub fn main() u8 {
             return 1;
         };
         glyphs.beginFrame();
-        drawTestText(&draw_list, &gfx, &glyphs, font_id) catch |err| {
+        drawTestText(&draw_list, &gfx, &glyphs, &shaper, font_id) catch |err| {
             core.log.err(.client, "drawing the test text failed: {t}", .{err});
             return 1;
         };
@@ -173,14 +177,18 @@ fn buildTestScene(list: *renderer.DrawList, size: renderer.scaling.Size, texture
 }
 
 /// Text at a few sizes and colours, with multiple lines and Nerd Font
-/// icons, so glyph rasterising, atlas uploads, and blending are visible.
-fn drawTestText(list: *renderer.DrawList, gfx: *renderer.Renderer, glyphs: *ui.GlyphAtlas, font: ui.GlyphAtlas.FaceId) ui.GlyphAtlas.Error!void {
+/// icons, ligatures, and a measured box behind the last line, so shaping,
+/// measuring, atlas uploads, and blending are visible.
+fn drawTestText(list: *renderer.DrawList, gfx: *renderer.Renderer, glyphs: *ui.GlyphAtlas, shaper: *ui.Shaper, font: ui.FontSet.FaceId) ui.GlyphAtlas.Error!void {
     const white: renderer.DrawList.Color = .{ 1, 1, 1, 1 };
     const amber: renderer.DrawList.Color = .{ 1.0, 0.6, 0.1, 1 };
-    try ui.text.draw(list, gfx, glyphs, .{ .face = font, .size = 40, .color = white }, "Agon \u{f120} \u{f0e7} \u{e7a8}", .{ 48, 48 });
+    try ui.text.draw(list, gfx, glyphs, shaper, .{ .face = font, .size = 40, .color = white }, "Agon \u{f120} \u{f0e7} \u{e7a8}", .{ 48, 48 });
     const lines = "The quick brown fox jumps over the lazy dog.\n0123456789 -> != == <= >= {} [] () \"quotes\" \u{e9}t\u{e9}";
-    try ui.text.draw(list, gfx, glyphs, .{ .face = font, .size = 20, .color = amber }, lines, .{ 48, 110 });
-    try ui.text.draw(list, gfx, glyphs, .{ .face = font, .size = 12, .color = .{ 0.6, 0.8, 1.0, 0.8 } }, "12 px: small text stays crisp at whole-pixel positions.", .{ 48, 170 });
+    try ui.text.draw(list, gfx, glyphs, shaper, .{ .face = font, .size = 20, .color = amber }, lines, .{ 48, 110 });
+    const small = "12 px: small text stays crisp at whole-pixel positions.";
+    const size = (ui.TextMeasure{ .shaper = shaper }).measure(font, 12, small);
+    try list.quad(.{ .x = 48, .y = 170, .width = size.width, .height = size.height }, .{ 0.2, 0.3, 0.5, 0.5 });
+    try ui.text.draw(list, gfx, glyphs, shaper, .{ .face = font, .size = 12, .color = .{ 0.6, 0.8, 1.0, 0.8 } }, small, .{ 48, 170 });
 }
 
 /// A texture from a PNG in the game tree, or null (logged) when it is

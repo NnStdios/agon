@@ -142,7 +142,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: emit one quad per glyph with its own transform and colour, so per-character text effects (ROADMAP 12) stay possible without a redesign.
   - Done when: text renders on screen; a test covers atlas packing (no overlaps, growth behaviour).
 
-- [ ] **3.10 Fonts: shaping and measuring**
+- [x] **3.10 Fonts: shaping and measuring**
   - Files: `src/ui/font/Shaper.zig`, `TextMeasure.zig`.
   - ASK: confirm adding HarfBuzz and how it is built.
   - Do: shape text runs, provide a measure function suitable for Clay's text-measure callback, handle fallback when a glyph is missing.
@@ -161,6 +161,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: wrap Clay: per-frame layout, text-measure callback using `TextMeasure`, translate Clay render commands into batcher calls, route input (hover, click, scroll, text input) to Clay.
   - Do: replace the client's `buildTestScene` quads with the test screen.
   - Do: map cursor positions to content pixels with `Renderer.contentPoint` (3.8) before routing them to Clay; it takes window pixels, so scale SDL's logical cursor position by `pixel_size / size` first, and drop clicks that land on the black bars (null).
+  - Do: `TextMeasure.measure` and `text.draw` ignore Clay's `letter_spacing` and `line_height`; apply them in both if the test screen sets them.
   - Done when: a test screen with panels, text, and a clickable button works.
 
 - [ ] **3.13 In-game console**
