@@ -34,6 +34,10 @@ pub const Sink = *const fn (level: Level, scope: Scope, elapsed_ms: u64, message
 
 const default_min_level: Level = if (builtin.mode == .debug) .debug else .info;
 
+/// Tests check entries through a sink, so stderr stays quiet in test builds
+/// and the build runner only reports tests with unexpected output.
+const writes_stderr = !builtin.is_test;
+
 const truncation_marker = "...(log message truncated)";
 
 // The logger is the sanctioned global. All fields are atomics so any thread
@@ -91,9 +95,10 @@ fn log(level: Level, scope: Scope, comptime fmt: []const u8, args: anytype) void
     const sink_min = @backingInt(sink_min_level.load(.acquire));
     const active_sink = sink.load(.acquire);
     const sink_wants = active_sink != null and lv >= sink_min;
+    const stderr_wants = writes_stderr and lv >= min;
     // In release builds min_level sits above debug, so this also saves the
     // formatting work of debug calls when no sink wants them.
-    if (!sink_wants and lv < min) return;
+    if (!sink_wants and !stderr_wants) return;
 
     var msg_buf: [4096]u8 = undefined;
     var w: std.Io.Writer = .fixed(&msg_buf);
@@ -113,7 +118,7 @@ fn log(level: Level, scope: Scope, comptime fmt: []const u8, args: anytype) void
     // The sink runs under the stderr lock so entries stay ordered and sink
     // calls are serialised without the sink needing its own lock.
     if (sink_wants) active_sink.?(level, scope, elapsed, message);
-    if (lv >= min) {
+    if (stderr_wants) {
         var line_buf: [msg_buf.len + 64]u8 = undefined;
         const line = formatLine(&line_buf, elapsed, level, scope, message);
         // Best effort: a failing stderr write must never take the caller down.
