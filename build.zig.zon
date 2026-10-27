@@ -30,10 +30,6 @@
             .url = "git+https://github.com/nnra6864/zig-box3d#b5fb3c35f472b8275c708d8c85b14c6ccdd76dfb",
             .hash = "zig_box3d-0.1.0-55P_xs3kBgBiULpFIajVeOZbISuo7JZdI3_saPtTDRiU",
         },
-        .vulkan = .{
-            .url = "git+https://github.com/Snektron/vulkan-zig?ref=zig-0.17-compat#1fa628fd49d89468241c2cab14bad41a312e79fc",
-            .hash = "vulkan-0.0.0-r7Ytxy2BAwCPqBJUCXp6XXMwWqFD3DNrMLWWQvRRSXOC",
-        },
         .zclay = .{
             .url = "git+https://github.com/johan0A/clay-zig-bindings#e0286c488a303b93501944ccde10730cc74ecd58",
             .hash = "zclay-0.2.2-Ej1rkP3RAACYZGzQB5NGPaqfySgKfO26NYk5Ja6Z15gC",
@@ -45,6 +41,10 @@
         .zslang = .{
             .url = "git+https://github.com/zig-gamedev/zslang#b596cff7ac714c53832be5fa236e7e55aa5abca1",
             .hash = "zslang-2026.14.0-dev-c7-3i8uIAQAoRc4Zp-WzdhZ4VCjTxMZGEDIMe67gTjXk",
+        },
+        .vulkan = .{
+            .url = "git+https://github.com/nnra6864/vulkan-zig?ref=agon#9b31373525f5b3f61d2a3f8096304bc9f6fdd525",
+            .hash = "vulkan-0.0.0-r7Ytx1SJAwARNgQx0Be52QHfGW-T5Xocwqybr7wx-dNU",
         },
     },
     .minimum_zig_version = "0.17.0",
