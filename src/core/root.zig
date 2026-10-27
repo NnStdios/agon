@@ -31,6 +31,9 @@ pub const tokenizer = @import("tokenizer.zig");
 /// Console command registry and built-ins.
 pub const CommandRegistry = @import("CommandRegistry.zig");
 
+/// The console's `exec` file source, sandboxed to the VFS game tree.
+pub const ConsoleExec = @import("ConsoleExec.zig");
+
 /// Virtual filesystem over ordered mounts.
 pub const Vfs = @import("Vfs.zig");
 
@@ -47,6 +50,7 @@ test {
     _ = &config_file;
     _ = &tokenizer;
     _ = &CommandRegistry;
+    _ = &ConsoleExec;
     _ = &Vfs;
     _ = &vfs_path;
 }

@@ -157,20 +157,22 @@ Worth knowing:
 - **Handlers write to a caller-supplied `*std.Io.Writer`**, never stdout —
   that is what makes the whole console testable and ready for the in-game
   console UI (step 3.11).
-- **Handlers take `*CommandRegistry`** (which reaches the cvar registry, and
-  later the keybind table from step 2.2).
+- **Handlers take `*CommandRegistry` and a context pointer** — the registry
+  reaches cvars; the `ctx` given at `register` reaches the command's own
+  state (the client's `bind` gets its `Bindings` table this way).
 - **Command names allow `+`/`-`** (`+attack`, `-back`) for the input
   impulses step 2.2 adds. Lookup is case-sensitive.
 - **A command may not shadow a cvar** — `register` rejects the name with
-  `DuplicateName`. (The reverse order, cvar registered after a same-named
-  command, is still possible; a `verifyNoShadows` bootstrap check is noted
-  on 2.2.)
+  `DuplicateName`. The reverse order (a cvar registered after a same-named
+  command) is caught once at bootstrap by `verifyNoShadows`.
 - **Registering a command during dispatch is safe** — dispatch runs on a
   by-value copy, so a handler can install new commands. Tested.
 - **`exec <file>` reads through an injected `ExecSource`,** not the
   filesystem: core imports no file I/O at all. The server plugs in a
-  disk-backed source; tests plug an in-memory one. Nesting is capped at 8
-  (a file execing itself terminates with a message), failures are reported
+  VFS-backed source (`core.ConsoleExec`, shared with the client); tests
+  plug an in-memory one. Any command running commands (exec files, binds)
+  is capped at 8 levels deep (a file execing itself terminates with a
+  message), failures are reported
   per line with a `file.cfg:3:` prefix, and a broken output writer stops
   the file instead of running it blind.
 - Built-ins: `help [name]`, `cvarlist [prefix]` (registration order), `echo`.

@@ -8,12 +8,13 @@ const std = @import("std");
 const Cvar = @import("Cvar.zig");
 const CvarRegistry = @import("CvarRegistry.zig");
 const config_file = @import("config_file.zig");
+const log = @import("log.zig");
 const tokenizer = @import("tokenizer.zig");
 
 /// Owns every registered command; names and descriptions live in an
 /// internal arena freed by `deinit`. Reaches cvars through the linked
-/// `CvarRegistry` (and, from 2.2, keybind state — handlers take the
-/// registry so they can reach whatever the console may touch).
+/// `CvarRegistry`; a command reaches its own state (e.g. keybinds)
+/// through the context pointer it was registered with.
 pub const CommandRegistry = @This();
 
 pub const Error = error{
@@ -28,6 +29,7 @@ pub const RunError = error{
     LineTooLong,
     TooManyArgs,
     UnterminatedQuote,
+    TooDeep,
     Unknown,
     CvarUsage,
     ReadOnly,
@@ -38,15 +40,18 @@ pub const RunError = error{
     OutOfMemory,
 } || std.Io.Writer.Error;
 
-/// A console command handler: `args` excludes the command name, `out` is
-/// where output belongs (already line-buffered by the caller's flush).
-pub const Handler = *const fn (self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void;
+/// A console command handler: `ctx` is the `Spec.ctx` it was registered
+/// with, `args` excludes the command name, `out` is where output belongs
+/// (already line-buffered by the caller's flush).
+pub const Handler = *const fn (self: *CommandRegistry, ctx: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) RunError!void;
 
 /// Everything `register` needs.
 pub const Spec = struct {
     name: []const u8,
     description: []const u8 = "",
     handler: Handler,
+    /// Passed to every call of `handler`; must outlive the registration.
+    ctx: ?*anyopaque = null,
 };
 
 /// Where `exec` reads files from; the host wires a source (the server
@@ -58,22 +63,23 @@ pub const ExecSource = struct {
     read: *const fn (ctx: *anyopaque, path: []const u8, allocator: std.mem.Allocator) ?[]u8,
 };
 
-/// Deepest `exec` nesting, stopping runaway recursion such as a file
-/// execing itself.
-pub const max_exec_depth: u8 = 8;
+/// Deepest nesting of commands running commands (`exec` files, binds),
+/// stopping runaway recursion such as a file execing itself.
+pub const max_depth: u8 = 8;
 
 allocator: std.mem.Allocator,
 arena: std.heap.ArenaAllocator,
 commands: std.StringArrayHashMapUnmanaged(Command) = .empty,
 cvars: *CvarRegistry,
 exec_source: ?ExecSource = null,
-exec_depth: u8 = 0,
+depth: u8 = 0,
 
 /// A registered console command.
 pub const Command = struct {
     name: []const u8,
     description: []const u8,
     handler: Handler,
+    ctx: ?*anyopaque,
 };
 
 /// Starts an empty registry over `cvars`.
@@ -107,6 +113,7 @@ pub fn register(self: *CommandRegistry, spec: Spec) Error!void {
         .name = name,
         .description = try a.dupe(u8, spec.description),
         .handler = spec.handler,
+        .ctx = spec.ctx,
     });
 }
 
@@ -118,6 +125,19 @@ pub fn registerBuiltins(self: *CommandRegistry) Error!void {
     try self.register(.{ .name = "exec", .description = "run every line of a file as console input", .handler = cmdExec });
 }
 
+/// Fails with `DuplicateName` (logging each name) when a command shares
+/// its name with a cvar, which `register` cannot catch if the cvar came
+/// later. Call once at bootstrap, after every command and cvar exists.
+pub fn verifyNoShadows(self: *const CommandRegistry) error{DuplicateName}!void {
+    var shadowed = false;
+    for (self.commands.keys()) |name| {
+        if (self.cvars.get(name) == null) continue;
+        log.err(.core, "command {s} shadows the cvar of the same name", .{name});
+        shadowed = true;
+    }
+    if (shadowed) return error.DuplicateName;
+}
+
 /// Sets where `exec` reads files from; call before the first `exec`.
 pub fn setExecSource(self: *CommandRegistry, source: ?ExecSource) void {
     self.exec_source = source;
@@ -125,7 +145,7 @@ pub fn setExecSource(self: *CommandRegistry, source: ?ExecSource) void {
 
 /// Runs one console line; errors become one-line messages on `out`.
 /// Blank lines and comments are silently skipped. Safe to call from a
-/// handler (so a command can run commands; only `exec` bounds nesting).
+/// handler; nesting deeper than `max_depth` is refused with a message.
 pub fn execute(self: *CommandRegistry, line: []const u8, out: *std.Io.Writer) void {
     self.executeLocated(line, null, out) catch {};
 }
@@ -140,6 +160,13 @@ const Location = struct {
 /// when given; a writer failure propagates so a broken output pipe stops
 /// an exec file instead of running it blind.
 fn executeLocated(self: *CommandRegistry, line: []const u8, location: ?Location, out: *std.Io.Writer) std.Io.Writer.Error!void {
+    if (self.depth >= max_depth) {
+        try self.writeError(error.TooDeep, firstToken(line), location, out);
+        return;
+    }
+    self.depth += 1;
+    defer self.depth -= 1;
+
     var args_store: [tokenizer.max_args][]const u8 = undefined;
     var buf: [tokenizer.max_line_len]u8 = undefined;
     const args = tokenizer.tokenize(line, &args_store, &buf) catch |err| {
@@ -157,7 +184,7 @@ fn dispatch(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Write
     const name = args[0];
     if (self.commands.get(name)) |command| {
         const copy = command;
-        return copy.handler(self, args[1..], out);
+        return copy.handler(self, copy.ctx, args[1..], out);
     }
     try self.cvarLine(name, args[1..], out);
 }
@@ -203,6 +230,7 @@ fn writeError(self: *CommandRegistry, err: RunError, name: []const u8, location:
         error.LineTooLong => try out.print("error: line longer than {d} bytes\n", .{tokenizer.max_line_len}),
         error.TooManyArgs => try out.print("error: more than {d} arguments\n", .{tokenizer.max_args}),
         error.UnterminatedQuote => try out.print("error: unterminated quote in {s}\n", .{name}),
+        error.TooDeep => try out.print("error: {s}: commands nested deeper than {d}\n", .{ name, max_depth }),
         error.Unknown => try out.print("error: unknown command or cvar: {s}\n", .{name}),
         error.CvarUsage => try out.print("error: {s}: expected one value (quote values with spaces)\n", .{name}),
         error.ReadOnly => try out.print("error: {s} is readonly\n", .{name}),
@@ -230,7 +258,7 @@ fn firstToken(line: []const u8) []const u8 {
     return trimmed[0..end];
 }
 
-fn cmdHelp(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+fn cmdHelp(self: *CommandRegistry, _: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) RunError!void {
     if (args.len == 0) {
         var it = self.commands.iterator();
         while (it.next()) |entry| {
@@ -257,7 +285,7 @@ fn writeCommandLine(name: []const u8, description: []const u8, out: *std.Io.Writ
     }
 }
 
-fn cmdCvarlist(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+fn cmdCvarlist(self: *CommandRegistry, _: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) RunError!void {
     if (args.len > 1) {
         try out.writeAll("usage: cvarlist [prefix]\n");
         return;
@@ -274,7 +302,7 @@ fn cmdCvarlist(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Wr
     }
 }
 
-fn cmdEcho(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+fn cmdEcho(self: *CommandRegistry, _: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) RunError!void {
     _ = self;
     for (args, 0..) |arg, i| {
         if (i > 0) try out.writeByte(' ');
@@ -283,16 +311,12 @@ fn cmdEcho(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer
     try out.writeByte('\n');
 }
 
-fn cmdExec(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+fn cmdExec(self: *CommandRegistry, _: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) RunError!void {
     if (args.len != 1) {
         try out.writeAll("usage: exec <file>\n");
         return;
     }
     const path = args[0];
-    if (self.exec_depth >= max_exec_depth) {
-        try out.print("exec: nesting deeper than {d} files\n", .{max_exec_depth});
-        return;
-    }
     const source = self.exec_source orelse {
         try out.writeAll("exec: no file source configured\n");
         return;
@@ -302,9 +326,6 @@ fn cmdExec(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer
         return;
     };
     defer self.allocator.free(text);
-
-    self.exec_depth += 1;
-    defer self.exec_depth -= 1;
 
     var line_no: usize = 0;
     var lines = std.mem.splitScalar(u8, text, '\n');
@@ -317,17 +338,17 @@ fn cmdExec(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer
 const Fixture = struct {
     var seen_arg_count: usize = 0;
 
-    fn record(_: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+    fn record(_: *CommandRegistry, _: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) RunError!void {
         seen_arg_count = args.len;
         try out.writeAll("recorded\n");
     }
 
-    fn late(_: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+    fn late(_: *CommandRegistry, _: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) RunError!void {
         _ = args;
         try out.writeAll("late!\n");
     }
 
-    fn install(self: *CommandRegistry, args: []const []const u8, out: *std.Io.Writer) RunError!void {
+    fn install(self: *CommandRegistry, _: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) RunError!void {
         _ = args;
         try self.register(.{ .name = "late", .description = "installed at dispatch time", .handler = late });
         try out.writeAll("installed\n");
@@ -624,7 +645,7 @@ test "CommandRegistry exec caps self-recursion" {
 
     const got = try outputOf(&commands, "exec test.cfg");
     defer std.testing.allocator.free(got);
-    try std.testing.expect(std.mem.indexOf(u8, got, "exec: nesting deeper than 8 files\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, got, "error: exec: commands nested deeper than 8\n") != null);
     try std.testing.expectEqual(@as(usize, 8), fs.reads);
 }
 
@@ -725,4 +746,60 @@ test "CommandRegistry registering during dispatch is safe" {
     const late = try outputOf(&commands, "late");
     defer std.testing.allocator.free(late);
     try std.testing.expectEqualStrings("late!\n", late);
+}
+
+test "CommandRegistry passes the registered context to the handler" {
+    const Counter = struct {
+        calls: usize = 0,
+
+        fn bump(_: *CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _: *std.Io.Writer) RunError!void {
+            const counter: *@This() = @ptrCast(@alignCast(ctx.?));
+            counter.calls += 1;
+        }
+    };
+    var counter = Counter{};
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try commands.register(.{ .name = "bump", .handler = Counter.bump, .ctx = &counter });
+
+    const got = try outputOf(&commands, "bump");
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqual(@as(usize, 1), counter.calls);
+}
+
+test "CommandRegistry caps any command that runs itself" {
+    const Loop = struct {
+        var runs: usize = 0;
+
+        fn again(self: *CommandRegistry, _: ?*anyopaque, _: []const []const u8, out: *std.Io.Writer) RunError!void {
+            runs += 1;
+            self.execute("again", out);
+        }
+    };
+    Loop.runs = 0;
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try commands.register(.{ .name = "again", .handler = Loop.again });
+
+    const got = try outputOf(&commands, "again");
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings("error: again: commands nested deeper than 8\n", got);
+    try std.testing.expectEqual(@as(usize, max_depth), Loop.runs);
+    try std.testing.expectEqual(@as(u8, 0), commands.depth);
+}
+
+test "CommandRegistry verifyNoShadows catches a cvar registered after a command" {
+    var cvars = CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try commands.registerBuiltins();
+    try commands.verifyNoShadows();
+
+    _ = try cvars.register(.{ .name = "echo", .default = .{ .integer = 0 } });
+    try std.testing.expectError(error.DuplicateName, commands.verifyNoShadows());
 }

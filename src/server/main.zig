@@ -12,22 +12,6 @@ comptime {
     _ = @import("modules");
 }
 
-/// `exec` policy on top of the VFS: relative game paths only — no
-/// absolute paths, no `..` — resolved against the "/" mount, so the
-/// console cannot reach outside the game tree.
-const ConsoleExec = struct {
-    vfs: *core.Vfs,
-
-    fn read(ctx: *anyopaque, path: []const u8, allocator: std.mem.Allocator) ?[]u8 {
-        const self: *ConsoleExec = @ptrCast(@alignCast(ctx));
-        if (!core.vfs_path.isSafeRelative(path)) return null;
-        var full: [core.vfs_path.max_path_len]u8 = undefined;
-        full[0] = '/';
-        @memcpy(full[1 .. 1 + path.len], path);
-        return self.vfs.read(full[0 .. 1 + path.len], allocator);
-    }
-};
-
 /// Runs one console line and flushes; over-long lines are logged and
 /// skipped.
 fn runConsoleLine(commands: *core.CommandRegistry, stdout: *std.Io.File.Writer, line: []const u8, overflow: bool) void {
@@ -72,8 +56,9 @@ pub fn main() u8 {
         core.log.err(.server, "vfs mount failed: {}", .{err});
         return 1;
     };
-    var console_exec = ConsoleExec{ .vfs = &vfs };
-    commands.setExecSource(.{ .ctx = &console_exec, .read = ConsoleExec.read });
+    var console_exec = core.ConsoleExec{ .vfs = &vfs };
+    commands.setExecSource(console_exec.source());
+    commands.verifyNoShadows() catch return 1;
 
     var in_buf: [4096]u8 = undefined;
     var stdin = std.Io.File.stdin().reader(io, &in_buf);
