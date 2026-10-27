@@ -156,7 +156,7 @@ Worth knowing:
 
 - **Handlers write to a caller-supplied `*std.Io.Writer`**, never stdout —
   that is what makes the whole console testable and ready for the in-game
-  console UI (step 3.11).
+  console UI (step 3.13).
 - **Handlers take `*CommandRegistry` and a context pointer** — the registry
   reaches cvars; the `ctx` given at `register` reaches the command's own
   state (the client's `bind` gets its `Bindings` table this way).

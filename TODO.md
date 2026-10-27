@@ -121,32 +121,45 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: replace the backend's one-draw-per-quad push-constant path (`QuadConstants` in `vulkan/Backend.zig`, `shaders/quad.slang`) with the batcher's vertex buffer.
   - Done when: textured and coloured quads draw in one or a few draw calls; a CPU-side test covers batch splitting.
 
-- [ ] **3.7 Fonts: bundled font and glyph atlas**
+- [ ] **3.7 Window modes**
+  - Files: `src/platform/Window.zig`, client cvar wiring.
+  - Do: windowed, borderless fullscreen, and exclusive fullscreen, switchable at runtime from cvars (mode, plus size for windowed) without restarting or recreating the device. Exclusive fullscreen keeps the display's current mode: resolution changes happen in the renderer (3.8), never by changing the monitor's mode or relying on driver scaling. Where an OS has no exclusive mode (Wayland), fall back to borderless and log it once.
+  - Done when: switching modes at runtime works on Linux (Wayland and X11) with no validation errors; Windows is checked by the human.
+
+- [ ] **3.8 Content resolution and scale modes** `PLAN FIRST`
+  - Files: `src/renderer/vulkan/RenderTarget.zig`, `Backend.zig`, `Renderer.zig`, a pure scaling-rect namespace with tests (e.g. `src/renderer/scaling.zig`).
+  - Do: the content resolution is independent of the window. The game (world and UI) renders into an offscreen colour target at the content resolution; a final pass places it in the swapchain image by scale mode: `native` (content follows the window; no extra pass), `stretch` (fills the window, aspect ignored), `fit` (aspect kept, black bars), `center` (1:1 pixels, black bars, cropped when larger). Filter is selectable (nearest or linear). Content size, mode, and filter are cvars applied at runtime. All of it is done in our renderer, so it behaves the same in every window mode (3.7) and on every OS.
+  - Do: draw lists and the UI work in content pixels. The renderer exposes the content size and a window-to-content mapping for cursor positions (points over the black bars fall outside the content). Relative mouse deltas (mouselook) are left untouched, so aim feel does not change with stretching.
+  - Do: no added latency: the scaling pass is recorded into the same command buffer as the frame, so it costs one full-screen copy on the GPU and no extra frame.
+  - Done when: every mode looks right with e.g. 1024x768 content in a 16:9 window, windowed and fullscreen, with no validation errors; tests cover the placement rect for each mode (bars, odd sizes, content larger than the window) and the cursor mapping.
+
+- [ ] **3.9 Fonts: bundled font and glyph atlas**
   - Files: `src/ui/font/FontFace.zig`, `GlyphAtlas.zig`, bundled font under `assets/`.
   - ASK: confirm adding FreeType and how it is built.
   - Do: load a bundled fallback font, rasterise glyphs on demand into an atlas texture (with eviction or growth documented), draw text with the batcher.
   - Do: emit one quad per glyph with its own transform and colour, so per-character text effects (ROADMAP 12) stay possible without a redesign.
   - Done when: text renders on screen; a test covers atlas packing (no overlaps, growth behaviour).
 
-- [ ] **3.8 Fonts: shaping and measuring**
+- [ ] **3.10 Fonts: shaping and measuring**
   - Files: `src/ui/font/Shaper.zig`, `TextMeasure.zig`.
   - ASK: confirm adding HarfBuzz and how it is built.
   - Do: shape text runs, provide a measure function suitable for Clay's text-measure callback, handle fallback when a glyph is missing.
   - Done when: tests for measuring (known widths, empty string, multi-line, missing glyph fallback).
 
-- [ ] **3.9 Fonts: system font lookup**
+- [ ] **3.11 Fonts: system font lookup**
   - Files: `src/ui/font/SystemFonts.zig`.
   - ASK: confirm adding fontconfig (Linux) and the plan for other platforms later.
   - Do: lazily resolve the system default font (cached; no full font scan at startup), loading on a background thread while the bundled font is used until it is ready. This is the first step with a thread that logs: swap the logger (and anything else) off `std.Options.debug_io` onto the engine's own `Io` (see `doc/ZIG_NOTES.md`).
   - Done when: the UI switches to the system default font after load; startup does not block on font lookup (log timing).
 
-- [ ] **3.10 Clay integration**
+- [ ] **3.12 Clay integration**
   - Files: `src/ui/Ui.zig`, `src/ui/clay_render.zig`.
   - Do: wrap Clay: per-frame layout, text-measure callback using `TextMeasure`, translate Clay render commands into batcher calls, route input (hover, click, scroll, text input) to Clay.
   - Do: replace the client's `buildTestScene` quads with the test screen.
+  - Do: map cursor positions to content pixels with the renderer's mapping (3.8) before routing them to Clay.
   - Done when: a test screen with panels, text, and a clickable button works.
 
-- [ ] **3.11 In-game console**
+- [ ] **3.13 In-game console**
   - Files: `src/ui/Console.zig`, `src/ui/ConsoleHistory.zig`, `src/ui/Completion.zig`.
   - Do: a drop-down console built with our UI: scrollback fed by the logger, input line with history, command execution through `CommandRegistry`, tab completion for commands and cvars. Toggle with a key. The logger's stderr lock serialises sink *writers* only; the render thread reading scrollback needs its own sync (ring buffer with atomic indices, or `tryLock`-and-drop since the sink must not block). The console sets its sink level from a cvar, not the logger's `.debug` default, so release builds stay quiet unless asked otherwise.
   - Done when: you can open the console, run `cvarlist`, change a cvar, and see log output. Tests for history and completion logic.

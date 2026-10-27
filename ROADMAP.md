@@ -146,5 +146,5 @@ Dump new ideas here. When one grows, give it its own section above.
 - Localization system
 - Server browser and master list
 - Modding documentation site generated from the host API definition
-- Per-character text animation (letters popping in as typed, other effects); only if it costs nothing measurable. Text already draws one quad per glyph (TODO 3.7)
+- Per-character text animation (letters popping in as typed, other effects); only if it costs nothing measurable. Text already draws one quad per glyph (TODO 3.9)
 - Smooth caret/cursor in input fields: real animated motion between positions, not a shader trail
