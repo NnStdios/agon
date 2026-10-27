@@ -39,6 +39,9 @@ pub const Error = Context.Error || Swapchain.Error || FrameSync.Error || Pipelin
 /// Texture creation failures; the reason is logged before returning.
 pub const TextureError = Textures.Error;
 
+/// Texture update failures; the reason is logged before returning.
+pub const TextureUpdateError = Textures.UpdateError;
+
 /// Drawing failures that end rendering (device lost, out of memory, ...);
 /// the reason is logged before returning.
 pub const DrawError = error{GpuFailed} || Swapchain.Error || Pipeline.Error || DynamicBuffer.Error;
@@ -135,14 +138,19 @@ pub fn destroy(backend: *Backend) void {
     gpa.destroy(backend);
 }
 
-/// Uploads a texture; see `Renderer.createTexture`.
+/// Creates a texture; see `Renderer.createTexture`.
 pub fn createTexture(backend: *Backend, desc: Texture.Desc) TextureError!Texture {
     return backend.textures.create(backend.context, &backend.gpu_allocator, desc);
 }
 
+/// Replaces part of a texture; see `Renderer.updateTexture`.
+pub fn updateTexture(backend: *Backend, texture: Texture, region: Texture.Region, pixels: []const u8) TextureUpdateError!void {
+    return backend.textures.update(texture, region, pixels);
+}
+
 /// Frees a texture; see `Renderer.destroyTexture`.
 pub fn destroyTexture(backend: *Backend, texture: Texture) void {
-    backend.textures.destroy(backend.context, &backend.gpu_allocator, texture);
+    backend.textures.destroy(texture, backend.frames.submitted);
 }
 
 /// Changes how content is placed and drawn; applies from the next frame.
@@ -183,7 +191,8 @@ pub fn drawFrame(backend: *Backend, list: *const DrawList) DrawError!bool {
     };
 
     _ = vkd.waitForFences(&.{frame.done}, .true, std.math.maxInt(u64)) catch |err| return gpuFailed("waiting for a frame", err);
-    // After the fence wait: the GPU is done with this frame's vertex buffer.
+    // After the fence wait: the GPU is done with this frame's buffers.
+    backend.textures.collect(backend.context, &backend.gpu_allocator, backend.frames.submitted);
     const vertex_buffer = try backend.uploadVertices(list);
     const acquired = vkd.acquireNextImageKHR(swapchain.handle, std.math.maxInt(u64), frame.image_acquired, .null) catch |err| switch (err) {
         error.OutOfDateKHR => {
@@ -392,6 +401,7 @@ fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *con
     const command_buffer = frame.command_buffer;
     try vkd.resetCommandPool(frame.command_pool, .{});
     try vkd.beginCommandBuffer(command_buffer, &.{ .flags = .{ .one_time_submit = true } });
+    try backend.textures.record(backend.context, &backend.gpu_allocator, command_buffer, backend.frames.index);
     if (view.filter) |filter| {
         backend.recordScaled(command_buffer, swapchain.images[image], clear_color, vertex_buffer, view, filter);
     } else {

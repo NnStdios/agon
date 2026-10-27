@@ -31,6 +31,8 @@ pub const Frame = struct {
 
 frames: [frames_in_flight]Frame,
 index: usize = 0,
+/// Frames submitted so far; frame N uses slot `N % frames_in_flight`.
+submitted: u64 = 0,
 
 /// Creates every slot with its fence already signalled, so the first
 /// wait on each returns at once.
@@ -61,6 +63,7 @@ pub fn current(sync: *FrameSync) *Frame {
 /// Moves to the next slot; call after submitting the current one.
 pub fn advance(sync: *FrameSync) void {
     sync.index = (sync.index + 1) % frames_in_flight;
+    sync.submitted += 1;
 }
 
 fn createFrame(device: *const Device, queue_family: u32) !Frame {

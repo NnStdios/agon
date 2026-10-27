@@ -32,6 +32,10 @@ pub const DrawError = Backend.DrawError;
 /// the reason is logged before returning.
 pub const TextureError = Backend.TextureError;
 
+/// Texture update failures (destroyed texture, region outside it, wrong
+/// byte count, out of memory); the reason is logged before returning.
+pub const TextureUpdateError = Backend.TextureUpdateError;
+
 /// Where the renderer keeps files between launches (the pipeline cache).
 pub const Storage = Backend.Storage;
 
@@ -48,15 +52,23 @@ pub fn destroy(renderer: *Renderer) void {
     renderer.backend.destroy();
 }
 
-/// Uploads `desc` to the GPU and returns its handle. The pixel data is only
-/// read during the call. Blocks until the upload finishes, so call it at
-/// load time.
+/// Creates a texture from `desc` and returns its handle; the next `draw`
+/// can use it. The pixel data is copied during the call and reaches the GPU
+/// with the next drawn frame, so nothing waits for the GPU.
 pub fn createTexture(renderer: *Renderer, desc: Texture.Desc) TextureError!Texture {
     return renderer.backend.createTexture(desc);
 }
 
-/// Frees `texture`. Waits for the GPU to stop using it, so avoid it
-/// mid-game. A handle that was already destroyed is logged and ignored.
+/// Replaces `region` of `texture` with `pixels` (tightly packed rows in the
+/// texture's format). Copied during the call; the next drawn frame shows
+/// it. Updates of one texture apply in call order.
+pub fn updateTexture(renderer: *Renderer, texture: Texture, region: Texture.Region, pixels: []const u8) TextureUpdateError!void {
+    return renderer.backend.updateTexture(texture, region, pixels);
+}
+
+/// Frees `texture` without waiting: it stops drawing at once and its memory
+/// is freed once frames in flight are done. A handle that was already
+/// destroyed is logged and ignored.
 pub fn destroyTexture(renderer: *Renderer, texture: Texture) void {
     renderer.backend.destroyTexture(texture);
 }

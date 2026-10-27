@@ -24,6 +24,7 @@ test {
     _ = @import("vulkan/PipelineCache.zig");
     _ = @import("vulkan/RangeAllocator.zig");
     _ = @import("vulkan/Textures.zig");
+    _ = @import("vulkan/UploadQueue.zig");
     _ = &Texture;
     _ = @import("Batcher2d.zig");
     _ = &scaling;

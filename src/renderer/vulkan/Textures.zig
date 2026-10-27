@@ -2,6 +2,9 @@
 //! of all of them, and a texture's handle index is its slot in that array,
 //! so shaders pick a texture by index and nothing rebinds per texture.
 //! Slot 0 is always a 1x1 white texture, which solid quads sample.
+//! Uploads are recorded into the next frame (`record`), and a destroyed
+//! texture is freed once no frame in flight can still sample it (`collect`),
+//! so nothing here waits for the GPU.
 
 const std = @import("std");
 const core = @import("core");
@@ -9,7 +12,8 @@ const vk = @import("vulkan");
 const zpool = @import("zpool");
 const Context = @import("Context.zig");
 const GpuAllocator = @import("GpuAllocator.zig");
-const ImageUpload = @import("ImageUpload.zig");
+const FrameSync = @import("FrameSync.zig");
+const UploadQueue = @import("UploadQueue.zig");
 const Texture = @import("../Texture.zig");
 
 const log = core.log;
@@ -19,13 +23,22 @@ const log = core.log;
 pub const Textures = @This();
 
 /// Creation failures; the reason is logged before returning.
-pub const Error = error{ TextureCreateFailed, TooManyTextures } || ImageUpload.Error;
+pub const Error = error{ TextureCreateFailed, TooManyTextures } || UploadQueue.Error;
+
+/// Update failures; the reason is logged before returning.
+pub const UpdateError = error{InvalidTextureUpdate} || UploadQueue.Error;
 
 /// What a slot holds.
 const Slot = struct {
     image: vk.Image,
     view: vk.ImageView,
     allocation: GpuAllocator.Allocation,
+    width: u32,
+    height: u32,
+    format: Texture.Format,
+    level_count: u32,
+    /// Frames submitted when it was destroyed; set while it waits to be freed.
+    destroyed_at: ?u64 = null,
 };
 
 /// Handles from this pool are exactly `Texture.Handle`.
@@ -37,7 +50,9 @@ const textures_binding = 0;
 const sampler_binding = 1;
 
 slots: Slots,
-upload: ImageUpload,
+uploads: UploadQueue,
+/// Destroyed textures not freed yet, so `collect` skips its scan when none are.
+dying_count: u32 = 0,
 sampler: vk.Sampler,
 set_layout: vk.DescriptorSetLayout,
 descriptor_pool: vk.DescriptorPool,
@@ -51,8 +66,8 @@ pub fn init(gpa: std.mem.Allocator, context: *const Context, allocator: *GpuAllo
     const vkd = context.device.api();
     var slots = Slots.initMaxCapacity(gpa) catch return failed("reserving texture slots", error.OutOfMemory);
     errdefer slots.deinit();
-    var upload = try ImageUpload.init(context);
-    errdefer upload.deinit(context);
+    var uploads: UploadQueue = .init(gpa);
+    errdefer uploads.deinit(context, allocator);
 
     const sampler = vkd.createSampler(&.{
         .mag_filter = .linear,
@@ -95,7 +110,7 @@ pub fn init(gpa: std.mem.Allocator, context: *const Context, allocator: *GpuAllo
 
     var textures: Textures = .{
         .slots = slots,
-        .upload = upload,
+        .uploads = uploads,
         .sampler = sampler,
         .set_layout = set_layout,
         .descriptor_pool = descriptor_pool,
@@ -114,8 +129,8 @@ pub fn init(gpa: std.mem.Allocator, context: *const Context, allocator: *GpuAllo
     return textures;
 }
 
-/// Destroys every texture still alive, then the descriptor set and sampler.
-/// The GPU must be idle.
+/// Destroys every texture, dying ones included, then the descriptor set,
+/// sampler, and upload queue. The GPU must be idle.
 pub fn deinit(textures: *Textures, context: *const Context, allocator: *GpuAllocator) void {
     const vkd = context.device.api();
     var live = textures.slots.liveHandles();
@@ -124,13 +139,13 @@ pub fn deinit(textures: *Textures, context: *const Context, allocator: *GpuAlloc
     vkd.destroyDescriptorPool(textures.descriptor_pool, null);
     vkd.destroyDescriptorSetLayout(textures.set_layout, null);
     vkd.destroySampler(textures.sampler, null);
-    textures.upload.deinit(context);
+    textures.uploads.deinit(context, allocator);
 }
 
-/// Uploads `desc` into a new texture and makes it visible to shaders.
-/// Waits for the upload; safe while frames are in flight.
+/// Creates a texture from `desc` and queues its pixels for the next frame,
+/// which may already draw it. Safe while frames are in flight.
 pub fn create(textures: *Textures, context: *const Context, allocator: *GpuAllocator, desc: Texture.Desc) Error!Texture {
-    var levels_buf: [ImageUpload.max_levels]ImageUpload.Level = undefined;
+    var levels_buf: [UploadQueue.max_levels]UploadQueue.Level = undefined;
     const levels = try checkLevels(desc, &levels_buf);
     const vkd = context.device.api();
     const format = vulkanFormat(desc.format);
@@ -150,13 +165,12 @@ pub fn create(textures: *Textures, context: *const Context, allocator: *GpuAlloc
     const allocation = try allocator.alloc(vkd.getImageMemoryRequirements(image), .device_local);
     errdefer allocator.free(allocation);
     vkd.bindImageMemory(image, allocation.memory, allocation.offset) catch |err| return failed("binding texture memory", err);
-    try textures.upload.run(context, allocator, image, levels);
 
     const view = vkd.createImageView(&.{
         .image = image,
         .view_type = .@"2d",
         .format = format,
-        .components = .{ .r = .identity, .g = .identity, .b = .identity, .a = .identity },
+        .components = swizzle(desc.format),
         .subresource_range = .{
             .aspect_mask = .{ .color = true },
             .base_mip_level = 0,
@@ -167,7 +181,17 @@ pub fn create(textures: *Textures, context: *const Context, allocator: *GpuAlloc
     }, null) catch |err| return failed("creating a texture view", err);
     errdefer vkd.destroyImageView(view, null);
 
-    const handle = textures.slots.add(.{ .image = image, .view = view, .allocation = allocation }) catch {
+    try textures.uploads.fill(image, levels);
+    errdefer textures.uploads.cancel(image);
+    const handle = textures.slots.add(.{
+        .image = image,
+        .view = view,
+        .allocation = allocation,
+        .width = desc.width,
+        .height = desc.height,
+        .format = desc.format,
+        .level_count = @intCast(levels.len),
+    }) catch {
         log.err(.render, "cannot create texture {s}: all {d} texture slots are in use", .{ desc.name, Texture.max_count });
         return error.TooManyTextures;
     };
@@ -176,32 +200,85 @@ pub fn create(textures: *Textures, context: *const Context, allocator: *GpuAlloc
     return .{ .handle = handle };
 }
 
-/// Frees `texture`'s GPU memory and slot. Waits for the GPU first, since a
-/// frame in flight may still sample it. A stale handle is logged and ignored.
-pub fn destroy(textures: *Textures, context: *const Context, allocator: *GpuAllocator, texture: Texture) void {
+/// Queues `pixels` (tightly packed rows of `region`, in `texture`'s format)
+/// for the next frame, which draws the new contents. Updates of one texture
+/// apply in call order.
+pub fn update(textures: *Textures, texture: Texture, region: Texture.Region, pixels: []const u8) UpdateError!void {
+    const slot = textures.liveSlot(texture) orelse {
+        log.err(.render, "updating texture {f}, which was destroyed", .{texture.handle});
+        return error.InvalidTextureUpdate;
+    };
+    try checkRegion(slot, region, pixels.len);
+    try textures.uploads.update(slot.image, slot.level_count, .{
+        .x = region.x,
+        .y = region.y,
+        .width = region.width,
+        .height = region.height,
+        .level = region.level,
+    }, pixels);
+}
+
+/// Stops `texture` being drawn at once and frees it once frames submitted
+/// so far (`submitted`) are done with it. A stale handle is logged and ignored.
+pub fn destroy(textures: *Textures, texture: Texture, submitted: u64) void {
     if (texture.handle.id == textures.white.handle.id) {
         log.warn(.render, "the built-in white texture cannot be destroyed", .{});
         return;
     }
-    const slot = textures.slots.getColumnsIfLive(texture.handle) orelse {
+    const slot = textures.liveSlot(texture) orelse {
         log.warn(.render, "destroying texture {f}, which was already destroyed", .{texture.handle});
         return;
     };
+    textures.uploads.cancel(slot.image);
+    textures.slots.getColumnPtrAssumeLive(texture.handle, .destroyed_at).* = submitted;
+    textures.dying_count += 1;
+}
+
+/// Frees destroyed textures no frame can still sample. Call after waiting
+/// for the fence of the frame about to record, `submitted` frames in.
+pub fn collect(textures: *Textures, context: *const Context, allocator: *GpuAllocator, submitted: u64) void {
+    if (textures.dying_count == 0) return;
     const vkd = context.device.api();
-    vkd.deviceWaitIdle() catch |err| log.warn(.render, "vkDeviceWaitIdle failed before destroying a texture: {t}", .{err});
-    destroySlot(vkd, allocator, slot);
-    textures.slots.removeAssumeLive(texture.handle);
+    var live = textures.slots.liveHandles();
+    while (live.next()) |handle| {
+        const slot = textures.slots.getColumnsAssumeLive(handle);
+        const destroyed_at = slot.destroyed_at orelse continue;
+        if (!isRetired(destroyed_at, submitted)) continue;
+        destroySlot(vkd, allocator, slot);
+        textures.slots.removeAssumeLive(handle);
+        textures.dying_count -= 1;
+    }
+}
+
+/// Records every queued upload into `command_buffer`, staged through frame
+/// `frame_index`'s buffer; see `UploadQueue.record`.
+pub fn record(textures: *Textures, context: *const Context, allocator: *GpuAllocator, command_buffer: vk.CommandBuffer, frame_index: usize) UploadQueue.Error!void {
+    return textures.uploads.record(context, allocator, command_buffer, frame_index);
 }
 
 /// The descriptor-array slot to sample for `texture`: the white texture
-/// for null, and null for a handle that is no longer alive.
+/// for null, and null for a handle that is destroyed.
 pub fn descriptorIndex(textures: *const Textures, texture: ?Texture) ?u32 {
     return slotIndex(&textures.slots, texture);
 }
 
+/// True once every frame that could sample a texture destroyed when
+/// `destroyed_at` frames were submitted has finished. Frames finish in
+/// order, so after the wait for frame `submitted`'s slot every frame up to
+/// `submitted - frames_in_flight` is done.
+fn isRetired(destroyed_at: u64, submitted: u64) bool {
+    return destroyed_at + FrameSync.frames_in_flight <= submitted + 1;
+}
+
+fn liveSlot(textures: *const Textures, texture: Texture) ?Slot {
+    const slot = textures.slots.getColumnsIfLive(texture.handle) orelse return null;
+    return if (slot.destroyed_at == null) slot else null;
+}
+
 fn slotIndex(slots: *const Slots, texture: ?Texture) ?u32 {
     const handle = (texture orelse return 0).handle;
-    if (!slots.isLiveHandle(handle)) return null;
+    const slot = slots.getColumnsIfLive(handle) orelse return null;
+    if (slot.destroyed_at != null) return null;
     return handle.index();
 }
 
@@ -263,8 +340,24 @@ fn createSetLayout(vkd: vk.DeviceProxy, sampler: *const vk.Sampler) Error!vk.Des
     }, null) catch |err| return failed("creating the texture descriptor set layout", err);
 }
 
+/// Checks that `region` lies inside its level and `len` bytes fill it.
+fn checkRegion(slot: Slot, region: Texture.Region, len: usize) UpdateError!void {
+    const width = Texture.levelSize(slot.width, region.level);
+    const height = Texture.levelSize(slot.height, region.level);
+    const inside = region.level < slot.level_count and region.width > 0 and region.height > 0 and
+        region.width <= width and region.x <= width - region.width and
+        region.height <= height and region.y <= height - region.height;
+    const expected = @as(usize, region.width) * region.height * slot.format.pixelSize();
+    if (!inside or len != expected) {
+        log.err(.render, "texture update {d}x{d} at ({d},{d}) level {d} with {d} bytes does not fit a {d}x{d} texture", .{
+            region.width, region.height, region.x, region.y, region.level, len, slot.width, slot.height,
+        });
+        return error.InvalidTextureUpdate;
+    }
+}
+
 /// Checks that `desc` describes a valid mip chain and returns its levels.
-fn checkLevels(desc: Texture.Desc, buf: *[ImageUpload.max_levels]ImageUpload.Level) Error![]const ImageUpload.Level {
+fn checkLevels(desc: Texture.Desc, buf: *[UploadQueue.max_levels]UploadQueue.Level) Error![]const UploadQueue.Level {
     if (desc.width == 0 or desc.height == 0 or desc.levels.len == 0 or desc.levels.len > buf.len) {
         log.err(.render, "texture {s}: invalid size {d}x{d} with {d} levels", .{ desc.name, desc.width, desc.height, desc.levels.len });
         return error.TextureCreateFailed;
@@ -286,6 +379,14 @@ fn vulkanFormat(format: Texture.Format) vk.Format {
     return switch (format) {
         .rgba8_srgb => .r8g8b8a8_srgb,
         .rgba8_unorm => .r8g8b8a8_unorm,
+        .r8_coverage => .r8_unorm,
+    };
+}
+
+fn swizzle(format: Texture.Format) vk.ComponentMapping {
+    return switch (format) {
+        .rgba8_srgb, .rgba8_unorm => .{ .r = .identity, .g = .identity, .b = .identity, .a = .identity },
+        .r8_coverage => .{ .r = .one, .g = .one, .b = .one, .a = .r },
     };
 }
 
@@ -300,6 +401,10 @@ const test_slot: Slot = .{
     .image = .null,
     .view = .null,
     .allocation = .{ .memory = .null, .offset = 0, .size = 0, .mapped = null, .block = null },
+    .width = 8,
+    .height = 4,
+    .format = .rgba8_unorm,
+    .level_count = 2,
 };
 
 test "a texture handle is rejected after free and after its slot is reused" {
@@ -321,7 +426,7 @@ test "a texture handle is rejected after free and after its slot is reused" {
 }
 
 test "checkLevels accepts a full mip chain and rejects wrong sizes" {
-    var buf: [ImageUpload.max_levels]ImageUpload.Level = undefined;
+    var buf: [UploadQueue.max_levels]UploadQueue.Level = undefined;
     const base: [4 * 2 * 4]u8 = @splat(0);
     const half: [2 * 1 * 4]u8 = @splat(0);
     const last: [1 * 1 * 4]u8 = @splat(0);
@@ -335,4 +440,35 @@ test "checkLevels accepts a full mip chain and rejects wrong sizes" {
     try testing.expectError(error.TextureCreateFailed, checkLevels(wrong, &buf));
     wrong.levels = &.{};
     try testing.expectError(error.TextureCreateFailed, checkLevels(wrong, &buf));
+}
+
+test "a destroyed texture is never drawn and is freed only after the frames in flight" {
+    var slots = try Slots.initCapacity(testing.allocator, 2);
+    defer slots.deinit();
+    const texture: Texture = .{ .handle = try slots.add(test_slot) };
+    slots.getColumnPtrAssumeLive(texture.handle, .destroyed_at).* = 3;
+    try testing.expectEqual(@as(?u32, null), slotIndex(&slots, texture));
+
+    try testing.expect(!isRetired(3, 3));
+    try testing.expect(!isRetired(3, 3 + FrameSync.frames_in_flight - 2));
+    try testing.expect(isRetired(3, 3 + FrameSync.frames_in_flight - 1));
+    try testing.expect(isRetired(3, 100));
+}
+
+test "checkRegion accepts rects inside the level and rejects the rest" {
+    const level0: Texture.Region = .{ .x = 6, .y = 2, .width = 2, .height = 2 };
+    try checkRegion(test_slot, level0, 2 * 2 * 4);
+    try checkRegion(test_slot, .{ .x = 0, .y = 0, .width = 4, .height = 2, .level = 1 }, 4 * 2 * 4);
+    const bad = [_]Texture.Region{
+        .{ .x = 7, .y = 2, .width = 2, .height = 2 },
+        .{ .x = 0, .y = 3, .width = 1, .height = 2 },
+        .{ .x = 0, .y = 0, .width = 0, .height = 1 },
+        .{ .x = 0, .y = 0, .width = 5, .height = 1, .level = 1 },
+        .{ .x = 0, .y = 0, .width = 1, .height = 1, .level = 2 },
+        .{ .x = std.math.maxInt(u32), .y = 0, .width = 2, .height = 1 },
+    };
+    for (bad) |region| {
+        try testing.expectError(error.InvalidTextureUpdate, checkRegion(test_slot, region, @as(usize, region.width) * region.height * 4));
+    }
+    try testing.expectError(error.InvalidTextureUpdate, checkRegion(test_slot, level0, 15));
 }

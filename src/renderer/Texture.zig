@@ -19,19 +19,32 @@ pub const generation_bits = 32 - index_bits;
 /// How many textures can be alive at once.
 pub const max_count: u32 = Handle.max_count;
 
-/// Pixel layouts the renderer uploads. Each pixel is four bytes, R first.
+/// Pixel layouts the renderer uploads.
 pub const Format = enum {
-    /// Colour images: sRGB-encoded, sampled as linear.
+    /// Colour images, four bytes R first: sRGB-encoded, sampled as linear.
     rgba8_srgb,
-    /// Data images (masks, normal maps): sampled as stored.
+    /// Data images (masks, normal maps), four bytes R first: sampled as stored.
     rgba8_unorm,
+    /// One byte of coverage (glyphs, masks): sampled as white with that
+    /// alpha, so a quad's colour tints it.
+    r8_coverage,
 
     /// Bytes per pixel.
     pub fn pixelSize(format: Format) u32 {
         return switch (format) {
             .rgba8_srgb, .rgba8_unorm => 4,
+            .r8_coverage => 1,
         };
     }
+};
+
+/// A rectangle of one mip level to replace, in that level's pixels, origin top-left.
+pub const Region = struct {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    level: u32 = 0,
 };
 
 /// What to create: the full-size image first, then each smaller mip level
