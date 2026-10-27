@@ -188,7 +188,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: a struct holding every tunable movement value with doc comments and defaults, plus a way to override fields from cvars or a module-provided table. Prefer more knobs over fewer: gravity, ground and air acceleration, friction and stop speed, speed caps, jump rules, duck rules, autohop on/off, input buffering window, step height, slope limits. Defaults feel roughly like Counter-Strike 1.6 (snappy, light). Do not write the movement algorithm here.
   - Done when: struct compiles, defaults are documented, override mechanism is tested.
 
-- [ ] **4.4 Box3D build and wrapper**
+- [x] **4.4 Box3D build and wrapper**
   - Files: `src/physics/` wrapper files, `build.zig` wiring.
   - Box3D comes through zig-box3d (the user's fork), already wired to `physics` as `box3d`; it builds Box3D from source. Missing bindings or bugs go into the fork.
   - Do: wrap Box3D behind our own types. No Box3D types outside `physics/`. Read the binding's doc comments (and Box3D's headers and `docs/` where they fall short) first. Verify it expects metre-scale objects (1 world unit = 1 m) before tuning; Box2D-lineage physics usually does, but confirm.
@@ -439,7 +439,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 
 - [ ] **9.5 Grenades: throwing and physics**
   - Files: `modules/grenades/`, a host API addition for spawning physics bodies (documented).
-  - Do: thrown grenades as Box3D dynamic bodies with fuse timers.
+  - Do: thrown grenades as Box3D dynamic bodies with fuse timers. Create the `PhysicsWorld` with `gravity` from `MovementParams.gravity`, so grenades and players fall alike.
   - Done when: grenades are thrown, bounce, and replicate to clients.
 
 - [ ] **9.6 Explosions**

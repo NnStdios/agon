@@ -4,6 +4,13 @@
 const std = @import("std");
 const box3d = @import("box3d");
 
+/// A rigid-body world: static and dynamic bodies stepped at a fixed rate.
+pub const PhysicsWorld = @import("PhysicsWorld.zig");
+
+test {
+    _ = &PhysicsWorld;
+}
+
 test "Box3D bindings compile on this Zig version" {
     // A full binding is far past the default comptime branch quota.
     @setEvalBranchQuota(100_000);
