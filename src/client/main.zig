@@ -177,8 +177,9 @@ fn buildTestScene(list: *renderer.DrawList, size: renderer.scaling.Size, texture
 }
 
 /// Text at a few sizes and colours, with multiple lines and Nerd Font
-/// icons, ligatures, and a measured box behind the last line, so shaping,
-/// measuring, atlas uploads, and blending are visible.
+/// icons, ligatures, a measured box behind the small line, and the README's
+/// dedication (polytonic Greek, combining overlines, box drawing), so
+/// shaping, measuring, atlas uploads, and blending are visible.
 fn drawTestText(list: *renderer.DrawList, gfx: *renderer.Renderer, glyphs: *ui.GlyphAtlas, shaper: *ui.Shaper, font: ui.FontSet.FaceId) ui.GlyphAtlas.Error!void {
     const white: renderer.DrawList.Color = .{ 1, 1, 1, 1 };
     const amber: renderer.DrawList.Color = .{ 1.0, 0.6, 0.1, 1 };
@@ -189,6 +190,30 @@ fn drawTestText(list: *renderer.DrawList, gfx: *renderer.Renderer, glyphs: *ui.G
     const size = (ui.TextMeasure{ .shaper = shaper }).measure(font, 12, small);
     try list.quad(.{ .x = 48, .y = 170, .width = size.width, .height = size.height }, .{ 0.2, 0.3, 0.5, 0.5 });
     try ui.text.draw(list, gfx, glyphs, shaper, .{ .face = font, .size = 12, .color = .{ 0.6, 0.8, 1.0, 0.8 } }, small, .{ 48, 170 });
+    const dedication =
+        \\☦
+        \\
+        \\   Ὤ
+        \\ Ὁ   Ν
+        \\Ι̅Ϲ̅ │ Χ̅Ϲ̅
+        \\───┼───
+        \\ΝΙ │ ΚΑ
+        \\   ☦
+        \\
+        \\Εἰς δόξαν τοῦ Θεοῦ
+        \\To the glory of God
+        \\
+        \\Τῇ Ὑπεραγίᾳ Θεοτόκῳ δόξα
+        \\Glory to the Most Holy Theotokos
+        \\
+        \\Δόξα τῷ Θεῷ πάντων ἕνεκεν
+        \\Glory to God for all things
+        \\
+        \\ΑΜΗΝ
+        \\
+        \\☦
+    ;
+    try ui.text.draw(list, gfx, glyphs, shaper, .{ .face = font, .size = 16, .color = white }, dedication, .{ 48, 200 });
 }
 
 /// A texture from a PNG in the game tree, or null (logged) when it is
