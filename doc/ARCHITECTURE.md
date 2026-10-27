@@ -78,6 +78,8 @@ src/
   server/      dedicated server main
 tools/
   assetc/      offline asset compiler (JPEG XL -> KTX2, glTF -> packed formats)
+  shaderc/     build-time Slang -> SPIR-V compiler (zslang)
+shaders/       Slang shader sources
 modules/       first-party game modules (same format community modules use)
 doc/
 ```
@@ -156,7 +158,7 @@ Lua is the first implementation. A WASM implementation (which also covers Zig-co
 - Own forward renderer. Quality target: CS 1.6 look with better lighting. Baked lightmaps on static world, a few dynamic lights, optional shadow-mapped lights, skinned models, sprites, particles.
 - A 2D batcher serves Clay's output and 2D games.
 - Game code submits scenes and draw lists, never Vulkan objects. The backend is replaceable by rewriting one module.
-- Shaders are written in Slang and compiled to SPIR-V at build time. A pipeline cache is persisted to disk.
+- Shaders are written in Slang and compiled to SPIR-V at build time by `tools/shaderc` (listed in `shader_names` in `build.zig`, embedded in the binary). A pipeline cache is persisted to the user data folder.
 - Validation layers (including sync validation) are on in debug builds.
 
 ## Tooling

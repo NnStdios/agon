@@ -97,9 +97,9 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: surface, swapchain with resize handling, frames in flight, command buffer per frame, dynamic rendering clear to a colour. Make the window a Vulkan window and drop the SDL placeholder renderer: on Wayland it can only paint through OpenGL, which loaded the NVIDIA GL/EGL and Mesa stacks for ~96 ms. The window then shows on the first presented frame, so present one right after the backend is up.
   - Done when: colour clear runs with no validation errors, resizing works, startup time is logged.
 
-- [ ] **3.3 Slang shaders, first triangle, pipeline cache**
+- [x] **3.3 Slang shaders, first triangle, pipeline cache**
   - Files: `shaders/*.slang`, build step in `build.zig`, `src/renderer/vulkan/Pipeline.zig`, `PipelineCache.zig`.
-  - Do: write shaders in **Slang** from the start. Use zslang in a build step (or a small build-time tool) to compile `.slang` to SPIR-V; never compile shaders at runtime. Persist a Vulkan pipeline cache to disk and load it at startup. Draw a triangle. Vulkan NDC has Y down and Z 0..1; absorb with a negative-height viewport rather than negating world axes, and remember front-face winding flips with it (see `doc/ARCHITECTURE.md`, World conventions). Verify Slang's matrix memory layout and multiplication order against our row-major, row-vector `p * M` convention (see `src/core/math/Mat4.zig`) at the first shader uniform upload.
+  - Do: write shaders in **Slang** from the start. Use zslang in a build step (or a small build-time tool) to compile `.slang` to SPIR-V; never compile shaders at runtime. Persist a Vulkan pipeline cache to disk and load it at startup. Draw a triangle. Vulkan NDC has Y down and Z 0..1; absorb with a negative-height viewport rather than negating world axes, and remember front-face winding flips with it (see `doc/ARCHITECTURE.md`, World conventions).
   - ASK only if zslang does not build on 0.17 or cannot be driven from `build.zig`: stop and propose a fallback (the `slangc` binary, or GLSL with `glslc`). Do not silently fall back.
   - Done when: the triangle renders from a Slang shader; second launch loads the pipeline cache (logged).
 
@@ -117,6 +117,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **3.6 2D batcher**
   - Files: `src/renderer/Batcher2d.zig`.
   - Do: batched quads (position, uv, colour, texture, clip rect) written to one dynamic vertex buffer per frame, split only on texture or clip change.
+  - Do: the projection matrix is the first matrix a shader receives: verify Slang's matrix memory layout and multiplication order against our row-major, row-vector `p * M` convention (see `src/core/math/Mat4.zig`). Shaders compile row-major (zslang's session default); upload `Mat4` as-is and multiply as `mul(p, M)` in Slang, and check a known point lands where expected.
   - Done when: textured and coloured quads draw in one or a few draw calls; a CPU-side test covers batch splitting.
 
 - [ ] **3.7 Fonts: bundled font and glyph atlas**
