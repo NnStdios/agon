@@ -207,9 +207,9 @@ tick-loop design (the registries are not thread-safe).
   is the seam they will slot into.
 - **No real-environment cvar overrides**: `applyEnvMap` exists and is
   tested, nothing calls it (noted on 5.8).
-- **Renderer draws nothing yet**: the client opens a window, runs input,
-  binds, and the tick loop, and brings up a Vulkan device (instance,
-  validation in debug builds, GPU choice); no swapchain until 3.2. No audio.
+- **Renderer only clears the screen**: the client opens a Vulkan window,
+  runs input, binds, and the tick loop, and presents a colour clear every
+  loop (swapchain rebuilt on resize, vsync only). No pipelines, no audio.
 - **No simulation**: fixed-tick loop, movement, ECS are phase 4–5.
 - **`BitWriter`/`BitReader` unused** until netcode (phase 5).
 

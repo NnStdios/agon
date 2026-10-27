@@ -94,12 +94,12 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **3.2 Swapchain and frame loop** `PLAN FIRST`
   - Files: `src/renderer/vulkan/Swapchain.zig`, `FrameSync.zig`, `src/platform/` (surface creation hook, no SDL types leaking).
-  - Do: surface, swapchain with resize handling, frames in flight, command buffer per frame, dynamic rendering clear to a colour. Find where the ~110 ms of `Window.init` goes (the client logs `startup: window shown in ...`; strace shows SDL loading the NVIDIA GL stack) and cut what the Vulkan window does not need. Vulkan bring-up then costs another ~105 ms between instance and device creation even in release (mostly NVIDIA driver init in GPU queries); measure it and move `renderer.vulkan.Context.create` off the main thread's critical path if that keeps the window responsive. Vulkan NDC has Y down and Z 0..1; absorb with a negative-height viewport rather than negating world axes, and remember front-face winding flips with it (see `doc/ARCHITECTURE.md`, World conventions).
+  - Do: surface, swapchain with resize handling, frames in flight, command buffer per frame, dynamic rendering clear to a colour. Make the window a Vulkan window and drop the SDL placeholder renderer: on Wayland it can only paint through OpenGL, which loaded the NVIDIA GL/EGL and Mesa stacks for ~96 ms. The window then shows on the first presented frame, so present one right after the backend is up.
   - Done when: colour clear runs with no validation errors, resizing works, startup time is logged.
 
 - [ ] **3.3 Slang shaders, first triangle, pipeline cache**
   - Files: `shaders/*.slang`, build step in `build.zig`, `src/renderer/vulkan/Pipeline.zig`, `PipelineCache.zig`.
-  - Do: write shaders in **Slang** from the start. Use zslang in a build step (or a small build-time tool) to compile `.slang` to SPIR-V; never compile shaders at runtime. Persist a Vulkan pipeline cache to disk and load it at startup. Draw a triangle. Verify Slang's matrix memory layout and multiplication order against our row-major, row-vector `p * M` convention (see `src/core/math/Mat4.zig`) at the first shader uniform upload.
+  - Do: write shaders in **Slang** from the start. Use zslang in a build step (or a small build-time tool) to compile `.slang` to SPIR-V; never compile shaders at runtime. Persist a Vulkan pipeline cache to disk and load it at startup. Draw a triangle. Vulkan NDC has Y down and Z 0..1; absorb with a negative-height viewport rather than negating world axes, and remember front-face winding flips with it (see `doc/ARCHITECTURE.md`, World conventions). Verify Slang's matrix memory layout and multiplication order against our row-major, row-vector `p * M` convention (see `src/core/math/Mat4.zig`) at the first shader uniform upload.
   - ASK only if zslang does not build on 0.17 or cannot be driven from `build.zig`: stop and propose a fallback (the `slangc` binary, or GLSL with `glslc`). Do not silently fall back.
   - Done when: the triangle renders from a Slang shader; second launch loads the pipeline cache (logged).
 
@@ -462,7 +462,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 
 - [ ] **10.1 Startup time pass**
   - Files: `src/client/main.zig`, `src/client/StartupTimer.zig`.
-  - Do: measure and log time to window, first frame, and menu. Remove blocking work from the startup path (background fonts, background module scan, lazy audio and textures). Add a startup timing summary in the log.
+  - Do: measure and log time to window, first frame, and menu. Remove blocking work from the startup path (background fonts, background module scan, lazy audio and textures). Add a startup timing summary in the log. In release, ~100 ms of the first frame is NVIDIA driver start-up between instance and device creation (GPU queries); look for a cheaper path or overlap it with other startup work.
   - Done when: the window appears immediately; timings are logged; the human reviews the numbers.
 
 - [ ] **10.2 Movement tuning session (human playtest)**
@@ -478,6 +478,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 - [ ] **10.4 Settings screen and persistence**
   - Files: `src/client/menu/Settings.zig`.
   - Do: sensitivity, volume, keybinds, video basics, saved to the config file.
+  - Do: a present-mode cvar (vsync on as FIFO; off as MAILBOX, else IMMEDIATE where supported) applied by rebuilding the swapchain; it is fixed to FIFO in `src/renderer/vulkan/Swapchain.zig`.
   - Done when: settings persist across restarts.
 
 - [ ] **10.5 Dedicated server configuration**
