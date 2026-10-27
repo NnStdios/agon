@@ -122,7 +122,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: replace the backend's one-draw-per-quad push-constant path (`QuadConstants` in `vulkan/Backend.zig`, `shaders/quad.slang`) with the batcher's vertex buffer.
   - Done when: textured and coloured quads draw in one or a few draw calls; a CPU-side test covers batch splitting.
 
-- [ ] **3.7 Window modes**
+- [x] **3.7 Window modes**
   - Files: `src/platform/Window.zig`, client cvar wiring.
   - Do: windowed, borderless fullscreen, and exclusive fullscreen, switchable at runtime from cvars (mode, plus size for windowed) without restarting or recreating the device. Exclusive fullscreen keeps the display's current mode: resolution changes happen in the renderer (3.8), never by changing the monitor's mode or relying on driver scaling. Where an OS has no exclusive mode (Wayland), fall back to borderless and log it once.
   - Done when: switching modes at runtime works on Linux (Wayland and X11) with no validation errors; Windows is checked by the human.

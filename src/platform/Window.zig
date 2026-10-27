@@ -1,5 +1,5 @@
-//! The game window: owns SDL video for its lifetime and tracks close,
-//! resize, and display-scale changes. Main thread only; at most one
+//! The game window: owns SDL video for its lifetime, switches window
+//! modes, and tracks close, resize, and display-scale changes. Main thread only; at most one
 //! `Window` may exist, since it initialises and shuts down SDL itself.
 
 const std = @import("std");
@@ -24,6 +24,16 @@ pub const Size = struct {
     height: u32,
 };
 
+/// How the window covers the screen. Every mode keeps the display's own
+/// resolution; rendering at another resolution is the renderer's job.
+pub const Mode = enum(u8) {
+    windowed,
+    /// A borderless window covering its display.
+    borderless,
+    /// Fullscreen with the display to itself, where the OS supports it.
+    exclusive,
+};
+
 /// Creation settings; sizes are logical units, scaled by the compositor.
 pub const Config = struct {
     title: [:0]const u8 = "Agon",
@@ -42,6 +52,14 @@ display_scale: f32,
 close_requested: bool = false,
 /// Whether the cursor is hidden and motion reported raw (`setRelativeMouse`).
 relative_mouse: bool = false,
+/// The mode last asked for with `setMode`, even where it fell back to borderless.
+mode: Mode = .windowed,
+/// Logical size the window takes whenever it is windowed.
+windowed_size: Size,
+/// False where the windowing system has no exclusive fullscreen (Wayland).
+exclusive_supported: bool,
+/// Set once the fallback from exclusive to borderless has been logged.
+exclusive_fallback_logged: bool = false,
 
 /// Initialises SDL video and opens a resizable, high-DPI Vulkan window.
 /// Wayland shows it on the first presented frame, so present one early.
@@ -69,6 +87,8 @@ pub fn init(config: Config) Error!Window {
         .size = .{ .width = config.width, .height = config.height },
         .pixel_size = .{ .width = config.width, .height = config.height },
         .display_scale = 1.0,
+        .windowed_size = .{ .width = config.width, .height = config.height },
+        .exclusive_supported = !isWayland(),
     };
     window.refreshSize();
     window.refreshPixelSize();
@@ -115,6 +135,49 @@ pub fn setTextInput(window: *Window, enabled: bool) void {
     result catch log.warn(.platform, "text input change failed: {s}", .{sdlError()});
 }
 
+/// Switches to `mode`; `windowed_size` (logical units) is used whenever the
+/// window is windowed. Changes may finish asynchronously and arrive as resize
+/// events, so the swapchain follows on its own. Failures are logged.
+pub fn setMode(window: *Window, mode: Mode, windowed_size: Size) void {
+    window.mode = mode;
+    window.windowed_size = windowed_size;
+    const result = switch (mode) {
+        .windowed => window.enterWindowed(windowed_size),
+        .borderless => window.enterFullscreen(null),
+        .exclusive => window.enterExclusive(),
+    };
+    result catch {
+        log.warn(.platform, "switching to {t} failed: {s}", .{ mode, sdlError() });
+        return;
+    };
+    log.info(.platform, "window mode {t}", .{mode});
+}
+
+fn enterWindowed(window: *Window, size: Size) sdl.Error!void {
+    try sdl.setWindowFullscreen(window.handle, false);
+    try sdl.setWindowSize(window.handle, @intCast(size.width), @intCast(size.height));
+}
+
+/// Fullscreen at `display_mode`, or borderless when it is null.
+fn enterFullscreen(window: *Window, display_mode: ?*const sdl.DisplayMode) sdl.Error!void {
+    try sdl.setWindowFullscreenMode(window.handle, display_mode);
+    try sdl.setWindowFullscreen(window.handle, true);
+}
+
+/// Exclusive at the desktop's current mode, so the monitor never switches
+/// resolution; borderless where exclusive is unsupported.
+fn enterExclusive(window: *Window) sdl.Error!void {
+    if (!window.exclusive_supported) {
+        if (!window.exclusive_fallback_logged) {
+            log.info(.platform, "no exclusive fullscreen on this windowing system, using borderless", .{});
+            window.exclusive_fallback_logged = true;
+        }
+        return window.enterFullscreen(null);
+    }
+    const display = try sdl.getDisplayForWindow(window.handle);
+    try window.enterFullscreen(try sdl.getDesktopDisplayMode(display));
+}
+
 /// Creates a Vulkan surface for this window. `instance` is the raw
 /// `VkInstance`, created with `VulkanLibrary.instanceExtensions`; returns
 /// the raw `VkSurfaceKHR`, destroyed with `destroyVulkanSurface`.
@@ -142,6 +205,8 @@ fn handleEvent(window: *Window, event: *const sdl.Event) void {
             window.refreshPixelSize();
             log.debug(.platform, "drawable resized to {d}x{d} px", .{ window.pixel_size.width, window.pixel_size.height });
         },
+        .window_enter_fullscreen => log.debug(.platform, "entered fullscreen", .{}),
+        .window_leave_fullscreen => log.debug(.platform, "left fullscreen", .{}),
         .window_display_scale_changed => {
             window.refreshDisplayScale();
             log.info(.platform, "display scale changed to {d:.2}", .{window.display_scale});
@@ -180,9 +245,14 @@ fn refreshDisplayScale(window: *Window) void {
 fn logDriver() void {
     const driver: []const u8 = sdl.getCurrentVideoDriver() orelse "unknown";
     log.info(.platform, "video driver: {s}", .{driver});
-    if (builtin.os.tag == .linux and !std.mem.eql(u8, driver, "wayland")) {
+    if (builtin.os.tag == .linux and !isWayland()) {
         log.warn(.platform, "not running on native Wayland (driver {s})", .{driver});
     }
+}
+
+fn isWayland() bool {
+    const driver = sdl.getCurrentVideoDriver() orelse return false;
+    return std.mem.eql(u8, driver, "wayland");
 }
 
 fn sdlError() []const u8 {

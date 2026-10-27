@@ -214,7 +214,10 @@ tick-loop design (the registries are not thread-safe).
   from our own block sub-allocator. `Batcher2d` packs the quads into one
   vertex buffer per frame and splits draw calls only on clip changes;
   uploads block, and the PNG is decoded in the client until KTX2 (7.4).
-  No audio.
+  The window switches between windowed, borderless, and exclusive
+  fullscreen at runtime from `vid_mode`, `vid_width`, and `vid_height`
+  (exclusive keeps the desktop resolution; Wayland falls back to
+  borderless). No audio.
 - **No simulation**: fixed-tick loop, movement, ECS are phase 4–5.
 - **`BitWriter`/`BitReader` unused** until netcode (phase 5).
 

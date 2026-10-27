@@ -121,6 +121,7 @@ pub fn main() u8 {
         events.clearRetainingCapacity();
         console.flush() catch {};
         syncRelativeMouse(&window, &cvars);
+        syncWindowMode(&window, &cvars);
 
         accumulator.setRate(tickRate(&cvars));
         const elapsed_ns = clock.lap();
@@ -191,7 +192,35 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .description = "Hide the cursor and use raw mouse motion (mouselook)",
         .default = .{ .boolean = false },
     });
+    _ = try cvars.register(.{
+        .name = "vid_mode",
+        .description = "Window mode: 0 windowed, 1 borderless fullscreen, 2 exclusive fullscreen",
+        .default = .{ .integer = @backingInt(platform.Window.Mode.windowed) },
+        .min = 0,
+        .max = @backingInt(platform.Window.Mode.exclusive),
+    });
+    _ = try cvars.register(.{
+        .name = "vid_width",
+        .description = "Window width when windowed, in logical units",
+        .default = .{ .integer = default_window.width },
+        .min = min_window_size,
+        .max = max_window_size,
+    });
+    _ = try cvars.register(.{
+        .name = "vid_height",
+        .description = "Window height when windowed, in logical units",
+        .default = .{ .integer = default_window.height },
+        .min = min_window_size,
+        .max = max_window_size,
+    });
 }
+
+/// The window size the `vid_width` and `vid_height` defaults match.
+const default_window: platform.Window.Config = .{};
+
+/// Bounds for `vid_width` and `vid_height`, in logical units.
+const min_window_size = 320;
+const max_window_size = 16384;
 
 fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings) core.CommandRegistry.Error!void {
     try commands.registerBuiltins();
@@ -203,9 +232,22 @@ fn syncRelativeMouse(window: *platform.Window, cvars: *const core.CvarRegistry) 
     if (wanted != window.relative_mouse) window.setRelativeMouse(wanted);
 }
 
-/// Logs how long startup took from `main`, so regressions are visible in
-/// every run: until the window existed, until its first frame was presented
-/// (when it becomes visible), and until the loop could start.
+/// Applies `vid_mode`, `vid_width`, and `vid_height` when they differ from
+/// what the window was last asked for.
+fn syncWindowMode(window: *platform.Window, cvars: *const core.CvarRegistry) void {
+    const mode: platform.Window.Mode = @fromBackingInt(@intCast(intCvar(cvars, "vid_mode"))); // range-checked by the cvar
+    const size: platform.Window.Size = .{
+        .width = @intCast(intCvar(cvars, "vid_width")),
+        .height = @intCast(intCvar(cvars, "vid_height")),
+    };
+    if (mode != window.mode or !std.meta.eql(size, window.windowed_size)) window.setMode(mode, size);
+}
+
+fn intCvar(cvars: *const core.CvarRegistry, name: []const u8) i64 {
+    const cvar = cvars.get(name) orelse unreachable; // registered by registerCvars
+    return cvar.value.integer;
+}
+
 /// The per-user folder for caches and settings, or null (logged) when the
 /// engine has to run without one.
 fn openUserData(gpa: std.mem.Allocator, io: std.Io) ?std.Io.Dir {
@@ -217,6 +259,9 @@ fn openUserData(gpa: std.mem.Allocator, io: std.Io) ?std.Io.Dir {
     };
 }
 
+/// Logs how long startup took from `main`, so regressions are visible in
+/// every run: until the window existed, until its first frame was presented
+/// (when it becomes visible), and until the loop could start.
 fn logStartup(start: std.Io.Timestamp, window_created: std.Io.Timestamp, first_frame: std.Io.Timestamp, ready: std.Io.Timestamp) void {
     core.log.info(.client, "startup: window created in {d:.1} ms, first frame in {d:.1} ms, ready in {d:.1} ms", .{
         msBetween(start, window_created), msBetween(start, first_frame), msBetween(start, ready),
