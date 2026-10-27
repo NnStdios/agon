@@ -28,7 +28,7 @@ pub fn init(gpa: std.mem.Allocator, capacity: usize) std.mem.Allocator.Error!Scr
 
 /// Frees every line.
 pub fn deinit(scrollback: *Scrollback) void {
-    for (0..scrollback.count) |i| scrollback.gpa.free(scrollback.get(i).text);
+    scrollback.clear();
     scrollback.gpa.free(scrollback.lines);
 }
 
@@ -45,6 +45,13 @@ pub fn append(scrollback: *Scrollback, kind: Kind, text: []const u8) std.mem.All
     scrollback.count += 1;
 }
 
+/// Frees every line, keeping the capacity.
+pub fn clear(scrollback: *Scrollback) void {
+    for (0..scrollback.count) |i| scrollback.gpa.free(scrollback.get(i).text);
+    scrollback.start = 0;
+    scrollback.count = 0;
+}
+
 /// The `index`th line, 0 being the oldest kept.
 pub fn get(scrollback: *const Scrollback, index: usize) Line {
     std.debug.assert(index < scrollback.count);
@@ -58,4 +65,14 @@ test "a full scrollback drops its oldest lines" {
     try std.testing.expectEqual(3, scrollback.count);
     try std.testing.expectEqualStrings("c", scrollback.get(0).text);
     try std.testing.expectEqualStrings("e", scrollback.get(2).text);
+}
+
+test "a cleared scrollback fills again from the start" {
+    var scrollback = try Scrollback.init(std.testing.allocator, 2);
+    defer scrollback.deinit();
+    for ([_][]const u8{ "a", "b", "c" }) |text| try scrollback.append(.output, text);
+    scrollback.clear();
+    try std.testing.expectEqual(0, scrollback.count);
+    try scrollback.append(.output, "d");
+    try std.testing.expectEqualStrings("d", scrollback.get(0).text);
 }

@@ -125,6 +125,20 @@ fn applyLogLevel(_: ?*anyopaque, cvar: *const core.Cvar, _: core.Cvar.Value) voi
     log.setSinkLevel(@fromBackingInt(@intCast(cvar.value.integer))); // range-checked by the cvar
 }
 
+/// Registers `clear`; `console` must outlive `commands`.
+pub fn registerCommands(console: *Console, commands: *core.CommandRegistry) core.CommandRegistry.Error!void {
+    try commands.register(.{ .name = "clear", .description = "empty the console's scrollback", .handler = cmdClear, .ctx = console });
+}
+
+fn cmdClear(_: *core.CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _: *std.Io.Writer) core.CommandRegistry.RunError!void {
+    const console: *Console = @ptrCast(@alignCast(ctx.?));
+    // Output from earlier commands on the same line still reaches the mirror.
+    try console.flushOutput();
+    console.scrollback.clear();
+    console.scroll.target = 0;
+    console.scroll.position = 0;
+}
+
 /// Where command output belongs; it reaches the scrollback on `update`.
 pub fn writer(console: *Console) *std.Io.Writer {
     return &console.output.writer;
@@ -333,4 +347,22 @@ fn colorOf(kind: Scrollback.Kind) Color {
         .warn => .{ 1.0, 0.8, 0.3, 1 },
         .err => .{ 1.0, 0.4, 0.35, 1 },
     };
+}
+
+test "clear empties the scrollback, its own input line included" {
+    var console: Console = undefined;
+    try console.init(std.testing.allocator);
+    defer console.deinit();
+    var cvars = core.CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    var commands = core.CommandRegistry.init(std.testing.allocator, &cvars);
+    defer commands.deinit();
+    try commands.registerBuiltins();
+    try console.registerCommands(&commands);
+
+    for ([_][]const u8{ "echo before", "clear" }) |line| {
+        console.handleText(line);
+        try console.handleKey(.enter, &commands);
+    }
+    try std.testing.expectEqual(0, console.scrollback.count);
 }

@@ -82,7 +82,7 @@ pub fn main(init: std.process.Init) u8 {
     defer commands.deinit();
     var bindings = Bindings.init(gpa);
     defer bindings.deinit();
-    registerCommands(&commands, &bindings) catch |err| {
+    registerCommands(&commands, &bindings, &console) catch |err| {
         core.log.err(.client, "command registration failed: {}", .{err});
         return 1;
     };
@@ -310,9 +310,10 @@ const default_window: platform.Window.Config = .{};
 const min_window_size = 320;
 const max_window_size = 16384;
 
-fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings) core.CommandRegistry.Error!void {
+fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings, console: *ui.Console) core.CommandRegistry.Error!void {
     try commands.registerBuiltins();
     try bindings.registerCommands(commands);
+    try console.registerCommands(commands);
 }
 
 fn syncRelativeMouse(window: *platform.Window, cvars: *const core.CvarRegistry) void {
