@@ -212,8 +212,11 @@ tick-loop design (the registries are not thread-safe).
   `Renderer` (swapchain rebuilt on resize, vsync only, pipeline cache in
   the user data folder). Textures are bindless handles; GPU memory comes
   from our own block sub-allocator. `Batcher2d` packs the quads into one
-  vertex buffer per frame and splits draw calls only on clip changes;
-  uploads block, and the PNG is decoded in the client until KTX2 (7.4).
+  vertex buffer per frame and splits draw calls only on clip changes.
+  Nothing waits for the GPU: texture creates and `updateTexture` are
+  queued and copied at the start of the next frame's command buffer, and
+  a destroyed texture stops drawing at once but is freed only after the
+  frames in flight. The PNG is decoded in the client until KTX2 (7.4).
   The window switches between windowed, borderless, and exclusive
   fullscreen at runtime from `vid_mode`, `vid_width`, and `vid_height`
   (exclusive keeps the desktop resolution; Wayland falls back to
@@ -226,6 +229,13 @@ tick-loop design (the registries are not thread-safe).
   `fixed` draws at the content size offscreen and blits it with nearest
   or linear filtering, in the same command buffer. `Renderer.contentPoint`
   maps window pixels back to content (null over bars). No audio.
+- **Text without shaping yet**: `ui.FontFace` wraps FreeType (built from
+  source), `ui.GlyphAtlas` rasterises glyphs on first use into 1024x1024
+  coverage pages (a new page when full, up to 4, then it evicts everything
+  and refills), and `ui.text.draw` adds one quad per glyph. The fallback
+  font, Maple Mono (OFL, licence in `assets/fonts/`), is embedded in the
+  binary. Kerning, ligatures, and missing-glyph fallback arrive with
+  HarfBuzz (3.10).
 - **No simulation**: fixed-tick loop, movement, ECS are phase 4–5.
 - **`BitWriter`/`BitReader` unused** until netcode (phase 5).
 

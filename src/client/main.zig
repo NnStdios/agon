@@ -3,6 +3,7 @@ const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
 const renderer = @import("renderer");
+const ui = @import("ui");
 const zstbi = @import("zstbi");
 const Bindings = @import("Bindings.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
@@ -93,6 +94,11 @@ pub fn main() u8 {
     };
     const test_texture = loadPngTexture(&gfx, &vfs, gpa, test_texture_path);
     defer if (test_texture) |texture| gfx.destroyTexture(texture);
+    var font = ui.FontFace.init(ui.bundled_font, "bundled") catch return 1;
+    defer font.deinit();
+    var glyphs = ui.GlyphAtlas.init(gpa);
+    defer glyphs.deinit(&gfx);
+    const font_id = glyphs.addFace(&font) catch return 1;
     var console_exec = core.ConsoleExec{ .vfs = &vfs };
     commands.setExecSource(console_exec.source());
 
@@ -135,6 +141,11 @@ pub fn main() u8 {
             core.log.err(.client, "out of memory building the draw list", .{});
             return 1;
         };
+        glyphs.beginFrame();
+        drawTestText(&draw_list, &gfx, &glyphs, font_id) catch |err| {
+            core.log.err(.client, "drawing the test text failed: {t}", .{err});
+            return 1;
+        };
         _ = gfx.draw(&draw_list) catch return 1;
         platform.Clock.sleep(accumulator.nsUntilNextTick());
     }
@@ -159,6 +170,17 @@ fn buildTestScene(list: *renderer.DrawList, size: renderer.scaling.Size, texture
     list.setClip(.{ .x = 0, .y = height - side / 2, .width = side / 2, .height = side / 2 });
     try list.texturedQuad(.{ .x = 0, .y = height - side, .width = side, .height = side }, shown, .full_uv, .{ 1, 1, 1, 1 });
     list.setClip(null);
+}
+
+/// Text at a few sizes and colours, with multiple lines and Nerd Font
+/// icons, so glyph rasterising, atlas uploads, and blending are visible.
+fn drawTestText(list: *renderer.DrawList, gfx: *renderer.Renderer, glyphs: *ui.GlyphAtlas, font: ui.GlyphAtlas.FaceId) ui.GlyphAtlas.Error!void {
+    const white: renderer.DrawList.Color = .{ 1, 1, 1, 1 };
+    const amber: renderer.DrawList.Color = .{ 1.0, 0.6, 0.1, 1 };
+    try ui.text.draw(list, gfx, glyphs, .{ .face = font, .size = 40, .color = white }, "Agon \u{f120} \u{f0e7} \u{e7a8}", .{ 48, 48 });
+    const lines = "The quick brown fox jumps over the lazy dog.\n0123456789 -> != == <= >= {} [] () \"quotes\" \u{e9}t\u{e9}";
+    try ui.text.draw(list, gfx, glyphs, .{ .face = font, .size = 20, .color = amber }, lines, .{ 48, 110 });
+    try ui.text.draw(list, gfx, glyphs, .{ .face = font, .size = 12, .color = .{ 0.6, 0.8, 1.0, 0.8 } }, "12 px: small text stays crisp at whole-pixel positions.", .{ 48, 170 });
 }
 
 /// A texture from a PNG in the game tree, or null (logged) when it is

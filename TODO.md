@@ -134,7 +134,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: no added latency: the scaling pass is recorded into the same command buffer as the frame, so it costs one full-screen copy on the GPU and no extra frame.
   - Done when: every mode looks right with e.g. 1024x768 content in a 16:9 window, windowed and fullscreen, with no validation errors; tests cover the placement rect for each mode (bars, odd sizes, content larger than the window) and the cursor mapping.
 
-- [ ] **3.9 Fonts: bundled font and glyph atlas**
+- [x] **3.9 Fonts: bundled font and glyph atlas**
   - Files: `src/ui/font/FontFace.zig`, `GlyphAtlas.zig`, bundled font under `assets/`.
   - ASK: confirm adding FreeType and how it is built.
   - Do: load a bundled fallback font, rasterise glyphs on demand into an atlas texture (with eviction or growth documented), draw text with the batcher.
@@ -146,12 +146,14 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Files: `src/ui/font/Shaper.zig`, `TextMeasure.zig`.
   - ASK: confirm adding HarfBuzz and how it is built.
   - Do: shape text runs, provide a measure function suitable for Clay's text-measure callback, handle fallback when a glyph is missing.
+  - Do: draw shaped runs through `ui.text`: HarfBuzz glyph indices and positions replace the per-codepoint lookup and FreeType advances in `text.draw`; `GlyphAtlas.glyph` already takes glyph indices.
   - Done when: tests for measuring (known widths, empty string, multi-line, missing glyph fallback).
 
 - [ ] **3.11 Fonts: system font lookup**
   - Files: `src/ui/font/SystemFonts.zig`.
   - ASK: confirm adding fontconfig (Linux) and the plan for other platforms later.
   - Do: lazily resolve the system default font (cached; no full font scan at startup), loading on a background thread while the bundled font is used until it is ready. This is the first step with a thread that logs: swap the logger (and anything else) off `std.Options.debug_io` onto the engine's own `Io` (see `doc/ZIG_NOTES.md`).
+  - Do: `GlyphAtlas` cannot drop one face's glyphs; add that if a face is unloaded after the switch.
   - Done when: the UI switches to the system default font after load; startup does not block on font lookup (log timing).
 
 - [ ] **3.12 Clay integration**

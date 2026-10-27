@@ -79,6 +79,9 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     }).module("zclay"));
+    const ui_mod = layerModule(&layers, &layer_mods, "ui");
+    ui_mod.addImport("freetype", freetypeModule(b, target, optimize));
+    ui_mod.addImport("bundled_font", embedFile(b, bundled_font));
 
     const client_mod = b.createModule(.{
         .root_source_file = b.path("src/client/main.zig"),
@@ -158,6 +161,43 @@ fn addShaderCompiler(b: *std.Build) ShaderCompiler {
         }),
         .slang_runtime_dir = zslang.namedLazyPath("slang-runtime-dir"),
     };
+}
+
+/// The fallback font built into the client, so text works with no files
+/// on disk. Its licence is `assets/fonts/OFL.txt`.
+const bundled_font = "assets/fonts/MapleMonoNormal-NFP-Regular.ttf";
+
+/// A module whose `data` is the bytes of `path`, embedded at build time.
+fn embedFile(b: *std.Build, path: []const u8) *std.Build.Module {
+    const files = b.addWriteFiles();
+    const name = std.fs.path.basename(path);
+    _ = files.addCopyFile(b.path(path), name);
+    const root = b.fmt(
+        \\//! `{s}`, embedded at build time.
+        \\pub const data = @embedFile("{s}");
+        \\
+    , .{ path, name });
+    return b.createModule(.{ .root_source_file = files.add("root.zig", root) });
+}
+
+/// FreeType built from source as a static library, with its C API
+/// translated to Zig. Built the same way on every OS, so no system copy.
+fn freetypeModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    const library = b.dependency("freetype", .{ .target = target, .optimize = optimize }).artifact("freetype");
+    const translate = b.addTranslateC(.{
+        .root_source_file = b.addWriteFiles().add("freetype_c.h",
+            \\#include <ft2build.h>
+            \\#include FT_FREETYPE_H
+            \\
+        ),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    translate.addIncludePath(library.getEmittedIncludeTree());
+    const module = translate.createModule();
+    module.linkLibrary(library);
+    return module;
 }
 
 /// Compiles every shader in `shader_names` and returns a module exposing
