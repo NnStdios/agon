@@ -24,6 +24,8 @@ pub const Ui = @import("Ui.zig");
 pub const clay_render = @import("clay_render.zig");
 /// A screen of panels, text, and a button that exercises the UI.
 pub const TestScreen = @import("TestScreen.zig");
+/// The drop-down developer console.
+pub const Console = @import("Console.zig");
 /// The font built into the engine (Maple Mono, SIL Open Font License 1.1),
 /// used whenever no other font is loaded.
 pub const bundled_font: []const u8 = @import("bundled_font").data;
@@ -39,6 +41,13 @@ test {
     _ = &Ui;
     _ = &clay_render;
     _ = &TestScreen;
+    _ = &Console;
+    _ = @import("Completion.zig");
+    _ = @import("ConsoleHistory.zig");
+    _ = @import("LineEdit.zig");
+    _ = @import("LogQueue.zig");
+    _ = @import("Scrollback.zig");
+    _ = @import("SmoothScroll.zig");
     _ = @import("font/ShelfPacker.zig");
 }
 

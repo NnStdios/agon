@@ -53,6 +53,8 @@ context: *zclay.Context,
 measure: TextMeasure,
 /// The current frame's input, for widgets to read between `begin` and `end`.
 input: Input = .{},
+/// The current frame's layout size, in content pixels.
+size: renderer.scaling.Size = .{ .width = 0, .height = 0 },
 /// The primary button was down in the previous frame.
 was_down: bool = false,
 
@@ -92,6 +94,7 @@ pub fn begin(ui: *Ui, size: renderer.scaling.Size, input: Input) void {
     zclay.setCurrentContext(ui.context);
     ui.was_down = ui.input.pointer_down;
     ui.input = input;
+    ui.size = size;
     zclay.setLayoutDimensions(.{ .w = @floatFromInt(size.width), .h = @floatFromInt(size.height) });
     const pointer: zclay.Vector2 = if (input.pointer) |p| .{ .x = p[0], .y = p[1] } else no_pointer;
     zclay.setPointerState(pointer, input.pointer_down and input.pointer != null);

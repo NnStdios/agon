@@ -27,10 +27,13 @@ pub const Scope = enum {
     server,
 };
 
-/// Receives entries at or above the sink level, already formatted. Called
-/// with the stderr lock held, from whatever thread logged: must not log and
-/// must not block.
-pub const Sink = *const fn (level: Level, scope: Scope, elapsed_ms: u64, message: []const u8) void;
+/// Receives entries at or above the sink level, already formatted. `write`
+/// is called with the stderr lock held, from whatever thread logged: it
+/// must not log and must not block. Calls never overlap.
+pub const Sink = struct {
+    ctx: *anyopaque,
+    write: *const fn (ctx: *anyopaque, level: Level, scope: Scope, elapsed_ms: u64, message: []const u8) void,
+};
 
 const default_min_level: Level = if (builtin.mode == .debug) .debug else .info;
 
@@ -45,7 +48,7 @@ const truncation_marker = "...(log message truncated)";
 // at startup. Until then (and in tests) std's debug `Io` stands in.
 var min_level = std.atomic.Value(Level).init(default_min_level);
 var sink_min_level = std.atomic.Value(Level).init(Level.debug);
-var sink = std.atomic.Value(?Sink).init(null);
+var sink = std.atomic.Value(?*const Sink).init(null);
 var io: std.Io = std.Options.debug_io;
 var start_ms: i64 = 0;
 
@@ -68,8 +71,9 @@ pub fn setSinkLevel(level: Level) void {
     sink_min_level.store(level, .release);
 }
 
-/// Installs a sink, or removes it when `new_sink` is null. Any thread.
-pub fn setSink(new_sink: ?Sink) void {
+/// Installs a sink, or removes it when `new_sink` is null; the sink and
+/// its context must stay valid until removed. Any thread.
+pub fn setSink(new_sink: ?*const Sink) void {
     sink.store(new_sink, .release);
 }
 
@@ -121,7 +125,7 @@ fn log(level: Level, scope: Scope, comptime fmt: []const u8, args: anytype) void
     const stderr = lockStderr(&stderr_buf);
     // The sink runs under the stderr lock so entries stay ordered and sink
     // calls are serialised without the sink needing its own lock.
-    if (sink_wants) active_sink.?(level, scope, elapsed, message);
+    if (sink_wants) active_sink.?.write(active_sink.?.ctx, level, scope, elapsed, message);
     if (stderr_wants) {
         var line_buf: [msg_buf.len + 64]u8 = undefined;
         const line = formatLine(&line_buf, elapsed, level, scope, message);
@@ -164,7 +168,11 @@ const TestSink = struct {
     var message_buf: [4096]u8 = undefined;
     var message_len: usize = 0;
 
-    fn sink(l: Level, s: Scope, elapsed_ms: u64, msg: []const u8) void {
+    var dummy: u8 = 0;
+    const sink: Sink = .{ .ctx = &dummy, .write = write };
+
+    fn write(ctx: *anyopaque, l: Level, s: Scope, elapsed_ms: u64, msg: []const u8) void {
+        _ = ctx;
         _ = elapsed_ms;
         calls += 1;
         level = l;

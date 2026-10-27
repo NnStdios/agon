@@ -164,7 +164,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: `TextMeasure.measure` and `text.draw` ignore Clay's `letter_spacing` and `line_height`; apply them in both if the test screen sets them.
   - Done when: a test screen with panels, text, and a clickable button works.
 
-- [ ] **3.13 In-game console**
+- [x] **3.13 In-game console**
   - Files: `src/ui/Console.zig`, `src/ui/ConsoleHistory.zig`, `src/ui/Completion.zig`.
   - Do: a drop-down console built with our UI: scrollback fed by the logger, input line with history, command execution through `CommandRegistry`, tab completion for commands and cvars. Toggle with a key. The logger's stderr lock serialises sink *writers* only; the render thread reading scrollback needs its own sync (ring buffer with atomic indices, or `tryLock`-and-drop since the sink must not block). The console sets its sink level from a cvar, not the logger's `.debug` default, so release builds stay quiet unless asked otherwise.
   - Done when: you can open the console, run `cvarlist`, change a cvar, and see log output. Tests for history and completion logic.
@@ -498,6 +498,7 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Do: draw Clay's `corner_radius` (rectangles, borders, images) if the menu uses rounded corners; `src/ui/clay_render.zig` draws them square.
   - Do: apply Clay's `letter_spacing` and `line_height` in `TextMeasure.measure` and `text.draw` if the menu sets them; both ignore them.
   - Do: remove `src/ui/TestScreen.zig` and the client's test screen once the menu replaces it.
+  - Do: ease the menu's scroll containers with `src/ui/SmoothScroll.zig`, as the console does; `Ui.begin` passes wheel notches to Clay as instant jumps.
   - Done when: a match can be started without the console.
 
 - [ ] **10.4 Settings screen and persistence**

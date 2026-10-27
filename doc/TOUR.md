@@ -156,8 +156,8 @@ command, or falls back to cvar get/set:
 Worth knowing:
 
 - **Handlers write to a caller-supplied `*std.Io.Writer`**, never stdout —
-  that is what makes the whole console testable and ready for the in-game
-  console UI (step 3.13).
+  that is what makes the whole console testable; the in-game console
+  passes `ui.Console.writer()`.
 - **Handlers take `*CommandRegistry` and a context pointer** — the registry
   reaches cvars; the `ctx` given at `register` reaches the command's own
   state (the client's `bind` gets its `Bindings` table this way).
@@ -252,6 +252,17 @@ tick-loop design (the registries are not thread-safe).
   `ui.TestScreen` shows a panel, text, the checker PNG, a scrolling list,
   and a button that counts clicks. Clay keeps a global current context,
   which `Ui` sets on every call.
+- **Developer console**: `` ` `` toggles `ui.Console`, a drop-down over the
+  top half of the screen. It is the logger's sink from the first line of
+  `main`: entries cross threads through `ui.LogQueue`, a lock-free byte
+  ring (the logger serialises writers; full means dropped and counted,
+  never blocking), and `con_loglevel` picks the lowest level shown. Command
+  output (typed lines, binds, autoexec) goes to `console.writer()` and is
+  copied to stdout. The client's `console_keys` routes events: the toggle
+  key always, and while open every press, wheel turn, and typed text, so
+  binds stay quiet; releases always reach binds. The scrollback eases with
+  `ui.SmoothScroll`, follows the newest line through Clay's bottom
+  alignment, and stays put while scrolled up as lines arrive.
 - **No simulation**: fixed-tick loop, movement, ECS are phase 4–5.
 - **`BitWriter`/`BitReader` unused** until netcode (phase 5).
 

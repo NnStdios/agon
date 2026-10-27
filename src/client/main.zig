@@ -8,6 +8,7 @@ const zstbi = @import("zstbi");
 const Bindings = @import("Bindings.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
+const console_keys = @import("console_keys.zig");
 
 // The client wires every layer; keep each root in the compilation so a layer
 // is never silently pruned (which would also drop its link requirements).
@@ -39,6 +40,11 @@ pub fn main(init: std.process.Init) u8 {
     const io = init.io;
     const start = std.Io.Timestamp.now(io, .awake);
     core.log.init(io);
+    const gpa = std.heap.smp_allocator;
+    // First, so the console's scrollback holds every startup entry.
+    var console: ui.Console = undefined;
+    console.init(gpa) catch return 1;
+    defer console.deinit();
     core.log.info(.client, "agon client starting", .{});
 
     // Window and first frame come before anything else, so the window shows early.
@@ -46,7 +52,6 @@ pub fn main(init: std.process.Init) u8 {
     defer window.deinit();
     const window_created = std.Io.Timestamp.now(io, .awake);
 
-    const gpa = std.heap.smp_allocator;
     zstbi.init(io, gpa);
     defer zstbi.deinit();
 
@@ -104,7 +109,8 @@ pub fn main(init: std.process.Init) u8 {
     defer if (system_face) |*face| face.deinit();
     var fonts = ui.FontSet.init(gpa);
     defer fonts.deinit();
-    var font_id = fonts.add(&font) catch return 1;
+    const bundled_id = fonts.add(&font) catch return 1;
+    var font_id = bundled_id;
     var glyphs = ui.GlyphAtlas.init(gpa, &fonts);
     defer glyphs.deinit(&gfx);
     var shaper = ui.Shaper.init(gpa, &fonts) catch return 1;
@@ -119,12 +125,9 @@ pub fn main(init: std.process.Init) u8 {
 
     var out_buf: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writer(io, &out_buf);
-    const console = &stdout.interface;
+    console.mirror = &stdout.interface;
 
-    if (vfs.exists("/" ++ autoexec_path)) {
-        commands.execute("exec " ++ autoexec_path, console);
-        console.flush() catch {};
-    }
+    if (vfs.exists("/" ++ autoexec_path)) commands.execute("exec " ++ autoexec_path, console.writer());
 
     logStartup(start, window_created, first_frame, std.Io.Timestamp.now(io, .awake));
 
@@ -133,6 +136,7 @@ pub fn main(init: std.process.Init) u8 {
     var accumulator = TickAccumulator.init(tickRate(&cvars), max_catch_up_ticks);
     var rate_log = TickRateLog{};
     var clock = platform.Clock.init();
+    var text_input = false;
     while (!window.close_requested) {
         window.pollEvents(&events, gpa) catch {
             core.log.err(.client, "out of memory queueing input events", .{});
@@ -140,10 +144,14 @@ pub fn main(init: std.process.Init) u8 {
         };
         for (events.items) |event| {
             ui_input.handle(event);
-            bindings.handle(event, &commands, console);
+            const taken = console_keys.route(&console, &commands, event) catch return outOfMemory();
+            if (!taken) bindings.handle(event, &commands, console.writer());
         }
         events.clearRetainingCapacity();
-        console.flush() catch {};
+        if (console.is_open != text_input) {
+            window.setTextInput(console.is_open);
+            text_input = console.is_open;
+        }
         syncRelativeMouse(&window, &cvars);
         syncWindowMode(&window, &cvars);
         gfx.setScaling(scalingFromCvars(&cvars));
@@ -159,11 +167,13 @@ pub fn main(init: std.process.Init) u8 {
             font_id = addSystemFont(&system_face, &fonts, found) orelse font_id;
             layout.fontsChanged();
         }
+        const dt = @as(f32, @floatFromInt(elapsed_ns)) / std.time.ns_per_s;
+        console.update(dt) catch return outOfMemory();
         draw_list.reset(clear_color);
         glyphs.beginFrame();
-        const dt = @as(f32, @floatFromInt(elapsed_ns)) / std.time.ns_per_s;
         layout.begin(gfx.contentSize(), ui_input.frame(&window, &gfx, dt));
         test_screen.declare(&layout, font_id);
+        console.declare(&layout, bundled_id);
         layout.end(&draw_list, &gfx, &glyphs) catch |err| {
             core.log.err(.client, "drawing the UI failed: {t}", .{err});
             return 1;
@@ -174,6 +184,11 @@ pub fn main(init: std.process.Init) u8 {
     }
     core.log.info(.client, "window closed, shutting down", .{});
     return 0;
+}
+
+fn outOfMemory() u8 {
+    core.log.err(.client, "out of memory", .{});
+    return 1;
 }
 
 /// Opens `found` into `slot` and adds it to `fonts`, so text drawn with
@@ -217,6 +232,7 @@ const rgba_components = 4;
 
 fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try core.CvarRegistry.registerEngineCvars(cvars);
+    try ui.Console.registerCvars(cvars);
     _ = try cvars.register(.{
         .name = "m_relative",
         .description = "Hide the cursor and use raw mouse motion (mouselook)",
@@ -386,4 +402,5 @@ test {
     _ = Bindings;
     _ = TickAccumulator;
     _ = UiInput;
+    _ = console_keys;
 }
