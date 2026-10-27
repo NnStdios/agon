@@ -9,7 +9,7 @@ Humans: edit the "Project settings" section freely; the rest is the stable ruleb
 
 - **Project name:** Agon (the game and prose name). Repo, binaries, namespaces, and file names use lowercase `agon`; environment variables use `AGON_`.
 - **Language / version:** Zig 0.17 (release). Pin the exact version in `build.zig.zon` once known.
-- **Docs location:** `doc/` at the repo root. The Zig language reference is split into one file per chapter in `doc/generated/zig/`. Files here can be large: follow "Reading documentation and large files" below.
+- **Docs location:** dependency docs live in the dependencies themselves, as doc comments in the Zig bindings. Look there first: the fetched packages are in `zig-pkg/` (one directory per package; the binding's `src/` holds the commented API, and its tests show usage), then the wrapped library's own headers and `docs/` in its source package. `doc/` at the repo root is the exception: project docs, plus the Zig language reference split into one file per chapter in `doc/generated/zig/`. All of these can be large: follow "Reading documentation and large files" below.
 - **Zig std source:** found via `zig env` (the `.std_dir` field). Do not hard-code the path.
 - **Primary dev platform:** Linux, Wayland. Windows second. No macOS yet.
 - **Default server tick rate:** 128 Hz (configurable per server).
@@ -27,7 +27,7 @@ Read `doc/ARCHITECTURE.md` before touching anything structural. Read `TODO.md` t
 
 1. **Never push, and never run branch, tag, rebase, amend, or other repo-management commands.** Committing is required: commit each step's work as soon as it is done and verified, so the human always has a clean commit to review and forward; review fixes (e.g. the external reviewer's corrections) land as a separate follow-up commit, never amended into the step's own commit. Match the human's commit style from `git log` (`feat:`, `fix:`, `docs:`, `chore:`, `style:`, ... plus a short capitalized description, one line), splitting sensibly by type. The human still reviews everything; a local commit is reversible, a push is not. Do not touch licenses, CI, or repo metadata. Reading (`git status`, `git diff`, `git log`) is fine.
 2. **One step at a time.** Do exactly one step from `TODO.md`, make it pass its "Done when" checks, then **stop** and report. Do not start the next step. Tick the step's checkbox in `TODO.md` yourself once it is fully done: every "Done when" check passes, nothing is waiting on the human (a dependency fix, an `ASK`), and you are confident the implementation is right. Commit the tick with the step's final work. If anything is still pending, leave it unticked and say what is missing.
-3. **Do not trust your memory of Zig.** Zig changes between versions and you were likely trained on older ones. Before using a std or build API you are not 100% sure about, look it up in `doc/` or the std source. When you hit a gotcha, add a line to `doc/ZIG_NOTES.md`.
+3. **Do not trust your memory of Zig.** Zig changes between versions and you were likely trained on older ones. Before using a std or build API you are not 100% sure about, look it up in the std source or `doc/generated/zig/`. When you hit a gotcha, add a line to `doc/ZIG_NOTES.md`.
 4. **Ask before adding any dependency** (library, tool, vendored code). Stop and propose: what it is, why it is needed, what the alternative is (often "write it ourselves, ~N lines"). Wait for approval. Dependencies already listed in `doc/ARCHITECTURE.md` are pre-approved and are declared in `build.zig.zon` by the human; you only wire them up in `build.zig` and never edit `build.zig.zon` dependencies yourself.
 5. **Respect the layering** in `doc/ARCHITECTURE.md`. The simulation core must never import platform, renderer, or audio code. This is what makes the headless dedicated server possible. `build.zig` enforces it by only giving each module the imports it is allowed. Never "fix" a compile error by loosening these boundaries; ask instead.
 6. **Do not ask the human about things you can verify yourself** (APIs, compile errors, test failures). Ask about design choices, dependencies, and anything marked `ASK` in the TODO.
@@ -37,13 +37,21 @@ Read `doc/ARCHITECTURE.md` before touching anything structural. Read `TODO.md` t
 
 ## Reading documentation and large files
 
-The docs in `doc/` (the Zig language reference, library docs) and many source files are thousands of lines long. Loading them whole wastes your context and makes your work worse.
+Binding sources, library headers, the Zig language reference in `doc/`, and many other source files are thousands of lines long. Loading them whole wastes your context and makes your work worse.
 
 **Rules**
 1. **Never open, `cat`, or view a whole large file.** This applies to files in `doc/` over about 300 lines, to Zig std source files, to vendored C headers and sources, and to any file over about 300 lines that you did not write in this session.
 2. **Search first, then read a narrow window.** (a) Search for the specific term with line numbers. (b) Read roughly 40 to 120 lines around the best hit. (c) Widen the window only if you still need more.
 3. If a search returns more than about 20 hits, refine the pattern instead of skimming them.
 4. Prefer your tool's built-in search and line-range reading. Otherwise use the shell commands below.
+
+**Searching dependency docs (bindings first)**
+```sh
+ls zig-pkg/                                        # fetched packages; binding dirs are named after the dependency
+rg -n "pub fn createBody" zig-pkg/<binding>/src/   # find the API and its doc comment
+rg -n "pattern" zig-pkg/<binding>/src/ -g '*test*' # usage examples in the binding's tests
+```
+If the binding's comments are not enough, search the wrapped library's headers and `docs/` (its source package is also under `zig-pkg/`; find it with `rg -l` on a header name).
 
 **Searching and reading docs in `doc/`**
 ```sh
@@ -130,7 +138,7 @@ These are cheap now and expensive later.
 ## Workflow for each step
 
 1. Read the step in `TODO.md` and the relevant part of `doc/ARCHITECTURE.md`.
-2. Look up any API you are unsure of in `doc/`. Never guess.
+2. Look up any API you are unsure of: dependency bindings' doc comments first, then the library's headers and docs, `doc/` for Zig itself. Never guess.
 3. Implement the step, and only that step.
 4. Run `zig fmt`, `zig build`, `zig build test`. Fix everything.
 5. Tick the step in `TODO.md` if it is fully done (see rule 2), then commit the finished work (see rule 1).

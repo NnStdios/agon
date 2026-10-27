@@ -191,7 +191,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **4.4 Box3D build and wrapper**
   - Files: `src/physics/` wrapper files, `build.zig` wiring.
   - Box3D comes through zig-box3d (the user's fork), already wired to `physics` as `box3d`; it builds Box3D from source. Missing bindings or bugs go into the fork.
-  - Do: wrap Box3D behind our own types. No Box3D types outside `physics/`. Read its headers and docs in `doc/` first. Verify it expects metre-scale objects (1 world unit = 1 m) before tuning; Box2D-lineage physics usually does, but confirm.
+  - Do: wrap Box3D behind our own types. No Box3D types outside `physics/`. Read the binding's doc comments (and Box3D's headers and `docs/` where they fall short) first. Verify it expects metre-scale objects (1 world unit = 1 m) before tuning; Box2D-lineage physics usually does, but confirm.
   - Done when: a test creates a world, steps it, and a dynamic sphere falls onto a static box.
 
 - [ ] **4.5 Box3D character mover spike** `PLAN FIRST`
