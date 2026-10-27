@@ -25,6 +25,8 @@ pub const Desc = struct {
     color_format: vk.Format,
     /// Bytes of push constants the vertex stage reads, starting at offset 0.
     vertex_push_constant_size: u32 = 0,
+    /// Descriptor sets the shaders read, in set-number order.
+    set_layouts: []const vk.DescriptorSetLayout = &.{},
     /// Blends output over the target by its alpha (straight, not premultiplied).
     alpha_blend: bool = false,
     /// For the log.
@@ -53,6 +55,8 @@ pub fn init(device: *const Device, cache: vk.PipelineCache, desc: Desc) Error!Pi
     }};
     const push_constant_count: u32 = if (desc.vertex_push_constant_size > 0) push_constants.len else 0;
     const layout = vkd.createPipelineLayout(&.{
+        .set_layout_count = @intCast(desc.set_layouts.len),
+        .p_set_layouts = desc.set_layouts.ptr,
         .push_constant_range_count = push_constant_count,
         .p_push_constant_ranges = &push_constants,
     }, null) catch |err| return failed(desc.name, "vkCreatePipelineLayout", err);

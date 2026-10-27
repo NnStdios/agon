@@ -1,6 +1,6 @@
 //! The logical device on the chosen GPU, with dynamic rendering,
-//! synchronization2, and swapchains enabled, and its graphics and present
-//! queues.
+//! synchronization2, bindless textures, and swapchains enabled, and its
+//! graphics and present queues.
 
 const std = @import("std");
 const core = @import("core");
@@ -35,7 +35,9 @@ pub fn init(instance: *const Instance, gpu: *const PhysicalDevice) Error!Device 
     const queue_count: u32 = if (families.graphics == families.present) 1 else 2;
 
     var vulkan13: vk.PhysicalDeviceVulkan13Features = .{ .dynamic_rendering = .true, .synchronization_2 = .true };
-    const features: vk.PhysicalDeviceFeatures2 = .{ .p_next = &vulkan13, .features = .{} };
+    var descriptor_indexing = PhysicalDevice.bindless_features;
+    descriptor_indexing.p_next = &vulkan13;
+    const features: vk.PhysicalDeviceFeatures2 = .{ .p_next = &descriptor_indexing, .features = .{} };
     const extensions = [_][*:0]const u8{vk.device_extensions.khr_swapchain.name};
 
     const handle = instance.api().createDevice(gpu.handle, &.{

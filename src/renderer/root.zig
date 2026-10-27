@@ -10,6 +10,8 @@ const vulkan_bindings = @import("vulkan");
 pub const Renderer = @import("Renderer.zig");
 /// One frame's drawing, filled by the game.
 pub const DrawList = @import("DrawList.zig");
+/// A handle to a texture on the GPU.
+pub const Texture = @import("Texture.zig");
 
 test {
     _ = &Renderer;
@@ -18,6 +20,9 @@ test {
     _ = @import("vulkan/PhysicalDevice.zig");
     _ = @import("vulkan/Swapchain.zig");
     _ = @import("vulkan/PipelineCache.zig");
+    _ = @import("vulkan/RangeAllocator.zig");
+    _ = @import("vulkan/Textures.zig");
+    _ = &Texture;
 }
 
 test "zpool compiles on this Zig version" {

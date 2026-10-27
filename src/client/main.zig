@@ -3,6 +3,7 @@ const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
 const renderer = @import("renderer");
+const zstbi = @import("zstbi");
 const Bindings = @import("Bindings.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
 
@@ -29,6 +30,9 @@ const clear_color: renderer.DrawList.Color = .{ 0.02, 0.02, 0.025, 1.0 };
 /// Run at startup when present in the game tree.
 const autoexec_path = "autoexec.cfg";
 
+/// Drawn by the test scene, so texture upload and sampling are visible.
+const test_texture_path = "/assets/dev/checker.png";
+
 pub fn main() u8 {
     const io = std.Options.debug_io;
     const start = std.Io.Timestamp.now(io, .awake);
@@ -41,6 +45,8 @@ pub fn main() u8 {
     const window_created = std.Io.Timestamp.now(io, .awake);
 
     const gpa = std.heap.smp_allocator;
+    zstbi.init(io, gpa);
+    defer zstbi.deinit();
 
     var user_data = openUserData(gpa, io);
     defer if (user_data) |*dir| dir.close(io);
@@ -85,6 +91,8 @@ pub fn main() u8 {
         core.log.err(.client, "vfs mount failed: {}", .{err});
         return 1;
     };
+    const test_texture = loadPngTexture(&gfx, &vfs, gpa, test_texture_path);
+    defer if (test_texture) |texture| gfx.destroyTexture(texture);
     var console_exec = core.ConsoleExec{ .vfs = &vfs };
     commands.setExecSource(console_exec.source());
 
@@ -121,7 +129,7 @@ pub fn main() u8 {
         for (0..step.ticks) |_| tick(&rate_log);
         rate_log.frame(elapsed_ns);
         // step.alpha feeds render interpolation once something is drawn.
-        buildTestScene(&draw_list, window.pixel_size) catch {
+        buildTestScene(&draw_list, window.pixel_size, test_texture) catch {
             core.log.err(.client, "out of memory building the draw list", .{});
             return 1;
         };
@@ -132,16 +140,45 @@ pub fn main() u8 {
     return 0;
 }
 
-/// Two overlapping panels and a corner marker, so placement, ordering, and
-/// alpha blending are visible until the UI draws real content.
-fn buildTestScene(list: *renderer.DrawList, size: platform.Window.Size) std.mem.Allocator.Error!void {
+/// Two overlapping panels, a corner marker, and a texture over them, so
+/// placement, ordering, alpha blending, and sampling are visible until the
+/// UI draws real content.
+fn buildTestScene(list: *renderer.DrawList, size: platform.Window.Size, texture: ?renderer.Texture) std.mem.Allocator.Error!void {
     list.reset(clear_color);
     const width: f32 = @floatFromInt(size.width);
     const height: f32 = @floatFromInt(size.height);
     try list.quad(.{ .x = 0, .y = 0, .width = 32, .height = 32 }, .{ 1.0, 1.0, 1.0, 1.0 });
     try list.quad(.{ .x = width * 0.2, .y = height * 0.2, .width = width * 0.4, .height = height * 0.4 }, .{ 0.8, 0.15, 0.1, 1.0 });
     try list.quad(.{ .x = width * 0.4, .y = height * 0.4, .width = width * 0.4, .height = height * 0.4 }, .{ 0.1, 0.3, 0.9, 0.5 });
+    const shown = texture orelse return;
+    const side = 256;
+    try list.texturedQuad(.{ .x = width * 0.5 - side / 2, .y = height * 0.5 - side / 2, .width = side, .height = side }, shown, .full_uv, .{ 1, 1, 1, 1 });
 }
+
+/// A texture from a PNG in the game tree, or null (logged) when it is
+/// missing, cannot be decoded, or cannot be uploaded.
+fn loadPngTexture(gfx: *renderer.Renderer, vfs: *core.Vfs, gpa: std.mem.Allocator, path: []const u8) ?renderer.Texture {
+    const bytes = vfs.read(path, gpa) orelse {
+        core.log.warn(.client, "cannot read {s}", .{path});
+        return null;
+    };
+    defer gpa.free(bytes);
+    var image = zstbi.Image.loadFromMemory(bytes, rgba_components) catch |err| {
+        core.log.warn(.client, "cannot decode {s}: {t}", .{ path, err });
+        return null;
+    };
+    defer image.deinit();
+    return gfx.createTexture(.{
+        .width = image.width,
+        .height = image.height,
+        .format = .rgba8_srgb,
+        .levels = &.{image.data},
+        .name = path,
+    }) catch null;
+}
+
+/// Asks zstbi to expand every image to RGBA.
+const rgba_components = 4;
 
 fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try core.CvarRegistry.registerEngineCvars(cvars);

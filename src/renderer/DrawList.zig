@@ -3,6 +3,7 @@
 //! so steady frames allocate nothing.
 
 const std = @import("std");
+const Texture = @import("Texture.zig");
 
 /// Owns its quad storage; free with `deinit`. One thread at a time.
 pub const DrawList = @This();
@@ -11,18 +12,26 @@ pub const DrawList = @This();
 /// (not premultiplied) over what is already drawn.
 pub const Color = [4]f32;
 
-/// An axis-aligned rectangle in window pixels, origin top-left, +Y down.
+/// An axis-aligned rectangle, origin top-left, +Y down.
 pub const Rect = struct {
     x: f32,
     y: f32,
     width: f32,
     height: f32,
+
+    /// The whole texture, in texture coordinates.
+    pub const full_uv: Rect = .{ .x = 0, .y = 0, .width = 1, .height = 1 };
 };
 
-/// A solid-colour rectangle.
+/// A rectangle filled with part of a texture, tinted by `color`.
 pub const Quad = struct {
+    /// In window pixels.
     rect: Rect,
     color: Color,
+    /// Null draws solid `color`.
+    texture: ?Texture = null,
+    /// The part of `texture` to show, 0..1 from its top-left.
+    uv: Rect = Rect.full_uv,
 };
 
 gpa: std.mem.Allocator,
@@ -47,7 +56,14 @@ pub fn reset(list: *DrawList, clear_color: Color) void {
     list.quads.clearRetainingCapacity();
 }
 
-/// Adds a quad on top of everything added so far.
+/// Adds a solid quad on top of everything added so far.
 pub fn quad(list: *DrawList, rect: Rect, color: Color) std.mem.Allocator.Error!void {
     try list.quads.append(list.gpa, .{ .rect = rect, .color = color });
+}
+
+/// Adds the `uv` part of `texture`, tinted by `color` (white shows it
+/// as is), on top of everything added so far. `texture` must stay alive
+/// until the list is drawn.
+pub fn texturedQuad(list: *DrawList, rect: Rect, texture: Texture, uv: Rect, color: Color) std.mem.Allocator.Error!void {
+    try list.quads.append(list.gpa, .{ .rect = rect, .color = color, .texture = texture, .uv = uv });
 }

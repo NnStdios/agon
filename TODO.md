@@ -108,7 +108,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: define the boundary: the game side submits draw lists (2D quads first, meshes later) and never touches Vulkan objects. Document the boundary at the top of `Renderer.zig`.
   - Done when: client code draws through the interface only; no Vulkan types appear outside `renderer/`.
 
-- [ ] **3.5 Textures and resource handles**
+- [x] **3.5 Textures and resource handles**
   - Files: `src/renderer/Texture.zig`, `src/renderer/vulkan/ImageUpload.zig`, resource pool wiring.
   - Do: texture upload (staging buffer, layout transitions, mips if present) with `Texture` handles. For resource handles, use **zpool** (index plus generation, stale handle detection) if it builds on 0.17; otherwise ASK before writing our own small `core/HandlePool`. Use zstbi to load PNGs for development textures; the runtime format becomes KTX2 later (step 7.4).
   - Do: this is the first GPU allocation, so add the GPU memory allocator here: a small renderer-owned interface (`src/renderer/vulkan/GpuAllocator.zig`) and our own block sub-allocator behind it (see `doc/ARCHITECTURE.md`, Graphics), with tests for its block splitting and freeing.
@@ -117,6 +117,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **3.6 2D batcher**
   - Files: `src/renderer/Batcher2d.zig`.
   - Do: batched quads (position, uv, colour, texture, clip rect) written to one dynamic vertex buffer per frame, split only on texture or clip change.
+  - Do: textures are bindless (3.5), so put the texture slot (`Textures.descriptorIndex`) in each vertex and split batches on clip changes only; `quad.slang` already samples with `NonUniformResourceIndex`. Take the vertex buffer memory from `GpuAllocator` (`.host_visible`, one region per frame in flight).
   - Do: the projection matrix is the first matrix a shader receives: verify Slang's matrix memory layout and multiplication order against our row-major, row-vector `p * M` convention (see `src/core/math/Mat4.zig`). Shaders compile row-major (zslang's session default); upload `Mat4` as-is and multiply as `mul(p, M)` in Slang, and check a known point lands where expected.
   - Do: replace the backend's one-draw-per-quad push-constant path (`QuadConstants` in `vulkan/Backend.zig`, `shaders/quad.slang`) with the batcher's vertex buffer.
   - Done when: textured and coloured quads draw in one or a few draw calls; a CPU-side test covers batch splitting.
@@ -137,6 +138,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Files: `src/ui/font/FontFace.zig`, `GlyphAtlas.zig`, bundled font under `assets/`.
   - ASK: confirm adding FreeType and how it is built.
   - Do: load a bundled fallback font, rasterise glyphs on demand into an atlas texture (with eviction or growth documented), draw text with the batcher.
+  - Do: if the atlas grows or changes at runtime, replace the full GPU wait in `Textures.destroy` and the blocking `ImageUpload.run` with destruction deferred by `FrameSync.frames_in_flight` frames and uploads recorded into the frame's command buffer.
   - Do: emit one quad per glyph with its own transform and colour, so per-character text effects (ROADMAP 12) stay possible without a redesign.
   - Done when: text renders on screen; a test covers atlas packing (no overlaps, growth behaviour).
 
@@ -362,7 +364,8 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **7.4 Texture pipeline**
   - Files: `tools/assetc/texture_import.zig`, `src/renderer/ktx2.zig`.
   - ASK: which BC7 encoder to use for the offline tool (propose options).
-  - Do: `assetc` converts PNG/JPEG sources (decoded with zstbi) to KTX2 with BC7 and pregenerated mips. The runtime loads KTX2 only, lazily or on a background thread. JPEG XL sources are deferred (see `ROADMAP.md`); keep the importer interface open for a later decoder.
+  - Do: `assetc` converts PNG/JPEG sources (decoded with zstbi) to KTX2 with BC7 and pregenerated mips. The runtime loads KTX2 only, lazily or on a background thread.
+  - Do: add BC7 formats to `Texture.Format`, replace the client's zstbi PNG loading (`loadPngTexture` in `src/client/main.zig`) with KTX2 loading, and drop zstbi from the client module in `build.zig`. JPEG XL sources are deferred (see `ROADMAP.md`); keep the importer interface open for a later decoder.
   - Done when: a PNG source becomes KTX2 and displays in-game.
 
 - [ ] **7.5 World rendering: static pass** `PLAN FIRST`

@@ -1,6 +1,6 @@
 //! GPU selection: the first discrete GPU (else integrated, else any) that
-//! has Vulkan 1.3, dynamic rendering, synchronization2, swapchains, and
-//! queues for graphics and presenting.
+//! has Vulkan 1.3, dynamic rendering, synchronization2, bindless textures,
+//! swapchains, and queues for graphics and presenting.
 
 const std = @import("std");
 const core = @import("core");
@@ -28,6 +28,8 @@ pub const Candidate = struct {
     api_version: u32,
     dynamic_rendering: bool,
     synchronization2: bool,
+    /// Every descriptor-indexing feature `bindless_features` lists.
+    bindless: bool,
     swapchain: bool,
     families: []const Family,
 
@@ -43,6 +45,7 @@ pub const Rejection = enum {
     vulkan_too_old,
     no_dynamic_rendering,
     no_synchronization2,
+    no_bindless,
     no_swapchain,
     no_graphics_queue,
     no_present_queue,
@@ -53,6 +56,7 @@ pub const Rejection = enum {
             .vulkan_too_old => "older than Vulkan 1.3",
             .no_dynamic_rendering => "no dynamic rendering",
             .no_synchronization2 => "no synchronization2",
+            .no_bindless => "no descriptor indexing for bindless textures",
             .no_swapchain => "no VK_KHR_swapchain",
             .no_graphics_queue => "no graphics queue",
             .no_present_queue => "no queue can present to the window",
@@ -116,6 +120,7 @@ pub fn evaluate(candidate: Candidate) Verdict {
     if (candidate.api_version < Instance.required_version.toU32()) return .{ .rejected = .vulkan_too_old };
     if (!candidate.dynamic_rendering) return .{ .rejected = .no_dynamic_rendering };
     if (!candidate.synchronization2) return .{ .rejected = .no_synchronization2 };
+    if (!candidate.bindless) return .{ .rejected = .no_bindless };
     if (!candidate.swapchain) return .{ .rejected = .no_swapchain };
 
     var graphics: ?u32 = null;
@@ -161,9 +166,10 @@ fn describe(
 ) Error!Candidate {
     const vki = instance.api();
     var vulkan13: vk.PhysicalDeviceVulkan13Features = .{};
+    var descriptor_indexing: vk.PhysicalDeviceDescriptorIndexingFeatures = .{ .p_next = &vulkan13 };
     // The 1.3 feature struct may only be queried from a 1.3 device.
     if (properties.api_version >= Instance.required_version.toU32()) {
-        var features: vk.PhysicalDeviceFeatures2 = .{ .p_next = &vulkan13, .features = .{} };
+        var features: vk.PhysicalDeviceFeatures2 = .{ .p_next = &descriptor_indexing, .features = .{} };
         vki.getPhysicalDeviceFeatures2(handle, &features);
     }
 
@@ -184,9 +190,31 @@ fn describe(
         .api_version = properties.api_version,
         .dynamic_rendering = vulkan13.dynamic_rendering == .true,
         .synchronization2 = vulkan13.synchronization_2 == .true,
+        .bindless = hasBindless(descriptor_indexing),
         .swapchain = swapchain,
         .families = families,
     };
+}
+
+/// The descriptor-indexing features bindless textures use: one descriptor
+/// array of every texture, written while frames are in flight, indexed per
+/// draw or per vertex. `Device` enables exactly these. This struct rather
+/// than `Vulkan12Features`, which may not share a chain with the 1.2
+/// feature structs some implicit layers inject.
+pub const bindless_features: vk.PhysicalDeviceDescriptorIndexingFeatures = .{
+    .shader_sampled_image_array_non_uniform_indexing = .true,
+    .descriptor_binding_sampled_image_update_after_bind = .true,
+    .descriptor_binding_update_unused_while_pending = .true,
+    .descriptor_binding_partially_bound = .true,
+    .runtime_descriptor_array = .true,
+};
+
+fn hasBindless(supported: vk.PhysicalDeviceDescriptorIndexingFeatures) bool {
+    return supported.shader_sampled_image_array_non_uniform_indexing == .true and
+        supported.descriptor_binding_sampled_image_update_after_bind == .true and
+        supported.descriptor_binding_update_unused_while_pending == .true and
+        supported.descriptor_binding_partially_bound == .true and
+        supported.runtime_descriptor_array == .true;
 }
 
 fn queryFailed(err: anyerror) Error {
@@ -201,6 +229,7 @@ fn testCandidate(kind: vk.PhysicalDeviceType, families: []const Candidate.Family
         .api_version = vk.API_VERSION_1_3.toU32(),
         .dynamic_rendering = true,
         .synchronization2 = true,
+        .bindless = true,
         .swapchain = true,
         .families = families,
     };

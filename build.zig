@@ -86,6 +86,10 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     for (layers, 0..) |spec, i| client_mod.addImport(spec.name, layer_mods[i]);
+    client_mod.addImport("zstbi", b.dependency("zstbi", .{
+        .target = target,
+        .optimize = optimize,
+    }).module("root"));
 
     const server_mod = b.createModule(.{
         .root_source_file = b.path("src/server/main.zig"),

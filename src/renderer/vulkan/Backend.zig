@@ -1,5 +1,5 @@
 //! The Vulkan backend for one window: device context, surface, swapchain,
-//! pipelines, and frames in flight. Rebuilds the swapchain when the window
+//! GPU memory, textures, pipelines, and frames in flight. Rebuilds the swapchain when the window
 //! resizes or the driver reports it stale, and skips drawing while minimised.
 
 const std = @import("std");
@@ -12,7 +12,11 @@ const Swapchain = @import("Swapchain.zig");
 const FrameSync = @import("FrameSync.zig");
 const Pipeline = @import("Pipeline.zig");
 const PipelineCache = @import("PipelineCache.zig");
+const GpuAllocator = @import("GpuAllocator.zig");
+const Textures = @import("Textures.zig");
+const barrier = @import("barrier.zig");
 const DrawList = @import("../DrawList.zig");
+const Texture = @import("../Texture.zig");
 
 const log = core.log;
 
@@ -22,7 +26,10 @@ const log = core.log;
 pub const Backend = @This();
 
 /// Startup failures; the reason is logged before returning.
-pub const Error = Context.Error || Swapchain.Error || FrameSync.Error || PipelineCache.Error || platform.Window.Error;
+pub const Error = Context.Error || Swapchain.Error || FrameSync.Error || PipelineCache.Error || Textures.Error || platform.Window.Error;
+
+/// Texture creation failures; the reason is logged before returning.
+pub const TextureError = Textures.Error;
 
 /// Drawing failures that end rendering (device lost, out of memory, ...);
 /// the reason is logged before returning.
@@ -44,10 +51,14 @@ surface: vk.SurfaceKHR,
 swapchain: ?Swapchain = null,
 frames: FrameSync,
 pipeline_cache: PipelineCache,
+gpu_allocator: GpuAllocator,
+textures: Textures,
 /// Built with the first swapchain, since it needs the swapchain's format.
 quad_pipeline: ?Pipeline = null,
 /// Set when present or acquire reports the swapchain no longer matches.
 stale: bool = false,
+/// Set once a draw list used a destroyed texture, so the warning is logged once.
+warned_stale_texture: bool = false,
 
 /// Brings up Vulkan for `window`. `library`, `window`, and `storage.dir`
 /// must outlive the backend; `gpa` owns it and its swapchain arrays.
@@ -63,6 +74,7 @@ pub fn create(gpa: std.mem.Allocator, storage: Storage, library: *const platform
     errdefer pipeline_cache.deinit(&context.device);
 
     const backend = try gpa.create(Backend);
+    errdefer gpa.destroy(backend);
     backend.* = .{
         .gpa = gpa,
         .storage = storage,
@@ -71,7 +83,11 @@ pub fn create(gpa: std.mem.Allocator, storage: Storage, library: *const platform
         .surface = surface,
         .frames = frames,
         .pipeline_cache = pipeline_cache,
+        .gpu_allocator = .init(gpa, context),
+        .textures = undefined,
     };
+    errdefer backend.gpu_allocator.deinit();
+    backend.textures = try .init(gpa, context, &backend.gpu_allocator);
     return backend;
 }
 
@@ -83,6 +99,8 @@ pub fn destroy(backend: *Backend) void {
     device.api().deviceWaitIdle() catch |err| log.warn(.render, "vkDeviceWaitIdle failed during shutdown: {t}", .{err});
     if (backend.storage.dir) |dir| backend.pipeline_cache.save(backend.gpa, backend.storage.io, device, dir);
     if (backend.quad_pipeline) |*pipeline| pipeline.deinit(device);
+    backend.textures.deinit(context, &backend.gpu_allocator);
+    backend.gpu_allocator.deinit();
     backend.pipeline_cache.deinit(device);
     if (backend.swapchain) |*swapchain| swapchain.deinit(backend.gpa, context);
     backend.frames.deinit(device);
@@ -90,6 +108,16 @@ pub fn destroy(backend: *Backend) void {
     const gpa = backend.gpa;
     context.destroy(gpa);
     gpa.destroy(backend);
+}
+
+/// Uploads a texture; see `Renderer.createTexture`.
+pub fn createTexture(backend: *Backend, desc: Texture.Desc) TextureError!Texture {
+    return backend.textures.create(backend.context, &backend.gpu_allocator, desc);
+}
+
+/// Frees a texture; see `Renderer.destroyTexture`.
+pub fn destroyTexture(backend: *Backend, texture: Texture) void {
+    backend.textures.destroy(backend.context, &backend.gpu_allocator, texture);
 }
 
 /// Draws `list` and presents it. Returns false without drawing when the
@@ -194,6 +222,7 @@ fn matchPipelines(backend: *Backend, format: vk.Format) Pipeline.Error!void {
         .fragment_entry = "fragmentMain",
         .color_format = format,
         .vertex_push_constant_size = @sizeOf(QuadConstants),
+        .set_layouts = &.{backend.textures.set_layout},
         .alpha_blend = true,
         .name = "quad",
     });
@@ -208,6 +237,9 @@ const QuadConstants = extern struct {
     rect_min: [2]f32,
     rect_size: [2]f32,
     target_size: [2]f32,
+    uv_min: [2]f32,
+    uv_size: [2]f32,
+    texture: u32,
 };
 
 fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *const Swapchain, image: u32, list: *const DrawList) !void {
@@ -217,7 +249,7 @@ fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *con
     try vkd.beginCommandBuffer(command_buffer, &.{ .flags = .{ .one_time_submit = true } });
 
     // The acquire semaphore wait happens at colour output, so the barrier starts there too.
-    transition(vkd, command_buffer, swapchain.images[image], .{
+    barrier.transition(vkd, command_buffer, swapchain.images[image], .{
         .src_stage_mask = .{ .color_attachment_output = true },
         .dst_stage_mask = .{ .color_attachment_output = true },
         .dst_access_mask = .{ .color_attachment_write = true },
@@ -243,6 +275,7 @@ fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *con
     });
     const pipeline = backend.quad_pipeline.?;
     vkd.cmdBindPipeline(command_buffer, .graphics, pipeline.handle);
+    vkd.cmdBindDescriptorSets(command_buffer, .graphics, pipeline.layout, 0, &.{backend.textures.set}, null);
     vkd.cmdSetViewport(command_buffer, 0, &.{Pipeline.flippedViewport(swapchain.extent)});
     vkd.cmdSetScissor(command_buffer, 0, &.{area});
     const target_size: [2]f32 = .{ @floatFromInt(swapchain.extent.width), @floatFromInt(swapchain.extent.height) };
@@ -252,12 +285,15 @@ fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *con
             .rect_min = .{ quad.rect.x, quad.rect.y },
             .rect_size = .{ quad.rect.width, quad.rect.height },
             .target_size = target_size,
+            .uv_min = .{ quad.uv.x, quad.uv.y },
+            .uv_size = .{ quad.uv.width, quad.uv.height },
+            .texture = backend.textureIndex(quad.texture),
         };
         vkd.cmdPushConstants(command_buffer, pipeline.layout, .{ .vertex = true }, 0, @sizeOf(QuadConstants), &constants);
         vkd.cmdDraw(command_buffer, 6, 1, 0, 0);
     }
     vkd.cmdEndRendering(command_buffer);
-    transition(vkd, command_buffer, swapchain.images[image], .{
+    barrier.transition(vkd, command_buffer, swapchain.images[image], .{
         .src_stage_mask = .{ .color_attachment_output = true },
         .src_access_mask = .{ .color_attachment_write = true },
         .old_layout = .color_attachment_optimal,
@@ -266,33 +302,16 @@ fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *con
     try vkd.endCommandBuffer(command_buffer);
 }
 
-/// The stage, access, and layout half of an image barrier.
-const Transition = struct {
-    src_stage_mask: vk.PipelineStageFlags2 = .{},
-    src_access_mask: vk.AccessFlags2 = .{},
-    dst_stage_mask: vk.PipelineStageFlags2 = .{},
-    dst_access_mask: vk.AccessFlags2 = .{},
-    old_layout: vk.ImageLayout,
-    new_layout: vk.ImageLayout,
-};
-
-fn transition(vkd: vk.DeviceProxy, command_buffer: vk.CommandBuffer, image: vk.Image, t: Transition) void {
-    const barrier = [_]vk.ImageMemoryBarrier2{.{
-        .src_stage_mask = t.src_stage_mask,
-        .src_access_mask = t.src_access_mask,
-        .dst_stage_mask = t.dst_stage_mask,
-        .dst_access_mask = t.dst_access_mask,
-        .old_layout = t.old_layout,
-        .new_layout = t.new_layout,
-        .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
-        .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
-        .image = image,
-        .subresource_range = Swapchain.color_range,
-    }};
-    vkd.cmdPipelineBarrier2(command_buffer, &.{
-        .image_memory_barrier_count = barrier.len,
-        .p_image_memory_barriers = &barrier,
-    });
+/// The descriptor slot for `texture`, falling back to white (logged once)
+/// for a texture that was destroyed while a draw list still held it.
+fn textureIndex(backend: *Backend, texture: ?Texture) u32 {
+    return backend.textures.descriptorIndex(texture) orelse {
+        if (!backend.warned_stale_texture) {
+            log.warn(.render, "a draw list used destroyed texture {f}; drawing it white (logged once)", .{texture.?.handle});
+            backend.warned_stale_texture = true;
+        }
+        return backend.textures.descriptorIndex(null).?;
+    };
 }
 
 fn gpuFailed(what: []const u8, err: anyerror) DrawError {

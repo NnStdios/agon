@@ -4,13 +4,15 @@
 //! (`vulkan/`) can be replaced without touching callers.
 //!
 //! Conventions callers rely on: 2D draws are in window pixels, origin
-//! top-left, +Y down; colours are linear RGBA 0..1. Later steps add
-//! textures, then meshes and scenes, to the draw list.
+//! top-left, +Y down; colours are linear RGBA 0..1. Textures are handles
+//! (`Texture`) the renderer owns; a stale handle is detected, never drawn
+//! as another texture. Later steps add meshes and scenes to the draw list.
 
 const std = @import("std");
 const platform = @import("platform");
 const Backend = @import("vulkan/Backend.zig");
 const DrawList = @import("DrawList.zig");
+const Texture = @import("Texture.zig");
 
 /// Create with `create`, free with `destroy` before the window and the
 /// Vulkan library go. Main thread only.
@@ -22,6 +24,10 @@ pub const Error = Backend.Error;
 /// Failures that end rendering (device lost, out of memory, ...); the
 /// reason is logged before returning.
 pub const DrawError = Backend.DrawError;
+
+/// Texture creation failures (bad size or data, out of memory or slots);
+/// the reason is logged before returning.
+pub const TextureError = Backend.TextureError;
 
 /// Where the renderer keeps files between launches (the pipeline cache).
 pub const Storage = Backend.Storage;
@@ -37,6 +43,19 @@ pub fn create(gpa: std.mem.Allocator, storage: Storage, library: *const platform
 /// Waits for the GPU, saves caches, and frees everything.
 pub fn destroy(renderer: *Renderer) void {
     renderer.backend.destroy();
+}
+
+/// Uploads `desc` to the GPU and returns its handle. The pixel data is only
+/// read during the call. Blocks until the upload finishes, so call it at
+/// load time.
+pub fn createTexture(renderer: *Renderer, desc: Texture.Desc) TextureError!Texture {
+    return renderer.backend.createTexture(desc);
+}
+
+/// Frees `texture`. Waits for the GPU to stop using it, so avoid it
+/// mid-game. A handle that was already destroyed is logged and ignored.
+pub fn destroyTexture(renderer: *Renderer, texture: Texture) void {
+    renderer.backend.destroyTexture(texture);
 }
 
 /// Draws `list` and presents it. Returns false without drawing when the
