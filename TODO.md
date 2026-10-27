@@ -212,7 +212,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **4.8 Movement: air, jump, input buffering**
   - Files: `src/sim/movement/air.zig`, `jump.zig`, `InputBuffer.zig`.
   - Do: air acceleration and speed rules, jump (including the tick-of-landing rules driven by params), autohop on/off, and buffering of jump/wheel events with a configurable window, deterministic per tick.
-  - Done when: tests: jump height from params, landing then jumping, autohop on and off, buffering window edges (just inside, just outside), identical results for identical inputs.
+  - Done when: tests: jump height matches `jump_speed² / (2 × gravity)`, landing then jumping, autohop on and off, buffering window edges (just inside, just outside), identical results for identical inputs.
 
 - [ ] **4.9 Movement: duck**
   - Files: `src/sim/movement/duck.zig`.

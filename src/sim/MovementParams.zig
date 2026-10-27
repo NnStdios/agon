@@ -6,78 +6,76 @@ const core = @import("core");
 const Cvar = core.Cvar;
 const CvarRegistry = core.CvarRegistry;
 
-/// Plain data in metres, seconds, and degrees. Defaults feel roughly like
-/// Counter-Strike 1.6, converted at 1 HL unit = 0.0254 m. The client must
-/// predict with the server's values, so the cvars are replicated.
+/// Plain data in metres, seconds, and degrees. Defaults are round values
+/// tuned to feel like Counter-Strike 1.6, not converted from it. The client
+/// must predict with the server's values, so the cvars are replicated.
 pub const MovementParams = @This();
 
-/// Downward acceleration, m/s² (CS: 800 u/s²).
-gravity: f32 = 20.32,
-/// Ground speed before walk, duck, or weapon scaling, m/s (CS knife: 250 u/s).
-run_speed: f32 = 6.35,
-/// Hard cap on wish speed after every scale, m/s (CS `sv_maxspeed`: 320 u/s).
-max_speed: f32 = 8.128,
-/// Hard cap on each velocity component, m/s (CS `sv_maxvelocity`: 2000 u/s).
-max_velocity: f32 = 50.8,
-/// Fraction of run speed while the walk button is held (CS: 0.52).
-walk_speed_scale: f32 = 0.52,
-/// Fraction of run speed while ducked (CS: 0.333).
+/// Downward acceleration, m/s². About twice real gravity: short, snappy jumps.
+gravity: f32 = 20,
+/// Ground speed before walk, duck, or weapon scaling, m/s.
+run_speed: f32 = 6.4,
+/// Hard cap on wish speed after every scale, m/s.
+max_speed: f32 = 8,
+/// Hard cap on each velocity component, m/s.
+max_velocity: f32 = 50,
+/// Fraction of run speed while the walk button is held.
+walk_speed_scale: f32 = 0.5,
+/// Fraction of run speed while ducked.
 duck_speed_scale: f32 = 0.333,
 
-/// Ground acceleration, in wish speeds per second (CS `sv_accelerate`: 5).
+/// Ground acceleration, in wish speeds per second.
 ground_accel: f32 = 5,
-/// Air acceleration, in wish speeds per second (CS `sv_airaccelerate`: 10).
+/// Air acceleration, in wish speeds per second.
 air_accel: f32 = 10,
 /// Wish speed cap in the air, m/s; a low cap is what makes air strafing
-/// work (CS: 30 u/s).
-air_speed_cap: f32 = 0.762,
-/// Ground friction, in speed lost per second per unit of speed (CS `sv_friction`: 4).
+/// and bunnyhopping work.
+air_speed_cap: f32 = 0.75,
+/// Ground friction, in speed lost per second per unit of speed.
 friction: f32 = 4,
-/// Friction treats slower speeds as this one, so the player stops quickly,
-/// m/s (CS `sv_stopspeed`: 75 u/s).
-stop_speed: f32 = 1.905,
-/// Friction multiplier at a ledge with a drop beyond it (CS `edgefriction`: 2).
+/// Friction treats slower speeds as this one, so the player stops quickly, m/s.
+stop_speed: f32 = 2,
+/// Friction multiplier at a ledge with a drop beyond it.
 edge_friction: f32 = 2,
 
-/// Jump apex height on flat ground, m; the take-off speed follows from
-/// `gravity` (CS: 45 u).
-jump_height: f32 = 1.143,
+/// Upward take-off speed of a jump, m/s. Jump height is
+/// `jump_speed² / (2 × gravity)`: 1.16 m with the defaults.
+jump_speed: f32 = 6.8,
 /// Jumping with horizontal speed above this many run speeds triggers the
-/// bunnyhop cap; 0 disables it (CS: 1.2).
+/// bunnyhop cap; 0 disables it.
 bhop_cap_scale: f32 = 1.2,
 /// When the bunnyhop cap triggers, horizontal speed drops to this fraction
-/// of the cap (CS: 0.65).
+/// of the cap.
 bhop_cap_kept: f32 = 0.65,
 /// Fraction of ground and jump speed lost right after landing from a
-/// jump, fading over `landing_recovery_seconds` (CS: 0.19).
-landing_slowdown: f32 = 0.19,
-/// How long the landing slowdown takes to fade, s (CS: 1.315 s).
-landing_recovery_seconds: f32 = 1.315,
+/// jump, fading over `landing_recovery_seconds`.
+landing_slowdown: f32 = 0.2,
+/// How long the landing slowdown takes to fade, s.
+landing_recovery_seconds: f32 = 1.3,
 /// Holding jump jumps again on the landing tick.
 autohop: bool = false,
 /// How long a jump press waits to fire if it cannot yet, s, rounded to
 /// whole ticks; 0 fires only on the press's own tick.
 jump_buffer_seconds: f32 = 0,
 
-/// Time from standing to fully ducked on the ground, s (CS: 0.4 s).
+/// Time from standing to fully ducked on the ground, s.
 duck_seconds: f32 = 0.4,
-/// Collision capsule radius, m (CS: 16 u half-width).
-hull_radius: f32 = 0.4064,
-/// Standing collision height, m (CS: 72 u).
-standing_height: f32 = 1.8288,
-/// Ducked collision height, m (CS: 36 u).
-ducked_height: f32 = 0.9144,
-/// Standing eye height above the feet, m (CS: 53 u).
-standing_eye_height: f32 = 1.3462,
-/// Ducked eye height above the feet, m (CS: 30 u).
-ducked_eye_height: f32 = 0.762,
+/// Collision capsule radius, m.
+hull_radius: f32 = 0.4,
+/// Standing collision height, m.
+standing_height: f32 = 1.8,
+/// Ducked collision height, m.
+ducked_height: f32 = 0.9,
+/// Standing eye height above the feet, m.
+standing_eye_height: f32 = 1.65,
+/// Ducked eye height above the feet, m.
+ducked_eye_height: f32 = 0.8,
 
-/// Tallest ledge walked up without jumping, m (CS: 18 u).
-step_height: f32 = 0.4572,
-/// Steepest walkable slope, degrees; steeper ground slides the player
-/// (CS: ground normal y 0.7, about 45.57°).
-max_slope_degrees: f32 = 45.57,
-/// Highest pitch up or down, degrees (CS: 89°).
+/// Tallest ledge walked up without jumping, m.
+step_height: f32 = 0.45,
+/// Steepest walkable slope, degrees; steeper ground slides the player.
+max_slope_degrees: f32 = 45,
+/// Highest pitch up or down, degrees.
 max_pitch_degrees: f32 = 89,
 
 /// Console text and valid range for one parameter. Bounds apply to `f32`
@@ -105,7 +103,7 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .friction = .{ .description = "Ground friction (speed lost per second per unit of speed)" },
     .stop_speed = .{ .description = "Friction treats slower speeds as this one (m/s)" },
     .edge_friction = .{ .description = "Friction multiplier at a ledge with a drop" },
-    .jump_height = .{ .description = "Jump apex height on flat ground (m)" },
+    .jump_speed = .{ .description = "Upward take-off speed of a jump (m/s)" },
     .bhop_cap_scale = .{ .description = "Bunnyhop cap in run speeds; 0 disables it" },
     .bhop_cap_kept = .{ .description = "Fraction of the bunnyhop cap kept when it triggers", .max = 1 },
     .landing_slowdown = .{ .description = "Fraction of speed lost right after landing a jump", .max = 1 },
@@ -204,7 +202,7 @@ fn toValue(x: anytype) Cvar.Value {
 }
 
 /// The f64 nearest the shortest decimal that reads back as `x`, so cvars
-/// show `20.32` instead of the f32's exact `20.31999969482422`.
+/// show `6.4` instead of the f32's exact `6.400000095367432`.
 fn widen(x: f32) f64 {
     var buf: [32]u8 = undefined;
     const text = std.fmt.bufPrint(&buf, "{d}", .{x}) catch unreachable; // an f32 prints in under 32 bytes
@@ -246,10 +244,10 @@ test "cvars default to the base values and override them" {
     var reg = CvarRegistry.init(testing.allocator);
     defer reg.deinit();
     var base: MovementParams = .{};
-    try base.set("jump_height", .{ .floating = 2 });
+    try base.set("jump_speed", .{ .floating = 8 });
     try registerCvars(&reg, base);
 
-    try testing.expectEqual(20.32, reg.get("sv_gravity").?.value.floating);
+    try testing.expectEqual(6.4, reg.get("sv_run_speed").?.value.floating);
     try testing.expectEqual(base, try fromCvars(&reg));
 
     try reg.setFromString("sv_friction", "6");
@@ -258,7 +256,7 @@ test "cvars default to the base values and override them" {
     const params = try fromCvars(&reg);
     try testing.expectEqual(6, params.friction);
     try testing.expect(params.autohop);
-    try testing.expectEqual(2, params.jump_height);
+    try testing.expectEqual(8, params.jump_speed);
     try testing.expectEqual(base.duck_speed_scale, params.duck_speed_scale);
 }
 
