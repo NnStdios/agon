@@ -148,3 +148,5 @@ Dump new ideas here. When one grows, give it its own section above.
 - Modding documentation site generated from the host API definition
 - Per-character text animation (letters popping in as typed, other effects); only if it costs nothing measurable. Text already draws one quad per glyph (TODO 3.9)
 - Smooth caret/cursor in input fields: real animated motion between positions, not a shader trail
+- UI animation timelines: chain and stagger tweens and springs (TODO 10.8) for menu transitions such as fades, slides, and list items arriving one by one
+- Console argument completion: map names, cvar values, key names for `bind`, building on the suggestion box (TODO 10.9)

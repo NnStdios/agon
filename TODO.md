@@ -524,6 +524,24 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Do: give `SystemFonts` a Windows lookup for the default UI font, on the same background worker as the Linux fontconfig lookup; other OSes keep reporting no font.
   - Done when: the Windows client logs the system font it found and switches to it; Linux and the Wine smoke run are unaffected.
 
+- [ ] **10.8 Easing curves, springs, and overscroll**
+  - Files: `src/core/math/easing.zig`, `src/core/math/CubicBezier.zig`, `src/core/math/Spring.zig`, `src/ui/SmoothScroll.zig`, `src/ui/Console.zig`.
+  - Do: an `Easing` union with every curve from easings.net (sine, quad, cubic, quart, quint, expo, circ, back, elastic, bounce, each as in, out, and in-out), linear, and a CSS-style `cubic_bezier` (solve x for t with Newton steps and a bisection fallback). One `apply(t)` for t in 0..1.
+  - Do: a damped `Spring` (stiffness, damping, mass) stepped by `dt` with a stable integrator, which keeps its velocity when the target moves mid-motion and settles within a threshold.
+  - Do: a `Motion` that is either a tween (an `Easing` over a duration, restarting from the current position when the target moves) or a spring. `SmoothScroll` is driven by a `Motion`; the default is expo out, matching today's feel.
+  - Do: parse a `Motion` from text (`expo_out`, `cubic_bezier 0.25 0.1 0.25 1`, `spring 300 30`) for a client cvar `ui_motion` plus a duration cvar for tweens, used by the console and every eased UI element; changes apply live.
+  - Do: the console slides open and closed with `ui_motion`.
+  - Do: overscroll in `SmoothScroll`: wheel input past either end pushes into a rubber-band margin with growing resistance, capped at a fraction of the view height, and the position returns to the edge once input stops. Tweens return smoothly; a spring adds a bounce.
+  - Done when: tests: every curve maps 0 to 0 and 1 to 1; `cubic_bezier 0 0 1 1` is linear and CSS `ease` matches known samples; a spring settles on its target and gives the same path at different frame rates within a tolerance; overscroll returns to the edge; motion parsing accepts the forms above and rejects bad input. The human tries a few curves and a spring in the console.
+
+- [ ] **10.9 Console suggestions while typing**
+  - Files: `src/ui/Console.zig`, `src/ui/Completion.zig`, `src/client/console_keys.zig`.
+  - Do: a suggestion box floating just below the console's bottom edge that updates as you type: commands and cvars matching the first word, each with its description or current cvar value, a few rows plus a "+N more" line. Hidden while the line is empty, nothing matches, or the first word is finished (a space follows it).
+  - Do: Tab puts the next suggestion in the input line and Shift+Tab the previous, wrapping around; typing or editing ends the cycle and refilters. This replaces today's Tab (fill in the shared start and list matches in the scrollback).
+  - Do: Up/Down stay on history and already return the line being typed after the newest entry; keep that.
+  - Do: key events carry no modifier state, so `console_keys.route` tracks Shift from shift/rshift presses and releases (releases still reach binds).
+  - Done when: tests for cycling forward, backward, wrapping, and resetting on typing, and for Shift tracking; in the client the box follows typing and Tab/Shift+Tab cycle.
+
 ---
 
 Container images, module downloading, replays, voice chat, bots, anti-cheat and more are in `ROADMAP.md`.
