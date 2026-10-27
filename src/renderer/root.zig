@@ -7,13 +7,15 @@ const vulkan_bindings = @import("vulkan");
 
 /// The Vulkan backend.
 pub const vulkan = struct {
-    /// Instance, chosen GPU, and logical device, created together.
-    pub const Context = @import("vulkan/Context.zig");
+    /// Device context, surface, swapchain, and frames for one window.
+    pub const Backend = @import("vulkan/Backend.zig");
 };
 
 test {
-    _ = &vulkan.Context;
+    _ = &vulkan.Backend;
+    _ = @import("vulkan/Context.zig");
     _ = @import("vulkan/PhysicalDevice.zig");
+    _ = @import("vulkan/Swapchain.zig");
 }
 
 test "zpool compiles on this Zig version" {

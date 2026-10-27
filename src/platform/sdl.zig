@@ -4,7 +4,6 @@
 const c = @import("sdl3");
 
 pub const Window = c.Window;
-pub const Renderer = c.Renderer;
 pub const Event = c.Event;
 pub const init = c.init;
 pub const quit = c.quit;
@@ -16,10 +15,6 @@ pub const getWindowSize = c.getWindowSize;
 pub const getWindowSizeInPixels = c.getWindowSizeInPixels;
 pub const getCurrentVideoDriver = c.getCurrentVideoDriver;
 pub const getWindowDisplayScale = c.getWindowDisplayScale;
-pub const createRenderer = c.createRenderer;
-pub const destroyRenderer = c.destroyRenderer;
-pub const renderClear = c.renderClear;
-pub const renderPresent = c.renderPresent;
 pub const pollEvent = c.pollEvent;
 pub const Scancode = c.Scancode;
 pub const button_left = c.button_left;

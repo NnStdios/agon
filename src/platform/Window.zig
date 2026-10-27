@@ -15,7 +15,7 @@ const log = core.log;
 pub const Window = @This();
 
 /// Startup failures; the SDL reason is logged before returning.
-pub const Error = error{ VideoInitFailed, WindowCreateFailed, PlaceholderFailed };
+pub const Error = error{ VideoInitFailed, WindowCreateFailed, SurfaceCreateFailed };
 
 /// A size in logical units (`Window.size`) or physical pixels
 /// (`Window.pixel_size`).
@@ -32,9 +32,6 @@ pub const Config = struct {
 };
 
 handle: *sdl.Window,
-/// Clears the window to black so Wayland maps it before the Vulkan
-/// swapchain exists; SDL forbids mixing it with Vulkan on one window.
-placeholder: *sdl.Renderer,
 /// Logical size; mouse coordinates and UI layout use this.
 size: Size,
 /// Drawable size in physical pixels; the swapchain uses this.
@@ -46,8 +43,8 @@ close_requested: bool = false,
 /// Whether the cursor is hidden and motion reported raw (`setRelativeMouse`).
 relative_mouse: bool = false,
 
-/// Initialises SDL video and opens a visible, resizable, high-DPI window.
-/// Call this first at startup so the window appears before slow work.
+/// Initialises SDL video and opens a resizable, high-DPI Vulkan window.
+/// Wayland shows it on the first presented frame, so present one early.
 pub fn init(config: Config) Error!Window {
     // Normal priority, so a user's SDL_VIDEO_DRIVER environment variable still wins;
     // SDL reports that override as a failure, which is expected and ignored.
@@ -61,20 +58,14 @@ pub fn init(config: Config) Error!Window {
     const handle = sdl.createWindow(config.title, @intCast(config.width), @intCast(config.height), .{
         .resizable = true,
         .high_pixel_density = true,
+        .vulkan = true,
     }) catch {
         log.err(.platform, "window creation failed: {s}", .{sdlError()});
         return error.WindowCreateFailed;
     };
-    errdefer sdl.destroyWindow(handle);
-
-    const placeholder = sdl.createRenderer(handle, "software") catch {
-        log.err(.platform, "placeholder renderer failed: {s}", .{sdlError()});
-        return error.PlaceholderFailed;
-    };
 
     var window = Window{
         .handle = handle,
-        .placeholder = placeholder,
         .size = .{ .width = config.width, .height = config.height },
         .pixel_size = .{ .width = config.width, .height = config.height },
         .display_scale = 1.0,
@@ -82,7 +73,6 @@ pub fn init(config: Config) Error!Window {
     window.refreshSize();
     window.refreshPixelSize();
     window.refreshDisplayScale();
-    window.presentPlaceholder();
     logDriver();
     log.info(.platform, "window {d}x{d} ({d}x{d} px, scale {d:.2})", .{
         window.size.width,       window.size.height,
@@ -94,7 +84,6 @@ pub fn init(config: Config) Error!Window {
 
 /// Destroys the window and shuts SDL down.
 pub fn deinit(window: *Window) void {
-    sdl.destroyRenderer(window.placeholder);
     sdl.destroyWindow(window.handle);
     sdl.quit();
 }
@@ -126,6 +115,22 @@ pub fn setTextInput(window: *Window, enabled: bool) void {
     result catch log.warn(.platform, "text input change failed: {s}", .{sdlError()});
 }
 
+/// Creates a Vulkan surface for this window. `instance` is the raw
+/// `VkInstance`, created with `VulkanLibrary.instanceExtensions`; returns
+/// the raw `VkSurfaceKHR`, destroyed with `destroyVulkanSurface`.
+pub fn createVulkanSurface(window: *Window, instance: usize) Error!u64 {
+    const surface = sdl.vk.createSurface(window.handle, @fromBackingInt(@intCast(instance)), null) catch {
+        log.err(.platform, "Vulkan surface creation failed: {s}", .{sdlError()});
+        return error.SurfaceCreateFailed;
+    };
+    return @backingInt(surface);
+}
+
+/// Destroys a surface from `createVulkanSurface`; call before `deinit`.
+pub fn destroyVulkanSurface(_: *Window, instance: usize, surface: u64) void {
+    sdl.vk.destroySurface(@fromBackingInt(@intCast(instance)), @fromBackingInt(@intCast(surface)), null);
+}
+
 fn handleEvent(window: *Window, event: *const sdl.Event) void {
     switch (event.type) {
         .quit, .window_close_requested => window.close_requested = true,
@@ -133,10 +138,8 @@ fn handleEvent(window: *Window, event: *const sdl.Event) void {
             window.refreshSize();
             log.debug(.platform, "window resized to {d}x{d}", .{ window.size.width, window.size.height });
         },
-        .window_exposed => window.presentPlaceholder(),
         .window_pixel_size_changed => {
             window.refreshPixelSize();
-            window.presentPlaceholder();
             log.debug(.platform, "drawable resized to {d}x{d} px", .{ window.pixel_size.width, window.pixel_size.height });
         },
         .window_display_scale_changed => {
@@ -145,15 +148,6 @@ fn handleEvent(window: *Window, event: *const sdl.Event) void {
         },
         else => {},
     }
-}
-
-fn presentPlaceholder(window: *Window) void {
-    sdl.renderClear(window.placeholder) catch {
-        log.warn(.platform, "placeholder clear failed: {s}", .{sdlError()});
-        return;
-    };
-    sdl.renderPresent(window.placeholder) catch
-        log.warn(.platform, "placeholder present failed: {s}", .{sdlError()});
 }
 
 fn refreshSize(window: *Window) void {

@@ -23,6 +23,9 @@ comptime {
 /// Most ticks simulated per frame before the loop drops time instead.
 const max_catch_up_ticks = 8;
 
+/// The colour the window clears to until the game draws something.
+const clear_color: renderer.vulkan.Backend.Color = .{ 0.02, 0.02, 0.025, 1.0 };
+
 /// Run at startup when present in the game tree.
 const autoexec_path = "autoexec.cfg";
 
@@ -32,17 +35,19 @@ pub fn main() u8 {
     core.log.init();
     core.log.info(.client, "agon client starting", .{});
 
-    // Opened first so the window shows before any slow initialisation.
+    // Window and first frame come before anything else, so the window shows early.
     var window = platform.Window.init(.{}) catch return 1;
     defer window.deinit();
-    const window_shown = std.Io.Timestamp.now(io, .awake);
+    const window_created = std.Io.Timestamp.now(io, .awake);
 
     const gpa = std.heap.smp_allocator;
 
     var vulkan_library = platform.VulkanLibrary.init() catch return 1;
     defer vulkan_library.deinit();
-    const gpu = renderer.vulkan.Context.create(gpa, &vulkan_library) catch return 1;
-    defer gpu.destroy(gpa);
+    const backend = renderer.vulkan.Backend.create(gpa, &vulkan_library, &window) catch return 1;
+    defer backend.destroy();
+    _ = backend.drawFrame(clear_color) catch return 1;
+    const first_frame = std.Io.Timestamp.now(io, .awake);
 
     var cvars = core.CvarRegistry.init(gpa);
     defer cvars.deinit();
@@ -86,7 +91,7 @@ pub fn main() u8 {
         console.flush() catch {};
     }
 
-    logStartup(start, window_shown, std.Io.Timestamp.now(io, .awake));
+    logStartup(start, window_created, first_frame, std.Io.Timestamp.now(io, .awake));
 
     var events: std.ArrayList(platform.InputEvent) = .empty;
     defer events.deinit(gpa);
@@ -109,7 +114,8 @@ pub fn main() u8 {
         if (step.dropped > 0) core.log.warn(.client, "fell behind, dropped {d} ticks", .{step.dropped});
         for (0..step.ticks) |_| tick(&rate_log);
         rate_log.frame(elapsed_ns);
-        // step.alpha feeds render interpolation once the renderer exists.
+        // step.alpha feeds render interpolation once something is drawn.
+        _ = backend.drawFrame(clear_color) catch return 1;
         platform.Clock.sleep(accumulator.nsUntilNextTick());
     }
     core.log.info(.client, "window closed, shutting down", .{});
@@ -136,10 +142,11 @@ fn syncRelativeMouse(window: *platform.Window, cvars: *const core.CvarRegistry) 
 }
 
 /// Logs how long startup took from `main`, so regressions are visible in
-/// every run: until the window was shown, and until the loop could start.
-fn logStartup(start: std.Io.Timestamp, window_shown: std.Io.Timestamp, ready: std.Io.Timestamp) void {
-    core.log.info(.client, "startup: window shown in {d:.1} ms, ready in {d:.1} ms", .{
-        msBetween(start, window_shown), msBetween(start, ready),
+/// every run: until the window existed, until its first frame was presented
+/// (when it becomes visible), and until the loop could start.
+fn logStartup(start: std.Io.Timestamp, window_created: std.Io.Timestamp, first_frame: std.Io.Timestamp, ready: std.Io.Timestamp) void {
+    core.log.info(.client, "startup: window created in {d:.1} ms, first frame in {d:.1} ms, ready in {d:.1} ms", .{
+        msBetween(start, window_created), msBetween(start, first_frame), msBetween(start, ready),
     });
 }
 
