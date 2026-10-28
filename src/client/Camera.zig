@@ -24,12 +24,12 @@ pub const Sensitivity = struct {
     /// Degrees of pitch per mouse count, before `scale`; negative inverts the mouse.
     pitch_degrees: f32 = 0.022,
 
-    /// Reads `sensitivity`, `m_yaw`, and `m_pitch`, registered by `registerCvars`.
+    /// Reads `mouse_sensitivity`, `mouse_yaw_degrees_per_count`, and `mouse_pitch_degrees_per_count`, registered by `registerCvars`.
     pub fn fromCvars(cvars: *const core.CvarRegistry) Sensitivity {
         return .{
-            .scale = floatCvar(cvars, "sensitivity"),
-            .yaw_degrees = floatCvar(cvars, "m_yaw"),
-            .pitch_degrees = floatCvar(cvars, "m_pitch"),
+            .scale = floatCvar(cvars, "mouse_sensitivity"),
+            .yaw_degrees = floatCvar(cvars, "mouse_yaw_degrees_per_count"),
+            .pitch_degrees = floatCvar(cvars, "mouse_pitch_degrees_per_count"),
         };
     }
 };
@@ -43,20 +43,20 @@ pitch: f32 = 0,
 pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     const defaults: Sensitivity = .{};
     _ = try cvars.register(.{
-        .name = "sensitivity",
+        .name = "mouse_sensitivity",
         .description = "Mouse sensitivity, as in CS",
         .flags = .initOne(.client),
         .default = .{ .floating = defaults.scale },
         .min = 0,
     });
     _ = try cvars.register(.{
-        .name = "m_yaw",
+        .name = "mouse_yaw_degrees_per_count",
         .description = "Degrees of turn per mouse count, before sensitivity",
         .flags = .initOne(.client),
         .default = .{ .floating = defaults.yaw_degrees },
     });
     _ = try cvars.register(.{
-        .name = "m_pitch",
+        .name = "mouse_pitch_degrees_per_count",
         .description = "Degrees of look up or down per mouse count, before sensitivity; negative inverts",
         .flags = .initOne(.client),
         .default = .{ .floating = defaults.pitch_degrees },
@@ -64,7 +64,7 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
 }
 
 /// Turns by a mouse motion of `dx` right and `dy` down, in mouse counts,
-/// keeping pitch within ±`max_pitch_degrees`.
+/// keeping pitch within ±`look_pitch_degrees_max`.
 pub fn look(camera: *Camera, dx: f32, dy: f32, sensitivity: Sensitivity, max_pitch_degrees: f32) void {
     const max_pitch = angles.toRadians(max_pitch_degrees);
     camera.yaw = angles.wrapRadians(camera.yaw + angles.toRadians(dx * sensitivity.scale * sensitivity.yaw_degrees));

@@ -117,10 +117,10 @@ pub fn register(self: *CommandRegistry, spec: Spec) Error!void {
     });
 }
 
-/// Registers the built-ins: `help`, `cvarlist`, `echo`, `exec`.
+/// Registers the built-ins: `help`, `cvar_list`, `echo`, `exec`.
 pub fn registerBuiltins(self: *CommandRegistry) Error!void {
     try self.register(.{ .name = "help", .description = "list commands, or show one: help [name]", .handler = cmdHelp });
-    try self.register(.{ .name = "cvarlist", .description = "list cvars in registration order, optionally by prefix", .handler = cmdCvarlist });
+    try self.register(.{ .name = "cvar_list", .description = "list cvars in registration order, optionally by prefix", .handler = cmdCvarlist });
     try self.register(.{ .name = "echo", .description = "print the arguments", .handler = cmdEcho });
     try self.register(.{ .name = "exec", .description = "run every line of a file as console input", .handler = cmdExec });
 }
@@ -287,7 +287,7 @@ fn writeCommandLine(name: []const u8, description: []const u8, out: *std.Io.Writ
 
 fn cmdCvarlist(self: *CommandRegistry, _: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) RunError!void {
     if (args.len > 1) {
-        try out.writeAll("usage: cvarlist [prefix]\n");
+        try out.writeAll("usage: cvar_list [prefix]\n");
         return;
     }
     var it = self.cvars.cvars.iterator();
@@ -395,7 +395,7 @@ const FailingWriter = struct {
 /// registries (the command registry must point at the caller's cvar
 /// registry, not a helper's).
 fn setup(cvars: *CvarRegistry, commands: *CommandRegistry) !void {
-    _ = try cvars.register(.{ .name = "sv_tickrate", .description = "Simulation ticks per second", .default = .{ .integer = 128 }, .min = 1, .max = 1000 });
+    _ = try cvars.register(.{ .name = "sv_tick_rate", .description = "Simulation ticks per second", .default = .{ .integer = 128 }, .min = 1, .max = 1000 });
     _ = try cvars.register(.{ .name = "cl_fov", .default = .{ .floating = 90.0 } });
     _ = try cvars.register(.{ .name = "motd", .default = .{ .string = "" } });
     try commands.registerBuiltins();
@@ -431,7 +431,7 @@ test "CommandRegistry rejects duplicate and invalid names" {
     try setup(&cvars, &commands);
 
     try commands.register(.{ .name = "+attack", .handler = Fixture.record });
-    try commands.register(.{ .name = "-back", .handler = Fixture.record });
+    try commands.register(.{ .name = "-move_back", .handler = Fixture.record });
     try std.testing.expectError(error.DuplicateName, commands.register(.{ .name = "echo", .handler = Fixture.record }));
     try std.testing.expectError(error.InvalidName, commands.register(.{ .name = "", .handler = Fixture.record }));
     try std.testing.expectError(error.InvalidName, commands.register(.{ .name = "has space", .handler = Fixture.record }));
@@ -449,9 +449,9 @@ test "CommandRegistry lookup is case-sensitive" {
     defer std.testing.allocator.free(got);
     try std.testing.expectEqualStrings("error: unknown command or cvar: HELP\n", got);
 
-    const got2 = try outputOf(&commands, "SV_TICKRATE");
+    const got2 = try outputOf(&commands, "SV_TICK_RATE");
     defer std.testing.allocator.free(got2);
-    try std.testing.expectEqualStrings("error: unknown command or cvar: SV_TICKRATE\n", got2);
+    try std.testing.expectEqualStrings("error: unknown command or cvar: SV_TICK_RATE\n", got2);
 }
 
 test "CommandRegistry rejects names shadowing a cvar" {
@@ -462,7 +462,7 @@ test "CommandRegistry rejects names shadowing a cvar" {
     try setup(&cvars, &commands);
 
     try std.testing.expectError(error.DuplicateName, commands.register(.{ .name = "motd", .handler = Fixture.record }));
-    try std.testing.expectError(error.DuplicateName, commands.register(.{ .name = "sv_tickrate", .handler = Fixture.record }));
+    try std.testing.expectError(error.DuplicateName, commands.register(.{ .name = "sv_tick_rate", .handler = Fixture.record }));
 
     const got = try outputOf(&commands, "motd hello");
     defer std.testing.allocator.free(got);
@@ -476,9 +476,9 @@ test "CommandRegistry cvar get prints value, description, and default" {
     defer commands.deinit();
     try setup(&cvars, &commands);
 
-    const got = try outputOf(&commands, "sv_tickrate");
+    const got = try outputOf(&commands, "sv_tick_rate");
     defer std.testing.allocator.free(got);
-    try std.testing.expectEqualStrings("sv_tickrate 128 # Simulation ticks per second (default 128)\n", got);
+    try std.testing.expectEqualStrings("sv_tick_rate 128 # Simulation ticks per second (default 128)\n", got);
 
     const got2 = try outputOf(&commands, "cl_fov");
     defer std.testing.allocator.free(got2);
@@ -496,26 +496,26 @@ test "CommandRegistry cvar set applies and reports failures without changing the
     defer commands.deinit();
     try setup(&cvars, &commands);
 
-    const got = try outputOf(&commands, "sv_tickrate 64");
+    const got = try outputOf(&commands, "sv_tick_rate 64");
     defer std.testing.allocator.free(got);
-    try std.testing.expectEqualStrings("sv_tickrate 64 # Simulation ticks per second (default 128)\n", got);
-    try std.testing.expectEqual(@as(i64, 64), cvars.get("sv_tickrate").?.value.integer);
+    try std.testing.expectEqualStrings("sv_tick_rate 64 # Simulation ticks per second (default 128)\n", got);
+    try std.testing.expectEqual(@as(i64, 64), cvars.get("sv_tick_rate").?.value.integer);
 
-    const too_low = try outputOf(&commands, "sv_tickrate 0");
+    const too_low = try outputOf(&commands, "sv_tick_rate 0");
     defer std.testing.allocator.free(too_low);
-    try std.testing.expectEqualStrings("error: sv_tickrate out of range [1, 1000]\n", too_low);
+    try std.testing.expectEqualStrings("error: sv_tick_rate out of range [1, 1000]\n", too_low);
 
-    const not_int = try outputOf(&commands, "sv_tickrate abc");
+    const not_int = try outputOf(&commands, "sv_tick_rate abc");
     defer std.testing.allocator.free(not_int);
-    try std.testing.expectEqualStrings("error: invalid value for sv_tickrate\n", not_int);
+    try std.testing.expectEqualStrings("error: invalid value for sv_tick_rate\n", not_int);
 
-    const extra = try outputOf(&commands, "sv_tickrate 1 2");
+    const extra = try outputOf(&commands, "sv_tick_rate 1 2");
     defer std.testing.allocator.free(extra);
-    try std.testing.expectEqualStrings("error: sv_tickrate: expected one value (quote values with spaces)\n", extra);
+    try std.testing.expectEqualStrings("error: sv_tick_rate: expected one value (quote values with spaces)\n", extra);
 
-    const quoted = try outputOf(&commands, "\"sv_tickrate\" 0");
+    const quoted = try outputOf(&commands, "\"sv_tick_rate\" 0");
     defer std.testing.allocator.free(quoted);
-    try std.testing.expectEqualStrings("error: sv_tickrate out of range [1, 1000]\n", quoted);
+    try std.testing.expectEqualStrings("error: sv_tick_rate out of range [1, 1000]\n", quoted);
 
     _ = try cvars.register(.{ .name = "rate", .default = .{ .integer = 25000 }, .min = 1 });
     const min_only = try outputOf(&commands, "rate 0");
@@ -527,7 +527,7 @@ test "CommandRegistry cvar set applies and reports failures without changing the
     defer std.testing.allocator.free(max_only);
     try std.testing.expectEqualStrings("error: fov_max out of range [-inf, 100]\n", max_only);
 
-    try std.testing.expectEqual(@as(i64, 64), cvars.get("sv_tickrate").?.value.integer);
+    try std.testing.expectEqual(@as(i64, 64), cvars.get("sv_tick_rate").?.value.integer);
 }
 
 test "CommandRegistry readonly cvar reports readonly" {
@@ -575,12 +575,12 @@ test "CommandRegistry help lists and shows one command" {
     const all = try outputOf(&commands, "help");
     defer std.testing.allocator.free(all);
     try std.testing.expect(std.mem.indexOf(u8, all, "echo - print the arguments\n") != null);
-    try std.testing.expect(std.mem.indexOf(u8, all, "cvarlist - ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, all, "cvar_list - ") != null);
     try std.testing.expect(std.mem.indexOf(u8, all, "record - records its args\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, all, "\nnodesc\n") != null);
 }
 
-test "CommandRegistry cvarlist is registration-ordered with a prefix filter" {
+test "CommandRegistry cvar_list is registration-ordered with a prefix filter" {
     var cvars = CvarRegistry.init(std.testing.allocator);
     defer cvars.deinit();
     var commands = CommandRegistry.init(std.testing.allocator, &cvars);
@@ -588,13 +588,13 @@ test "CommandRegistry cvarlist is registration-ordered with a prefix filter" {
     try setup(&cvars, &commands);
     _ = try cvars.register(.{ .name = "sv_lan", .default = .{ .boolean = false } });
 
-    const filtered = try outputOf(&commands, "cvarlist sv_");
+    const filtered = try outputOf(&commands, "cvar_list sv_");
     defer std.testing.allocator.free(filtered);
-    try std.testing.expectEqualStrings("sv_tickrate 128 # Simulation ticks per second\nsv_lan false\n", filtered);
+    try std.testing.expectEqualStrings("sv_tick_rate 128 # Simulation ticks per second\nsv_lan false\n", filtered);
 
-    const all = try outputOf(&commands, "cvarlist");
+    const all = try outputOf(&commands, "cvar_list");
     defer std.testing.allocator.free(all);
-    const tick = std.mem.indexOf(u8, all, "sv_tickrate").?;
+    const tick = std.mem.indexOf(u8, all, "sv_tick_rate").?;
     const fov = std.mem.indexOf(u8, all, "cl_fov").?;
     const motd = std.mem.indexOf(u8, all, "motd").?;
     const lan = std.mem.indexOf(u8, all, "sv_lan").?;
@@ -618,7 +618,7 @@ test "CommandRegistry echo joins arguments and prints empty lines" {
 }
 
 test "CommandRegistry exec runs file lines with per-line errors" {
-    var fs = FakeFs{ .content = "sv_tickrate 64\n\nnope 1\n" };
+    var fs = FakeFs{ .content = "sv_tick_rate 64\n\nnope 1\n" };
     var cvars = CvarRegistry.init(std.testing.allocator);
     defer cvars.deinit();
     var commands = CommandRegistry.init(std.testing.allocator, &cvars);
@@ -628,9 +628,9 @@ test "CommandRegistry exec runs file lines with per-line errors" {
 
     const got = try outputOf(&commands, "exec test.cfg");
     defer std.testing.allocator.free(got);
-    try std.testing.expect(std.mem.indexOf(u8, got, "sv_tickrate 64 # Simulation ticks per second (default 128)\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, got, "sv_tick_rate 64 # Simulation ticks per second (default 128)\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, got, "test.cfg:3: error: unknown command or cvar: nope\n") != null);
-    try std.testing.expectEqual(@as(i64, 64), cvars.get("sv_tickrate").?.value.integer);
+    try std.testing.expectEqual(@as(i64, 64), cvars.get("sv_tick_rate").?.value.integer);
     try std.testing.expectEqual(@as(usize, 1), fs.reads);
 }
 
@@ -717,7 +717,7 @@ test "CommandRegistry exec prefixes tokenizer failures with file and line" {
 }
 
 test "CommandRegistry exec stops the file when the writer fails" {
-    var fs = FakeFs{ .content = "echo aaaaaaaaaaaaaaaa\nsv_tickrate 64\n" };
+    var fs = FakeFs{ .content = "echo aaaaaaaaaaaaaaaa\nsv_tick_rate 64\n" };
     var cvars = CvarRegistry.init(std.testing.allocator);
     defer cvars.deinit();
     var commands = CommandRegistry.init(std.testing.allocator, &cvars);
@@ -728,7 +728,7 @@ test "CommandRegistry exec stops the file when the writer fails" {
     var buf: [8]u8 = undefined;
     var failing = FailingWriter.init(&buf);
     commands.execute("exec test.cfg", &failing.writer);
-    try std.testing.expectEqual(@as(i64, 128), cvars.get("sv_tickrate").?.value.integer);
+    try std.testing.expectEqual(@as(i64, 128), cvars.get("sv_tick_rate").?.value.integer);
 }
 
 test "CommandRegistry registering during dispatch is safe" {

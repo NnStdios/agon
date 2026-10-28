@@ -38,7 +38,7 @@ pub const InputCommand = extern struct {
         attack: bool = false,
         attack2: bool = false,
         jump: bool = false,
-        duck: bool = false,
+        crouch: bool = false,
         walk: bool = false,
         use: bool = false,
         reload: bool = false,
@@ -49,7 +49,7 @@ pub const InputCommand = extern struct {
     /// Press counts, saturating at 15.
     pub const Presses = packed struct(u8) {
         jump: u4 = 0,
-        duck: u4 = 0,
+        crouch: u4 = 0,
     };
 
     /// `read` failures: running out of input, or a field outside its range.
@@ -163,9 +163,9 @@ test "commands round-trip bit-identically, extremes included" {
             .yaw = std.math.maxInt(u16),
             .pitch = std.math.minInt(i16),
             .buttons = .{ .attack = true, .jump = true, .reload = true },
-            .presses = .{ .jump = 15, .duck = 1 },
+            .presses = .{ .jump = 15, .crouch = 1 },
         },
-        .{ .tick = 1, .forward = -127, .side = 127, .pitch = std.math.maxInt(i16), .buttons = .{ .duck = true, .walk = true, .use = true, .attack2 = true } },
+        .{ .tick = 1, .forward = -127, .side = 127, .pitch = std.math.maxInt(i16), .buttons = .{ .crouch = true, .walk = true, .use = true, .attack2 = true } },
     };
     for (commands) |cmd| try testing.expectEqual(cmd, try roundTrip(cmd));
 }
@@ -175,7 +175,7 @@ test "commands pack back to back at unaligned positions" {
     var w = BitWriter.init(&buf);
     try w.writeBits(1, 3);
     const a: InputCommand = .{ .tick = 7, .forward = 64, .yaw = 1234 };
-    const b: InputCommand = .{ .tick = 8, .side = -5, .presses = .{ .duck = 3 } };
+    const b: InputCommand = .{ .tick = 8, .side = -5, .presses = .{ .crouch = 3 } };
     try a.write(&w);
     try b.write(&w);
     var r = BitReader.init(w.written());

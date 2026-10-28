@@ -50,12 +50,12 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [x] **1.3 Cvars and config files**
   - Files: `src/core/CvarRegistry.zig`, `src/core/Cvar.zig`, `src/core/config_file.zig`.
-  - Do: typed variables (bool, int, float, string) with name, default, description, flags (`server`, `client`, `replicated`, `readonly`), and change callbacks. A config file format (`name value` per line, `#` comments) with load and save. Environment overrides (`AGON_<NAME>`). Register `sv_tickrate` (default 128).
+  - Do: typed variables (bool, int, float, string) with name, default, description, flags (`server`, `client`, `replicated`, `readonly`), and change callbacks. A config file format (`name value` per line, `#` comments) with load and save. Environment overrides (`AGON_<NAME>`). Register `sv_tick_rate` (default 128).
   - Done when: tests for parsing, type validation, flags, env override, save/load round-trip.
 
 - [x] **1.4 Console command system**
   - Files: `src/core/CommandRegistry.zig`, `src/core/tokenizer.zig`.
-  - Do: parse a console line (quoting, multiple args), dispatch to registered commands, treat `name value` as cvar get/set. Built-ins: `help`, `cvarlist`, `echo`, `exec <file>`. No UI yet.
+  - Do: parse a console line (quoting, multiple args), dispatch to registered commands, treat `name value` as cvar get/set. Built-ins: `help`, `cvar_list`, `echo`, `exec <file>`. No UI yet.
   - Done when: tests for tokenizing/quoting and dispatch; a stdin loop in the server can run commands.
 
 - [x] **1.5 Virtual filesystem**
@@ -79,7 +79,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [x] **2.3 Main loop and timing**
   - Files: `src/platform/Clock.zig`, `src/client/TickAccumulator.zig`, `src/client/main.zig`.
-  - Do: a client main loop with a high-resolution clock and a fixed-tick accumulator producing `tick` callbacks at `sv_tickrate` plus a render interpolation alpha. Cap on catch-up ticks to avoid a spiral of death. Remove the per-event input debug log (`logEvent` in `src/client/main.zig`); mouse motion floods it.
+  - Do: a client main loop with a high-resolution clock and a fixed-tick accumulator producing `tick` callbacks at `sv_tick_rate` plus a render interpolation alpha. Cap on catch-up ticks to avoid a spiral of death. Remove the per-event input debug log (`logEvent` in `src/client/main.zig`); mouse motion floods it.
   - Done when: tests for the accumulator (exact tick counts over simulated time, alpha range, catch-up cap); a log shows steady ticks while the window runs.
 
 ---
@@ -167,7 +167,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [x] **3.13 In-game console**
   - Files: `src/ui/Console.zig`, `src/ui/ConsoleHistory.zig`, `src/ui/Completion.zig`.
   - Do: a drop-down console built with our UI: scrollback fed by the logger, input line with history, command execution through `CommandRegistry`, tab completion for commands and cvars. Toggle with a key. The logger's stderr lock serialises sink *writers* only; the render thread reading scrollback needs its own sync (ring buffer with atomic indices, or `tryLock`-and-drop since the sink must not block). The console sets its sink level from a cvar, not the logger's `.debug` default, so release builds stay quiet unless asked otherwise.
-  - Done when: you can open the console, run `cvarlist`, change a cvar, and see log output. Tests for history and completion logic.
+  - Done when: you can open the console, run `cvar_list`, change a cvar, and see log output. Tests for history and completion logic.
 
 ---
 
@@ -218,16 +218,16 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: keep `ground.find` from snapping a player who is moving up (a jump) back onto the ground.
   - Done when: tests: jump height matches `jump_speed² / (2 × gravity)`, landing then jumping, autohop on and off, buffering window edges (just inside, just outside), identical results for identical inputs.
 
-- [x] **4.9 Movement: duck**
-  - Files: `src/sim/movement/duck.zig`.
+- [x] **4.9 Movement: crouch**
+  - Files: `src/sim/movement/crouch.zig`.
   - Do: duck state machine (standing, ducking, ducked, unducking; duck in the air; blocked unduck when there is no room), hull size changes via `CollisionWorld`, speed effects from params.
   - Do: crouchbug: a player falling ducked who unducks at the right moment, with the ground within the legs' reach, lands as if at zero falling speed, so with no landing slowdown and no fall damage; make its timing window a `MovementParams` value.
   - Done when: tests for each transition, unduck blocked under a low ceiling, jumping while ducked.
 
 - [x] **4.10 Movement: steps and slopes**
   - Files: `src/sim/movement/step.zig`, `slide.zig`.
-  - Do: step-up using `step_height`, slope walking limit and sliding on steep slopes, wall sliding, using the collision approach chosen in step 4.5.
-  - Do: apply `edge_friction` when walking toward a ledge with a drop beyond it.
+  - Do: step-up using `step_height_max`, slope walking limit and sliding on steep slopes, wall sliding, using the collision approach chosen in step 4.5.
+  - Do: apply `edge_friction_multiplier` when walking toward a ledge with a drop beyond it.
   - Done when: tests: step up a stair, step up a CS 18 u stair (0.4572 m) and walk a 45.57° CS ramp at default params, blocked by a too-tall step, slide on a steep slope, no sticking in corners.
 
 - [x] **4.11 Playground: rendering a test level**
@@ -238,7 +238,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [x] **4.12 Playground: walking around**
   - Files: `src/client/Camera.zig`, `src/client/LocalPlayer.zig`.
   - Do: mouse look sampled per frame, input sampled into `InputCommand`s per tick, local sim stepping with `PlayerMover`, render interpolation between ticks, movement cvars exposed in the console. Build commands with `InputCommand`'s quantizing helpers (`axisFromFloat`, `yawFromRadians`, `pitchFromRadians`) and count jump/duck presses per tick, saturating at 15; predict from the quantized command, not the raw mouse angles.
-  - Do: place the camera at the feet plus `duck.eyeHeight(params, state.duck_amount)`, interpolated between ticks like the position.
+  - Do: place the camera at the feet plus `crouch.eyeHeight(params, state.crouch_amount)`, interpolated between ticks like the position.
   - Do: replace the fixed `overview_camera` in `src/client/main.zig` with the player's camera, spawn the player in `TestLevel` and move it against `TestLevel.collision`, and stop drawing `ui.TestScreen` over the level.
   - Done when: you can walk, jump, duck, and strafe in the test level at any frame rate with smooth rendering.
 
@@ -284,7 +284,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **5.8 Dedicated server executable**
   - Files: `src/server/main.zig`, `src/server/Server.zig`.
-  - Do: load config and cvars, run the tick loop at `sv_tickrate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. The 1.4 stdin console loop blocks on reads — move it onto a thread that only pushes complete lines into a queue the tick thread drains and executes (`CvarRegistry`, `CommandRegistry`, and cvar callbacks are not thread-safe, so the console thread must not run commands itself). When the server first reads real environment variables, verify `std.process.Environ.Map.get` matches `CvarRegistry.applyEnvMap`'s lookup against the 0.17 source. Persisting configs needs a VFS write path (`Vfs` only reads today); add `Vfs.write` or a writable mount when configs are first saved. No platform, renderer, or audio links.
+  - Do: load config and cvars, run the tick loop at `sv_tick_rate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. The 1.4 stdin console loop blocks on reads — move it onto a thread that only pushes complete lines into a queue the tick thread drains and executes (`CvarRegistry`, `CommandRegistry`, and cvar callbacks are not thread-safe, so the console thread must not run commands itself). When the server first reads real environment variables, verify `std.process.Environ.Map.get` matches `CvarRegistry.applyEnvMap`'s lookup against the 0.17 source. Persisting configs needs a VFS write path (`Vfs` only reads today); add `Vfs.write` or a writable mount when configs are first saved. No platform, renderer, or audio links.
   - Done when: the server runs headless; the build proves it links no SDL or Vulkan; two test clients can connect.
 
 - [ ] **5.9 Client input sending**
@@ -515,12 +515,12 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Files: `src/client/menu/Settings.zig`.
   - Do: sensitivity, volume, keybinds, video basics, saved to the config file.
   - Do: a present-mode cvar (vsync on as FIFO; off as MAILBOX, else IMMEDIATE where supported) applied by rebuilding the swapchain; it is fixed to FIFO in `src/renderer/vulkan/Swapchain.zig`.
-  - Do: load the saved `vid_mode`, `vid_width`, and `vid_height` before creating the window and open it in that mode, so a fullscreen setting does not first show a windowed frame (the client applies them on the first loop frame today).
+  - Do: load the saved `window_mode`, `window_width`, and `window_height` before creating the window and open it in that mode, so a fullscreen setting does not first show a windowed frame (the client applies them on the first loop frame today).
   - Done when: settings persist across restarts.
 
 - [ ] **10.5 Dedicated server configuration**
   - Files: `src/server/ServerConfig.zig`, `doc/SERVER.md`.
-  - Do: a documented server config file covering tick rate, max players, module list, map rotation, and movement overrides. Tick rate and max players feed `World.Config`. Link `doc/CS_CONVERSION.md` from `doc/SERVER.md` for operators porting CS configs. Movement overrides: apply module tables with `MovementParams.set`, pass the result to `MovementParams.registerCvars` as the base, and build the world's params with `MovementParams.fromCvars` after the config file and environment load. Add `sv_jump_buffer_seconds`, `sv_jump_late_seconds`, `sv_jump_coyote_seconds`, `sv_crouchbug_seconds`, and `sv_duck_cooldown_seconds` mirrors of the five `_ticks` cvars: setting one sets the other through cvar callbacks, converted at `sv_tickrate` and rounded to whole ticks; the tick values stay fixed when the tick rate changes, and the seconds mirrors are recomputed from them.
+  - Do: a documented server config file covering tick rate, max players, module list, map rotation, and movement overrides. Tick rate and max players feed `World.Config`. Link `doc/CS_CONVERSION.md` from `doc/SERVER.md` for operators porting CS configs. Movement overrides: apply module tables with `MovementParams.set`, pass the result to `MovementParams.registerCvars` as the base, and build the world's params with `MovementParams.fromCvars` after the config file and environment load. Add `sv_jump_early_window_seconds`, `sv_jump_late_window_seconds`, `sv_jump_off_edge_window_seconds`, `sv_crouch_soft_landing_window_seconds`, and `sv_crouch_cooldown_seconds` mirrors of the five `_ticks` cvars: setting one sets the other through cvar callbacks, converted at `sv_tick_rate` and rounded to whole ticks; the tick values stay fixed when the tick rate changes, and the seconds mirrors are recomputed from them.
   - Done when: a server is fully configured from config and environment alone.
 
 - [ ] **10.6 Remote admin console**

@@ -61,12 +61,12 @@ pub fn addCallback(reg: *CvarRegistry, name: []const u8, callback: Cvar.Callback
     try cvar.callbacks.append(reg.arena.allocator(), callback);
 }
 
-/// Registers the engine's own cvars (`sv_tickrate`, ...). Call once at
+/// Registers the engine's own cvars (`sv_tick_rate`, ...). Call once at
 /// startup; the definitions live here so the server and its tests cannot
 /// drift apart.
 pub fn registerEngineCvars(reg: *CvarRegistry) Error!void {
     _ = try reg.register(.{
-        .name = "sv_tickrate",
+        .name = "sv_tick_rate",
         .description = "Simulation ticks per second",
         .flags = Cvar.Flags.initMany(&.{ .server, .replicated }),
         .default = .{ .integer = 128 },
@@ -208,26 +208,26 @@ test "CvarRegistry register validates names and rejects duplicates" {
     var reg = CvarRegistry.init(std.testing.allocator);
     defer reg.deinit();
 
-    _ = try reg.register(.{ .name = "sv_tickrate", .default = .{ .integer = 128 } });
-    try std.testing.expectError(error.DuplicateName, reg.register(.{ .name = "sv_tickrate", .default = .{ .integer = 64 } }));
+    _ = try reg.register(.{ .name = "sv_tick_rate", .default = .{ .integer = 128 } });
+    try std.testing.expectError(error.DuplicateName, reg.register(.{ .name = "sv_tick_rate", .default = .{ .integer = 64 } }));
     try std.testing.expectError(error.InvalidName, reg.register(.{ .name = "", .default = .{ .integer = 1 } }));
     try std.testing.expectError(error.InvalidName, reg.register(.{ .name = "bad name", .default = .{ .integer = 1 } }));
 }
 
-test "CvarRegistry registerEngineCvars owns the sv_tickrate definition" {
+test "CvarRegistry registerEngineCvars owns the sv_tick_rate definition" {
     var reg = CvarRegistry.init(std.testing.allocator);
     defer reg.deinit();
 
     try reg.registerEngineCvars();
-    const cvar = reg.get("sv_tickrate") orelse return error.TestUnexpectedResult;
+    const cvar = reg.get("sv_tick_rate") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(i64, 128), cvar.value.integer);
     try std.testing.expect(cvar.flags.contains(.replicated));
     try std.testing.expect(!cvar.flags.contains(.readonly));
-    try std.testing.expectError(error.OutOfRange, reg.set("sv_tickrate", .{ .integer = 0 }));
-    try std.testing.expectError(error.OutOfRange, reg.set("sv_tickrate", .{ .integer = 1001 }));
-    try std.testing.expectError(error.InvalidValue, reg.setFromString("sv_tickrate", "abc"));
+    try std.testing.expectError(error.OutOfRange, reg.set("sv_tick_rate", .{ .integer = 0 }));
+    try std.testing.expectError(error.OutOfRange, reg.set("sv_tick_rate", .{ .integer = 1001 }));
+    try std.testing.expectError(error.InvalidValue, reg.setFromString("sv_tick_rate", "abc"));
     try std.testing.expectEqual(@as(i64, 128), cvar.value.integer);
-    try reg.setFromString("sv_tickrate", "64");
+    try reg.setFromString("sv_tick_rate", "64");
     try std.testing.expectEqual(@as(i64, 64), cvar.value.integer);
     try std.testing.expectError(error.UnknownName, reg.setFromString("nope", "1"));
 }
@@ -408,22 +408,22 @@ test "CvarRegistry applyEnvMap overrides values and reports bad ones" {
     var reg = CvarRegistry.init(std.testing.allocator);
     defer reg.deinit();
 
-    _ = try reg.register(.{ .name = "sv_tickrate", .default = .{ .integer = 128 }, .min = 1 });
+    _ = try reg.register(.{ .name = "sv_tick_rate", .default = .{ .integer = 128 }, .min = 1 });
     _ = try reg.register(.{ .name = "motd", .default = .{ .string = "hi" } });
 
     try reg.setFromString("motd", "from config");
     const applied = reg.applyEnvMap(FakeEnv{ .pairs = &.{
-        .{ "AGON_SV_TICKRATE", "64" },
+        .{ "AGON_SV_TICK_RATE", "64" },
         .{ "AGON_MOTD", "from env" },
         .{ "AGON_UNREGISTERED", "1" },
     } });
     try std.testing.expectEqual(@as(usize, 2), applied);
-    try std.testing.expectEqual(@as(i64, 64), reg.get("sv_tickrate").?.value.integer);
+    try std.testing.expectEqual(@as(i64, 64), reg.get("sv_tick_rate").?.value.integer);
     try std.testing.expectEqualStrings("from env", reg.get("motd").?.value.string);
 
     const applied_bad = reg.applyEnvMap(FakeEnv{ .pairs = &.{
-        .{ "AGON_SV_TICKRATE", "not a number" },
+        .{ "AGON_SV_TICK_RATE", "not a number" },
     } });
     try std.testing.expectEqual(@as(usize, 0), applied_bad);
-    try std.testing.expectEqual(@as(i64, 64), reg.get("sv_tickrate").?.value.integer);
+    try std.testing.expectEqual(@as(i64, 64), reg.get("sv_tick_rate").?.value.integer);
 }

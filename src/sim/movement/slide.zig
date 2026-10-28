@@ -10,7 +10,7 @@ const ground = @import("ground.zig");
 /// Moves `capsule` from `position` (its feet) along `velocity` for
 /// `seconds`, sliding along walls and into corners, and clips `velocity`
 /// against what it touches. On the ground, slopes steeper than
-/// `max_slope_degrees` block like walls, so the player cannot walk up them;
+/// `slope_degrees_max` block like walls, so the player cannot walk up them;
 /// in the air the player slides along them, down steep slopes and along
 /// surf ramps.
 pub fn move(
@@ -34,8 +34,8 @@ const default_params: MovementParams = .{};
 const tick_seconds = 1.0 / 128.0;
 
 fn standingCapsule() CollisionWorld.Capsule {
-    const r = default_params.hull_radius;
-    return .{ .center1 = v(0, r, 0), .center2 = v(0, default_params.standing_height - r, 0), .radius = r };
+    const r = default_params.player_radius;
+    return .{ .center1 = v(0, r, 0), .center2 = v(0, default_params.player_height_standing - r, 0), .radius = r };
 }
 
 /// Feet after moving toward +Z at `speed` for `ticks`.

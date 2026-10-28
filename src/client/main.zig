@@ -229,26 +229,26 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try sim.MovementParams.registerCvars(cvars, .{});
     try Camera.registerCvars(cvars);
     _ = try cvars.register(.{
-        .name = "m_relative",
+        .name = "mouse_capture",
         .description = "Hide the cursor and turn the view with raw mouse motion while the console is closed",
         .default = .{ .boolean = true },
     });
     _ = try cvars.register(.{
-        .name = "vid_mode",
+        .name = "window_mode",
         .description = "Window mode: 0 windowed, 1 borderless fullscreen, 2 exclusive fullscreen",
         .default = .{ .integer = @backingInt(platform.Window.Mode.windowed) },
         .min = 0,
         .max = @backingInt(platform.Window.Mode.exclusive),
     });
     _ = try cvars.register(.{
-        .name = "vid_width",
+        .name = "window_width",
         .description = "Window width when windowed, in logical units",
         .default = .{ .integer = default_window.width },
         .min = min_window_size,
         .max = max_window_size,
     });
     _ = try cvars.register(.{
-        .name = "vid_height",
+        .name = "window_height",
         .description = "Window height when windowed, in logical units",
         .default = .{ .integer = default_window.height },
         .min = min_window_size,
@@ -256,52 +256,52 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     });
     const content = default_scaling.content_size;
     _ = try cvars.register(.{
-        .name = "vid_content_width",
+        .name = "content_width",
         .description = "Width the game is laid out in, in pixels; 0 follows the window",
         .default = .{ .integer = if (content) |size| size.width else follow_window },
         .min = follow_window,
         .max = max_window_size,
     });
     _ = try cvars.register(.{
-        .name = "vid_content_height",
+        .name = "content_height",
         .description = "Height the game is laid out in, in pixels; 0 follows the window",
         .default = .{ .integer = if (content) |size| size.height else follow_window },
         .min = follow_window,
         .max = max_window_size,
     });
     _ = try cvars.register(.{
-        .name = "vid_scale_mode",
+        .name = "content_scale_mode",
         .description = "How content fits the window: 0 stretch, 1 fit with bars, 2 center 1:1, 3 whole-number scale",
         .default = .{ .integer = @backingInt(default_scaling.mode) },
         .min = 0,
         .max = @backingInt(renderer.scaling.Mode.integer),
     });
     _ = try cvars.register(.{
-        .name = "vid_scale_resolution",
+        .name = "content_scale_resolution",
         .description = "0 draws sharp at the window resolution, 1 draws at the content size and scales it",
         .default = .{ .integer = @backingInt(default_scaling.resolution) },
         .min = 0,
         .max = @backingInt(renderer.scaling.Resolution.fixed),
     });
     _ = try cvars.register(.{
-        .name = "vid_scale_filter",
-        .description = "Scaling filter for vid_scale_resolution 1: 0 nearest (blocky), 1 linear (smooth)",
+        .name = "content_scale_filter",
+        .description = "Scaling filter for content_scale_resolution 1: 0 nearest (blocky), 1 linear (smooth)",
         .default = .{ .integer = @backingInt(default_scaling.filter) },
         .min = 0,
         .max = @backingInt(renderer.scaling.Filter.linear),
     });
 }
 
-/// The game's scaling, which the `vid_content_*` and `vid_scale_*` defaults match.
+/// The game's scaling, which the `content_*` and `content_scale_*` defaults match.
 const default_scaling: renderer.scaling.Scaling = .{};
 
-/// The `vid_content_*` value that follows the window.
+/// The `content_*` value that follows the window.
 const follow_window = 0;
 
-/// The window size the `vid_width` and `vid_height` defaults match.
+/// The window size the `window_width` and `window_height` defaults match.
 const default_window: platform.Window.Config = .{};
 
-/// Bounds for `vid_width` and `vid_height`, in logical units.
+/// Bounds for `window_width` and `window_height`, in logical units.
 const min_window_size = 320;
 const max_window_size = 16384;
 
@@ -315,7 +315,7 @@ fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings, consol
 /// Turns `camera` by `event` when it is mouse motion.
 fn look(camera: *Camera, event: platform.InputEvent, sensitivity: Camera.Sensitivity, movement: *const sim.MovementParams) void {
     switch (event.kind) {
-        .mouse_motion => |motion| camera.look(motion.dx, motion.dy, sensitivity, movement.max_pitch_degrees),
+        .mouse_motion => |motion| camera.look(motion.dx, motion.dy, sensitivity, movement.look_pitch_degrees_max),
         else => {},
     }
 }
@@ -327,31 +327,31 @@ fn movementFromCvars(cvars: *const core.CvarRegistry) sim.MovementParams {
 
 /// Mouselook while the console is closed, so the cursor is free to use it.
 fn syncRelativeMouse(window: *platform.Window, cvars: *const core.CvarRegistry, console_open: bool) void {
-    const wanted = (cvars.get("m_relative") orelse return).value.boolean and !console_open;
+    const wanted = (cvars.get("mouse_capture") orelse return).value.boolean and !console_open;
     if (wanted != window.relative_mouse) window.setRelativeMouse(wanted);
 }
 
-/// Applies `vid_mode`, `vid_width`, and `vid_height` when they differ from
+/// Applies `window_mode`, `window_width`, and `window_height` when they differ from
 /// what the window was last asked for.
 fn syncWindowMode(window: *platform.Window, cvars: *const core.CvarRegistry) void {
-    const mode: platform.Window.Mode = @fromBackingInt(@intCast(intCvar(cvars, "vid_mode"))); // range-checked by the cvar
+    const mode: platform.Window.Mode = @fromBackingInt(@intCast(intCvar(cvars, "window_mode"))); // range-checked by the cvar
     const size: platform.Window.Size = .{
-        .width = @intCast(intCvar(cvars, "vid_width")),
-        .height = @intCast(intCvar(cvars, "vid_height")),
+        .width = @intCast(intCvar(cvars, "window_width")),
+        .height = @intCast(intCvar(cvars, "window_height")),
     };
     if (mode != window.mode or !std.meta.eql(size, window.windowed_size)) window.setMode(mode, size);
 }
 
-/// The scaling the `vid_content_*` and `vid_scale_*` cvars ask for.
+/// The scaling the `content_*` and `content_scale_*` cvars ask for.
 fn scalingFromCvars(cvars: *const core.CvarRegistry) renderer.scaling.Scaling {
-    const width: u32 = @intCast(intCvar(cvars, "vid_content_width"));
-    const height: u32 = @intCast(intCvar(cvars, "vid_content_height"));
+    const width: u32 = @intCast(intCvar(cvars, "content_width"));
+    const height: u32 = @intCast(intCvar(cvars, "content_height"));
     // The enum casts are range-checked by the cvars.
     return .{
         .content_size = if (width == follow_window or height == follow_window) null else .{ .width = width, .height = height },
-        .mode = @fromBackingInt(@intCast(intCvar(cvars, "vid_scale_mode"))),
-        .resolution = @fromBackingInt(@intCast(intCvar(cvars, "vid_scale_resolution"))),
-        .filter = @fromBackingInt(@intCast(intCvar(cvars, "vid_scale_filter"))),
+        .mode = @fromBackingInt(@intCast(intCvar(cvars, "content_scale_mode"))),
+        .resolution = @fromBackingInt(@intCast(intCvar(cvars, "content_scale_resolution"))),
+        .filter = @fromBackingInt(@intCast(intCvar(cvars, "content_scale_filter"))),
     };
 }
 
@@ -400,7 +400,7 @@ const TickRateLog = struct {
 };
 
 fn tickRate(cvars: *const core.CvarRegistry) u32 {
-    const cvar = cvars.get("sv_tickrate") orelse unreachable; // registered by registerEngineCvars
+    const cvar = cvars.get("sv_tick_rate") orelse unreachable; // registered by registerEngineCvars
     return @intCast(cvar.value.integer);
 }
 

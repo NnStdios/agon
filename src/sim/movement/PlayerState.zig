@@ -13,26 +13,26 @@ pub const PlayerState = extern struct {
     /// Standing on walkable ground, as found at the end of the last step.
     on_ground: bool = false,
     /// Landed and has not yet jumped or taken `landing_slowdown` off
-    /// horizontal speed; the cut waits out `late_ticks_left`.
+    /// horizontal speed; the cut waits out `jump_late_ticks_left`.
     landing_cut_pending: bool = false,
     /// Ground ticks left in which friction and the landing cut wait, so a
     /// late jump keeps full speed.
-    late_ticks_left: u16 = 0,
+    jump_late_ticks_left: u16 = 0,
     /// Airborne ticks left in which a jump still fires after walking off
     /// an edge.
-    coyote_ticks_left: u16 = 0,
+    jump_off_edge_ticks_left: u16 = 0,
     /// A jump press waiting for the player to be able to jump.
     jump_buffer: InputBuffer = .{},
     /// Fraction of ground and jump speed currently lost to landing, 0..1.
     landing_slowdown: f32 = 0,
-    /// How far ducked: 0 standing, 1 fully ducked. Sets the hull, eyes,
+    /// How far crouched: 0 standing, 1 fully crouched. Sets the capsule, eyes,
     /// and speed.
-    duck_amount: f32 = 0,
-    /// Duck is held and was not ignored by the cooldown.
-    duck_held: bool = false,
-    /// Ticks left in which a new duck press is ignored.
-    duck_cooldown_left: u16 = 0,
-    /// Ticks left in which a landing counts as a crouchbug: as if at zero
+    crouch_amount: f32 = 0,
+    /// Crouch is held and was not ignored by the cooldown.
+    crouch_held: bool = false,
+    /// Ticks left in which a new crouch press is ignored.
+    crouch_cooldown_ticks_left: u16 = 0,
+    /// Ticks left in which a landing counts as a soft landing: as if at zero
     /// falling speed.
-    crouchbug_ticks_left: u16 = 0,
+    crouch_soft_landing_ticks_left: u16 = 0,
 };

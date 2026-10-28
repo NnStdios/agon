@@ -64,42 +64,42 @@ agon.pitch = -cs.pitch
 ## Movement cvars
 
 Agon's cvars are the `MovementParams` fields with an `sv_` prefix (see
-`src/sim/MovementParams.zig`).
+`src/sim/MovementParams.zig`; every cvar is listed in `doc/CVARS.md`).
 
 | CS 1.6 | Agon | Convert | CS default → Agon |
 |---|---|---|---|
 | `sv_gravity` | `sv_gravity` | × 0.0254 | 800 → 20.32 |
-| `sv_maxspeed` | `sv_max_speed` | × 0.0254 | 320 → 8.128 |
-| `sv_maxvelocity` | `sv_max_velocity` | × 0.0254 | 2000 → 50.8 |
-| `sv_stopspeed` | `sv_stop_speed` | × 0.0254 | 75 → 1.905 |
-| `sv_accelerate` | `sv_ground_accel` | unchanged | 5 |
-| `sv_airaccelerate` | `sv_air_accel` | unchanged | 10 |
-| `sv_friction` | `sv_friction` | unchanged | 4 |
-| `edgefriction` | `sv_edge_friction` | unchanged | 2 |
-| edge friction drop (fixed 34 u) | `sv_edge_friction_drop` | × 0.0254 | 34 → 0.864 |
-| weapon max speed (knife 250) | `sv_run_speed` | × 0.0254 | 250 → 6.35 |
-| air wish speed cap (fixed 30) | `sv_air_speed_cap` | × 0.0254 | 30 → 0.762 |
+| `sv_maxspeed` | `sv_move_speed_max` | × 0.0254 | 320 → 8.128 |
+| `sv_maxvelocity` | `sv_velocity_max` | × 0.0254 | 2000 → 50.8 |
+| `sv_stopspeed` | `sv_ground_friction_speed_min` | × 0.0254 | 75 → 1.905 |
+| `sv_accelerate` | `sv_ground_acceleration` | unchanged | 5 |
+| `sv_airaccelerate` | `sv_air_acceleration` | unchanged | 10 |
+| `sv_friction` | `sv_ground_friction` | unchanged | 4 |
+| `edgefriction` | `sv_edge_friction_multiplier` | unchanged | 2 |
+| edge friction drop (fixed 34 u) | `sv_edge_friction_drop_min` | × 0.0254 | 34 → 0.864 |
+| weapon max speed (knife 250) | `sv_ground_speed` | × 0.0254 | 250 → 6.35 |
+| air wish speed cap (fixed 30) | `sv_air_input_speed_max` | × 0.0254 | 30 → 0.762 |
 | jump speed (fixed 268.3) | `sv_jump_speed` | × 0.0254 | 268.3 → 6.816 |
-| bunnyhop cap (fixed 1.2 × maxspeed, keeps 0.65) | `sv_bhop_cap_scale`, `sv_bhop_cap_kept` | unchanged | 1.2, 0.65 (Agon: off by default, as in CS:S) |
-| jump stamina (fixed) | `sv_landing_slowdown`, `sv_landing_slowdown_min_speed`, `sv_landing_slowdown_max_speed`, `sv_landing_recovery_seconds` | — | 0.19, —, —, 1.315 |
-| duck time (fixed 0.4 s) | `sv_duck_seconds` | unchanged | 0.4 |
-| unduck time (instant) | `sv_unduck_seconds` | — | 0 |
-| ducktap pop-up (fixed 18 u) | `sv_ducktap_height` | × 0.0254 | 18 → 0.457 |
-| crouchbug / jumpbug (an engine quirk) | `sv_crouchbug`, `sv_crouchbug_ticks` | — | on, — |
+| bunnyhop cap (fixed 1.2 × maxspeed, keeps 0.65) | `sv_bunnyhop_cap_multiplier`, `sv_bunnyhop_cap_kept_multiplier` | unchanged | 1.2, 0.65 (Agon: off by default, as in CS:S) |
+| jump stamina (fixed) | `sv_landing_slowdown_max`, `sv_landing_slowdown_fall_speed_min`, `sv_landing_slowdown_fall_speed_max`, `sv_landing_slowdown_recovery_seconds` | — | 0.19, —, —, 1.315 |
+| duck time (fixed 0.4 s) | `sv_crouch_down_seconds` | unchanged | 0.4 |
+| unduck time (instant) | `sv_crouch_up_seconds` | — | 0 |
+| ducktap pop-up (fixed 18 u) | `sv_crouch_tap_height` | × 0.0254 | 18 → 0.457 |
+| crouchbug / jumpbug (an engine quirk) | `sv_crouch_soft_landing`, `sv_crouch_soft_landing_window_ticks` | — | on, — |
 
 Values marked "fixed" are hard-coded in CS (servers change them only
 through plugins); in Agon they are ordinary cvars. Agon's own defaults are
 rounded versions of the right-hand column.
 
 Example: a surf server running `sv_airaccelerate 150`,
-`sv_maxvelocity 3500`, and `sv_gravity 800` becomes `sv_air_accel 150`,
-`sv_max_velocity 88.9`, and `sv_gravity 20.32`. The bunnyhop cap is off by
-default; a server matching CS 1.6 turns it on with `sv_bhop_cap_scale 1.2`.
+`sv_maxvelocity 3500`, and `sv_gravity 800` becomes `sv_air_acceleration 150`,
+`sv_velocity_max 88.9`, and `sv_gravity 20.32`. The bunnyhop cap is off by
+default; a server matching CS 1.6 turns it on with `sv_bunnyhop_cap_multiplier 1.2`.
 
 ## Tick rate
 
 CS 1.6 runs player movement once per client command, so the client's
 frame rate (usually `fps_max 100`) sets the step size. Agon steps
 movement once per server tick. For the closest match to a 100 fps CS
-server, use `sv_tickrate 100`. The default 128 behaves almost the same,
+server, use `sv_tick_rate 100`. The default 128 behaves almost the same,
 slightly smoother.

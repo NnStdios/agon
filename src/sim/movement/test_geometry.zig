@@ -17,7 +17,7 @@ pub fn floorAndWall(allocator: std.mem.Allocator) !CollisionWorld {
     return world;
 }
 
-/// Height of the ceiling in `lowCeiling`: room to duck, not to stand.
+/// Height of the ceiling in `lowCeiling`: room to crouch, not to stand.
 pub const ceiling_height = 1.3;
 
 /// The `floorAndWall` floor without the wall, and a ceiling facing down at

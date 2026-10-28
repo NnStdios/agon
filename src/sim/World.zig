@@ -176,7 +176,7 @@ test "player slots fill lowest first, reuse freed slots, and own their entity" {
 
 test "each tick moves players by their command and the configured movement" {
     var params: MovementParams = .{};
-    params.run_speed = 4;
+    params.ground_speed = 4;
     var world = try World.init(testing.allocator, .{ .max_players = 2, .movement = params });
     defer world.deinit();
     var collision = try geometry.floorAndWall(testing.allocator);

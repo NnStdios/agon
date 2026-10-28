@@ -58,7 +58,7 @@ const caret_color: Color = .{ 1.0, 0.6, 0.1, 1 };
 
 const lines_id = "console_lines";
 
-/// The `con_loglevel` default: info, so debug noise stays out unless asked for.
+/// The `console_log_level` default: info, so debug noise stays out unless asked for.
 const default_log_level: log.Level = .info;
 
 gpa: std.mem.Allocator,
@@ -108,17 +108,17 @@ pub fn deinit(console: *Console) void {
     console.output.deinit();
 }
 
-/// Registers `con_loglevel`, which sets the lowest level the console shows.
+/// Registers `console_log_level`, which sets the lowest level the console shows.
 pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     _ = try cvars.register(.{
-        .name = "con_loglevel",
+        .name = "console_log_level",
         .description = "Lowest log level the console shows: 0 debug, 1 info, 2 warn, 3 err",
         .flags = .initOne(.client),
         .default = .{ .integer = @backingInt(default_log_level) },
         .min = 0,
         .max = @backingInt(log.Level.err),
     });
-    try cvars.addCallback("con_loglevel", .{ .function = applyLogLevel });
+    try cvars.addCallback("console_log_level", .{ .function = applyLogLevel });
 }
 
 fn applyLogLevel(_: ?*anyopaque, cvar: *const core.Cvar, _: core.Cvar.Value) void {

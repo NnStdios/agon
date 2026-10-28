@@ -151,7 +151,7 @@ test "config_file parse handles comments, blanks, quotes, and no trailing newlin
 
     const text = "# full-line comment\n" ++
         "\n" ++
-        "sv_tickrate 64\n" ++
+        "sv_tick_rate 64\n" ++
         "cl_fov 100.5  # trailing comment\n" ++
         "motd \"hello  world\"\n" ++
         "sv_cheats on\n" ++
@@ -162,7 +162,7 @@ test "config_file parse handles comments, blanks, quotes, and no trailing newlin
 
     const applied = loadFromString(&reg, text);
     try std.testing.expectEqual(@as(usize, 5), applied);
-    try std.testing.expectEqual(@as(i64, 64), reg.get("sv_tickrate").?.value.integer);
+    try std.testing.expectEqual(@as(i64, 64), reg.get("sv_tick_rate").?.value.integer);
     try std.testing.expectEqual(@as(f64, 100.5), reg.get("cl_fov").?.value.floating);
     try std.testing.expectEqualStrings("hello  world", reg.get("motd").?.value.string);
     try std.testing.expectEqual(true, reg.get("sv_cheats").?.value.boolean);
@@ -176,7 +176,7 @@ test "config_file save then load round trips exactly" {
     try src.set("motd", .{ .string = "he said \"hi\" #1" });
     try src.set("cl_fov", .{ .floating = 0.1 });
     try src.set("sv_cheats", .{ .boolean = true });
-    try src.set("sv_tickrate", .{ .integer = 256 });
+    try src.set("sv_tick_rate", .{ .integer = 256 });
 
     const text = try saveToString(&src, std.testing.allocator);
     defer std.testing.allocator.free(text);
@@ -187,7 +187,7 @@ test "config_file save then load round trips exactly" {
     const applied = loadFromString(&dst, text);
     try std.testing.expectEqual(@as(usize, 5), applied);
 
-    try std.testing.expectEqual(@as(i64, 256), dst.get("sv_tickrate").?.value.integer);
+    try std.testing.expectEqual(@as(i64, 256), dst.get("sv_tick_rate").?.value.integer);
     try std.testing.expectEqualStrings("he said \"hi\" #1", dst.get("motd").?.value.string);
     try std.testing.expectEqual(true, dst.get("sv_cheats").?.value.boolean);
     try std.testing.expectEqual(
@@ -275,7 +275,7 @@ test "config_file save format is stable" {
 }
 
 fn registerFixture(reg: *CvarRegistry) !void {
-    _ = try reg.register(.{ .name = "sv_tickrate", .default = .{ .integer = 128 }, .min = 1 });
+    _ = try reg.register(.{ .name = "sv_tick_rate", .default = .{ .integer = 128 }, .min = 1 });
     _ = try reg.register(.{ .name = "cl_fov", .default = .{ .floating = 90.0 } });
     _ = try reg.register(.{ .name = "motd", .default = .{ .string = "" } });
     _ = try reg.register(.{ .name = "sv_cheats", .default = .{ .boolean = false } });

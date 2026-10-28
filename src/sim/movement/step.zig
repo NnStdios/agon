@@ -20,7 +20,7 @@ const min_step_reach = 0.03;
 /// for `seconds`, as `slide.move`. When something stops it short (a step,
 /// a wall, a ramp) or it pushes into a wall, the move is retried from
 /// higher up and lowered onto the ground beyond, so edges up to
-/// `step_height` are walked up at full speed; the retry wins when it lands
+/// `step_height_max` are walked up at full speed; the retry wins when it lands
 /// on walkable ground and gets further across.
 pub fn move(
     collision: *const CollisionWorld,
@@ -66,10 +66,10 @@ fn reachInto(translation: Vec3, direction: Vec3) Vec3 {
     return translation.add(direction.scale(min_step_reach - reach));
 }
 
-/// The ground move along `translation` raised by `step_height` (less under
+/// The ground move along `translation` raised by `step_height_max` (less under
 /// a ceiling) and lowered back by as much, clipping `velocity`, or null
 /// when it ends over no walkable ground or rests on a point higher than
-/// `step_height` above the start.
+/// `step_height_max` above the start.
 fn stepUp(
     collision: *const CollisionWorld,
     capsule: CollisionWorld.Capsule,
@@ -79,7 +79,7 @@ fn stepUp(
     params: *const MovementParams,
 ) ?CollisionWorld.Move {
     // The skin allows for a start resting up to 5 mm inside the floor.
-    const reach = params.step_height + ground.skin;
+    const reach = params.step_height_max + ground.skin;
     const up = collision.moveCapsule(capsule, position, .{ .x = 0, .y = reach, .z = 0 }, .zero, 0);
     const raised = up.position.y - position.y;
     var result = collision.moveCapsule(capsule, up.position, translation, velocity, ground.walkableNormalY(params));
@@ -103,8 +103,8 @@ const default_params: MovementParams = .{};
 const tick_seconds = 1.0 / 128.0;
 
 fn standingCapsule() CollisionWorld.Capsule {
-    const r = default_params.hull_radius;
-    return .{ .center1 = v(0, r, 0), .center2 = v(0, default_params.standing_height - r, 0), .radius = r };
+    const r = default_params.player_radius;
+    return .{ .center1 = v(0, r, 0), .center2 = v(0, default_params.player_height_standing - r, 0), .radius = r };
 }
 
 /// Feet after `ticks` ground moves toward +Z at `speed`, starting on the
@@ -122,7 +122,7 @@ test "a step no taller than step_height is walked up, a taller one blocks" {
         var world = try geometry.stairs(testing.allocator, rise, 1);
         defer world.deinit();
         const feet = walk(&world, &default_params, 4, 128);
-        if (rise <= default_params.step_height) {
+        if (rise <= default_params.step_height_max) {
             try testing.expectApproxEqAbs(rise, feet.y, 0.006);
             try testing.expect(feet.z > geometry.stairs_z + 1);
         } else {
@@ -136,7 +136,7 @@ test "step_height 0 walks up no step" {
     var world = try geometry.stairs(testing.allocator, 0.2, 1);
     defer world.deinit();
     var params = default_params;
-    params.step_height = 0;
+    params.step_height_max = 0;
     const feet = walk(&world, &params, 4, 128);
     try testing.expect(feet.z < geometry.stairs_z);
 }

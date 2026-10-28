@@ -88,9 +88,9 @@ test "tokenizer splits on whitespace runs" {
     var args: [max_args][]const u8 = undefined;
     var buf: [max_line_len]u8 = undefined;
 
-    var got = try tokenize("sv_tickrate  64", &args, &buf);
+    var got = try tokenize("sv_tick_rate  64", &args, &buf);
     try std.testing.expectEqual(@as(usize, 2), got.len);
-    try std.testing.expectEqualStrings("sv_tickrate", got[0]);
+    try std.testing.expectEqualStrings("sv_tick_rate", got[0]);
     try std.testing.expectEqualStrings("64", got[1]);
 
     got = try tokenize("\ta\t \t\tb", &args, &buf);

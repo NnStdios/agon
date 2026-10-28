@@ -150,9 +150,9 @@ fn keyEvent(key: Key, down: bool, repeat: bool) InputEvent {
 test "Bindings set replaces and clear frees" {
     var bindings = Bindings.init(std.testing.allocator);
     defer bindings.deinit();
-    try bindings.set(.w, "+forward");
-    try bindings.set(.w, "+back");
-    try std.testing.expectEqualStrings("+back", bindings.get(.w).?);
+    try bindings.set(.w, "+move_forward");
+    try bindings.set(.w, "+move_back");
+    try std.testing.expectEqualStrings("+move_back", bindings.get(.w).?);
     bindings.clear(.w);
     bindings.clear(.w);
     try std.testing.expectEqual(@as(?[]const u8, null), bindings.get(.w));

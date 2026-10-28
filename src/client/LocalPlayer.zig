@@ -32,13 +32,13 @@ pub fn tick(player: *LocalPlayer, mover: sim.PlayerMover, cmd: sim.InputCommand)
 }
 
 /// The eye position `alpha` (0..1) of the way from the previous tick to the
-/// latest, with the eye height from `params` and the interpolated duck amount.
+/// latest, with the eye height from `params` and the interpolated crouch amount.
 pub fn eye(player: *const LocalPlayer, params: *const sim.MovementParams, alpha: f32) Vec3 {
     const a = player.previous;
     const b = player.current;
     const feet = a.position.add(b.position.sub(a.position).scale(alpha));
-    const duck_amount = std.math.lerp(a.duck_amount, b.duck_amount, alpha);
-    return feet.add(.{ .x = 0, .y = sim.duck.eyeHeight(params, duck_amount), .z = 0 });
+    const crouch_amount = std.math.lerp(a.crouch_amount, b.crouch_amount, alpha);
+    return feet.add(.{ .x = 0, .y = sim.crouch.eyeHeight(params, crouch_amount), .z = 0 });
 }
 
 const testing = std.testing;
@@ -48,13 +48,13 @@ test "the eye moves from the previous tick's to the latest tick's as alpha goes 
     const params: sim.MovementParams = .{};
     var player = spawn(.zero);
     player.current.position = .{ .x = 2, .y = 0, .z = 0 };
-    player.current.duck_amount = 1;
-    try testing.expectApproxEqAbs(params.standing_eye_height, player.eye(&params, 0).y, 1e-6);
+    player.current.crouch_amount = 1;
+    try testing.expectApproxEqAbs(params.eye_height_standing, player.eye(&params, 0).y, 1e-6);
     try testing.expectApproxEqAbs(@as(f32, 0), player.eye(&params, 0).x, 1e-6);
     const halfway = player.eye(&params, 0.5);
     try testing.expectApproxEqAbs(@as(f32, 1), halfway.x, 1e-6);
-    try testing.expectApproxEqAbs((params.standing_eye_height + params.ducked_eye_height) / 2, halfway.y, 1e-6);
-    try testing.expectApproxEqAbs(params.ducked_eye_height, player.eye(&params, 1).y, 1e-6);
+    try testing.expectApproxEqAbs((params.eye_height_standing + params.eye_height_crouched) / 2, halfway.y, 1e-6);
+    try testing.expectApproxEqAbs(params.eye_height_crouched, player.eye(&params, 1).y, 1e-6);
 }
 
 test "holding forward from the test level's spawn walks along the floor the way it faces" {

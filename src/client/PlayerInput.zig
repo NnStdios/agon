@@ -1,4 +1,4 @@
-//! The movement buttons, held through CS-style `+forward`/`-forward`
+//! The movement buttons, held through CS-style `+move_forward`/`-move_forward`
 //! console commands (so any key can be bound to them), turned into one
 //! `InputCommand` per tick.
 
@@ -13,16 +13,16 @@ const InputCommand = sim.InputCommand;
 pub const PlayerInput = @This();
 
 /// A button a `+name`/`-name` command pair holds; the tag is the name.
-pub const Action = enum { forward, back, moveleft, moveright, jump, duck, speed };
+pub const Action = enum { move_forward, move_back, move_left, move_right, jump, crouch, walk };
 
 const descriptions: std.enums.EnumFieldStruct(Action, []const u8, null) = .{
-    .forward = "move forward",
-    .back = "move back",
-    .moveleft = "strafe left",
-    .moveright = "strafe right",
+    .move_forward = "move forward",
+    .move_back = "move back",
+    .move_left = "strafe left",
+    .move_right = "strafe right",
     .jump = "jump",
-    .duck = "duck",
-    .speed = "walk slowly and quietly",
+    .crouch = "crouch",
+    .walk = "walk slowly and quietly",
 };
 
 const Button = struct {
@@ -69,12 +69,12 @@ pub fn takeCommand(input: *PlayerInput, tick: u32, yaw: f32, pitch: f32) InputCo
     };
     return .{
         .tick = tick,
-        .forward = InputCommand.axisFromFloat(input.axis(.forward, .back)),
-        .side = InputCommand.axisFromFloat(input.axis(.moveright, .moveleft)),
+        .forward = InputCommand.axisFromFloat(input.axis(.move_forward, .move_back)),
+        .side = InputCommand.axisFromFloat(input.axis(.move_right, .move_left)),
         .yaw = InputCommand.yawFromRadians(yaw),
         .pitch = InputCommand.pitchFromRadians(pitch),
-        .buttons = .{ .jump = input.isHeld(.jump), .duck = input.isHeld(.duck), .walk = input.isHeld(.speed) },
-        .presses = .{ .jump = input.buttons.get(.jump).presses, .duck = input.buttons.get(.duck).presses },
+        .buttons = .{ .jump = input.isHeld(.jump), .crouch = input.isHeld(.crouch), .walk = input.isHeld(.walk) },
+        .presses = .{ .jump = input.buttons.get(.jump).presses, .crouch = input.buttons.get(.crouch).presses },
     };
 }
 
@@ -125,12 +125,12 @@ test "opposite movement buttons cancel and one alone gives a full axis" {
     var setup: TestSetup = undefined;
     try setup.init();
     defer setup.deinit();
-    setup.run("+forward");
-    setup.run("+moveleft");
+    setup.run("+move_forward");
+    setup.run("+move_left");
     var cmd = setup.input.takeCommand(0, 0, 0);
     try testing.expectEqual(127, cmd.forward);
     try testing.expectEqual(-127, cmd.side);
-    setup.run("+back");
+    setup.run("+move_back");
     cmd = setup.input.takeCommand(1, 0, 0);
     try testing.expectEqual(0, cmd.forward);
 }
@@ -139,15 +139,15 @@ test "a button stays held until every key holding it is released" {
     var setup: TestSetup = undefined;
     try setup.init();
     defer setup.deinit();
-    setup.run("+duck");
-    setup.run("+duck");
-    setup.run("-duck");
-    try testing.expect(setup.input.takeCommand(0, 0, 0).buttons.duck);
-    setup.run("-duck");
-    setup.run("-duck");
-    try testing.expect(!setup.input.takeCommand(1, 0, 0).buttons.duck);
-    setup.run("+duck");
-    try testing.expect(setup.input.takeCommand(2, 0, 0).buttons.duck);
+    setup.run("+crouch");
+    setup.run("+crouch");
+    setup.run("-crouch");
+    try testing.expect(setup.input.takeCommand(0, 0, 0).buttons.crouch);
+    setup.run("-crouch");
+    setup.run("-crouch");
+    try testing.expect(!setup.input.takeCommand(1, 0, 0).buttons.crouch);
+    setup.run("+crouch");
+    try testing.expect(setup.input.takeCommand(2, 0, 0).buttons.crouch);
 }
 
 test "presses count once per command, saturate at 15, and survive a release before the tick" {
@@ -161,11 +161,11 @@ test "presses count once per command, saturate at 15, and survive a release befo
     try testing.expect(!cmd.buttons.jump);
     try testing.expectEqual(0, setup.input.takeCommand(1, 0, 0).presses.jump);
     for (0..20) |_| {
-        setup.run("+duck");
-        setup.run("-duck");
+        setup.run("+crouch");
+        setup.run("-crouch");
     }
     cmd = setup.input.takeCommand(2, 0, 0);
-    try testing.expectEqual(15, cmd.presses.duck);
+    try testing.expectEqual(15, cmd.presses.crouch);
     try testing.expectEqual(0, cmd.presses.jump);
 }
 
@@ -173,7 +173,7 @@ test "commands carry the tick, walk, and quantized view angles" {
     var setup: TestSetup = undefined;
     try setup.init();
     defer setup.deinit();
-    setup.run("+speed");
+    setup.run("+walk");
     const cmd = setup.input.takeCommand(42, std.math.pi / 2.0, -0.25);
     try testing.expectEqual(42, cmd.tick);
     try testing.expect(cmd.buttons.walk);

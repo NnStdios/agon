@@ -82,7 +82,7 @@ Design points that survived two review rounds:
   repeatedly setting a string cvar grows the arena until deinit — fine at
   config rate, wrong for per-tick churn.
 - **One definition of the engine cvars:** `CvarRegistry.registerEngineCvars`
-  registers `sv_tickrate` (default 128, range 1..1000, `server|replicated`);
+  registers `sv_tick_rate` (default 128, range 1..1000, `server|replicated`);
   server and tests share it so they cannot drift.
 
 `applyEnvMap(reg, env)` applies `AGON_<NAME>` overrides from anything with a
@@ -147,9 +147,9 @@ it — one shared definition, so the console and config formats cannot drift.
 The console: `execute(line, writer)` tokenizes, dispatches a registered
 command, or falls back to cvar get/set:
 
-- `sv_tickrate` → `sv_tickrate 128 # Simulation ticks per second (default 128)`
-- `sv_tickrate 64` → sets it, prints the same line back
-- failures render as readable one-liners: `error: sv_tickrate out of range
+- `sv_tick_rate` → `sv_tick_rate 128 # Simulation ticks per second (default 128)`
+- `sv_tick_rate 64` → sets it, prints the same line back
+- failures render as readable one-liners: `error: sv_tick_rate out of range
   [1, 1000]`, `... is readonly`, `... invalid value` — and a failed set
   never changes the value.
 
@@ -161,7 +161,7 @@ Worth knowing:
 - **Handlers take `*CommandRegistry` and a context pointer** — the registry
   reaches cvars; the `ctx` given at `register` reaches the command's own
   state (the client's `bind` gets its `Bindings` table this way).
-- **Command names allow `+`/`-`** (`+attack`, `-back`) for the input
+- **Command names allow `+`/`-`** (`+attack`, `-move_back`) for the input
   impulses step 2.2 adds. Lookup is case-sensitive.
 - **A command may not shadow a cvar** — `register` rejects the name with
   `DuplicateName`. The reverse order (a cvar registered after a same-named
@@ -176,17 +176,17 @@ Worth knowing:
   message), failures are reported
   per line with a `file.cfg:3:` prefix, and a broken output writer stops
   the file instead of running it blind.
-- Built-ins: `help [name]`, `cvarlist [prefix]` (registration order), `echo`.
+- Built-ins: `help [name]`, `cvar_list [prefix]` (registration order), `echo`.
 
 ## The dedicated server — `src/server/main.zig`
 
 `zig build && ./zig-out/bin/server` gives you an interactive console on
-stdin (try `help`, `cvarlist sv_`, `sv_tickrate 64`, `sv_tickrate 0`).
+stdin (try `help`, `cvar_list sv_`, `sv_tick_rate 64`, `sv_tick_rate 0`).
 Also scriptable — piping works, and a final line without a trailing newline
 still runs:
 
 ```
-printf 'cvarlist sv_\necho hi' | ./zig-out/bin/server
+printf 'cvar_list sv_\necho hi' | ./zig-out/bin/server
 ```
 
 `exec` reads through the VFS above — create a `test.cfg` in the working
@@ -218,11 +218,11 @@ tick-loop design (the registries are not thread-safe).
   a destroyed texture stops drawing at once but is freed only after the
   frames in flight. The PNG is decoded in the client until KTX2 (7.4).
   The window switches between windowed, borderless, and exclusive
-  fullscreen at runtime from `vid_mode`, `vid_width`, and `vid_height`
+  fullscreen at runtime from `window_mode`, `window_width`, and `window_height`
   (exclusive keeps the desktop resolution; Wayland falls back to
   borderless). Draw lists are in *content* pixels: by default the content
   follows the window, but `renderer.scaling.Scaling` (from code, or the
-  `vid_content_width/height` and `vid_scale_mode/resolution/filter` cvars)
+  `content_width/height` and `content_scale_mode/resolution/filter` cvars)
   fixes a content size and places it by stretch, fit (bars), center
   (1:1, cropped when larger), or whole-number integer scale. `sharp` draws
   straight into the window inside that rectangle at full resolution;
@@ -256,7 +256,7 @@ tick-loop design (the registries are not thread-safe).
   top half of the screen. It is the logger's sink from the first line of
   `main`: entries cross threads through `ui.LogQueue`, a lock-free byte
   ring (the logger serialises writers; full means dropped and counted,
-  never blocking), and `con_loglevel` picks the lowest level shown. Command
+  never blocking), and `console_log_level` picks the lowest level shown. Command
   output (typed lines, binds, autoexec) goes to `console.writer()` and is
   copied to stdout. The client's `console_keys` routes events: the toggle
   key always, and while open every press, wheel turn, and typed text, so

@@ -65,12 +65,12 @@ pub fn main(init: std.process.Init) u8 {
     var out_buf: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writer(io, &out_buf);
 
-    const sv_tickrate = registry.get("sv_tickrate") orelse {
-        core.log.err(.server, "sv_tickrate missing after registration", .{});
+    const sv_tick_rate = registry.get("sv_tick_rate") orelse {
+        core.log.err(.server, "sv_tick_rate missing after registration", .{});
         return 1;
     };
-    core.log.info(.server, "agon dedicated server starting (tickrate {d})", .{sv_tickrate.value.integer});
-    core.log.info(.server, "console ready: help, cvarlist, exec <file>; EOF shuts down", .{});
+    core.log.info(.server, "agon dedicated server starting (tick rate {d})", .{sv_tick_rate.value.integer});
+    core.log.info(.server, "console ready: help, cvar_list, exec <file>; EOF shuts down", .{});
 
     // Simple blocking loop; 5.8 moves the console off the tick loop.
     var line: [core.tokenizer.max_line_len]u8 = undefined;

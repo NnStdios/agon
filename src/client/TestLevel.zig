@@ -26,7 +26,7 @@ const half_size: f32 = 16;
 const wall_height = 5;
 const wall_thickness = 0.5;
 
-/// Rise of each stair, m: CS's 18 units, the most `step_height` walks up.
+/// Rise of each stair, m: CS's 18 units, the most `step_height_max` walks up.
 pub const stair_rise = 0.4572;
 const stair_depth = 0.4;
 const stair_count = 4;
@@ -64,7 +64,7 @@ const boxes = [_]Box{
     .{ .min = v(half_size, 0, -half_size - wall_thickness), .max = v(half_size + wall_thickness, wall_height, half_size + wall_thickness), .color = wall_color },
     .{ .min = v(-half_size, 0, -half_size - wall_thickness), .max = v(half_size, wall_height, -half_size), .color = wall_color },
     .{ .min = v(-half_size, 0, half_size), .max = v(half_size, wall_height, half_size + wall_thickness), .color = wall_color },
-    // A step to walk up, a box to jump onto, a crate to duck-jump onto, and a pillar.
+    // A step to walk up, a box to jump onto, a crate to crouch-jump onto, and a pillar.
     .{ .min = v(-2.5, 0, 3), .max = v(-1.5, 0.4, 4), .color = step_color },
     .{ .min = v(1.5, 0, 3), .max = v(2.5, 0.9, 4), .color = crate_color },
     .{ .min = v(-0.8, 0, 8), .max = v(0.8, 1.6, 9.6), .color = crate_color },

@@ -55,20 +55,20 @@ fn noop(_: *core.CommandRegistry, _: ?*anyopaque, _: []const []const u8, _: *std
 test "commands and cvars are matched by prefix, sorted, with their common start" {
     var cvars = core.CvarRegistry.init(std.testing.allocator);
     defer cvars.deinit();
-    _ = try cvars.register(.{ .name = "vid_mode", .default = .{ .integer = 0 } });
-    _ = try cvars.register(.{ .name = "vid_width", .default = .{ .integer = 0 } });
+    _ = try cvars.register(.{ .name = "window_mode", .default = .{ .integer = 0 } });
+    _ = try cvars.register(.{ .name = "window_width", .default = .{ .integer = 0 } });
     var commands = core.CommandRegistry.init(std.testing.allocator, &cvars);
     defer commands.deinit();
-    try commands.register(.{ .name = "vid_restart", .handler = noop });
+    try commands.register(.{ .name = "window_restart", .handler = noop });
     try commands.register(.{ .name = "echo", .handler = noop });
     var completion = Completion.init(std.testing.allocator);
     defer completion.deinit();
 
-    try completion.gather("vid_", &commands);
+    try completion.gather("window_", &commands);
     try std.testing.expectEqual(3, completion.matches.items.len);
-    try std.testing.expectEqualStrings("vid_mode", completion.matches.items[0]);
-    try std.testing.expectEqualStrings("vid_restart", completion.matches.items[1]);
-    try std.testing.expectEqualStrings("vid_", completion.commonPrefix());
+    try std.testing.expectEqualStrings("window_mode", completion.matches.items[0]);
+    try std.testing.expectEqualStrings("window_restart", completion.matches.items[1]);
+    try std.testing.expectEqualStrings("window_", completion.commonPrefix());
 
     try completion.gather("e", &commands);
     try std.testing.expectEqualStrings("echo", completion.commonPrefix());
@@ -81,9 +81,9 @@ test "commands and cvars are matched by prefix, sorted, with their common start"
 test "the common start stops at the first difference" {
     var completion = Completion.init(std.testing.allocator);
     defer completion.deinit();
-    try completion.addMatching("", &.{ "sv_tickrate", "sv_tick", "sv_gravity" });
+    try completion.addMatching("", &.{ "sv_tick_rate", "sv_tick", "sv_gravity" });
     try std.testing.expectEqualStrings("sv_", completion.commonPrefix());
     completion.matches.clearRetainingCapacity();
-    try completion.addMatching("", &.{ "sv_tickrate", "sv_tick" });
+    try completion.addMatching("", &.{ "sv_tick_rate", "sv_tick" });
     try std.testing.expectEqualStrings("sv_tick", completion.commonPrefix());
 }

@@ -13,44 +13,44 @@ pub const skin = 0.01;
 const ground_probe_distance = 0.05;
 
 /// `velocity` after `seconds` of ground friction, `scale` times as strong
-/// as `friction`. Speeds under `stop_speed` lose speed as if moving at
-/// `stop_speed`, so the player stops in a few ticks instead of creeping.
+/// as `ground_friction`. Speeds under `ground_friction_speed_min` lose speed as if moving at
+/// `ground_friction_speed_min`, so the player stops in a few ticks instead of creeping.
 /// Never reverses the velocity.
 pub fn applyFriction(velocity: Vec3, params: *const MovementParams, scale: f32, seconds: f32) Vec3 {
     const speed = velocity.length();
     if (speed == 0) return velocity;
-    const control = @max(speed, params.stop_speed);
-    const new_speed = @max(speed - control * params.friction * scale * seconds, 0);
+    const control = @max(speed, params.ground_friction_speed_min);
+    const new_speed = @max(speed - control * params.ground_friction * scale * seconds, 0);
     return velocity.scale(new_speed / speed);
 }
 
 /// How many times stronger friction is for a player at `position` (feet)
-/// moving horizontally along `velocity`: `edge_friction` when nothing
-/// under the player's footprint moved a hull radius ahead lies within
-/// `edge_friction_drop` below the feet, else 1. Sweeping the whole
-/// footprint, as CS sweeps its hull, keeps stairs down from counting as a
-/// ledge. Ground ahead up to `step_height` higher, such as a ramp, is no ledge.
+/// moving horizontally along `velocity`: `edge_friction_multiplier` when nothing
+/// under the player's footprint moved a capsule radius ahead lies within
+/// `edge_friction_drop_min` below the feet, else 1. Sweeping the whole
+/// footprint, as CS sweeps its box hull, keeps stairs down from counting as a
+/// ledge. Ground ahead up to `step_height_max` higher, such as a ramp, is no ledge.
 pub fn edgeFrictionScale(collision: *const CollisionWorld, position: Vec3, velocity: Vec3, params: *const MovementParams) f32 {
     const horizontal: Vec3 = .{ .x = velocity.x, .y = 0, .z = velocity.z };
     const speed = horizontal.length();
     if (speed == 0) return 1;
     // Starting a skin clear of the feet keeps a player resting inside the floor from casting from under it.
-    const lift = params.step_height + 2 * skin;
-    const ahead = position.add(horizontal.scale(params.hull_radius / speed)).add(.{ .x = 0, .y = lift, .z = 0 });
-    const half_width = params.hull_radius - skin;
+    const lift = params.step_height_max + 2 * skin;
+    const ahead = position.add(horizontal.scale(params.player_radius / speed)).add(.{ .x = 0, .y = lift, .z = 0 });
+    const half_width = params.player_radius - skin;
     const footprint: CollisionWorld.Shape = .{ .box = .{ .half_extents = .{ .x = half_width, .y = skin, .z = half_width } } };
-    const drop: Vec3 = .{ .x = 0, .y = -(lift + params.edge_friction_drop), .z = 0 };
-    return if (collision.castShape(footprint, ahead, drop) == null) params.edge_friction else 1;
+    const drop: Vec3 = .{ .x = 0, .y = -(lift + params.edge_friction_drop_min), .z = 0 };
+    return if (collision.castShape(footprint, ahead, drop) == null) params.edge_friction_multiplier else 1;
 }
 
 /// `velocity` after accelerating for `seconds` along unit `wish_dir` at
-/// `accel` wish speeds per second. The speed along `wish_dir` never passes
+/// `acceleration` wish speeds per second. The speed along `wish_dir` never passes
 /// `wish_speed` (m/s); speed already above it is kept, not reduced.
-pub fn accelerate(velocity: Vec3, wish_dir: Vec3, wish_speed: f32, accel: f32, seconds: f32) Vec3 {
+pub fn accelerate(velocity: Vec3, wish_dir: Vec3, wish_speed: f32, acceleration: f32, seconds: f32) Vec3 {
     const add_speed = wish_speed - velocity.dot(wish_dir);
     if (add_speed <= 0) return velocity;
-    const accel_speed = @min(accel * wish_speed * seconds, add_speed);
-    return velocity.add(wish_dir.scale(accel_speed));
+    const acceleration_speed = @min(acceleration * wish_speed * seconds, add_speed);
+    return velocity.add(wish_dir.scale(acceleration_speed));
 }
 
 /// Walkable ground found by `find`.
@@ -65,7 +65,7 @@ pub const Ground = struct {
 
 /// The walkable ground within a few centimetres under `capsule` at
 /// `position` (its feet), or null when there is none or it is steeper than
-/// `max_slope_degrees`. Ground under any part of the capsule counts, even
+/// `slope_degrees_max`. Ground under any part of the capsule counts, even
 /// a ledge's edge, as under a CS box hull. Accepts a capsule resting inside
 /// the floor or a wall by up to Box3D's 5 mm slop.
 pub fn find(collision: *const CollisionWorld, capsule: CollisionWorld.Capsule, position: Vec3, params: *const MovementParams) ?Ground {
@@ -103,9 +103,9 @@ fn surfaceNormal(collision: *const CollisionWorld, hit: CollisionWorld.Hit, para
     return ray.normal;
 }
 
-/// The smallest normal y of walkable ground, from `max_slope_degrees`.
+/// The smallest normal y of walkable ground, from `slope_degrees_max`.
 pub fn walkableNormalY(params: *const MovementParams) f32 {
-    return @cos(std.math.degreesToRadians(params.max_slope_degrees));
+    return @cos(std.math.degreesToRadians(params.slope_degrees_max));
 }
 
 const testing = std.testing;
@@ -116,16 +116,16 @@ const default_params: MovementParams = .{};
 const tick_seconds = 1.0 / 128.0;
 
 fn testCapsule() CollisionWorld.Capsule {
-    const r = default_params.hull_radius;
-    return .{ .center1 = v(0, r, 0), .center2 = v(0, default_params.standing_height - r, 0), .radius = r };
+    const r = default_params.player_radius;
+    return .{ .center1 = v(0, r, 0), .center2 = v(0, default_params.player_height_standing - r, 0), .radius = r };
 }
 
 test "friction removes speed in proportion above stop speed and at stop speed below it" {
     const fast = applyFriction(v(0, 0, 6), &default_params, 1, tick_seconds);
-    try testing.expectApproxEqAbs(6 * (1 - default_params.friction * tick_seconds), fast.z, 1e-6);
+    try testing.expectApproxEqAbs(6 * (1 - default_params.ground_friction * tick_seconds), fast.z, 1e-6);
 
     const slow = applyFriction(v(1, 0, 0), &default_params, 1, tick_seconds);
-    try testing.expectApproxEqAbs(1 - default_params.stop_speed * default_params.friction * tick_seconds, slow.x, 1e-6);
+    try testing.expectApproxEqAbs(1 - default_params.ground_friction_speed_min * default_params.ground_friction * tick_seconds, slow.x, 1e-6);
 
     const creeping = applyFriction(v(0.03, 0, -0.04), &default_params, 1, tick_seconds);
     try testing.expectEqual(Vec3.zero, creeping);
@@ -177,7 +177,7 @@ test "slopes steeper than max_slope_degrees are not ground" {
         const bottom_center = v(10, 0, 0).add(normal.scale(capsule.radius));
         const feet = bottom_center.sub(capsule.center1);
         const ground = find(&world, capsule, feet, &default_params);
-        if (degrees < default_params.max_slope_degrees) {
+        if (degrees < default_params.slope_degrees_max) {
             try testing.expectApproxEqAbs(normal.y, ground.?.normal.y, 1e-3);
         } else {
             try testing.expectEqual(null, ground);
@@ -219,13 +219,13 @@ test "edge friction applies only past a ledge's edge, moving toward a drop deepe
     defer world.deinit();
     const p = &default_params;
     const past_edge = v(0, 0, 0.1);
-    try testing.expectEqual(p.edge_friction, edgeFrictionScale(&world, past_edge, v(0, 0, 3), p));
+    try testing.expectEqual(p.edge_friction_multiplier, edgeFrictionScale(&world, past_edge, v(0, 0, 3), p));
     try testing.expectEqual(1, edgeFrictionScale(&world, past_edge, v(0, 0, -3), p));
     try testing.expectEqual(1, edgeFrictionScale(&world, past_edge, .zero, p));
     try testing.expectEqual(1, edgeFrictionScale(&world, v(0, 0, -0.2), v(0, 0, 3), p));
     try testing.expectEqual(1, edgeFrictionScale(&world, v(0, 0, -1), v(0, 0, 3), p));
     var no_steps = default_params;
-    no_steps.step_height = 0;
+    no_steps.step_height_max = 0;
     try testing.expectEqual(1, edgeFrictionScale(&world, v(0, -0.005, -1), v(0, 0, 3), &no_steps));
 
     var staircase = try geometry.stairs(testing.allocator, 0.4572, 4);

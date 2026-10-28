@@ -14,108 +14,110 @@ pub const MovementParams = @This();
 
 /// Downward acceleration, m/s². About twice real gravity: short, snappy jumps.
 gravity: f32 = 20,
-/// Ground speed before walk, duck, or weapon scaling, m/s.
-run_speed: f32 = 6.4,
-/// Hard cap on wish speed after every scale, m/s.
-max_speed: f32 = 8,
+/// Ground speed before walk, crouch, or weapon scaling, m/s.
+ground_speed: f32 = 6.4,
+/// Cap on the speed the movement keys ask for, after every multiplier, m/s.
+move_speed_max: f32 = 8,
 /// Hard cap on each velocity component, m/s.
-max_velocity: f32 = 50,
-/// Fraction of run speed while the walk button is held.
-walk_speed_scale: f32 = 0.5,
-/// Fraction of run speed while ducked.
-duck_speed_scale: f32 = 0.333,
+velocity_max: f32 = 50,
+/// Multiplies ground speed while the walk button is held.
+walk_speed_multiplier: f32 = 0.5,
+/// Multiplies ground speed while crouched.
+crouch_speed_multiplier: f32 = 0.333,
 
-/// Ground acceleration, in wish speeds per second.
-ground_accel: f32 = 5,
-/// Air acceleration, in wish speeds per second.
-air_accel: f32 = 10,
-/// Wish speed cap in the air, m/s; a low cap is what makes air strafing
-/// and bunnyhopping work.
-air_speed_cap: f32 = 0.75,
+/// Ground acceleration, in wish speeds per second (the speed the keys ask for).
+ground_acceleration: f32 = 5,
+/// Air acceleration, in wish speeds per second (the speed the keys ask for).
+air_acceleration: f32 = 10,
+/// In the air, the movement keys push the player up to this speed along the
+/// pressed direction, m/s. Above it only turning sideways adds speed, which
+/// is what makes air strafing and bunnyhop speed gain work; a high value
+/// gives full air control instead. CS and Source fix it at 30 u (0.76 m/s).
+air_input_speed_max: f32 = 0.75,
 /// Ground friction, in speed lost per second per unit of speed.
-friction: f32 = 4,
+ground_friction: f32 = 4,
 /// Friction treats slower speeds as this one, so the player stops quickly, m/s.
-stop_speed: f32 = 2,
+ground_friction_speed_min: f32 = 2,
 /// Friction multiplier at a ledge with a drop beyond it.
-edge_friction: f32 = 2,
-/// Drop beyond a ledge, m, deeper than which `edge_friction` applies;
+edge_friction_multiplier: f32 = 2,
+/// Drop beyond a ledge, m, deeper than which `edge_friction_multiplier` applies;
 /// shallower drops such as stairs down do not count.
-edge_friction_drop: f32 = 0.85,
+edge_friction_drop_min: f32 = 0.85,
 
 /// Upward take-off speed of a jump, m/s. Jump height is
 /// `jump_speed² / (2 × gravity)`: 1.16 m with the defaults.
 jump_speed: f32 = 6.8,
-/// Jumping with horizontal speed above this many run speeds triggers the
+/// Jumping with horizontal speed above this many ground speeds triggers the
 /// bunnyhop cap; 0 disables it. Off by default, as in CS:S; CS 1.6 uses 1.2.
-bhop_cap_scale: f32 = 0,
-/// When the bunnyhop cap triggers, horizontal speed drops to this fraction
-/// of the cap.
-bhop_cap_kept: f32 = 0.65,
-/// Fraction of speed lost on landing at `landing_slowdown_max_speed` or
+bunnyhop_cap_multiplier: f32 = 0,
+/// When the bunnyhop cap triggers, horizontal speed drops to the cap times
+/// this.
+bunnyhop_cap_kept_multiplier: f32 = 0.65,
+/// Share of speed lost (0.2 = 20%) on landing at `landing_slowdown_fall_speed_max` or
 /// faster; slower landings lose less, down to none at
-/// `landing_slowdown_min_speed`. Taken off horizontal
+/// `landing_slowdown_fall_speed_min`. Taken off horizontal
 /// speed once, unless the player jumps on the landing tick, then off
 /// ground and jump speed while it fades.
-landing_slowdown: f32 = 0.2,
+landing_slowdown_max: f32 = 0.2,
 /// Downward speed at landing below which it costs nothing, m/s. Above a
-/// ducktap's landing (about 4.2 m/s) so ground strafing keeps its speed.
-landing_slowdown_min_speed: f32 = 5,
+/// crouch tap's landing (about 4.2 m/s) so ground strafing keeps its speed.
+landing_slowdown_fall_speed_min: f32 = 5,
 /// Downward speed at landing that gives the full landing slowdown, m/s. A
 /// jump on flat ground lands at about `jump_speed`.
-landing_slowdown_max_speed: f32 = 7,
+landing_slowdown_fall_speed_max: f32 = 7,
 /// How long the full landing slowdown takes to fade, s; smaller ones fade
 /// sooner at the same rate.
-landing_recovery_seconds: f32 = 1.3,
+landing_slowdown_recovery_seconds: f32 = 1.3,
 /// Holding jump jumps again on the landing tick.
-autohop: bool = false,
+auto_bunnyhop: bool = false,
 /// Ticks a jump press made in the air still fires on landing; 0 fires only
 /// a press on the landing tick itself. Counted in ticks, so the window
 /// stays the same number of ticks at any tick rate.
-jump_buffer_ticks: u16 = 0,
+jump_early_window_ticks: u16 = 0,
 /// Ticks after the landing tick that still count as landing: friction and
 /// the landing's speed cut wait, so a jump this late keeps full speed.
-jump_late_ticks: u16 = 0,
+jump_late_window_ticks: u16 = 0,
 /// Ticks after walking off an edge that a jump still fires (coyote time).
-jump_coyote_ticks: u16 = 0,
+jump_off_edge_window_ticks: u16 = 0,
 
-/// Time from standing to fully ducked, s; the hull, eyes, and (with
-/// `duck_speed_blend`) speed follow it. 0 ducks at once.
-duck_seconds: f32 = 0.4,
-/// Time from fully ducked to standing, s. 0 stands at once.
-unduck_seconds: f32 = 0,
-/// Speed blends toward `duck_speed_scale` as the player ducks; off, the
-/// duck speed applies only once fully ducked.
-duck_speed_blend: bool = true,
-/// Releasing duck on the ground before fully ducked pops the player up this
-/// far (a ducktap), m; 0 disables it. Chained ducktaps are ground strafing.
-ducktap_height: f32 = 0.45,
-/// Ticks after a duck starts in which a new duck press is ignored.
-duck_cooldown_ticks: u16 = 0,
-/// Unducking in the air just before landing lands as if at zero falling
+/// Time from standing to fully crouched, s; the capsule, eyes, and (with
+/// `crouch_speed_blend`) speed follow it. 0 crouches at once.
+crouch_down_seconds: f32 = 0.4,
+/// Time from fully crouched to standing, s. 0 stands at once.
+crouch_up_seconds: f32 = 0,
+/// Speed blends toward `crouch_speed_multiplier` as the player crouches; off, the
+/// crouch speed applies only once fully crouched.
+crouch_speed_blend: bool = true,
+/// Releasing crouch on the ground before fully crouched pops the player up this
+/// far (a crouch tap), m; 0 disables it. Chained crouch taps are ground strafing.
+crouch_tap_height: f32 = 0.45,
+/// Ticks after a crouch starts in which a new crouch press is ignored.
+crouch_cooldown_ticks: u16 = 0,
+/// Standing up in the air just before landing lands as if at zero falling
 /// speed: no landing slowdown and no fall damage.
-crouchbug: bool = true,
-/// Ticks before the landing tick that an unduck in the air still counts
-/// as a crouchbug; 0 counts only an unduck on the landing tick itself.
-crouchbug_ticks: u16 = 0,
+crouch_soft_landing: bool = true,
+/// Ticks before the landing tick that standing up in the air still counts
+/// as a soft landing; 0 counts only standing up on the landing tick itself.
+crouch_soft_landing_window_ticks: u16 = 0,
 /// Collision capsule radius, m.
-hull_radius: f32 = 0.4,
+player_radius: f32 = 0.4,
 /// Standing collision height, m.
-standing_height: f32 = 1.8,
-/// Ducked collision height, m.
-ducked_height: f32 = 0.9,
+player_height_standing: f32 = 1.8,
+/// Crouched collision height, m.
+player_height_crouched: f32 = 0.9,
 /// Standing eye height above the feet, m.
-standing_eye_height: f32 = 1.65,
-/// Ducked eye height above the feet, m.
-ducked_eye_height: f32 = 0.8,
+eye_height_standing: f32 = 1.65,
+/// Crouched eye height above the feet, m.
+eye_height_crouched: f32 = 0.8,
 
 /// Tallest ledge walked up without jumping, m. The round capsule also
-/// rolls over lips up to `hull_radius × (1 − cos max_slope_degrees)` by
+/// rolls over lips up to `player_radius × (1 − cos slope_degrees_max)` by
 /// itself (12 cm by default), even at 0.
-step_height: f32 = 0.46,
+step_height_max: f32 = 0.46,
 /// Steepest walkable slope, degrees; steeper ground slides the player.
-max_slope_degrees: f32 = 45.6,
+slope_degrees_max: f32 = 45.6,
 /// Highest pitch up or down, degrees.
-max_pitch_degrees: f32 = 89,
+look_pitch_degrees_max: f32 = 89,
 
 /// Console text and valid range for one parameter. Bounds apply to number
 /// parameters; an integer's type also bounds it.
@@ -131,44 +133,44 @@ pub const Field = std.meta.FieldEnum(MovementParams);
 /// Every parameter's `Info`; a missing entry is a compile error.
 pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .gravity = .{ .description = "Downward acceleration (m/s^2)" },
-    .run_speed = .{ .description = "Ground speed before walk, duck, or weapon scaling (m/s)" },
-    .max_speed = .{ .description = "Hard cap on wish speed after every scale (m/s)" },
-    .max_velocity = .{ .description = "Hard cap on each velocity component (m/s)" },
-    .walk_speed_scale = .{ .description = "Fraction of run speed while walking", .max = 1 },
-    .duck_speed_scale = .{ .description = "Fraction of run speed while ducked", .max = 1 },
-    .ground_accel = .{ .description = "Ground acceleration (wish speeds per second)" },
-    .air_accel = .{ .description = "Air acceleration (wish speeds per second)" },
-    .air_speed_cap = .{ .description = "Wish speed cap in the air (m/s)" },
-    .friction = .{ .description = "Ground friction (speed lost per second per unit of speed)" },
-    .stop_speed = .{ .description = "Friction treats slower speeds as this one (m/s)" },
-    .edge_friction = .{ .description = "Friction multiplier at a ledge with a drop" },
-    .edge_friction_drop = .{ .description = "Drop beyond a ledge deeper than which edge friction applies (m)" },
+    .ground_speed = .{ .description = "Ground speed before walk, crouch, or weapon scaling (m/s)" },
+    .move_speed_max = .{ .description = "Cap on the speed the movement keys ask for, after every multiplier (m/s)" },
+    .velocity_max = .{ .description = "Hard cap on each velocity component (m/s)" },
+    .walk_speed_multiplier = .{ .description = "Multiplies ground speed while walking", .max = 1 },
+    .crouch_speed_multiplier = .{ .description = "Multiplies ground speed while crouched", .max = 1 },
+    .ground_acceleration = .{ .description = "Ground acceleration (wish speeds per second)" },
+    .air_acceleration = .{ .description = "Air acceleration (wish speeds per second)" },
+    .air_input_speed_max = .{ .description = "Speed the movement keys push up to in the air (m/s); low makes air strafing gain speed" },
+    .ground_friction = .{ .description = "Ground friction (speed lost per second per unit of speed)" },
+    .ground_friction_speed_min = .{ .description = "Friction treats slower speeds as this one (m/s)" },
+    .edge_friction_multiplier = .{ .description = "Friction multiplier at a ledge with a drop" },
+    .edge_friction_drop_min = .{ .description = "Drop beyond a ledge deeper than which edge friction applies (m)" },
     .jump_speed = .{ .description = "Upward take-off speed of a jump (m/s)" },
-    .bhop_cap_scale = .{ .description = "Bunnyhop cap in run speeds; 0 disables it" },
-    .bhop_cap_kept = .{ .description = "Fraction of the bunnyhop cap kept when it triggers", .max = 1 },
-    .landing_slowdown = .{ .description = "Fraction of speed lost on a hard landing", .max = 1 },
-    .landing_slowdown_min_speed = .{ .description = "Landing speed down below which landing costs nothing (m/s)" },
-    .landing_slowdown_max_speed = .{ .description = "Landing speed down that gives the full slowdown (m/s)" },
-    .landing_recovery_seconds = .{ .description = "Time for the landing slowdown to fade (s)" },
-    .autohop = .{ .description = "Holding jump jumps again on landing" },
-    .jump_buffer_ticks = .{ .description = "Ticks an early jump press still fires on landing; 0 = landing tick only" },
-    .jump_late_ticks = .{ .description = "Ticks after landing a jump still keeps full speed" },
-    .jump_coyote_ticks = .{ .description = "Ticks after walking off an edge a jump still fires" },
-    .duck_seconds = .{ .description = "Time from standing to fully ducked (s); 0 = instant", .max = 10 },
-    .unduck_seconds = .{ .description = "Time from fully ducked to standing (s); 0 = instant", .max = 10 },
-    .duck_speed_blend = .{ .description = "Speed blends toward duck speed while ducking; off = only once fully ducked" },
-    .ducktap_height = .{ .description = "Pop-up height when releasing duck before fully ducked (m); 0 = no ducktap" },
-    .duck_cooldown_ticks = .{ .description = "Ticks after a duck starts in which a new duck press is ignored" },
-    .crouchbug = .{ .description = "Unducking in the air just before landing lands softly" },
-    .crouchbug_ticks = .{ .description = "Ticks before landing an unduck still lands softly; 0 = landing tick only" },
-    .hull_radius = .{ .description = "Collision capsule radius (m)", .min = 0.05 },
-    .standing_height = .{ .description = "Standing collision height (m)", .min = 0.01 },
-    .ducked_height = .{ .description = "Ducked collision height (m)", .min = 0.01 },
-    .standing_eye_height = .{ .description = "Standing eye height above the feet (m)" },
-    .ducked_eye_height = .{ .description = "Ducked eye height above the feet (m)" },
-    .step_height = .{ .description = "Tallest ledge walked up without jumping (m)" },
-    .max_slope_degrees = .{ .description = "Steepest walkable slope (degrees)", .max = 89.9 },
-    .max_pitch_degrees = .{ .description = "Highest pitch up or down (degrees)", .max = 89.9 },
+    .bunnyhop_cap_multiplier = .{ .description = "Bunnyhop cap in ground speeds; 0 disables it" },
+    .bunnyhop_cap_kept_multiplier = .{ .description = "Multiplies the bunnyhop cap to give the speed kept when it triggers", .max = 1 },
+    .landing_slowdown_max = .{ .description = "Share of speed lost on a hard landing (0.2 = 20%)", .max = 1 },
+    .landing_slowdown_fall_speed_min = .{ .description = "Landing speed down below which landing costs nothing (m/s)" },
+    .landing_slowdown_fall_speed_max = .{ .description = "Landing speed down that gives the full slowdown (m/s)" },
+    .landing_slowdown_recovery_seconds = .{ .description = "Time for the landing slowdown to fade (s)" },
+    .auto_bunnyhop = .{ .description = "Holding jump jumps again on landing" },
+    .jump_early_window_ticks = .{ .description = "Ticks an early jump press still fires on landing; 0 = landing tick only" },
+    .jump_late_window_ticks = .{ .description = "Ticks after landing a jump still keeps full speed" },
+    .jump_off_edge_window_ticks = .{ .description = "Ticks after walking off an edge a jump still fires" },
+    .crouch_down_seconds = .{ .description = "Time from standing to fully crouched (s); 0 = instant", .max = 10 },
+    .crouch_up_seconds = .{ .description = "Time from fully crouched to standing (s); 0 = instant", .max = 10 },
+    .crouch_speed_blend = .{ .description = "Speed blends toward crouch speed while crouching; off = only once fully crouched" },
+    .crouch_tap_height = .{ .description = "Pop-up height when releasing crouch before fully crouched (m); 0 = no crouch tap" },
+    .crouch_cooldown_ticks = .{ .description = "Ticks after a crouch starts in which a new crouch press is ignored" },
+    .crouch_soft_landing = .{ .description = "Standing up in the air just before landing lands softly" },
+    .crouch_soft_landing_window_ticks = .{ .description = "Ticks before landing that standing up still lands softly; 0 = landing tick only" },
+    .player_radius = .{ .description = "Collision capsule radius (m)", .min = 0.05 },
+    .player_height_standing = .{ .description = "Standing collision height (m)", .min = 0.01 },
+    .player_height_crouched = .{ .description = "Crouched collision height (m)", .min = 0.01 },
+    .eye_height_standing = .{ .description = "Standing eye height above the feet (m)" },
+    .eye_height_crouched = .{ .description = "Crouched eye height above the feet (m)" },
+    .step_height_max = .{ .description = "Tallest ledge walked up without jumping (m)" },
+    .slope_degrees_max = .{ .description = "Steepest walkable slope (degrees)", .max = 89.9 },
+    .look_pitch_degrees_max = .{ .description = "Highest pitch up or down (degrees)", .max = 89.9 },
 };
 
 /// Prefix that turns a parameter name into its cvar name: `sv_gravity`.
@@ -299,28 +301,28 @@ test "defaults lie within their own ranges" {
 test "set applies a module table and rejects bad entries without changing anything" {
     var params: MovementParams = .{};
     try params.set("gravity", .{ .floating = 9.81 });
-    try params.set("air_accel", .{ .integer = 100 });
-    try params.set("autohop", .{ .boolean = true });
-    try params.set("jump_buffer_ticks", .{ .integer = 3 });
-    try params.set("jump_late_ticks", .{ .floating = 2 });
-    try testing.expectEqual(3, params.jump_buffer_ticks);
-    try testing.expectEqual(2, params.jump_late_ticks);
+    try params.set("air_acceleration", .{ .integer = 100 });
+    try params.set("auto_bunnyhop", .{ .boolean = true });
+    try params.set("jump_early_window_ticks", .{ .integer = 3 });
+    try params.set("jump_late_window_ticks", .{ .floating = 2 });
+    try testing.expectEqual(3, params.jump_early_window_ticks);
+    try testing.expectEqual(2, params.jump_late_window_ticks);
     try testing.expectEqual(9.81, params.gravity);
-    try testing.expectEqual(100, params.air_accel);
-    try testing.expect(params.autohop);
+    try testing.expectEqual(100, params.air_acceleration);
+    try testing.expect(params.auto_bunnyhop);
 
     const before = params;
     try testing.expectError(error.UnknownName, params.set("sv_gravity", .{ .floating = 1 }));
-    try testing.expectError(error.TypeMismatch, params.set("autohop", .{ .integer = 1 }));
+    try testing.expectError(error.TypeMismatch, params.set("auto_bunnyhop", .{ .integer = 1 }));
     try testing.expectError(error.TypeMismatch, params.set("gravity", .{ .string = "1" }));
     try testing.expectError(error.OutOfRange, params.set("gravity", .{ .floating = -1 }));
-    try testing.expectError(error.OutOfRange, params.set("walk_speed_scale", .{ .floating = 1.5 }));
-    try testing.expectError(error.OutOfRange, params.set("run_speed", .{ .floating = 1e300 }));
-    try testing.expectError(error.OutOfRange, params.set("run_speed", .{ .floating = std.math.nan(f64) }));
-    try testing.expectError(error.OutOfRange, params.set("jump_buffer_ticks", .{ .integer = -1 }));
-    try testing.expectError(error.OutOfRange, params.set("jump_buffer_ticks", .{ .integer = 65536 }));
-    try testing.expectError(error.OutOfRange, params.set("jump_late_ticks", .{ .floating = 1.5 }));
-    try testing.expectError(error.TypeMismatch, params.set("jump_late_ticks", .{ .boolean = true }));
+    try testing.expectError(error.OutOfRange, params.set("walk_speed_multiplier", .{ .floating = 1.5 }));
+    try testing.expectError(error.OutOfRange, params.set("ground_speed", .{ .floating = 1e300 }));
+    try testing.expectError(error.OutOfRange, params.set("ground_speed", .{ .floating = std.math.nan(f64) }));
+    try testing.expectError(error.OutOfRange, params.set("jump_early_window_ticks", .{ .integer = -1 }));
+    try testing.expectError(error.OutOfRange, params.set("jump_early_window_ticks", .{ .integer = 65536 }));
+    try testing.expectError(error.OutOfRange, params.set("jump_late_window_ticks", .{ .floating = 1.5 }));
+    try testing.expectError(error.TypeMismatch, params.set("jump_late_window_ticks", .{ .boolean = true }));
     try testing.expectEqual(before, params);
 }
 
@@ -331,20 +333,20 @@ test "cvars default to the base values and override them" {
     try base.set("jump_speed", .{ .floating = 8 });
     try registerCvars(&reg, base);
 
-    try testing.expectEqual(6.4, reg.get("sv_run_speed").?.value.floating);
+    try testing.expectEqual(6.4, reg.get("sv_ground_speed").?.value.floating);
     try testing.expectEqual(base, try fromCvars(&reg));
 
-    try reg.setFromString("sv_friction", "6");
-    try reg.setFromString("sv_autohop", "on");
-    try reg.setFromString("sv_jump_buffer_ticks", "4");
-    try testing.expectError(error.OutOfRange, reg.setFromString("sv_jump_late_ticks", "70000"));
-    try testing.expectError(error.OutOfRange, reg.setFromString("sv_duck_speed_scale", "2"));
+    try reg.setFromString("sv_ground_friction", "6");
+    try reg.setFromString("sv_auto_bunnyhop", "on");
+    try reg.setFromString("sv_jump_early_window_ticks", "4");
+    try testing.expectError(error.OutOfRange, reg.setFromString("sv_jump_late_window_ticks", "70000"));
+    try testing.expectError(error.OutOfRange, reg.setFromString("sv_crouch_speed_multiplier", "2"));
     const params = try fromCvars(&reg);
-    try testing.expectEqual(6, params.friction);
-    try testing.expect(params.autohop);
-    try testing.expectEqual(4, params.jump_buffer_ticks);
+    try testing.expectEqual(6, params.ground_friction);
+    try testing.expect(params.auto_bunnyhop);
+    try testing.expectEqual(4, params.jump_early_window_ticks);
     try testing.expectEqual(8, params.jump_speed);
-    try testing.expectEqual(base.duck_speed_scale, params.duck_speed_scale);
+    try testing.expectEqual(base.crouch_speed_multiplier, params.crouch_speed_multiplier);
 }
 
 test "reading cvars that were never registered fails" {
