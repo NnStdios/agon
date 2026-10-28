@@ -36,7 +36,7 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
 
     var next = state;
     duck.update(&next, cmd.buttons.duck or cmd.presses.duck > 0, mover.collision, params, seconds);
-    const wish = wishVelocity(cmd, params, duck.speedScale(params, next.stance));
+    const wish = wishVelocity(cmd, params, duck.speedScale(params, next.duck_amount));
     if (cmd.presses.jump > 0) next.jump_buffer.press(params.jump_buffer_ticks);
     var velocity = state.velocity;
     const can_jump = next.on_ground or next.coyote_ticks_left > 0;
@@ -67,7 +67,7 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
     }
     velocity = clampComponents(velocity, params.max_velocity);
 
-    const capsule = duck.capsule(params, next.stance);
+    const capsule = duck.capsule(params, next.duck_amount);
     const move = mover.collision.moveCapsule(capsule, next.position, velocity.scale(seconds), velocity);
     next.position = move.position;
     next.velocity = move.velocity;
@@ -113,9 +113,9 @@ const Wish = struct {
     speed: f32,
 };
 
-/// The horizontal velocity the input asks for, at `stance_scale` of run
+/// The horizontal velocity the input asks for, at `duck_scale` of run
 /// speed. Diagonal input is no faster than straight input.
-fn wishVelocity(cmd: InputCommand, params: *const MovementParams, stance_scale: f32) Wish {
+fn wishVelocity(cmd: InputCommand, params: *const MovementParams, duck_scale: f32) Wish {
     const yaw = InputCommand.yawToRadians(cmd.yaw);
     const forward: Vec3 = .{ .x = @sin(yaw), .y = 0, .z = @cos(yaw) };
     const right: Vec3 = .{ .x = @cos(yaw), .y = 0, .z = -@sin(yaw) };
@@ -124,7 +124,7 @@ fn wishVelocity(cmd: InputCommand, params: *const MovementParams, stance_scale: 
     const amount = wish.length();
     if (amount == 0) return .{ .dir = .zero, .speed = 0 };
     const walk_scale: f32 = if (cmd.buttons.walk) params.walk_speed_scale else 1;
-    const scale = walk_scale * stance_scale;
+    const scale = walk_scale * duck_scale;
     const speed = @min(amount, 1) * params.run_speed * scale;
     return .{ .dir = wish.scale(1 / amount), .speed = @min(speed, params.max_speed) };
 }
@@ -311,8 +311,9 @@ test "the landing slowdown grows with the drop and is capped" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
-    const short = slowdownAfterDrop(mover, 0.2);
-    const medium = slowdownAfterDrop(mover, 1);
+    try testing.expectEqual(0, slowdownAfterDrop(mover, 0.2));
+    const short = slowdownAfterDrop(mover, 0.8);
+    const medium = slowdownAfterDrop(mover, 1.1);
     try testing.expect(short > 0 and short < medium);
     try testing.expect(medium < default_params.landing_slowdown);
     try testing.expectEqual(default_params.landing_slowdown, slowdownAfterDrop(mover, 10));
@@ -451,6 +452,8 @@ test "coyote time does not give a second jump in the air" {
 
 const duck_held: InputCommand = .{ .buttons = .{ .duck = true } };
 
+const crouched: PlayerState = .{ .on_ground = true, .duck_amount = 1, .duck_held = true };
+
 test "a ducked player runs at duck speed" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
@@ -458,7 +461,7 @@ test "a ducked player runs at duck speed" {
     var cmd = duck_held;
     cmd.forward = 127;
     const state = run(mover, .{ .position = v(0, 0, -40), .on_ground = true }, cmd, 256);
-    try testing.expectEqual(.ducked, state.stance);
+    try testing.expectEqual(1, state.duck_amount);
     try testing.expectApproxEqAbs(default_params.run_speed * default_params.duck_speed_scale, state.velocity.z, 1e-3);
 }
 
@@ -466,9 +469,10 @@ test "a ducked player under a low ceiling stays ducked until walking out from un
     var world = try geometry.lowCeiling(testing.allocator);
     defer world.deinit();
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
-    var state: PlayerState = .{ .position = v(0, 0, 2), .on_ground = true, .stance = .ducked };
+    var state = crouched;
+    state.position = v(0, 0, 2);
     var ticks: usize = 0;
-    while (state.stance != .standing) : (ticks += 1) {
+    while (state.duck_amount > 0) : (ticks += 1) {
         try testing.expect(ticks < 256);
         try testing.expect(state.position.z > -default_params.hull_radius);
         state = mover.step(state, .{ .forward = -127 });
@@ -484,10 +488,9 @@ test "jumping while ducked takes off at full jump speed and stays ducked" {
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
     var cmd = jump_press;
     cmd.buttons.duck = true;
-    const crouched: PlayerState = .{ .on_ground = true, .stance = .ducked };
     const jumped = mover.step(crouched, cmd);
     try testing.expect(tookOff(crouched, jumped));
-    try testing.expectEqual(.ducked, jumped.stance);
+    try testing.expectEqual(1, jumped.duck_amount);
     try testing.expectApproxEqAbs(default_params.jump_speed - default_params.gravity * seconds_per_tick, jumped.velocity.y, 1e-4);
 
     var state = jumped;
@@ -498,7 +501,49 @@ test "jumping while ducked takes off at full jump speed and stays ducked" {
     }
     const height = default_params.jump_speed * default_params.jump_speed / (2 * default_params.gravity);
     try testing.expectApproxEqAbs(height, peak, 0.01);
-    try testing.expectEqual(.ducked, state.stance);
+    try testing.expectEqual(1, state.duck_amount);
+}
+
+const duck_scroll: InputCommand = .{ .presses = .{ .duck = 1 } };
+
+test "a ducktap pops the player up and its landing costs no speed" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    var state = mover.step(.{ .on_ground = true }, duck_scroll);
+    try testing.expect(state.on_ground);
+    state = mover.step(state, .{});
+    try testing.expect(!state.on_ground);
+    var peak: f32 = 0;
+    while (!state.on_ground) {
+        peak = @max(peak, state.position.y);
+        state = mover.step(state, .{});
+    }
+    try testing.expect(peak > default_params.ducktap_height - 0.02);
+    try testing.expectEqual(0, state.landing_slowdown);
+}
+
+/// Slides a player at 8 m/s for 1.5 s, scrolling duck once on each ground
+/// touch, as a ground strafe does.
+fn speedAfterGroundStrafing(mover: PlayerMover) f32 {
+    var state: PlayerState = .{ .position = v(0, 0, -40), .velocity = v(0, 0, 8), .on_ground = true };
+    for (0..192) |_| {
+        const scroll = state.on_ground and !state.duck_held;
+        state = mover.step(state, if (scroll) duck_scroll else .{});
+    }
+    return horizontalSpeed(state);
+}
+
+test "chained ducktaps keep most of the speed that friction would take" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    try testing.expect(speedAfterGroundStrafing(mover) > 0.7 * 8);
+
+    var no_ducktap = default_params;
+    no_ducktap.ducktap_height = 0;
+    const grounded: PlayerMover = .{ .params = &no_ducktap, .collision = &world, .tick_seconds = seconds_per_tick };
+    try testing.expect(speedAfterGroundStrafing(grounded) < 1);
 }
 
 const crouchbug_drop_height = 2;
@@ -506,7 +551,7 @@ const crouchbug_drop_height = 2;
 /// Drops a ducked player from `crouchbug_drop_height` holding duck,
 /// releases it on tick `release_tick`, and returns the landing slowdown.
 fn slowdownReleasingDuckAt(mover: PlayerMover, release_tick: usize) f32 {
-    var state: PlayerState = .{ .position = v(0, crouchbug_drop_height, 0), .stance = .ducked };
+    var state: PlayerState = .{ .position = v(0, crouchbug_drop_height, 0), .duck_amount = 1, .duck_held = true };
     var i: usize = 0;
     while (!state.on_ground) : (i += 1) state = mover.step(state, .{ .buttons = .{ .duck = i < release_tick } });
     return state.landing_slowdown;
@@ -551,6 +596,8 @@ test "identical inputs give identical states" {
     params.jump_late_ticks = 2;
     params.jump_coyote_ticks = 2;
     params.crouchbug_ticks = 2;
+    params.unduck_seconds = 0.1;
+    params.duck_cooldown_ticks = 3;
     const mover_a: PlayerMover = .{ .params = &params, .collision = &world_a, .tick_seconds = seconds_per_tick };
     const mover_b: PlayerMover = .{ .params = &params, .collision = &world_b, .tick_seconds = seconds_per_tick };
     var commands: [1024]InputCommand = undefined;
@@ -561,7 +608,10 @@ test "identical inputs give identical states" {
         .side = random.intRangeAtMost(i8, -127, 127),
         .yaw = random.int(u16),
         .buttons = .{ .walk = random.boolean(), .jump = random.uintLessThan(u8, 4) == 0, .duck = random.uintLessThan(u8, 3) == 0 },
-        .presses = .{ .jump = if (random.uintLessThan(u8, 16) == 0) 1 else 0 },
+        .presses = .{
+            .jump = if (random.uintLessThan(u8, 16) == 0) 1 else 0,
+            .duck = if (random.uintLessThan(u8, 16) == 0) 1 else 0,
+        },
     };
 
     const start: PlayerState = .{ .position = v(0, 0.5, 0) };

@@ -2,7 +2,6 @@
 
 const Vec3 = @import("core").math.Vec3;
 const InputBuffer = @import("InputBuffer.zig").InputBuffer;
-const Stance = @import("duck.zig").Stance;
 
 /// Plain, pointer-free data that `PlayerMover.step` advances one tick at a
 /// time; client prediction re-runs it from a past copy.
@@ -26,9 +25,13 @@ pub const PlayerState = extern struct {
     jump_buffer: InputBuffer = .{},
     /// Fraction of ground and jump speed currently lost to landing, 0..1.
     landing_slowdown: f32 = 0,
-    stance: Stance = .standing,
-    /// Ticks spent in `.ducking`.
-    duck_ticks: u16 = 0,
+    /// How far ducked: 0 standing, 1 fully ducked. Sets the hull, eyes,
+    /// and speed.
+    duck_amount: f32 = 0,
+    /// Duck is held and was not ignored by the cooldown.
+    duck_held: bool = false,
+    /// Ticks left in which a new duck press is ignored.
+    duck_cooldown_left: u16 = 0,
     /// Ticks left in which a landing counts as a crouchbug: as if at zero
     /// falling speed.
     crouchbug_ticks_left: u16 = 0,

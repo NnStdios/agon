@@ -48,14 +48,18 @@ bhop_cap_scale: f32 = 1.2,
 /// When the bunnyhop cap triggers, horizontal speed drops to this fraction
 /// of the cap.
 bhop_cap_kept: f32 = 0.65,
-/// Fraction of speed lost on landing at `landing_slowdown_speed` or
-/// faster; slower landings lose proportionally less. Taken off horizontal
+/// Fraction of speed lost on landing at `landing_slowdown_max_speed` or
+/// faster; slower landings lose less, down to none at
+/// `landing_slowdown_min_speed`. Taken off horizontal
 /// speed once, unless the player jumps on the landing tick, then off
 /// ground and jump speed while it fades.
 landing_slowdown: f32 = 0.2,
+/// Downward speed at landing below which it costs nothing, m/s. Above a
+/// ducktap's landing (about 4.2 m/s) so ground strafing keeps its speed.
+landing_slowdown_min_speed: f32 = 5,
 /// Downward speed at landing that gives the full landing slowdown, m/s. A
 /// jump on flat ground lands at about `jump_speed`.
-landing_slowdown_speed: f32 = 7,
+landing_slowdown_max_speed: f32 = 7,
 /// How long the full landing slowdown takes to fade, s; smaller ones fade
 /// sooner at the same rate.
 landing_recovery_seconds: f32 = 1.3,
@@ -71,8 +75,19 @@ jump_late_ticks: u16 = 0,
 /// Ticks after walking off an edge that a jump still fires (coyote time).
 jump_coyote_ticks: u16 = 0,
 
-/// Time from standing to fully ducked on the ground, s.
+/// Time from standing to fully ducked, s; the hull, eyes, and (with
+/// `duck_speed_blend`) speed follow it. 0 ducks at once.
 duck_seconds: f32 = 0.4,
+/// Time from fully ducked to standing, s. 0 stands at once.
+unduck_seconds: f32 = 0,
+/// Speed blends toward `duck_speed_scale` as the player ducks; off, the
+/// duck speed applies only once fully ducked.
+duck_speed_blend: bool = true,
+/// Releasing duck on the ground before fully ducked pops the player up this
+/// far (a ducktap), m; 0 disables it. Chained ducktaps are ground strafing.
+ducktap_height: f32 = 0.45,
+/// Ticks after a duck starts in which a new duck press is ignored.
+duck_cooldown_ticks: u16 = 0,
 /// Unducking in the air just before landing lands as if at zero falling
 /// speed: no landing slowdown and no fall damage.
 crouchbug: bool = true,
@@ -126,13 +141,18 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .bhop_cap_scale = .{ .description = "Bunnyhop cap in run speeds; 0 disables it" },
     .bhop_cap_kept = .{ .description = "Fraction of the bunnyhop cap kept when it triggers", .max = 1 },
     .landing_slowdown = .{ .description = "Fraction of speed lost on a hard landing", .max = 1 },
-    .landing_slowdown_speed = .{ .description = "Landing speed down that gives the full slowdown (m/s)", .min = 0.01 },
+    .landing_slowdown_min_speed = .{ .description = "Landing speed down below which landing costs nothing (m/s)" },
+    .landing_slowdown_max_speed = .{ .description = "Landing speed down that gives the full slowdown (m/s)" },
     .landing_recovery_seconds = .{ .description = "Time for the landing slowdown to fade (s)" },
     .autohop = .{ .description = "Holding jump jumps again on landing" },
     .jump_buffer_ticks = .{ .description = "Ticks an early jump press still fires on landing; 0 = landing tick only" },
     .jump_late_ticks = .{ .description = "Ticks after landing a jump still keeps full speed" },
     .jump_coyote_ticks = .{ .description = "Ticks after walking off an edge a jump still fires" },
-    .duck_seconds = .{ .description = "Time from standing to fully ducked (s)", .max = 10 },
+    .duck_seconds = .{ .description = "Time from standing to fully ducked (s); 0 = instant", .max = 10 },
+    .unduck_seconds = .{ .description = "Time from fully ducked to standing (s); 0 = instant", .max = 10 },
+    .duck_speed_blend = .{ .description = "Speed blends toward duck speed while ducking; off = only once fully ducked" },
+    .ducktap_height = .{ .description = "Pop-up height when releasing duck before fully ducked (m); 0 = no ducktap" },
+    .duck_cooldown_ticks = .{ .description = "Ticks after a duck starts in which a new duck press is ignored" },
     .crouchbug = .{ .description = "Unducking in the air just before landing lands softly" },
     .crouchbug_ticks = .{ .description = "Ticks before landing an unduck still lands softly; 0 = landing tick only" },
     .hull_radius = .{ .description = "Collision capsule radius (m)", .min = 0.05 },

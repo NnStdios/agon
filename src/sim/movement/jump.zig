@@ -30,11 +30,14 @@ pub fn takeOff(velocity: Vec3, params: *const MovementParams, speed_scale: f32) 
 }
 
 /// Fraction of speed lost by landing while falling at `falling_speed`
-/// (m/s, positive down): proportional to it, up to `landing_slowdown` at
-/// `landing_slowdown_speed`.
+/// (m/s, positive down): none up to `landing_slowdown_min_speed`, rising
+/// linearly to `landing_slowdown` at `landing_slowdown_max_speed`.
 pub fn landingSlowdown(params: *const MovementParams, falling_speed: f32) f32 {
-    const hardness = std.math.clamp(falling_speed / params.landing_slowdown_speed, 0, 1);
-    return params.landing_slowdown * hardness;
+    const min = params.landing_slowdown_min_speed;
+    const max = params.landing_slowdown_max_speed;
+    if (falling_speed >= max) return params.landing_slowdown;
+    if (falling_speed <= min) return 0;
+    return params.landing_slowdown * (falling_speed - min) / (max - min);
 }
 
 /// `slowdown` after `seconds` of recovery. The full `landing_slowdown`
@@ -82,13 +85,20 @@ test "the bunnyhop cap cuts horizontal speed and can be disabled" {
     try testing.expectEqual(10, takeOff(v(0, 0, 10), &uncapped, 1).z);
 }
 
-test "the landing slowdown grows with the falling speed up to its cap" {
+test "the landing slowdown is free below the min speed and grows to its cap at the max speed" {
     const p = default_params;
-    try testing.expectEqual(0, landingSlowdown(&p, 0));
+    const min = p.landing_slowdown_min_speed;
+    const max = p.landing_slowdown_max_speed;
     try testing.expectEqual(0, landingSlowdown(&p, -3));
-    try testing.expectApproxEqAbs(p.landing_slowdown / 2, landingSlowdown(&p, p.landing_slowdown_speed / 2), 1e-6);
-    try testing.expectEqual(p.landing_slowdown, landingSlowdown(&p, p.landing_slowdown_speed));
+    try testing.expectEqual(0, landingSlowdown(&p, min));
+    try testing.expectApproxEqAbs(p.landing_slowdown / 2, landingSlowdown(&p, (min + max) / 2), 1e-6);
+    try testing.expectEqual(p.landing_slowdown, landingSlowdown(&p, max));
     try testing.expectEqual(p.landing_slowdown, landingSlowdown(&p, 40));
+
+    var step = p;
+    step.landing_slowdown_min_speed = 7;
+    try testing.expectEqual(0, landingSlowdown(&step, 6.99));
+    try testing.expectEqual(p.landing_slowdown, landingSlowdown(&step, 7));
 }
 
 test "the landing slowdown fades at a fixed rate and is gone without a recovery time" {
