@@ -112,7 +112,7 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .autohop = .{ .description = "Holding jump jumps again on landing" },
     .jump_buffer_seconds = .{ .description = "How long a jump press waits to fire (s); 0 = its own tick only" },
     .duck_seconds = .{ .description = "Time from standing to fully ducked (s)" },
-    .hull_radius = .{ .description = "Collision capsule radius (m)", .min = 0.01 },
+    .hull_radius = .{ .description = "Collision capsule radius (m)", .min = 0.05 },
     .standing_height = .{ .description = "Standing collision height (m)", .min = 0.01 },
     .ducked_height = .{ .description = "Ducked collision height (m)", .min = 0.01 },
     .standing_eye_height = .{ .description = "Standing eye height above the feet (m)" },

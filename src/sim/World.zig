@@ -5,6 +5,9 @@ const std = @import("std");
 const Entity = @import("ecs/Entity.zig").Entity;
 const InputCommand = @import("InputCommand.zig").InputCommand;
 const components = @import("components.zig");
+const CollisionWorld = @import("physics").CollisionWorld;
+const MovementParams = @import("MovementParams.zig");
+const PlayerMover = @import("movement/PlayerMover.zig");
 
 /// Owns its ECS and player slots; free with `deinit`. Never reads
 /// wall-clock time: the caller decides when a tick is due. Not thread-safe.
@@ -21,6 +24,8 @@ pub const Config = struct {
     tick_rate_hz: u32 = 128,
     /// Player slots; nonzero, at most `max_player_limit`.
     max_players: u16 = 32,
+    /// Movement rules for every player.
+    movement: MovementParams = .{},
 };
 
 /// The most player slots a world can have, set by the width of `PlayerId`.
@@ -40,6 +45,8 @@ ecs: Ecs,
 /// Wraps after 2^32 ticks (about 388 days at 128 Hz).
 tick_count: u32 = 0,
 tick_rate_hz: u32,
+/// Movement rules every player moves by; changes apply from the next tick.
+movement: MovementParams,
 /// One entry per slot, indexed by `PlayerId`; null when the slot is free.
 players: []?Player,
 
@@ -49,7 +56,13 @@ pub fn init(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!Worl
     std.debug.assert(config.max_players > 0 and config.max_players <= max_player_limit);
     const players = try gpa.alloc(?Player, config.max_players);
     @memset(players, null);
-    return .{ .gpa = gpa, .ecs = .init(gpa), .tick_rate_hz = config.tick_rate_hz, .players = players };
+    return .{
+        .gpa = gpa,
+        .ecs = .init(gpa),
+        .tick_rate_hz = config.tick_rate_hz,
+        .movement = config.movement,
+        .players = players,
+    };
 }
 
 pub fn deinit(world: *World) void {
@@ -62,7 +75,8 @@ pub fn tickSeconds(world: *const World) f32 {
     return 1 / @as(f32, @floatFromInt(world.tick_rate_hz));
 }
 
-/// Takes the lowest free player slot and creates the player's entity.
+/// Takes the lowest free player slot and creates the player's entity, with
+/// its `player_state` at the origin and airborne; move it to a spawn point.
 pub fn addPlayer(world: *World) (Ecs.AddError || error{WorldFull})!PlayerId {
     const id: PlayerId = for (world.players, 0..) |player, i| {
         if (player == null) break @intCast(i);
@@ -70,6 +84,7 @@ pub fn addPlayer(world: *World) (Ecs.AddError || error{WorldFull})!PlayerId {
     const entity = try world.ecs.create();
     errdefer world.ecs.destroy(entity);
     try world.ecs.add(entity, .player, id);
+    try world.ecs.add(entity, .player_state, .{});
     world.players[id] = .{ .entity = entity };
     return id;
 }
@@ -85,13 +100,16 @@ pub fn removePlayer(world: *World, id: PlayerId) void {
 /// tick, or null when none arrived; its length must equal `players.len`.
 /// A player without a command keeps holding the previous command's buttons
 /// and axes, but its presses are not repeated. Inputs for free slots are
-/// ignored.
-pub fn tick(world: *World, inputs: []const ?InputCommand) void {
+/// ignored. Players move against `collision`, the map's static geometry.
+pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const CollisionWorld) void {
     std.debug.assert(inputs.len == world.players.len);
+    const mover: PlayerMover = .{ .params = &world.movement, .collision = collision, .tick_seconds = world.tickSeconds() };
     for (world.players, inputs) |*slot, input| {
         if (slot.*) |*player| {
             player.input = input orelse repeated(player.input);
             player.input.tick = world.tick_count;
+            const state = world.ecs.get(player.entity, .player_state).?; // `addPlayer` always adds it
+            state.* = mover.step(state.*, player.input);
         }
     }
     world.tick_count +%= 1;
@@ -104,17 +122,20 @@ fn repeated(previous: InputCommand) InputCommand {
 }
 
 const testing = std.testing;
+const geometry = @import("movement/test_geometry.zig");
 
 test "the world advances one tick per call and applies each player's command" {
     var world = try World.init(testing.allocator, .{ .max_players = 2 });
     defer world.deinit();
+    var collision: CollisionWorld = .init(testing.allocator);
+    defer collision.deinit();
     const a = try world.addPlayer();
     const b = try world.addPlayer();
     var inputs: [2]?InputCommand = @splat(null);
     for (0..1000) |i| {
         inputs[a] = .{ .tick = @intCast(i), .forward = @intCast(i % 128) };
         inputs[b] = if (i % 2 == 0) .{ .tick = @intCast(i), .yaw = @intCast(i) } else null;
-        world.tick(&inputs);
+        world.tick(&inputs, &collision);
     }
     try testing.expectEqual(1000, world.tick_count);
     try testing.expectEqual(999 % 128, world.players[a].?.input.forward);
@@ -125,11 +146,13 @@ test "the world advances one tick per call and applies each player's command" {
 test "a missing command repeats held input but not presses" {
     var world = try World.init(testing.allocator, .{ .tick_rate_hz = 64, .max_players = 1 });
     defer world.deinit();
+    var collision: CollisionWorld = .init(testing.allocator);
+    defer collision.deinit();
     const id = try world.addPlayer();
     var inputs: [1]?InputCommand = .{.{ .forward = 127, .buttons = .{ .jump = true }, .presses = .{ .jump = 2 } }};
-    world.tick(&inputs);
+    world.tick(&inputs, &collision);
     inputs[id] = null;
-    world.tick(&inputs);
+    world.tick(&inputs, &collision);
     const input = world.players[id].?.input;
     try testing.expectEqual(127, input.forward);
     try testing.expect(input.buttons.jump);
@@ -149,4 +172,28 @@ test "player slots fill lowest first, reuse freed slots, and own their entity" {
     try testing.expect(!world.ecs.isAlive(entity));
     try testing.expectEqual(5, try world.addPlayer());
     try testing.expectEqual(slots, world.ecs.count());
+}
+
+test "each tick moves players by their command and the configured movement" {
+    var params: MovementParams = .{};
+    params.run_speed = 4;
+    var world = try World.init(testing.allocator, .{ .max_players = 2, .movement = params });
+    defer world.deinit();
+    var collision = try geometry.floorAndWall(testing.allocator);
+    defer collision.deinit();
+    const runner = try world.addPlayer();
+    const idle = try world.addPlayer();
+    const runner_state = world.ecs.get(world.players[runner].?.entity, .player_state).?;
+    runner_state.* = .{ .position = geometry.v(0, 0, -40), .on_ground = true };
+    world.ecs.get(world.players[idle].?.entity, .player_state).?.* = .{ .on_ground = true };
+
+    var inputs: [2]?InputCommand = .{ .{ .forward = 127 }, .{} };
+    world.tick(&inputs, &collision);
+    inputs = @splat(null);
+    for (0..255) |_| world.tick(&inputs, &collision);
+
+    try testing.expectApproxEqAbs(4, runner_state.velocity.z, 1e-3);
+    const idle_state = world.ecs.get(world.players[idle].?.entity, .player_state).?;
+    try testing.expectEqual(0, idle_state.position.z);
+    try testing.expect(idle_state.on_ground);
 }

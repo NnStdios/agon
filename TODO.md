@@ -206,7 +206,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: keep each `MeshData` alive until its shape is destroyed, and wind triangles so `(b - a) x (c - a)` points to the solid side's outside (meshes are one-sided).
   - Done when: tests for ray hits/misses, shape cast against concave geometry, overlap.
 
-- [ ] **4.7 Movement: ground**
+- [x] **4.7 Movement: ground**
   - Files: `src/sim/movement/PlayerState.zig`, `PlayerMover.zig`, `ground.zig`.
   - Do: `PlayerMover.step(PlayerState, InputCommand, MovementParams, CollisionWorld) -> PlayerState`. Implement ground movement only: acceleration, friction, stop speed, speed cap, ground detection. Parameters only, no wall-clock time, no globals. Register `PlayerState` as a component in `src/sim/components.zig` and run the mover from `World.tick`, with the `MovementParams` taken from a new `World.Config` field.
   - Do: ground detection must accept the player resting up to 5 mm inside the floor (Box3D's mover slop, see `doc/ZIG_NOTES.md`).
@@ -215,6 +215,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **4.8 Movement: air, jump, input buffering**
   - Files: `src/sim/movement/air.zig`, `jump.zig`, `InputBuffer.zig`.
   - Do: air acceleration and speed rules, jump (including the tick-of-landing rules driven by params), autohop on/off, and buffering of jump/wheel events with a configurable window, deterministic per tick.
+  - Do: keep `ground.find` from snapping a player who is moving up (a jump) back onto the ground.
   - Done when: tests: jump height matches `jump_speed² / (2 × gravity)`, landing then jumping, autohop on and off, buffering window edges (just inside, just outside), identical results for identical inputs.
 
 - [ ] **4.9 Movement: duck**
@@ -225,6 +226,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **4.10 Movement: steps and slopes**
   - Files: `src/sim/movement/step.zig`, `slide.zig`.
   - Do: step-up using `step_height`, slope walking limit and sliding on steep slopes, wall sliding, using the collision approach chosen in step 4.5.
+  - Do: apply `edge_friction` when walking toward a ledge with a drop beyond it.
   - Done when: tests: step up a stair, step up a CS 18 u stair (0.4572 m) and walk a 45.57° CS ramp at default params, blocked by a too-tall step, slide on a steep slope, no sticking in corners.
 
 - [ ] **4.11 Playground: rendering a test level**

@@ -1,6 +1,8 @@
 //! The simulation's component types: one field per component, the set the
 //! world's `Ecs` is built over. Components are plain, pointer-free data.
 
+const PlayerState = @import("movement/PlayerState.zig").PlayerState;
+
 /// Index of a player slot in the `World`.
 pub const PlayerId = u16;
 
@@ -8,4 +10,6 @@ pub const PlayerId = u16;
 pub const Components = struct {
     /// The player slot that controls this entity.
     player: PlayerId,
+    /// Position, velocity, and ground contact of a player's body.
+    player_state: PlayerState,
 };

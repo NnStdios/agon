@@ -19,10 +19,18 @@ pub const PlayerId = @import("components.zig").PlayerId;
 /// Every tunable movement value, with module and cvar overrides.
 pub const MovementParams = @import("MovementParams.zig").MovementParams;
 
+/// One player's movement state: position, velocity, ground contact.
+pub const PlayerState = @import("movement/PlayerState.zig").PlayerState;
+
+/// Advances a `PlayerState` by one tick from an `InputCommand`.
+pub const PlayerMover = @import("movement/PlayerMover.zig");
+
 test {
     _ = @import("World.zig");
     _ = @import("InputCommand.zig");
     _ = @import("MovementParams.zig");
+    _ = @import("movement/PlayerMover.zig");
+    _ = @import("movement/ground.zig");
     _ = @import("ecs/sparse_set.zig");
     _ = @import("ecs/ecs.zig");
 }
