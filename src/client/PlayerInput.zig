@@ -1,0 +1,182 @@
+//! The movement buttons, held through CS-style `+forward`/`-forward`
+//! console commands (so any key can be bound to them), turned into one
+//! `InputCommand` per tick.
+
+const std = @import("std");
+const core = @import("core");
+const sim = @import("sim");
+
+const CommandRegistry = core.CommandRegistry;
+const InputCommand = sim.InputCommand;
+
+/// Plain counters; register its commands with `registerCommands`. Main thread only.
+pub const PlayerInput = @This();
+
+/// A button a `+name`/`-name` command pair holds; the tag is the name.
+pub const Action = enum { forward, back, moveleft, moveright, jump, duck, speed };
+
+const descriptions: std.enums.EnumFieldStruct(Action, []const u8, null) = .{
+    .forward = "move forward",
+    .back = "move back",
+    .moveleft = "strafe left",
+    .moveright = "strafe right",
+    .jump = "jump",
+    .duck = "duck",
+    .speed = "walk slowly and quietly",
+};
+
+const Button = struct {
+    /// Bound keys holding it, so with two keys on one button both must be released.
+    held: u8 = 0,
+    /// Presses since the last command, saturating like `InputCommand.Presses`.
+    presses: u4 = 0,
+
+    fn press(button: *Button) void {
+        button.held +|= 1;
+        button.presses +|= 1;
+    }
+
+    fn release(button: *Button) void {
+        button.held -|= 1;
+    }
+
+    fn isHeld(button: Button) bool {
+        return button.held > 0;
+    }
+
+    fn of(ctx: ?*anyopaque) *Button {
+        return @ptrCast(@alignCast(ctx.?));
+    }
+};
+
+buttons: std.EnumArray(Action, Button) = .initFill(.{}),
+
+/// Registers `+name` and `-name` for every `Action`; `input` must outlive `commands`.
+pub fn registerCommands(input: *PlayerInput, commands: *CommandRegistry) CommandRegistry.Error!void {
+    inline for (comptime std.enums.values(Action)) |action| {
+        const name = @tagName(action);
+        const button = input.buttons.getPtr(action);
+        try commands.register(.{ .name = "+" ++ name, .description = "start to " ++ @field(descriptions, name), .handler = cmdPress, .ctx = button });
+        try commands.register(.{ .name = "-" ++ name, .description = "stop " ++ "+" ++ name, .handler = cmdRelease, .ctx = button });
+    }
+}
+
+/// The command for tick `tick`, facing `yaw` and `pitch` (radians), from
+/// the buttons held now and the presses since the previous call, which it clears.
+pub fn takeCommand(input: *PlayerInput, tick: u32, yaw: f32, pitch: f32) InputCommand {
+    defer for (&input.buttons.values) |*button| {
+        button.presses = 0;
+    };
+    return .{
+        .tick = tick,
+        .forward = InputCommand.axisFromFloat(input.axis(.forward, .back)),
+        .side = InputCommand.axisFromFloat(input.axis(.moveright, .moveleft)),
+        .yaw = InputCommand.yawFromRadians(yaw),
+        .pitch = InputCommand.pitchFromRadians(pitch),
+        .buttons = .{ .jump = input.isHeld(.jump), .duck = input.isHeld(.duck), .walk = input.isHeld(.speed) },
+        .presses = .{ .jump = input.buttons.get(.jump).presses, .duck = input.buttons.get(.duck).presses },
+    };
+}
+
+/// 1 with only `positive` held, −1 with only `negative`, 0 with both or neither.
+fn axis(input: *const PlayerInput, positive: Action, negative: Action) f32 {
+    const plus: f32 = if (input.isHeld(positive)) 1 else 0;
+    const minus: f32 = if (input.isHeld(negative)) 1 else 0;
+    return plus - minus;
+}
+
+fn isHeld(input: *const PlayerInput, action: Action) bool {
+    return input.buttons.get(action).isHeld();
+}
+
+fn cmdPress(_: *CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _: *std.Io.Writer) CommandRegistry.RunError!void {
+    Button.of(ctx).press();
+}
+
+fn cmdRelease(_: *CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _: *std.Io.Writer) CommandRegistry.RunError!void {
+    Button.of(ctx).release();
+}
+
+const testing = std.testing;
+
+const TestSetup = struct {
+    cvars: core.CvarRegistry,
+    commands: CommandRegistry,
+    input: PlayerInput = .{},
+    discard: std.Io.Writer.Discarding = .init(&.{}),
+
+    fn init(setup: *TestSetup) !void {
+        setup.* = .{ .cvars = .init(testing.allocator), .commands = undefined };
+        setup.commands = .init(testing.allocator, &setup.cvars);
+        try setup.input.registerCommands(&setup.commands);
+    }
+
+    fn deinit(setup: *TestSetup) void {
+        setup.commands.deinit();
+        setup.cvars.deinit();
+    }
+
+    fn run(setup: *TestSetup, line: []const u8) void {
+        setup.commands.execute(line, &setup.discard.writer);
+    }
+};
+
+test "opposite movement buttons cancel and one alone gives a full axis" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    setup.run("+forward");
+    setup.run("+moveleft");
+    var cmd = setup.input.takeCommand(0, 0, 0);
+    try testing.expectEqual(127, cmd.forward);
+    try testing.expectEqual(-127, cmd.side);
+    setup.run("+back");
+    cmd = setup.input.takeCommand(1, 0, 0);
+    try testing.expectEqual(0, cmd.forward);
+}
+
+test "a button stays held until every key holding it is released" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    setup.run("+duck");
+    setup.run("+duck");
+    setup.run("-duck");
+    try testing.expect(setup.input.takeCommand(0, 0, 0).buttons.duck);
+    setup.run("-duck");
+    setup.run("-duck");
+    try testing.expect(!setup.input.takeCommand(1, 0, 0).buttons.duck);
+    setup.run("+duck");
+    try testing.expect(setup.input.takeCommand(2, 0, 0).buttons.duck);
+}
+
+test "presses count once per command, saturate at 15, and survive a release before the tick" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    setup.run("+jump");
+    setup.run("-jump");
+    var cmd = setup.input.takeCommand(0, 0, 0);
+    try testing.expectEqual(1, cmd.presses.jump);
+    try testing.expect(!cmd.buttons.jump);
+    try testing.expectEqual(0, setup.input.takeCommand(1, 0, 0).presses.jump);
+    for (0..20) |_| {
+        setup.run("+duck");
+        setup.run("-duck");
+    }
+    cmd = setup.input.takeCommand(2, 0, 0);
+    try testing.expectEqual(15, cmd.presses.duck);
+    try testing.expectEqual(0, cmd.presses.jump);
+}
+
+test "commands carry the tick, walk, and quantized view angles" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    setup.run("+speed");
+    const cmd = setup.input.takeCommand(42, std.math.pi / 2.0, -0.25);
+    try testing.expectEqual(42, cmd.tick);
+    try testing.expect(cmd.buttons.walk);
+    try testing.expectEqual(InputCommand.yawFromRadians(std.math.pi / 2.0), cmd.yaw);
+    try testing.expectEqual(InputCommand.pitchFromRadians(-0.25), cmd.pitch);
+}

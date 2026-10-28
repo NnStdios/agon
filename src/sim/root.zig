@@ -25,6 +25,9 @@ pub const PlayerState = @import("movement/PlayerState.zig").PlayerState;
 /// Advances a `PlayerState` by one tick from an `InputCommand`.
 pub const PlayerMover = @import("movement/PlayerMover.zig");
 
+/// Ducking: the duck state machine and the hull and eye height it sets.
+pub const duck = @import("movement/duck.zig");
+
 test {
     _ = @import("World.zig");
     _ = @import("InputCommand.zig");

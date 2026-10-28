@@ -235,7 +235,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: add the minimum flat-shaded mesh path to the renderer interface, build a hard-coded test level (boxes and a ramp) that is both rendered and loaded into `CollisionWorld`.
   - Done when: the test level renders and the collision world matches it (a ray cast test against the same geometry).
 
-- [ ] **4.12 Playground: walking around**
+- [x] **4.12 Playground: walking around**
   - Files: `src/client/Camera.zig`, `src/client/LocalPlayer.zig`.
   - Do: mouse look sampled per frame, input sampled into `InputCommand`s per tick, local sim stepping with `PlayerMover`, render interpolation between ticks, movement cvars exposed in the console. Build commands with `InputCommand`'s quantizing helpers (`axisFromFloat`, `yawFromRadians`, `pitchFromRadians`) and count jump/duck presses per tick, saturating at 15; predict from the quantized command, not the raw mouse angles.
   - Do: place the camera at the feet plus `duck.eyeHeight(params, state.duck_amount)`, interpolated between ticks like the position.
@@ -480,6 +480,7 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Files: `modules/hud/`, host API additions for UI as needed.
   - ASK: client-side Lua HUD scripting now, or native HUD driven by data now?
   - Do: health, ammo, crosshair.
+  - Do: draw HUD text with the system font `main.zig` already looks up (`font_id`); nothing uses it since the test screen stopped being drawn.
   - Done when: the HUD shows live health and ammo.
 
 - [ ] **9.12 HUD: scoreboard and killfeed**

@@ -51,6 +51,12 @@ const step_color = Mesh.rgb(0x6f8fa8);
 const ramp_color = Mesh.rgb(0x7fa070);
 const pillar_color = Mesh.rgb(0xa86060);
 
+/// Where the player starts, feet on the floor, m: off the pillar's line,
+/// facing the stairs, boxes, and ramp.
+pub const spawn_position = v(3, 0, -12);
+/// Yaw the player starts facing, radians: along +Z.
+pub const spawn_yaw: f32 = 0;
+
 /// The blocks of the level, besides the stairs and the ramp.
 const boxes = [_]Box{
     .{ .min = v(-half_size, -1, -half_size), .max = v(half_size, 0, half_size), .color = floor_color },

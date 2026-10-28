@@ -3,9 +3,12 @@ const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
 const renderer = @import("renderer");
+const sim = @import("sim");
 const ui = @import("ui");
-const zstbi = @import("zstbi");
 const Bindings = @import("Bindings.zig");
+const Camera = @import("Camera.zig");
+const LocalPlayer = @import("LocalPlayer.zig");
+const PlayerInput = @import("PlayerInput.zig");
 const TestLevel = @import("TestLevel.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
@@ -31,18 +34,11 @@ const max_catch_up_ticks = 8;
 /// The colour the window clears to: the sky behind the 3D scene.
 const clear_color: renderer.DrawList.Color = .{ 0.18, 0.26, 0.4, 1.0 };
 
-/// A fixed view over the test level, until the player's camera exists.
-const overview_camera: renderer.DrawList.Camera = .{
-    .view = .lookTo(.{ .x = 0, .y = 6, .z = -14 }, .{ .x = 0, .y = -6, .z = 18 }, .{ .x = 0, .y = 1, .z = 0 }),
-    // CS's 90 degrees across a 4:3 view.
-    .fov_y = std.math.degreesToRadians(73.74),
-};
+/// The game's default key bindings, run at startup before `autoexec_path`.
+const default_config_path = "default.cfg";
 
 /// Run at startup when present in the game tree.
 const autoexec_path = "autoexec.cfg";
-
-/// Shown on the test screen, so texture upload and sampling are visible.
-const test_texture_path = "/assets/dev/checker.png";
 
 pub fn main(init: std.process.Init) u8 {
     const io = init.io;
@@ -59,9 +55,6 @@ pub fn main(init: std.process.Init) u8 {
     var window = platform.Window.init(.{}) catch return 1;
     defer window.deinit();
     const window_created = std.Io.Timestamp.now(io, .awake);
-
-    zstbi.init(io, gpa);
-    defer zstbi.deinit();
 
     var user_data = openUserData(gpa, io);
     defer if (user_data) |*dir| dir.close(io);
@@ -90,7 +83,8 @@ pub fn main(init: std.process.Init) u8 {
     defer commands.deinit();
     var bindings = Bindings.init(gpa);
     defer bindings.deinit();
-    registerCommands(&commands, &bindings, &console) catch |err| {
+    var player_input: PlayerInput = .{};
+    registerCommands(&commands, &bindings, &console, &player_input) catch |err| {
         core.log.err(.client, "command registration failed: {}", .{err});
         return 1;
     };
@@ -109,8 +103,6 @@ pub fn main(init: std.process.Init) u8 {
         core.log.err(.client, "vfs mount failed: {}", .{err});
         return 1;
     };
-    const test_texture = loadPngTexture(&gfx, &vfs, gpa, test_texture_path);
-    defer if (test_texture) |texture| gfx.destroyTexture(texture);
     var font = ui.FontFace.init(ui.bundled_font, "bundled") catch return 1;
     defer font.deinit();
     var system_face: ?ui.FontFace = null;
@@ -126,7 +118,6 @@ pub fn main(init: std.process.Init) u8 {
     var layout: ui.Ui = undefined;
     layout.init(gpa, &shaper) catch return 1;
     defer layout.deinit();
-    var test_screen: ui.TestScreen = .{ .texture = test_texture };
     var level = TestLevel.init(gpa) catch |err| {
         core.log.err(.client, "building the test level failed: {t}", .{err});
         return 1;
@@ -142,6 +133,7 @@ pub fn main(init: std.process.Init) u8 {
     var stdout = std.Io.File.stdout().writer(io, &out_buf);
     console.mirror = &stdout.interface;
 
+    commands.execute("exec " ++ default_config_path, console.writer());
     if (vfs.exists("/" ++ autoexec_path)) commands.execute("exec " ++ autoexec_path, console.writer());
 
     logStartup(start, window_created, first_frame, std.Io.Timestamp.now(io, .awake));
@@ -152,13 +144,19 @@ pub fn main(init: std.process.Init) u8 {
     var rate_log = TickRateLog{};
     var clock = platform.Clock.init();
     var text_input = false;
+    var player = LocalPlayer.spawn(TestLevel.spawn_position);
+    var camera: Camera = .{ .yaw = TestLevel.spawn_yaw };
+    var movement = movementFromCvars(&cvars);
     while (!window.close_requested) {
         window.pollEvents(&events, gpa) catch {
             core.log.err(.client, "out of memory queueing input events", .{});
             return 1;
         };
+        movement = movementFromCvars(&cvars);
+        const sensitivity: Camera.Sensitivity = .fromCvars(&cvars);
         for (events.items) |event| {
             ui_input.handle(event);
+            if (window.relative_mouse) look(&camera, event, sensitivity, &movement);
             const taken = console_keys.route(&console, &commands, event) catch return outOfMemory();
             if (!taken) bindings.handle(event, &commands, console.writer());
         }
@@ -167,7 +165,7 @@ pub fn main(init: std.process.Init) u8 {
             window.setTextInput(console.is_open);
             text_input = console.is_open;
         }
-        syncRelativeMouse(&window, &cvars);
+        syncRelativeMouse(&window, &cvars, console.is_open);
         syncWindowMode(&window, &cvars);
         gfx.setScaling(scalingFromCvars(&cvars));
 
@@ -175,9 +173,12 @@ pub fn main(init: std.process.Init) u8 {
         const elapsed_ns = clock.lap();
         const step = accumulator.advance(elapsed_ns);
         if (step.dropped > 0) core.log.warn(.client, "fell behind, dropped {d} ticks", .{step.dropped});
-        for (0..step.ticks) |_| tick(&rate_log);
+        const mover: sim.PlayerMover = .{ .params = &movement, .collision = &level.collision, .tick_seconds = 1 / @as(f32, @floatFromInt(accumulator.rate_hz)) };
+        for (0..step.ticks) |_| {
+            player.tick(mover, player_input.takeCommand(player.next_tick, camera.yaw, camera.pitch));
+            rate_log.ticks += 1;
+        }
         rate_log.frame(elapsed_ns);
-        // step.alpha feeds render interpolation once something is drawn.
         if (system_fonts.poll()) |found| {
             font_id = addSystemFont(&system_face, &fonts, found) orelse font_id;
             layout.fontsChanged();
@@ -185,19 +186,19 @@ pub fn main(init: std.process.Init) u8 {
         const dt = @as(f32, @floatFromInt(elapsed_ns)) / std.time.ns_per_s;
         console.update(dt) catch return outOfMemory();
         draw_list.reset(clear_color);
-        draw_list.camera = overview_camera;
+        draw_list.camera = camera.view(player.eye(&movement, step.alpha));
         draw_list.drawMesh(level_mesh, .identity) catch return outOfMemory();
         glyphs.beginFrame();
         layout.begin(gfx.contentSize(), ui_input.frame(&window, &gfx, dt));
-        test_screen.declare(&layout, font_id);
         console.declare(&layout, bundled_id);
         layout.end(&draw_list, &gfx, &glyphs) catch |err| {
             core.log.err(.client, "drawing the UI failed: {t}", .{err});
             return 1;
         };
         ui_input.clear();
-        _ = gfx.draw(&draw_list) catch return 1;
-        platform.Clock.sleep(accumulator.nsUntilNextTick());
+        // Presenting waits for the display, which paces the loop; with nothing to present, wait for the next tick.
+        const drawn = gfx.draw(&draw_list) catch return 1;
+        if (!drawn) platform.Clock.sleep(accumulator.nsUntilNextTick());
     }
     core.log.info(.client, "window closed, shutting down", .{});
     return 0;
@@ -222,38 +223,15 @@ fn addSystemFont(slot: *?ui.FontFace, fonts: *ui.FontSet, found: ui.SystemFonts.
     return id;
 }
 
-/// A texture from a PNG in the game tree, or null (logged) when it is
-/// missing, cannot be decoded, or cannot be uploaded.
-fn loadPngTexture(gfx: *renderer.Renderer, vfs: *core.Vfs, gpa: std.mem.Allocator, path: []const u8) ?renderer.Texture {
-    const bytes = vfs.read(path, gpa) orelse {
-        core.log.warn(.client, "cannot read {s}", .{path});
-        return null;
-    };
-    defer gpa.free(bytes);
-    var image = zstbi.Image.loadFromMemory(bytes, rgba_components) catch |err| {
-        core.log.warn(.client, "cannot decode {s}: {t}", .{ path, err });
-        return null;
-    };
-    defer image.deinit();
-    return gfx.createTexture(.{
-        .width = image.width,
-        .height = image.height,
-        .format = .rgba8_srgb,
-        .levels = &.{image.data},
-        .name = path,
-    }) catch null;
-}
-
-/// Asks zstbi to expand every image to RGBA.
-const rgba_components = 4;
-
 fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try core.CvarRegistry.registerEngineCvars(cvars);
     try ui.Console.registerCvars(cvars);
+    try sim.MovementParams.registerCvars(cvars, .{});
+    try Camera.registerCvars(cvars);
     _ = try cvars.register(.{
         .name = "m_relative",
-        .description = "Hide the cursor and use raw mouse motion (mouselook)",
-        .default = .{ .boolean = false },
+        .description = "Hide the cursor and turn the view with raw mouse motion while the console is closed",
+        .default = .{ .boolean = true },
     });
     _ = try cvars.register(.{
         .name = "vid_mode",
@@ -327,14 +305,29 @@ const default_window: platform.Window.Config = .{};
 const min_window_size = 320;
 const max_window_size = 16384;
 
-fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings, console: *ui.Console) core.CommandRegistry.Error!void {
+fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings, console: *ui.Console, player_input: *PlayerInput) core.CommandRegistry.Error!void {
     try commands.registerBuiltins();
     try bindings.registerCommands(commands);
     try console.registerCommands(commands);
+    try player_input.registerCommands(commands);
 }
 
-fn syncRelativeMouse(window: *platform.Window, cvars: *const core.CvarRegistry) void {
-    const wanted = (cvars.get("m_relative") orelse return).value.boolean;
+/// Turns `camera` by `event` when it is mouse motion.
+fn look(camera: *Camera, event: platform.InputEvent, sensitivity: Camera.Sensitivity, movement: *const sim.MovementParams) void {
+    switch (event.kind) {
+        .mouse_motion => |motion| camera.look(motion.dx, motion.dy, sensitivity, movement.max_pitch_degrees),
+        else => {},
+    }
+}
+
+/// The movement rules the `sv_` cvars set.
+fn movementFromCvars(cvars: *const core.CvarRegistry) sim.MovementParams {
+    return sim.MovementParams.fromCvars(cvars) catch unreachable; // registered by registerCvars, with matching ranges
+}
+
+/// Mouselook while the console is closed, so the cursor is free to use it.
+fn syncRelativeMouse(window: *platform.Window, cvars: *const core.CvarRegistry, console_open: bool) void {
+    const wanted = (cvars.get("m_relative") orelse return).value.boolean and !console_open;
     if (wanted != window.relative_mouse) window.setRelativeMouse(wanted);
 }
 
@@ -392,11 +385,6 @@ fn msBetween(from: std.Io.Timestamp, to: std.Io.Timestamp) f64 {
     return ns / std.time.ns_per_ms;
 }
 
-/// One fixed simulation tick; the simulation hooks in here.
-fn tick(rate_log: *TickRateLog) void {
-    rate_log.ticks += 1;
-}
-
 /// Logs the measured tick rate once per second, so a steady loop is visible.
 const TickRateLog = struct {
     ticks: u32 = 0,
@@ -418,6 +406,9 @@ fn tickRate(cvars: *const core.CvarRegistry) u32 {
 
 test {
     _ = Bindings;
+    _ = Camera;
+    _ = LocalPlayer;
+    _ = PlayerInput;
     _ = TestLevel;
     _ = TickAccumulator;
     _ = UiInput;
