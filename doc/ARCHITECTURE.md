@@ -129,6 +129,7 @@ Own protocol over UDP, written in Zig, no C dependency on the server.
 - Interest management: the server only sends entities a client could plausibly see (also blocks wallhacks).
 - Encrypted connection with connect tokens.
 - Singleplayer runs a local in-process server through the same code path.
+- Everything above sends datagrams through `net.Transport`: non-blocking, unreliable, at most `max_packet_size` (1200) bytes so packets fit the minimum IPv6 MTU. `Socket` is UDP over IPv4 or IPv6; an IPv6 socket is dual-stack and reports IPv4 peers by their plain IPv4 address. `LoopbackTransport` is an in-process network of endpoints, instant and lossless until a queue fills, for singleplayer and tests.
 
 ## Modules (content)
 

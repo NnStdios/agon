@@ -246,7 +246,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 ## Phase 5: Networking and the dedicated server
 
-- [ ] **5.1 Socket layer**
+- [x] **5.1 Socket layer**
   - Files: `src/net/Socket.zig`, `src/net/LoopbackTransport.zig`, `src/net/Transport.zig`.
   - Do: non-blocking UDP wrapper (IPv4 and IPv6) and an in-process loopback transport behind the same `Transport` interface.
   - Done when: tests send and receive over loopback; real UDP works between two processes on localhost.
@@ -305,7 +305,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **5.12 Singleplayer through the server path**
   - Files: `src/client/LocalServer.zig`.
-  - Do: singleplayer starts an in-process server over the loopback transport and connects to it, using the same code path as multiplayer.
+  - Do: singleplayer starts an in-process server over the loopback transport and connects to it, using the same code path as multiplayer. `LoopbackTransport` is not thread-safe: if the server runs on its own thread, guard its queues with a mutex.
   - Done when: singleplayer works with no sockets opened.
 
 - [ ] **5.13 Lag compensation and hitscan**
