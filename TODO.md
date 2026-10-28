@@ -275,6 +275,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: the handshake carries `net.protocol_version` and refuses a mismatch with a clear message. Keep a connection sending (empty `Channel` packets carry acks) at a minimum rate so acks and the round trip stay fresh while idle.
   - Do: send handshake and other reliable data through `ReliableQueue`, and drop the connection when its `read` returns an error. The reliable resend wait leaves out the peer's ack delay, so keep both sides' minimum send rate at or above 50 Hz (`ReliableQueue.resend_delay_min`), or fragments get resent before their ack can arrive.
   - Do: connect with the flow in `doc/ARCHITECTURE.md` (client X25519 key padded to at least the reply's size, server reply with identity key, ephemeral key, and sealed `ConnectToken`, then the token back with the first sealed packet), open the token with the datagram's source address, claim it in `UsedTokens`, and seal every channel packet with `PacketCrypto`, dropping packets whose `open` fails. A token sent again from an address that already has a connection is a resend of the client's first packet, not a new connection. Give packets a kind byte if the flow needs one, and take it out of `Channel.max_payload_size` too.
+  - Do: `ClientConnection` takes the server identity public key it expects, or none for a first connect. When the server's reply carries a different one, refuse to connect with an error that shows both keys' fingerprints (the first 8 bytes of their SHA-256, as hex), and derive keys from the expected key, never the received one.
   - Do: cap how many connect requests the server answers per second, since each one costs two X25519 operations and the source address can be spoofed.
   - Done when: a client connects to a server on localhost and receives handshake data; tests cover timeouts and disconnects using the lossy transport.
 
@@ -292,7 +293,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Files: `src/server/main.zig`, `src/server/Server.zig`.
   - Do: load config and cvars, run the tick loop at `sv_tick_rate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. The 1.4 stdin console loop blocks on reads - move it onto a thread that only pushes complete lines into a queue the tick thread drains and executes (`CvarRegistry`, `CommandRegistry`, and cvar callbacks are not thread-safe, so the console thread must not run commands itself). When the server first reads real environment variables, verify `std.process.Environ.Map.get` matches `CvarRegistry.applyEnvMap`'s lookup against the 0.17 source. Persisting configs needs a VFS write path (`Vfs` only reads today); add `Vfs.write` or a writable mount when configs are first saved. No platform, renderer, or audio links.
   - Do: expose `LossyTransport` as server and client cheat-protected dev cvars (fake loss, latency, jitter, duplication, like CS 1.6 `net_fakelag` and `net_fakeloss`), named per `doc/CVARS.md`, so netcode feel can be tested by hand.
-  - Do: make the server's identity key pair (`key_exchange.KeyPair.generate`) and its token key (`ConnectToken.generateKey`) once at start-up, from `std.Io` randomness.
+  - Do: make the server's token key (`ConnectToken.generateKey`) at start-up, from `std.Io` randomness. Load the identity key pair from `server_identity.key`, or generate it (`key_exchange.KeyPair.generate`) and save it there on first start, readable only by the server's user, so it stays the same across restarts. Print its fingerprint at start-up.
   - Done when: the server runs headless; the build proves it links no SDL or Vulkan; two test clients can connect.
 
 - [ ] **5.9 Client input sending**
@@ -527,6 +528,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 - [ ] **10.3 Main menu**
   - Files: `src/client/menu/MainMenu.zig`.
   - Do: connect by address, start singleplayer, quit.
+  - Do: remember each server's identity key in a `known_servers` file (address to key) the first time it is joined, and pass it to `ClientConnection` on later connects. When the key changed, show a warning with both fingerprints: someone may be intercepting the connection, or the operator reinstalled the server. Offer cancel (the default) and connect anyway, which saves the new key.
   - Do: draw Clay's `corner_radius` (rectangles, borders, images) if the menu uses rounded corners; `src/ui/clay_render.zig` draws them square.
   - Do: apply Clay's `letter_spacing` and `line_height` in `TextMeasure.measure` and `text.draw` if the menu sets them; both ignore them.
   - Do: remove `src/ui/TestScreen.zig` and the client's test screen once the menu replaces it.
