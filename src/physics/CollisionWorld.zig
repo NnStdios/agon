@@ -65,7 +65,8 @@ pub const Move = struct {
     normal_count: u8,
 
     /// Unit normals of the surfaces touched during the last move round,
-    /// pointing toward the capsule. May repeat when a flat surface is
+    /// pointing toward the capsule, with too-steep slopes made vertical as
+    /// in the move. May repeat when a flat surface is
     /// split into several triangles.
     pub fn touching(move: *const Move) []const Vec3 {
         return move.normals[0..move.normal_count];
@@ -221,8 +222,10 @@ const ProxyPoints = struct {
 /// it touches instead of stopping, and removes the parts of `velocity`
 /// that point into the touched surfaces. Applies no gravity or friction;
 /// the caller turns its velocity into `translation`. The capsule may end up
-/// to 5 mm inside a surface (Box3D's contact slop).
-pub fn moveCapsule(world: *const CollisionWorld, capsule: Capsule, origin: Vec3, translation: Vec3, velocity: Vec3) Move {
+/// to 5 mm inside a surface (Box3D's contact slop). Upward-facing surfaces
+/// whose normal's y is below `walkable_normal_y` block like vertical walls,
+/// so a walker cannot climb them; 0 slides up any slope.
+pub fn moveCapsule(world: *const CollisionWorld, capsule: Capsule, origin: Vec3, translation: Vec3, velocity: Vec3, walkable_normal_y: f32) Move {
     const b3_capsule: b3.Capsule = .{
         .center1 = convert.toB3(capsule.center1),
         .center2 = convert.toB3(capsule.center2),
@@ -231,7 +234,7 @@ pub fn moveCapsule(world: *const CollisionWorld, capsule: Capsule, origin: Vec3,
     const filter = b3.defaultQueryFilter();
     const target = convert.toPos(origin.add(translation));
     var position = convert.toPos(origin);
-    var planes: PlaneList = .{};
+    var planes: PlaneList = .{ .walkable_normal_y = walkable_normal_y };
     for (0..max_move_iterations) |_| {
         planes.count = 0;
         world.world.collideMover(position, &b3_capsule, filter, PlaneList.collect, &planes);
@@ -256,6 +259,7 @@ pub fn moveCapsule(world: *const CollisionWorld, capsule: Capsule, origin: Vec3,
 const PlaneList = struct {
     planes: [max_move_planes]b3.CollisionPlane = undefined,
     count: usize = 0,
+    walkable_normal_y: f32,
 
     fn slice(list: *PlaneList) []b3.CollisionPlane {
         return list.planes[0..list.count];
@@ -268,7 +272,7 @@ const PlaneList = struct {
         for (results) |result| {
             if (list.count == max_move_planes) return false;
             list.planes[list.count] = .{
-                .plane = result.plane,
+                .plane = list.wallFor(result.plane),
                 .pushLimit = std.math.floatMax(f32),
                 .push = 0,
                 .clipVelocity = true,
@@ -276,6 +280,14 @@ const PlaneList = struct {
             list.count += 1;
         }
         return true;
+    }
+
+    /// `plane` turned vertical about its current separation if it faces up
+    /// but is too steep to walk.
+    fn wallFor(list: *const PlaneList, plane: b3.Plane) b3.Plane {
+        const n = plane.normal;
+        if (n.y <= 0 or n.y >= list.walkable_normal_y) return plane;
+        return .{ .normal = b3.Vec3.init(n.x, 0, n.z).normalize(), .offset = plane.offset };
     }
 };
 
@@ -366,7 +378,7 @@ const Walker = struct {
 
     fn step(walker: *Walker, world: *const CollisionWorld) void {
         walker.velocity.y -= gravity * tick_seconds;
-        const move = world.moveCapsule(player, walker.position, walker.velocity.scale(tick_seconds), walker.velocity);
+        const move = world.moveCapsule(player, walker.position, walker.velocity.scale(tick_seconds), walker.velocity, 0);
         walker.position = move.position;
         walker.velocity = move.velocity;
         walker.last = move;

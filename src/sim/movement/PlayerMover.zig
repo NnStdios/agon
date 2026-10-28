@@ -10,6 +10,8 @@ const air = @import("air.zig");
 const duck = @import("duck.zig");
 const ground = @import("ground.zig");
 const jump = @import("jump.zig");
+const slide = @import("slide.zig");
+const step_up = @import("step.zig");
 
 /// The rules and world a tick of movement runs against. Cheap to build per
 /// tick; holds no state between ticks, so the same `PlayerState` and
@@ -27,7 +29,8 @@ tick_seconds: f32,
 /// `jump_coyote_ticks` of walking off an edge. A landing within
 /// `crouchbug_ticks` of unducking in the air counts as landing at zero
 /// falling speed. On the ground the player accelerates toward the wished velocity after friction;
-/// in the air under gravity with air acceleration.
+/// in the air under gravity with air acceleration. Ground moves step up
+/// ledges and treat too-steep slopes as walls.
 pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerState {
     const params = mover.params;
     const seconds = mover.tick_seconds;
@@ -56,7 +59,8 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
         } else {
             if (next.landing_cut_pending) velocity = scaleHorizontal(velocity, landing_scale);
             next.landing_cut_pending = false;
-            velocity = ground.applyFriction(velocity, params, seconds);
+            const edge_scale = ground.edgeFrictionScale(mover.collision, next.position, velocity, params);
+            velocity = ground.applyFriction(velocity, params, edge_scale, seconds);
         }
         velocity = ground.accelerate(velocity, wish.dir, wish.speed * landing_scale, params.ground_accel, seconds);
         velocity.y = 0;
@@ -68,7 +72,10 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
     velocity = clampComponents(velocity, params.max_velocity);
 
     const capsule = duck.capsule(params, next.duck_amount);
-    const move = mover.collision.moveCapsule(capsule, next.position, velocity.scale(seconds), velocity);
+    const move = if (next.on_ground)
+        step_up.move(mover.collision, capsule, next.position, velocity, seconds, params)
+    else
+        slide.move(mover.collision, capsule, next.position, velocity, seconds, false, params);
     next.position = move.position;
     next.velocity = move.velocity;
     next.landing_slowdown = jump.recoverLanding(params, state.landing_slowdown, seconds);
@@ -329,10 +336,10 @@ test "staying on the ground after landing cuts horizontal speed once" {
     try testing.expectApproxEqAbs(5, state.velocity.z, 1e-4);
 
     const cut = mover.step(state, .{});
-    const expected = ground.applyFriction(v(0, 0, 5 * (1 - default_params.landing_slowdown)), &default_params, seconds_per_tick);
+    const expected = ground.applyFriction(v(0, 0, 5 * (1 - default_params.landing_slowdown)), &default_params, 1, seconds_per_tick);
     try testing.expectApproxEqAbs(expected.z, cut.velocity.z, 1e-4);
     const after = mover.step(cut, .{});
-    try testing.expectApproxEqAbs(ground.applyFriction(cut.velocity, &default_params, seconds_per_tick).z, after.velocity.z, 1e-4);
+    try testing.expectApproxEqAbs(ground.applyFriction(cut.velocity, &default_params, 1, seconds_per_tick).z, after.velocity.z, 1e-4);
 }
 
 fn countTakeOffsHoldingJump(params: *const MovementParams, world: *const CollisionWorld) usize {
@@ -586,10 +593,103 @@ test "unducking within the crouchbug window lands with no slowdown, and earlier 
     try testing.expect(slowdownReleasingDuckAt(mover, standingLandingTick(mover)) > 0);
 }
 
+const forward_run: InputCommand = .{ .forward = 127 };
+const diagonal_run: InputCommand = .{ .forward = 127, .side = 127 };
+
+test "a player walks up stairs of CS 18 u steps and stays on the ground" {
+    const rise = 0.4572;
+    var world = try geometry.stairs(testing.allocator, rise, 4);
+    defer world.deinit();
+    const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    var state: PlayerState = .{ .on_ground = true };
+    for (0..256) |_| {
+        state = mover.step(state, forward_run);
+        try testing.expect(state.on_ground);
+    }
+    try testing.expectApproxEqAbs(4 * rise, state.position.y, 0.006);
+    try testing.expect(state.position.z > geometry.stairs_z + 4 * geometry.stair_depth + 5);
+}
+
+test "a player walks up a CS 45.57 degree ramp onto its plateau at run speed" {
+    var world = try geometry.ramp(testing.allocator, 45.57);
+    defer world.deinit();
+    const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    var state: PlayerState = .{ .position = v(0, 0, -2), .on_ground = true };
+    state = run(mover, state, forward_run, 64);
+    for (0..64) |_| {
+        state = mover.step(state, forward_run);
+        try testing.expect(state.on_ground);
+        try testing.expect(horizontalSpeed(state) > 0.95 * default_params.run_speed);
+    }
+    state = run(mover, state, forward_run, 128);
+    try testing.expect(state.on_ground);
+    try testing.expectApproxEqAbs(geometry.ramp_height, state.position.y, 0.006);
+}
+
+test "a player cannot walk up a too-steep slope and slides down it from the air" {
+    var world = try geometry.ramp(testing.allocator, 60);
+    defer world.deinit();
+    const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    const walked = run(mover, .{ .position = v(0, 0, -2), .on_ground = true }, forward_run, 256);
+    try testing.expect(walked.on_ground);
+    try testing.expectApproxEqAbs(0, walked.position.y, 0.006);
+    try testing.expect(walked.position.z < 0);
+
+    var state: PlayerState = .{ .position = v(0, 2.5, 1.2) };
+    var fastest_down_slope: f32 = 0;
+    for (0..256) |_| {
+        state = mover.step(state, .{});
+        fastest_down_slope = @max(fastest_down_slope, -state.velocity.z);
+    }
+    try testing.expect(fastest_down_slope > 2);
+    try testing.expect(state.on_ground);
+    try testing.expectApproxEqAbs(0, state.position.y, 0.006);
+    try testing.expect(state.position.z < 0);
+}
+
+test "walking diagonally into a corner stops in it, and walking out is not held back" {
+    var world = try geometry.corner(testing.allocator);
+    defer world.deinit();
+    const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    const r = default_params.hull_radius;
+    const cornered = run(mover, .{ .on_ground = true }, diagonal_run, 256);
+    try testing.expect(cornered.on_ground);
+    try testing.expectApproxEqAbs(geometry.wall_x - r, cornered.position.x, 0.01);
+    try testing.expectApproxEqAbs(geometry.corner_z - r, cornered.position.z, 0.01);
+    try testing.expectApproxEqAbs(0, cornered.position.y, 0.006);
+    try testing.expect(horizontalSpeed(cornered) < 0.1);
+
+    const out = run(mover, cornered, .{ .side = -127 }, 64);
+    try testing.expect(out.position.x < geometry.wall_x - r - 1);
+    try testing.expectApproxEqAbs(cornered.position.z, out.position.z, 0.01);
+}
+
+test "climbing stairs diagonally into a side wall slides along it" {
+    var world = try geometry.stairs(testing.allocator, 0.3, 5);
+    defer world.deinit();
+    const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    const state = run(mover, .{ .position = v(3, 0, 0), .on_ground = true }, diagonal_run, 256);
+    try testing.expect(state.on_ground);
+    try testing.expectApproxEqAbs(geometry.wall_x - default_params.hull_radius, state.position.x, 0.01);
+    try testing.expectApproxEqAbs(1.5, state.position.y, 0.006);
+    try testing.expect(state.position.z > geometry.stairs_z + 5 * geometry.stair_depth);
+}
+
+test "coasting toward a ledge loses speed to edge friction" {
+    var world = try geometry.ledge(testing.allocator);
+    defer world.deinit();
+    const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    const toward = mover.step(.{ .position = v(0, 0, -0.3), .velocity = v(0, 0, 3), .on_ground = true }, .{});
+    const away = mover.step(.{ .position = v(0, 0, -0.3), .velocity = v(0, 0, -3), .on_ground = true }, .{});
+    const edge = default_params.edge_friction;
+    try testing.expectApproxEqAbs(ground.applyFriction(v(0, 0, 3), &default_params, edge, seconds_per_tick).z, toward.velocity.z, 1e-4);
+    try testing.expectApproxEqAbs(ground.applyFriction(v(0, 0, -3), &default_params, 1, seconds_per_tick).z, away.velocity.z, 1e-4);
+}
+
 test "identical inputs give identical states" {
-    var world_a = try geometry.floorAndWall(testing.allocator);
+    var world_a = try geometry.stairs(testing.allocator, 0.3, 5);
     defer world_a.deinit();
-    var world_b = try geometry.floorAndWall(testing.allocator);
+    var world_b = try geometry.stairs(testing.allocator, 0.3, 5);
     defer world_b.deinit();
     var params = default_params;
     params.jump_buffer_ticks = 12;

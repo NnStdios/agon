@@ -12,15 +12,29 @@ pub const skin = 0.01;
 /// How far below the feet ground still counts, m (2 CS units).
 const ground_probe_distance = 0.05;
 
-/// `velocity` after `seconds` of ground friction. Speeds under
-/// `stop_speed` lose speed as if moving at `stop_speed`, so the player
-/// stops in a few ticks instead of creeping. Never reverses the velocity.
-pub fn applyFriction(velocity: Vec3, params: *const MovementParams, seconds: f32) Vec3 {
+/// `velocity` after `seconds` of ground friction, `scale` times as strong
+/// as `friction`. Speeds under `stop_speed` lose speed as if moving at
+/// `stop_speed`, so the player stops in a few ticks instead of creeping.
+/// Never reverses the velocity.
+pub fn applyFriction(velocity: Vec3, params: *const MovementParams, scale: f32, seconds: f32) Vec3 {
     const speed = velocity.length();
     if (speed == 0) return velocity;
     const control = @max(speed, params.stop_speed);
-    const new_speed = @max(speed - control * params.friction * seconds, 0);
+    const new_speed = @max(speed - control * params.friction * scale * seconds, 0);
     return velocity.scale(new_speed / speed);
+}
+
+/// How many times stronger friction is for a player at `position` (feet)
+/// moving horizontally along `velocity`: `edge_friction` when the ground a
+/// hull radius ahead drops away by more than `edge_friction_drop`, else 1.
+/// Ground ahead up to `step_height` higher, such as a ramp, is no ledge.
+pub fn edgeFrictionScale(collision: *const CollisionWorld, position: Vec3, velocity: Vec3, params: *const MovementParams) f32 {
+    const horizontal: Vec3 = .{ .x = velocity.x, .y = 0, .z = velocity.z };
+    const speed = horizontal.length();
+    if (speed == 0) return 1;
+    const ahead = position.add(horizontal.scale(params.hull_radius / speed)).add(.{ .x = 0, .y = params.step_height, .z = 0 });
+    const drop: Vec3 = .{ .x = 0, .y = -(params.step_height + params.edge_friction_drop), .z = 0 };
+    return if (collision.castRay(ahead, drop) == null) params.edge_friction else 1;
 }
 
 /// `velocity` after accelerating for `seconds` along unit `wish_dir` at
@@ -39,24 +53,50 @@ pub const Ground = struct {
     position: Vec3,
     /// Unit normal of the ground, pointing up out of it.
     normal: Vec3,
+    /// The point the player rests on.
+    contact: Vec3,
 };
 
 /// The walkable ground within a few centimetres under `capsule` at
 /// `position` (its feet), or null when there is none or it is steeper than
-/// `max_slope_degrees`. Accepts a capsule resting inside the floor or a
-/// wall by up to Box3D's 5 mm slop.
+/// `max_slope_degrees`. Ground under any part of the capsule counts, even
+/// a ledge's edge, as under a CS box hull. Accepts a capsule resting inside
+/// the floor or a wall by up to Box3D's 5 mm slop.
 pub fn find(collision: *const CollisionWorld, capsule: CollisionWorld.Capsule, position: Vec3, params: *const MovementParams) ?Ground {
+    return findWithin(collision, capsule, position, ground_probe_distance, params);
+}
+
+/// Like `find`, but looks `distance` (m) below the feet.
+pub fn findWithin(collision: *const CollisionWorld, capsule: CollisionWorld.Capsule, position: Vec3, distance: f32, params: *const MovementParams) ?Ground {
     std.debug.assert(capsule.radius > skin);
     var probe = capsule;
     probe.radius -= skin;
-    const drop: Vec3 = .{ .x = 0, .y = -(skin + ground_probe_distance), .z = 0 };
+    const drop: Vec3 = .{ .x = 0, .y = -(skin + distance), .z = 0 };
     const hit = collision.castShape(.{ .capsule = probe }, position, drop) orelse return null;
-    if (hit.normal.y < minWalkableNormalY(params)) return null;
+    const resting = position.add(drop.scale(hit.fraction));
+    const under_bottom = hit.point.y < resting.y + capsule.center1.y;
+    const normal = if (under_bottom) surfaceNormal(collision, hit, params) else hit.normal;
+    if (normal.y < walkableNormalY(params)) return null;
     const lift: Vec3 = .{ .x = 0, .y = skin, .z = 0 };
-    return .{ .position = position.add(drop.scale(hit.fraction)).add(lift), .normal = hit.normal };
+    return .{ .position = resting.add(lift), .normal = normal, .contact = hit.point };
 }
 
-fn minWalkableNormalY(params: *const MovementParams) f32 {
+/// The normal of the surface under `hit`, a contact under the capsule's
+/// bottom sphere. Resting on an edge reports a tilted contact normal, so a
+/// steep one is checked by a short ray just past the contact, on the side
+/// away from the capsule.
+fn surfaceNormal(collision: *const CollisionWorld, hit: CollisionWorld.Hit, params: *const MovementParams) Vec3 {
+    if (hit.normal.y >= walkableNormalY(params)) return hit.normal;
+    const away: Vec3 = .{ .x = -hit.normal.x, .y = 0, .z = -hit.normal.z };
+    const length = away.length();
+    if (length == 0) return hit.normal;
+    const start = hit.point.add(away.scale(skin / length)).add(.{ .x = 0, .y = skin, .z = 0 });
+    const ray = collision.castRay(start, .{ .x = 0, .y = -2 * skin, .z = 0 }) orelse return hit.normal;
+    return ray.normal;
+}
+
+/// The smallest normal y of walkable ground, from `max_slope_degrees`.
+pub fn walkableNormalY(params: *const MovementParams) f32 {
     return @cos(std.math.degreesToRadians(params.max_slope_degrees));
 }
 
@@ -73,15 +113,15 @@ fn testCapsule() CollisionWorld.Capsule {
 }
 
 test "friction removes speed in proportion above stop speed and at stop speed below it" {
-    const fast = applyFriction(v(0, 0, 6), &default_params, tick_seconds);
+    const fast = applyFriction(v(0, 0, 6), &default_params, 1, tick_seconds);
     try testing.expectApproxEqAbs(6 * (1 - default_params.friction * tick_seconds), fast.z, 1e-6);
 
-    const slow = applyFriction(v(1, 0, 0), &default_params, tick_seconds);
+    const slow = applyFriction(v(1, 0, 0), &default_params, 1, tick_seconds);
     try testing.expectApproxEqAbs(1 - default_params.stop_speed * default_params.friction * tick_seconds, slow.x, 1e-6);
 
-    const creeping = applyFriction(v(0.03, 0, -0.04), &default_params, tick_seconds);
+    const creeping = applyFriction(v(0.03, 0, -0.04), &default_params, 1, tick_seconds);
     try testing.expectEqual(Vec3.zero, creeping);
-    try testing.expectEqual(Vec3.zero, applyFriction(.zero, &default_params, tick_seconds));
+    try testing.expectEqual(Vec3.zero, applyFriction(.zero, &default_params, 1, tick_seconds));
 }
 
 test "acceleration stops at the wish speed and keeps speed already past it" {
@@ -135,4 +175,35 @@ test "slopes steeper than max_slope_degrees are not ground" {
             try testing.expectEqual(null, ground);
         }
     }
+}
+
+test "a capsule resting on a ledge's edge is on the ground until its bottom passes the edge" {
+    var world = try geometry.ledge(testing.allocator);
+    defer world.deinit();
+    const capsule = testCapsule();
+    const r = capsule.radius;
+    const probe_r = r - skin;
+    const past = 0.33;
+    const rest_y = @sqrt(probe_r * probe_r - past * past) - r + skin;
+    const on_edge = find(&world, capsule, v(0, rest_y + 0.02, past), &default_params).?;
+    try testing.expectApproxEqAbs(1, on_edge.normal.y, 1e-3);
+    try testing.expectApproxEqAbs(rest_y, on_edge.position.y, 0.01);
+    try testing.expectEqual(null, find(&world, capsule, v(0, -r, r + 0.05), &default_params));
+}
+
+test "edge friction applies only moving toward a drop deeper than edge_friction_drop" {
+    var world = try geometry.ledge(testing.allocator);
+    defer world.deinit();
+    const p = &default_params;
+    const near_edge = v(0, 0, -0.2);
+    try testing.expectEqual(p.edge_friction, edgeFrictionScale(&world, near_edge, v(0, 0, 3), p));
+    try testing.expectEqual(1, edgeFrictionScale(&world, near_edge, v(0, 0, -3), p));
+    try testing.expectEqual(1, edgeFrictionScale(&world, near_edge, .zero, p));
+    try testing.expectEqual(1, edgeFrictionScale(&world, v(0, 0, -1), v(0, 0, 3), p));
+
+    var stairs = try geometry.stairs(testing.allocator, 0.4572, 1);
+    defer stairs.deinit();
+    const top_step = v(0, 0.4572, geometry.stairs_z + 0.2);
+    try testing.expectEqual(1, edgeFrictionScale(&stairs, top_step, v(0, 0, -3), p));
+    try testing.expectEqual(1, edgeFrictionScale(&stairs, v(0, 0, geometry.stairs_z - 0.2), v(0, 0, 3), p));
 }

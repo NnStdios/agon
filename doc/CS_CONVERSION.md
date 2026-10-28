@@ -76,6 +76,7 @@ Agon's cvars are the `MovementParams` fields with an `sv_` prefix (see
 | `sv_airaccelerate` | `sv_air_accel` | unchanged | 10 |
 | `sv_friction` | `sv_friction` | unchanged | 4 |
 | `edgefriction` | `sv_edge_friction` | unchanged | 2 |
+| edge friction drop (fixed 34 u) | `sv_edge_friction_drop` | × 0.0254 | 34 → 0.864 |
 | weapon max speed (knife 250) | `sv_run_speed` | × 0.0254 | 250 → 6.35 |
 | air wish speed cap (fixed 30) | `sv_air_speed_cap` | × 0.0254 | 30 → 0.762 |
 | jump speed (fixed 268.3) | `sv_jump_speed` | × 0.0254 | 268.3 → 6.816 |

@@ -38,6 +38,9 @@ friction: f32 = 4,
 stop_speed: f32 = 2,
 /// Friction multiplier at a ledge with a drop beyond it.
 edge_friction: f32 = 2,
+/// Drop beyond a ledge, m, deeper than which `edge_friction` applies;
+/// shallower drops such as stairs down do not count.
+edge_friction_drop: f32 = 0.85,
 
 /// Upward take-off speed of a jump, m/s. Jump height is
 /// `jump_speed² / (2 × gravity)`: 1.16 m with the defaults.
@@ -105,7 +108,9 @@ standing_eye_height: f32 = 1.65,
 /// Ducked eye height above the feet, m.
 ducked_eye_height: f32 = 0.8,
 
-/// Tallest ledge walked up without jumping, m.
+/// Tallest ledge walked up without jumping, m. The round capsule also
+/// rolls over lips up to `hull_radius × (1 − cos max_slope_degrees)` by
+/// itself (12 cm by default), even at 0.
 step_height: f32 = 0.46,
 /// Steepest walkable slope, degrees; steeper ground slides the player.
 max_slope_degrees: f32 = 45.6,
@@ -137,6 +142,7 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .friction = .{ .description = "Ground friction (speed lost per second per unit of speed)" },
     .stop_speed = .{ .description = "Friction treats slower speeds as this one (m/s)" },
     .edge_friction = .{ .description = "Friction multiplier at a ledge with a drop" },
+    .edge_friction_drop = .{ .description = "Drop beyond a ledge deeper than which edge friction applies (m)" },
     .jump_speed = .{ .description = "Upward take-off speed of a jump (m/s)" },
     .bhop_cap_scale = .{ .description = "Bunnyhop cap in run speeds; 0 disables it" },
     .bhop_cap_kept = .{ .description = "Fraction of the bunnyhop cap kept when it triggers", .max = 1 },

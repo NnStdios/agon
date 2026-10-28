@@ -224,7 +224,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: crouchbug: a player falling ducked who unducks at the right moment, with the ground within the legs' reach, lands as if at zero falling speed, so with no landing slowdown and no fall damage; make its timing window a `MovementParams` value.
   - Done when: tests for each transition, unduck blocked under a low ceiling, jumping while ducked.
 
-- [ ] **4.10 Movement: steps and slopes**
+- [x] **4.10 Movement: steps and slopes**
   - Files: `src/sim/movement/step.zig`, `slide.zig`.
   - Do: step-up using `step_height`, slope walking limit and sliding on steep slopes, wall sliding, using the collision approach chosen in step 4.5.
   - Do: apply `edge_friction` when walking toward a ledge with a drop beyond it.

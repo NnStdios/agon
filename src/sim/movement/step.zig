@@ -1,0 +1,107 @@
+//! Walking up steps: a ground move that falls short is retried higher and
+//! lowered back onto the ground beyond.
+
+const std = @import("std");
+const Vec3 = @import("core").math.Vec3;
+const CollisionWorld = @import("physics").CollisionWorld;
+const MovementParams = @import("../MovementParams.zig");
+const ground = @import("ground.zig");
+const slide = @import("slide.zig");
+
+/// How much (m) shorter than asked a move may get across and still count
+/// as unblocked.
+const blocked_tolerance = 0.001;
+
+/// The ground move of `capsule` from `position` (its feet) along `velocity`
+/// for `seconds`, as `slide.move`. When something stops it short (a step,
+/// a wall, a ramp), the move is retried from higher up and lowered onto the
+/// ground beyond, so edges up to `step_height` are walked up at full speed;
+/// the retry wins when it lands on walkable ground and gets further across.
+pub fn move(
+    collision: *const CollisionWorld,
+    capsule: CollisionWorld.Capsule,
+    position: Vec3,
+    velocity: Vec3,
+    seconds: f32,
+    params: *const MovementParams,
+) CollisionWorld.Move {
+    const flat = slide.move(collision, capsule, position, velocity, seconds, true, params);
+    const wanted = across(.zero, velocity.scale(seconds));
+    if (across(position, flat.position) >= wanted - blocked_tolerance) return flat;
+    const stepped = stepUp(collision, capsule, position, velocity, seconds, params) orelse return flat;
+    return if (across(position, stepped.position) > across(position, flat.position)) stepped else flat;
+}
+
+/// The move raised by `step_height` (less under a ceiling) and lowered
+/// back by as much, or null when it ends over no walkable ground or rests
+/// on a point higher than `step_height` above the start.
+fn stepUp(
+    collision: *const CollisionWorld,
+    capsule: CollisionWorld.Capsule,
+    position: Vec3,
+    velocity: Vec3,
+    seconds: f32,
+    params: *const MovementParams,
+) ?CollisionWorld.Move {
+    // The skin allows for a start resting up to 5 mm inside the floor.
+    const reach = params.step_height + ground.skin;
+    const up = collision.moveCapsule(capsule, position, .{ .x = 0, .y = reach, .z = 0 }, .zero, 0);
+    const raised = up.position.y - position.y;
+    var result = slide.move(collision, capsule, up.position, velocity, seconds, true, params);
+    const landed = ground.findWithin(collision, capsule, result.position, raised, params) orelse return null;
+    if (landed.contact.y - position.y > reach) return null;
+    result.position = landed.position;
+    return result;
+}
+
+/// Horizontal distance from `from` to `to`.
+fn across(from: Vec3, to: Vec3) f32 {
+    const d = to.sub(from);
+    return @sqrt(d.x * d.x + d.z * d.z);
+}
+
+const testing = std.testing;
+const geometry = @import("test_geometry.zig");
+const v = geometry.v;
+
+const default_params: MovementParams = .{};
+const tick_seconds = 1.0 / 128.0;
+
+fn standingCapsule() CollisionWorld.Capsule {
+    const r = default_params.hull_radius;
+    return .{ .center1 = v(0, r, 0), .center2 = v(0, default_params.standing_height - r, 0), .radius = r };
+}
+
+/// Feet after `ticks` ground moves toward +Z at `speed`, starting on the
+/// floor in front of the stairs.
+fn walk(world: *const CollisionWorld, params: *const MovementParams, speed: f32, ticks: usize) Vec3 {
+    var position = v(0, 0, geometry.stairs_z - 1);
+    for (0..ticks) |_| {
+        position = move(world, standingCapsule(), position, v(0, 0, speed), tick_seconds, params).position;
+    }
+    return position;
+}
+
+test "a step no taller than step_height is walked up, a taller one blocks" {
+    for ([_]f32{ 0.3, 0.4572, 0.5 }) |rise| {
+        var world = try geometry.stairs(testing.allocator, rise, 1);
+        defer world.deinit();
+        const feet = walk(&world, &default_params, 4, 128);
+        if (rise <= default_params.step_height) {
+            try testing.expectApproxEqAbs(rise, feet.y, 0.006);
+            try testing.expect(feet.z > geometry.stairs_z + 1);
+        } else {
+            try testing.expectApproxEqAbs(0, feet.y, 0.006);
+            try testing.expect(feet.z < geometry.stairs_z);
+        }
+    }
+}
+
+test "step_height 0 walks up no step" {
+    var world = try geometry.stairs(testing.allocator, 0.2, 1);
+    defer world.deinit();
+    var params = default_params;
+    params.step_height = 0;
+    const feet = walk(&world, &params, 4, 128);
+    try testing.expect(feet.z < geometry.stairs_z);
+}

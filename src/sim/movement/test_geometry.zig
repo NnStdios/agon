@@ -31,6 +31,69 @@ pub fn lowCeiling(allocator: std.mem.Allocator) !CollisionWorld {
     return world;
 }
 
+/// Z of the first riser in `stairs`.
+pub const stairs_z = 2;
+/// Depth of each step in `stairs` but the last, which runs on to z = 50.
+pub const stair_depth = 0.4;
+
+/// The `floorAndWall` floor and wall, and `count` steps of `rise` m going
+/// up along +Z from z = `stairs_z`. Free with `deinit`.
+pub fn stairs(allocator: std.mem.Allocator, rise: f32, count: u32) !CollisionWorld {
+    var world = try floorAndWall(allocator);
+    errdefer world.deinit();
+    for (0..count) |i| {
+        const k: f32 = @floatFromInt(i);
+        const z = stairs_z + k * stair_depth;
+        const far: f32 = if (i + 1 == count) 50 else z + stair_depth;
+        try addQuad(&world, .{ v(-50, k * rise, z), v(-50, (k + 1) * rise, z), v(50, (k + 1) * rise, z), v(50, k * rise, z) });
+        try addQuad(&world, .{ v(-50, (k + 1) * rise, z), v(-50, (k + 1) * rise, far), v(50, (k + 1) * rise, far), v(50, (k + 1) * rise, z) });
+    }
+    return world;
+}
+
+/// Height of the plateau at the top of `ramp`.
+pub const ramp_height = 3;
+
+/// A floor over z ≤ 0, a ramp rising along +Z from z = 0 at `degrees` to
+/// `ramp_height`, and a plateau beyond. Free with `deinit`.
+pub fn ramp(allocator: std.mem.Allocator, degrees: f32) !CollisionWorld {
+    var world: CollisionWorld = .init(allocator);
+    errdefer world.deinit();
+    const h = ramp_height;
+    const run = h / @tan(std.math.degreesToRadians(degrees));
+    try addQuad(&world, .{ v(-50, 0, -50), v(-50, 0, 0), v(50, 0, 0), v(50, 0, -50) });
+    try addQuad(&world, .{ v(-50, 0, 0), v(-50, h, run), v(50, h, run), v(50, 0, 0) });
+    try addQuad(&world, .{ v(-50, h, run), v(-50, h, 50), v(50, h, 50), v(50, h, run) });
+    return world;
+}
+
+/// Depth of the drop in `ledge`.
+pub const ledge_drop = 2;
+
+/// A floor over z ≤ 0, a drop of `ledge_drop` at z = 0, and a lower floor
+/// beyond. Free with `deinit`.
+pub fn ledge(allocator: std.mem.Allocator) !CollisionWorld {
+    var world: CollisionWorld = .init(allocator);
+    errdefer world.deinit();
+    const low = -ledge_drop;
+    try addQuad(&world, .{ v(-50, 0, -50), v(-50, 0, 0), v(50, 0, 0), v(50, 0, -50) });
+    try addQuad(&world, .{ v(50, low, 0), v(50, 0, 0), v(-50, 0, 0), v(-50, low, 0) });
+    try addQuad(&world, .{ v(-50, low, 0), v(-50, low, 50), v(50, low, 50), v(50, low, 0) });
+    return world;
+}
+
+/// Z of the second wall in `corner`, which faces −Z.
+pub const corner_z = 5;
+
+/// The `floorAndWall` floor and wall, and a second wall at z = `corner_z`
+/// meeting it in a square corner. Free with `deinit`.
+pub fn corner(allocator: std.mem.Allocator) !CollisionWorld {
+    var world = try floorAndWall(allocator);
+    errdefer world.deinit();
+    try addQuad(&world, .{ v(-50, 0, corner_z), v(-50, 5, corner_z), v(50, 5, corner_z), v(50, 0, corner_z) });
+    return world;
+}
+
 /// A plane through the origin rising along +Z at `degrees`, facing up and
 /// toward −Z. Free with `deinit`.
 pub fn slope(allocator: std.mem.Allocator, degrees: f32) !CollisionWorld {
