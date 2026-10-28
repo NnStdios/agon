@@ -241,17 +241,21 @@ tick-loop design (the registries are not thread-safe).
   worker thread (fontconfig, linked from the system); the bundled face
   stays as the fallback. Windows and macOS have no lookup yet, and
   fontconfig's own per-character fallback list is not used.
-- **One test screen, no real menus**: `ui.Ui` runs a Clay layout per
+- **Widgets, no real menus yet**: `ui.Ui` runs a Clay layout per
   frame (`begin`, declarations, `end`), measuring text with
   `ui.TextMeasure`; `ui.clay_render` turns its commands into quads
-  (rectangles, inset borders, text, images, clipping; corners stay
-  square). Colours given to Clay are linear 0..1 like `DrawList`'s, and a
-  text `font_id` is a `FontSet.FaceId`. The client's `UiInput` maps the
-  cursor into content pixels (null over bars or in relative mouse mode)
-  and gathers mouse1, wheel, and typed text into `ui.Ui.Input`.
-  `ui.TestScreen` shows a panel, text, the checker PNG, a scrolling list,
-  and a button that counts clicks. Clay keeps a global current context,
-  which `Ui` sets on every call.
+  (rectangles, borders, text, images, clipping, rounded corners curved by
+  `Theme.corner_power`). Colours given to Clay are linear 0..1 like
+  `DrawList`'s, and a text `font_id` is a `FontSet.FaceId`. The client's
+  `UiInput` maps the cursor into content pixels (null over bars or in
+  relative mouse mode) and gathers mouse1, wheel, typed text, and editing
+  keys into `ui.Ui.Input`. `ui.widgets` are immediate-mode functions
+  (button, toggle, slider, choice, number and text fields, tabs, tooltip,
+  scroll area, and boxes and labels, so the client needs no Clay types);
+  `Ui` tracks which one holds the pointer (a drag keeps it until
+  release), the focused field, and the open drop-down. Every colour and
+  size is in `ui.Theme`. The `widget_gallery` command shows one of each.
+  Clay keeps a global current context, which `Ui` sets on every call.
 - **Developer console**: `` ` `` toggles `ui.Console`, a drop-down over the
   top half of the screen. It is the logger's sink from the first line of
   `main`: entries cross threads through `ui.LogQueue`, a lock-free byte

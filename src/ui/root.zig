@@ -22,8 +22,12 @@ pub const text = @import("font/text.zig");
 pub const Ui = @import("Ui.zig");
 /// Turns Clay render commands into draw-list quads.
 pub const clay_render = @import("clay_render.zig");
-/// A screen of panels, text, and a button that exercises the UI.
-pub const TestScreen = @import("TestScreen.zig");
+/// Every colour, size, and timing the widgets use.
+pub const Theme = @import("Theme.zig");
+/// Buttons, sliders, fields, drop-downs, tabs, and containers.
+pub const widgets = @import("widgets.zig");
+/// A scroll position eased towards its target.
+pub const SmoothScroll = @import("SmoothScroll.zig");
 /// The drop-down developer console.
 pub const Console = @import("Console.zig");
 /// The font built into the engine (Maple Mono, SIL Open Font License 1.1),
@@ -40,14 +44,14 @@ test {
     _ = &text;
     _ = &Ui;
     _ = &clay_render;
-    _ = &TestScreen;
+    _ = &widgets;
     _ = &Console;
     _ = @import("Completion.zig");
     _ = @import("ConsoleHistory.zig");
     _ = @import("LineEdit.zig");
     _ = @import("LogQueue.zig");
     _ = @import("Scrollback.zig");
-    _ = @import("SmoothScroll.zig");
+    _ = &SmoothScroll;
     _ = @import("font/ShelfPacker.zig");
 }
 

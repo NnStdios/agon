@@ -113,6 +113,7 @@ the server's values.
 | `bind <key> [command]` | Bind a key to a command, or show its binding |
 | `unbind <key>` | Remove a key's binding |
 | `clear` | Empty the console's scrollback |
+| `widget_gallery` | Show or hide a screen with one of each UI widget |
 | `+move_forward` `+move_back` | Move forward or back while held |
 | `+move_left` `+move_right` | Strafe while held |
 | `+jump` | Jump; a mouse-wheel bind gives one press per notch |

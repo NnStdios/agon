@@ -1,10 +1,13 @@
 //! One Clay layout instance: feeds it each frame's input, measures its text
-//! with `TextMeasure`, and hands the finished layout to `clay_render`.
+//! with `TextMeasure`, tracks which widget holds the pointer, the keyboard,
+//! and the open drop-down, and hands the finished layout to `clay_render`.
 //!
-//! A frame is `begin`, then element declarations (zclay's `UI()` and
-//! `text`), then `end`. Colours given to Clay are `DrawList` colours
-//! (linear RGBA 0..1), not Clay's usual 0..255, and a text element's
-//! `font_id` is a `FontSet.FaceId` (see `fontId`).
+//! A frame is `begin`, then element declarations (the widgets in
+//! `widgets.zig`, or zclay's `UI()` and `text`), then `end`. Colours given
+//! to Clay are `DrawList` colours (linear RGBA 0..1), not Clay's usual
+//! 0..255, and a text element's `font_id` is a `FontSet.FaceId` (see `fontId`).
+//!
+//! Hover and clicks use the previous frame's layout, as Clay's hover does.
 
 const std = @import("std");
 const core = @import("core");
@@ -14,6 +17,8 @@ const FontSet = @import("font/FontSet.zig");
 const GlyphAtlas = @import("font/GlyphAtlas.zig");
 const Shaper = @import("font/Shaper.zig");
 const TextMeasure = @import("font/TextMeasure.zig");
+const LineEdit = @import("LineEdit.zig");
+const Theme = @import("Theme.zig");
 const clay_render = @import("clay_render.zig");
 
 const log = core.log;
@@ -21,6 +26,9 @@ const log = core.log;
 /// Owns Clay's memory and context; free with `deinit`. Must not move after
 /// `init`, since Clay keeps a pointer to it. Main thread only.
 pub const Ui = @This();
+
+/// A key press the UI acts on; the client maps its keys to these.
+pub const Key = enum { enter, escape, backspace, delete, left, right, home, end, tab };
 
 /// One frame's input, in content pixels (`Renderer.contentSize`).
 pub const Input = struct {
@@ -34,15 +42,27 @@ pub const Input = struct {
     wheel: [2]f32 = .{ 0, 0 },
     /// Text typed this frame, UTF-8; must stay valid until `end`.
     text: []const u8 = "",
+    /// Keys pressed this frame, repeats included, in order; must stay valid until `end`.
+    keys: []const Key = &.{},
     /// Seconds since the previous frame.
     dt: f32 = 0,
 };
 
-/// Pixels one wheel notch scrolls.
-pub const scroll_step = 40;
+/// Names a widget across frames. Widgets in a list share a name and differ
+/// by `index`. Two widgets on screen at once must not share an id.
+pub const Id = struct {
+    /// Must stay valid until `end`.
+    name: []const u8,
+    index: u32 = 0,
 
-/// Clay multiplies scroll deltas by this before applying them.
-const clay_scroll_scale = 10;
+    /// The Clay element the widget is drawn as.
+    pub fn element(id: Id) zclay.ElementId {
+        return .IDI(id.name, id.index);
+    }
+};
+
+/// Bytes of text widgets can format per frame (`print`).
+const frame_text_size = 16 * 1024;
 
 /// Where the pointer is put when there is none, so nothing is hovered.
 const no_pointer: zclay.Vector2 = .{ .x = -1e9, .y = -1e9 };
@@ -51,33 +71,65 @@ gpa: std.mem.Allocator,
 memory: []u8,
 context: *zclay.Context,
 measure: TextMeasure,
+theme: Theme = .{},
+/// The face widgets draw their text in.
+face: FontSet.FaceId,
 /// The current frame's input, for widgets to read between `begin` and `end`.
 input: Input = .{},
 /// The current frame's layout size, in content pixels.
 size: renderer.scaling.Size = .{ .width = 0, .height = 0 },
-/// The primary button was down in the previous frame.
+/// The primary button went down this frame, over the content area.
+pressed: bool = false,
+/// The primary button came up this frame.
+released: bool = false,
 was_down: bool = false,
-/// How every corner curves: 2 circular, about 4 a squircle; see
-/// `renderer.DrawList.CornerRadius.power`.
-corner_power: f32 = 2,
+/// The element the primary button went down on keeps the pointer until
+/// it comes up, so a slider keeps dragging off its track.
+active: ?u32 = null,
+/// The field that takes typed text and keys.
+focus: ?u32 = null,
+/// The field a press this frame moves focus to, with its text; applied at
+/// `end`, so the field losing focus still sees the press and commits.
+focus_request: ?u32 = null,
+focus_request_text: LineEdit = .{},
+/// The focused field's text while it is edited.
+edit: LineEdit = .{},
+/// The drop-down whose list is open.
+popup: ?u32 = null,
+/// What `popup` becomes at `end` when the button went down this frame;
+/// a press nothing asks to keep closes the list.
+popup_request: ?u32 = null,
+/// The element a tooltip waits on, and for how long the pointer has rested on it.
+hover_target: ?u32 = null,
+hover_seconds: f32 = 0,
+hover_seen: bool = false,
+frame_text: [frame_text_size]u8 = undefined,
+frame_text_used: usize = 0,
 
 /// A layout instance that measures and draws text through `shaper`, which
-/// must outlive it.
-pub fn init(ui: *Ui, gpa: std.mem.Allocator, shaper: *Shaper) std.mem.Allocator.Error!void {
+/// must outlive it, with widget text in `face`.
+pub fn init(ui: *Ui, gpa: std.mem.Allocator, shaper: *Shaper, face: FontSet.FaceId) std.mem.Allocator.Error!void {
     const memory = try gpa.alloc(u8, zclay.minMemorySize());
     ui.* = .{
         .gpa = gpa,
         .memory = memory,
         .context = zclay.initialize(.init(memory), .{ .w = 0, .h = 0 }, .{ .error_handler_function = logClayError }),
         .measure = .{ .shaper = shaper },
+        .face = face,
     };
     zclay.setMeasureTextFunction(*Ui, ui, measureText);
 }
 
-/// Frees Clay's memory.
+/// Frees Clay's memory, and stops Clay pointing at it if it is current.
 pub fn deinit(ui: *Ui) void {
+    // Clay reads the current context even to size the next one (`minMemorySize`).
+    if (currentContext() == ui.context) setCurrentContext(null);
     ui.gpa.free(ui.memory);
 }
+
+// Clay's current context may be NULL, but zclay declares these non-optional.
+const currentContext = @extern(*const fn () callconv(.c) ?*zclay.Context, .{ .name = "Clay_GetCurrentContext" });
+const setCurrentContext = @extern(*const fn (?*zclay.Context) callconv(.c) void, .{ .name = "Clay_SetCurrentContext" });
 
 /// The `font_id` Clay text elements use to draw with `face`.
 pub fn fontId(face: FontSet.FaceId) u16 {
@@ -98,28 +150,99 @@ pub fn begin(ui: *Ui, size: renderer.scaling.Size, input: Input) void {
     ui.was_down = ui.input.pointer_down;
     ui.input = input;
     ui.size = size;
+    ui.pressed = input.pointer_down and !ui.was_down and input.pointer != null;
+    ui.released = !input.pointer_down and ui.was_down;
+    ui.focus_request = null;
+    ui.popup_request = null;
+    if (ui.hover_seen) ui.hover_seconds += input.dt else ui.hover_target = null;
+    ui.hover_seen = false;
+    ui.frame_text_used = 0;
     zclay.setLayoutDimensions(.{ .w = @floatFromInt(size.width), .h = @floatFromInt(size.height) });
     const pointer: zclay.Vector2 = if (input.pointer) |p| .{ .x = p[0], .y = p[1] } else no_pointer;
     zclay.setPointerState(pointer, input.pointer_down and input.pointer != null);
-    const delta: zclay.Vector2 = .{
-        .x = input.wheel[0] * scroll_step / clay_scroll_scale,
-        .y = input.wheel[1] * scroll_step / clay_scroll_scale,
-    };
-    zclay.updateScrollContainers(false, delta, input.dt);
+    // Scroll areas ease the wheel themselves (`widgets.scrollArea`), so Clay gets none.
+    zclay.updateScrollContainers(false, .{ .x = 0, .y = 0 }, input.dt);
     zclay.beginLayout();
 }
 
 /// Finishes the frame's layout and adds it to `list`. Strings given to
 /// text elements must stay valid until this returns.
 pub fn end(ui: *Ui, list: *renderer.DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas) GlyphAtlas.Error!void {
-    std.debug.assert(zclay.getCurrentContext() == ui.context);
-    try clay_render.draw(zclay.endLayout(), list, gfx, atlas, ui.measure.shaper, ui.corner_power);
+    try clay_render.draw(ui.endLayout(), list, gfx, atlas, ui.measure.shaper, ui.theme.corner_power);
 }
 
-/// Whether the element `id` was clicked this frame: the primary button
-/// went down over it. Uses the previous frame's layout, as Clay's hover does.
-pub fn clicked(ui: *const Ui, id: zclay.ElementId) bool {
-    return ui.input.pointer_down and !ui.was_down and ui.input.pointer != null and zclay.pointerOver(id);
+/// Finishes the frame's layout and applies what this frame's presses
+/// changed, without drawing. `end` calls it; tests call it alone.
+pub fn endLayout(ui: *Ui) []zclay.RenderCommand {
+    std.debug.assert(zclay.getCurrentContext() == ui.context);
+    const commands = zclay.endLayout();
+    if (!ui.input.pointer_down) ui.active = null;
+    if (ui.pressed) {
+        ui.popup = ui.popup_request;
+        if (ui.focus_request != ui.focus) {
+            ui.focus = ui.focus_request;
+            if (ui.focus != null) ui.edit = ui.focus_request_text;
+        }
+    }
+    return commands;
+}
+
+/// Whether the pointer is over `element`, in the previous frame's layout.
+pub fn pointerOver(ui: *const Ui, element: zclay.ElementId) bool {
+    return ui.input.pointer != null and zclay.pointerOver(element);
+}
+
+/// Whether `element` should look hovered: the pointer is over it, and no
+/// other element holds the pointer.
+pub fn hovered(ui: *const Ui, element: zclay.ElementId) bool {
+    return ui.pointerOver(element) and (ui.active == null or ui.active == element.id);
+}
+
+/// True when the primary button went down over `element` this frame, which
+/// then holds the pointer until release.
+pub fn press(ui: *Ui, element: zclay.ElementId) bool {
+    if (!ui.pressed or !ui.pointerOver(element)) return false;
+    ui.active = element.id;
+    return true;
+}
+
+/// Whether `element` holds the pointer: the button went down on it and is
+/// still held, or came up this frame.
+pub fn isActive(ui: *const Ui, element: zclay.ElementId) bool {
+    return ui.active == element.id;
+}
+
+/// Whether `element` was clicked this frame: the button went down on it
+/// and came up over it.
+pub fn clicked(ui: *const Ui, element: zclay.ElementId) bool {
+    return ui.released and ui.isActive(element) and ui.pointerOver(element);
+}
+
+/// Whether `element` is the field that takes typed text and keys.
+pub fn hasFocus(ui: *const Ui, element: zclay.ElementId) bool {
+    return ui.focus == element.id;
+}
+
+/// Asks for `element` to take focus at `end`, starting from `text`. Call
+/// on the press that focuses it.
+pub fn requestFocus(ui: *Ui, element: zclay.ElementId, text: []const u8) void {
+    ui.focus_request = element.id;
+    if (ui.focus != element.id) ui.focus_request_text.set(text);
+}
+
+/// The wheel's vertical notches this frame, taken so that only one scroll
+/// area moves; 0 once taken.
+pub fn takeWheel(ui: *Ui) f32 {
+    defer ui.input.wheel[1] = 0;
+    return ui.input.wheel[1];
+}
+
+/// Text formatted into memory that lasts until the next `begin`, for
+/// labels; "..." when the frame's text memory is full.
+pub fn print(ui: *Ui, comptime format: []const u8, args: anytype) []const u8 {
+    const printed = std.fmt.bufPrint(ui.frame_text[ui.frame_text_used..], format, args) catch return "...";
+    ui.frame_text_used += printed.len;
+    return printed;
 }
 
 fn measureText(utf8: []const u8, config: *zclay.TextElementConfig, ui: *Ui) zclay.Dimensions {

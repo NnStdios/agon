@@ -12,6 +12,7 @@ const PlayerInput = @import("PlayerInput.zig");
 const TestLevel = @import("TestLevel.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
+const WidgetGallery = @import("menu/WidgetGallery.zig");
 const console_keys = @import("console_keys.zig");
 
 // The client wires every layer; keep each root in the compilation so a layer
@@ -84,7 +85,8 @@ pub fn main(init: std.process.Init) u8 {
     var bindings = Bindings.init(gpa);
     defer bindings.deinit();
     var player_input: PlayerInput = .{};
-    registerCommands(&commands, &bindings, &console, &player_input) catch |err| {
+    var gallery: WidgetGallery = .{};
+    registerCommands(&commands, &bindings, &console, &player_input, &gallery) catch |err| {
         core.log.err(.client, "command registration failed: {}", .{err});
         return 1;
     };
@@ -116,7 +118,7 @@ pub fn main(init: std.process.Init) u8 {
     var shaper = ui.Shaper.init(gpa, &fonts) catch return 1;
     defer shaper.deinit();
     var layout: ui.Ui = undefined;
-    layout.init(gpa, &shaper) catch return 1;
+    layout.init(gpa, &shaper, bundled_id) catch return 1;
     defer layout.deinit();
     var level = TestLevel.init(gpa) catch |err| {
         core.log.err(.client, "building the test level failed: {t}", .{err});
@@ -158,14 +160,18 @@ pub fn main(init: std.process.Init) u8 {
             ui_input.handle(event);
             if (window.relative_mouse) look(&camera, event, sensitivity, &movement);
             const taken = console_keys.route(&console, &commands, event) catch return outOfMemory();
-            if (!taken) bindings.handle(event, &commands, console.writer());
+            if (taken) continue;
+            // A screen takes presses from binds, but releases still reach them so held keys let go.
+            if (gallery.is_open) ui_input.handleKeyboard(event);
+            if (!gallery.is_open or isKeyRelease(event)) bindings.handle(event, &commands, console.writer());
         }
         events.clearRetainingCapacity();
-        if (console.is_open != text_input) {
-            window.setTextInput(console.is_open);
-            text_input = console.is_open;
+        const wants_cursor = console.is_open or gallery.is_open;
+        if (wants_cursor != text_input) {
+            window.setTextInput(wants_cursor);
+            text_input = wants_cursor;
         }
-        syncRelativeMouse(&window, &cvars, console.is_open);
+        syncRelativeMouse(&window, &cvars, wants_cursor);
         syncWindowMode(&window, &cvars);
         gfx.setScaling(scalingFromCvars(&cvars));
 
@@ -181,6 +187,7 @@ pub fn main(init: std.process.Init) u8 {
         rate_log.frame(elapsed_ns);
         if (system_fonts.poll()) |found| {
             font_id = addSystemFont(&system_face, &fonts, found) orelse font_id;
+            layout.face = font_id;
             layout.fontsChanged();
         }
         const dt = @as(f32, @floatFromInt(elapsed_ns)) / std.time.ns_per_s;
@@ -190,6 +197,7 @@ pub fn main(init: std.process.Init) u8 {
         draw_list.drawMesh(level_mesh, .identity) catch return outOfMemory();
         glyphs.beginFrame();
         layout.begin(gfx.contentSize(), ui_input.frame(&window, &gfx, dt));
+        gallery.declare(&layout);
         console.declare(&layout, bundled_id);
         layout.end(&draw_list, &gfx, &glyphs) catch |err| {
             core.log.err(.client, "drawing the UI failed: {t}", .{err});
@@ -305,11 +313,19 @@ const default_window: platform.Window.Config = .{};
 const min_window_size = 320;
 const max_window_size = 16384;
 
-fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings, console: *ui.Console, player_input: *PlayerInput) core.CommandRegistry.Error!void {
+fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings, console: *ui.Console, player_input: *PlayerInput, gallery: *WidgetGallery) core.CommandRegistry.Error!void {
     try commands.registerBuiltins();
     try bindings.registerCommands(commands);
     try console.registerCommands(commands);
     try player_input.registerCommands(commands);
+    try gallery.registerCommands(commands);
+}
+
+fn isKeyRelease(event: platform.InputEvent) bool {
+    return switch (event.kind) {
+        .key => |change| !change.down,
+        else => false,
+    };
 }
 
 /// Turns `camera` by `event` when it is mouse motion.
@@ -325,9 +341,9 @@ fn movementFromCvars(cvars: *const core.CvarRegistry) sim.MovementParams {
     return sim.MovementParams.fromCvars(cvars) catch unreachable; // registered by registerCvars, with matching ranges
 }
 
-/// Mouselook while the console is closed, so the cursor is free to use it.
-fn syncRelativeMouse(window: *platform.Window, cvars: *const core.CvarRegistry, console_open: bool) void {
-    const wanted = (cvars.get("mouse_capture") orelse return).value.boolean and !console_open;
+/// Mouselook unless the console or a screen is open, so the cursor is free to use them.
+fn syncRelativeMouse(window: *platform.Window, cvars: *const core.CvarRegistry, cursor_wanted: bool) void {
+    const wanted = (cvars.get("mouse_capture") orelse return).value.boolean and !cursor_wanted;
     if (wanted != window.relative_mouse) window.setRelativeMouse(wanted);
 }
 
