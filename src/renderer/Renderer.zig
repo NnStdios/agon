@@ -8,12 +8,14 @@
 //! How content maps onto the window (stretched, fitted, centred; drawn
 //! sharp or at a fixed resolution) is set with `setScaling`. Textures are handles
 //! (`Texture`) the renderer owns; a stale handle is detected, never drawn
-//! as another texture. Later steps add meshes and scenes to the draw list.
+//! as another texture. Meshes are handles too (`Mesh`), drawn in a 3D
+//! scene under the 2D quads: world units are metres, +Y up, +Z forward.
 
 const std = @import("std");
 const platform = @import("platform");
 const Backend = @import("vulkan/Backend.zig");
 const DrawList = @import("DrawList.zig");
+const Mesh = @import("Mesh.zig");
 const Texture = @import("Texture.zig");
 const scaling = @import("scaling.zig");
 
@@ -35,6 +37,10 @@ pub const TextureError = Backend.TextureError;
 /// Texture update failures (destroyed texture, region outside it, wrong
 /// byte count, out of memory); the reason is logged before returning.
 pub const TextureUpdateError = Backend.TextureUpdateError;
+
+/// Mesh creation failures (bad indices, out of memory or slots); the
+/// reason is logged before returning.
+pub const MeshError = Backend.MeshError;
 
 /// Where the renderer keeps files between launches (the pipeline cache).
 pub const Storage = Backend.Storage;
@@ -71,6 +77,20 @@ pub fn updateTexture(renderer: *Renderer, texture: Texture, region: Texture.Regi
 /// destroyed is logged and ignored.
 pub fn destroyTexture(renderer: *Renderer, texture: Texture) void {
     renderer.backend.destroyTexture(texture);
+}
+
+/// Creates a mesh from `desc` and returns its handle; the next `draw` can
+/// use it. The data is copied during the call and reaches GPU memory with
+/// the next drawn frame, so nothing waits for the GPU.
+pub fn createMesh(renderer: *Renderer, desc: Mesh.Desc) MeshError!Mesh {
+    return renderer.backend.createMesh(desc);
+}
+
+/// Frees `mesh` without waiting: it stops drawing at once and its memory is
+/// freed once frames in flight are done. A handle that was already
+/// destroyed is logged and ignored.
+pub fn destroyMesh(renderer: *Renderer, mesh: Mesh) void {
+    renderer.backend.destroyMesh(mesh);
 }
 
 /// Draws `list` and presents it. Returns false without drawing when the

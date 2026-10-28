@@ -1,5 +1,6 @@
 //! The Vulkan backend for one window: device context, surface, swapchain,
-//! GPU memory, textures, pipelines, frames in flight, and the 2D batches.
+//! GPU memory, textures, meshes, pipelines, frames in flight, the 3D scene,
+//! and the 2D batches drawn over it.
 //! Rebuilds the swapchain when the window resizes or the driver reports it
 //! stale, and skips drawing while minimised. Content is drawn straight into
 //! the swapchain image, or, for `fixed` resolution, into an offscreen target
@@ -19,10 +20,14 @@ const GpuAllocator = @import("GpuAllocator.zig");
 const Textures = @import("Textures.zig");
 const DynamicBuffer = @import("DynamicBuffer.zig");
 const RenderTarget = @import("RenderTarget.zig");
+const DepthBuffer = @import("DepthBuffer.zig");
+const Meshes = @import("Meshes.zig");
+const MeshPass = @import("MeshPass.zig");
 const barrier = @import("barrier.zig");
 const Batcher2d = @import("../Batcher2d.zig");
 const DrawList = @import("../DrawList.zig");
 const Texture = @import("../Texture.zig");
+const Mesh = @import("../Mesh.zig");
 const scaling = @import("../scaling.zig");
 
 const log = core.log;
@@ -34,7 +39,7 @@ const Mat4 = core.math.Mat4;
 pub const Backend = @This();
 
 /// Startup failures; the reason is logged before returning.
-pub const Error = Context.Error || Swapchain.Error || FrameSync.Error || PipelineCache.Error || Textures.Error || platform.Window.Error;
+pub const Error = Context.Error || Swapchain.Error || FrameSync.Error || PipelineCache.Error || Textures.Error || Meshes.Error || platform.Window.Error;
 
 /// Texture creation failures; the reason is logged before returning.
 pub const TextureError = Textures.Error;
@@ -42,9 +47,12 @@ pub const TextureError = Textures.Error;
 /// Texture update failures; the reason is logged before returning.
 pub const TextureUpdateError = Textures.UpdateError;
 
+/// Mesh creation failures; the reason is logged before returning.
+pub const MeshError = Meshes.Error;
+
 /// Drawing failures that end rendering (device lost, out of memory, ...);
 /// the reason is logged before returning.
-pub const DrawError = error{GpuFailed} || Swapchain.Error || Pipeline.Error || DynamicBuffer.Error;
+pub const DrawError = error{GpuFailed} || Swapchain.Error || Pipeline.Error || DynamicBuffer.Error || DepthBuffer.Error;
 
 /// Where the backend keeps files between launches.
 pub const Storage = struct {
@@ -64,6 +72,8 @@ frames: FrameSync,
 pipeline_cache: PipelineCache,
 gpu_allocator: GpuAllocator,
 textures: Textures,
+meshes: Meshes,
+mesh_pass: MeshPass = .{},
 batcher: Batcher2d,
 /// One per frame in flight, so the CPU never writes vertices the GPU is still reading.
 vertex_buffers: [FrameSync.frames_in_flight]DynamicBuffer = @splat(.init(.{ .vertex_buffer = true })),
@@ -77,6 +87,8 @@ warned_stale_texture: bool = false,
 content_scaling: scaling.Scaling = .{},
 /// The content-size image for `fixed` resolution; null while unused.
 target: ?RenderTarget = null,
+/// Sized to the image being drawn into; null until the first frame.
+depth: ?DepthBuffer = null,
 /// The size whose target could not be created, so it is not retried every frame.
 failed_target: ?vk.Extent2D = null,
 /// The best filter for blitting into the swapchain's format; null when it cannot be blitted.
@@ -109,10 +121,13 @@ pub fn create(gpa: std.mem.Allocator, storage: Storage, library: *const platform
         .pipeline_cache = pipeline_cache,
         .gpu_allocator = .init(gpa, context),
         .textures = undefined,
+        .meshes = undefined,
         .batcher = .init(gpa),
     };
     errdefer backend.gpu_allocator.deinit();
     backend.textures = try .init(gpa, context, &backend.gpu_allocator);
+    errdefer backend.textures.deinit(context, &backend.gpu_allocator);
+    backend.meshes = try .init(gpa);
     return backend;
 }
 
@@ -124,9 +139,12 @@ pub fn destroy(backend: *Backend) void {
     device.api().deviceWaitIdle() catch |err| log.warn(.render, "vkDeviceWaitIdle failed during shutdown: {t}", .{err});
     if (backend.storage.dir) |dir| backend.pipeline_cache.save(backend.gpa, backend.storage.io, device, dir);
     if (backend.quad_pipeline) |*pipeline| pipeline.deinit(device);
+    backend.mesh_pass.deinit(context, &backend.gpu_allocator);
+    if (backend.depth) |*depth| depth.deinit(context, &backend.gpu_allocator);
     if (backend.target) |*target| target.deinit(context, &backend.gpu_allocator);
     for (&backend.vertex_buffers) |*buffer| buffer.deinit(context, &backend.gpu_allocator);
     backend.batcher.deinit();
+    backend.meshes.deinit(context, &backend.gpu_allocator);
     backend.textures.deinit(context, &backend.gpu_allocator);
     backend.gpu_allocator.deinit();
     backend.pipeline_cache.deinit(device);
@@ -151,6 +169,16 @@ pub fn updateTexture(backend: *Backend, texture: Texture, region: Texture.Region
 /// Frees a texture; see `Renderer.destroyTexture`.
 pub fn destroyTexture(backend: *Backend, texture: Texture) void {
     backend.textures.destroy(texture, backend.frames.submitted);
+}
+
+/// Creates a mesh; see `Renderer.createMesh`.
+pub fn createMesh(backend: *Backend, desc: Mesh.Desc) MeshError!Mesh {
+    return backend.meshes.create(backend.context, &backend.gpu_allocator, desc);
+}
+
+/// Frees a mesh; see `Renderer.destroyMesh`.
+pub fn destroyMesh(backend: *Backend, mesh: Mesh) void {
+    backend.meshes.destroy(mesh, backend.frames.submitted);
 }
 
 /// Changes how content is placed and drawn; applies from the next frame.
@@ -186,14 +214,22 @@ pub fn drawFrame(backend: *Backend, list: *const DrawList) DrawError!bool {
     const placed = scaling.place(content, window, backend.content_scaling.mode);
     const view: View = .{
         .window = window,
+        .content = content,
         .placement = placed,
         .filter = try backend.scaledFilter(content, placed, swapchain.format),
     };
+    const drawn = if (view.filter != null) backend.target.?.extent else swapchain.extent;
+    try backend.readyDepth(drawn);
 
     _ = vkd.waitForFences(&.{frame.done}, .true, std.math.maxInt(u64)) catch |err| return gpuFailed("waiting for a frame", err);
     // After the fence wait: the GPU is done with this frame's buffers.
     backend.textures.collect(backend.context, &backend.gpu_allocator, backend.frames.submitted);
-    const vertex_buffer = try backend.uploadVertices(list);
+    backend.meshes.collect(backend.context, &backend.gpu_allocator, backend.frames.submitted);
+    const prepared: Prepared = .{
+        .list = list,
+        .vertex_buffer = try backend.uploadVertices(list),
+        .scene = try backend.prepareScene(list, content),
+    };
     const acquired = vkd.acquireNextImageKHR(swapchain.handle, std.math.maxInt(u64), frame.image_acquired, .null) catch |err| switch (err) {
         error.OutOfDateKHR => {
             backend.stale = true;
@@ -206,7 +242,7 @@ pub fn drawFrame(backend: *Backend, list: *const DrawList) DrawError!bool {
     vkd.resetFences(&.{frame.done}) catch |err| return gpuFailed("resetting a fence", err);
 
     const image = acquired.image_index;
-    backend.recordFrame(frame, swapchain, image, list.clear_color, vertex_buffer, view) catch |err| return gpuFailed("recording a frame", err);
+    backend.recordFrame(frame, swapchain, image, prepared, view) catch |err| return gpuFailed("recording a frame", err);
 
     const wait = [_]vk.SemaphoreSubmitInfo{.{
         .semaphore = frame.image_acquired,
@@ -256,6 +292,7 @@ const acquire_stages: vk.PipelineStageFlags2 = .{ .color_attachment_output = tru
 /// How one frame reaches the window.
 const View = struct {
     window: scaling.Size,
+    content: scaling.Size,
     placement: scaling.Placement,
     /// Set when the frame is drawn into `target` at the content size and
     /// blitted with this filter; null draws straight into the swapchain image.
@@ -306,6 +343,36 @@ fn readyTarget(backend: *Backend, extent: vk.Extent2D, format: vk.Format) DrawEr
     return true;
 }
 
+/// One frame's draw list with its data already in this frame's buffers.
+const Prepared = struct {
+    list: *const DrawList,
+    vertex_buffer: vk.Buffer,
+    /// The scene constants' device address; null when the list has no camera.
+    scene: ?vk.DeviceAddress,
+};
+
+/// Writes the scene constants for `list`'s camera into this frame's buffer,
+/// which the GPU must be done with; null when there is no camera.
+fn prepareScene(backend: *Backend, list: *const DrawList, content: scaling.Size) DrawError!?vk.DeviceAddress {
+    const camera = list.camera orelse return null;
+    const aspect = @as(f32, @floatFromInt(content.width)) / @as(f32, @floatFromInt(content.height));
+    return try backend.mesh_pass.prepare(backend.context, &backend.gpu_allocator, backend.frames.index, camera, aspect);
+}
+
+/// Makes the depth buffer match `extent`, rebuilding it after a GPU wait
+/// (rare: only when the drawn size changes).
+fn readyDepth(backend: *Backend, extent: vk.Extent2D) DrawError!void {
+    if (backend.depth) |depth| {
+        if (std.meta.eql(depth.extent, extent)) return;
+    }
+    if (backend.depth) |*depth| {
+        backend.context.device.api().deviceWaitIdle() catch |err| return gpuFailed("waiting for the GPU before resizing the depth buffer", err);
+        depth.deinit(backend.context, &backend.gpu_allocator);
+        backend.depth = null;
+    }
+    backend.depth = try DepthBuffer.init(backend.context, &backend.gpu_allocator, extent);
+}
+
 /// Frees the offscreen target, if any, once the GPU is done with it.
 fn releaseTarget(backend: *Backend) DrawError!void {
     var target = backend.target orelse return;
@@ -344,6 +411,7 @@ fn rebuildSwapchain(backend: *Backend, extent: vk.Extent2D) DrawError!void {
     backend.stale = false;
     backend.blit_filter = if (fresh.transfer_dst) RenderTarget.blitFilter(context, fresh.format) else null;
     try backend.matchPipelines(fresh.format);
+    try backend.mesh_pass.matchFormat(&context.device, backend.pipeline_cache.handle, fresh.format);
 }
 
 /// (Re)builds the pipelines when there are none yet or the swapchain format changed.
@@ -359,6 +427,7 @@ fn matchPipelines(backend: *Backend, format: vk.Format) Pipeline.Error!void {
         .vertex_entry = "vertexMain",
         .fragment_entry = "fragmentMain",
         .color_format = format,
+        .depth_format = DepthBuffer.format,
         .vertex_attributes = &vertex_attributes,
         .vertex_stride = @sizeOf(Batcher2d.Vertex),
         .vertex_push_constant_size = @sizeOf(QuadConstants),
@@ -396,24 +465,42 @@ fn uploadVertices(backend: *Backend, list: *const DrawList) DrawError!vk.Buffer 
     return buffer.handle;
 }
 
-fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *const Swapchain, image: u32, clear_color: DrawList.Color, vertex_buffer: vk.Buffer, view: View) !void {
+fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *const Swapchain, image: u32, prepared: Prepared, view: View) !void {
     const vkd = backend.context.device.api();
     const command_buffer = frame.command_buffer;
     try vkd.resetCommandPool(frame.command_pool, .{});
     try vkd.beginCommandBuffer(command_buffer, &.{ .flags = .{ .one_time_submit = true } });
     try backend.textures.record(backend.context, &backend.gpu_allocator, command_buffer, backend.frames.index);
+    try backend.meshes.record(backend.context, &backend.gpu_allocator, command_buffer, backend.frames.index);
+    backend.prepareDepth(command_buffer);
     if (view.filter) |filter| {
-        backend.recordScaled(command_buffer, swapchain.images[image], clear_color, vertex_buffer, view, filter);
+        backend.recordScaled(command_buffer, swapchain.images[image], prepared, view, filter);
     } else {
-        backend.recordDirect(command_buffer, swapchain, image, clear_color, vertex_buffer, view);
+        backend.recordDirect(command_buffer, swapchain, image, prepared, view);
     }
     try vkd.endCommandBuffer(command_buffer);
 }
 
+/// Readies the depth buffer to be cleared and tested, after the previous
+/// frame's depth tests on it.
+fn prepareDepth(backend: *Backend, command_buffer: vk.CommandBuffer) void {
+    const fragment_tests: vk.PipelineStageFlags2 = .{ .early_fragment_tests = true, .late_fragment_tests = true };
+    barrier.transition(backend.context.device.api(), command_buffer, backend.depth.?.image, .{
+        .src_stage_mask = fragment_tests,
+        .src_access_mask = .{ .depth_stencil_attachment_write = true },
+        .dst_stage_mask = fragment_tests,
+        .dst_access_mask = .{ .depth_stencil_attachment_read = true, .depth_stencil_attachment_write = true },
+        .old_layout = .undefined,
+        .new_layout = .depth_attachment_optimal,
+        .aspect = .{ .depth = true },
+    });
+}
+
 /// Draws straight into the swapchain image, with the content's projection
 /// spread over the placed rectangle; bars are a black clear around it.
-fn recordDirect(backend: *Backend, command_buffer: vk.CommandBuffer, swapchain: *const Swapchain, image: u32, clear_color: DrawList.Color, vertex_buffer: vk.Buffer, view: View) void {
+fn recordDirect(backend: *Backend, command_buffer: vk.CommandBuffer, swapchain: *const Swapchain, image: u32, prepared: Prepared, view: View) void {
     const vkd = backend.context.device.api();
+    const clear_color = prepared.list.clear_color;
     const bars = view.placement.hasBars(view.window);
     barrier.transition(vkd, command_buffer, swapchain.images[image], .{
         .src_stage_mask = acquire_stages,
@@ -430,7 +517,8 @@ fn recordDirect(backend: *Backend, command_buffer: vk.CommandBuffer, swapchain: 
             .clear_value = .{ .color = .{ .float_32 = clear_color } },
         }}, &.{.{ .rect = rect2d(view.placement.dst), .base_array_layer = 0, .layer_count = 1 }});
     }
-    backend.recordQuads(command_buffer, view.placement, vertex_buffer);
+    backend.recordScene(command_buffer, prepared, view.placement, view.content);
+    backend.recordQuads(command_buffer, view.placement, prepared.vertex_buffer);
     vkd.cmdEndRendering(command_buffer);
     barrier.transition(vkd, command_buffer, swapchain.images[image], .{
         .src_stage_mask = .{ .color_attachment_output = true },
@@ -442,8 +530,9 @@ fn recordDirect(backend: *Backend, command_buffer: vk.CommandBuffer, swapchain: 
 
 /// Draws into the offscreen target at the content size, then blits the
 /// placed part of it into the swapchain image over a black clear.
-fn recordScaled(backend: *Backend, command_buffer: vk.CommandBuffer, swapchain_image: vk.Image, clear_color: DrawList.Color, vertex_buffer: vk.Buffer, view: View, filter: vk.Filter) void {
+fn recordScaled(backend: *Backend, command_buffer: vk.CommandBuffer, swapchain_image: vk.Image, prepared: Prepared, view: View, filter: vk.Filter) void {
     const vkd = backend.context.device.api();
+    const clear_color = prepared.list.clear_color;
     const target = &backend.target.?;
     const content: scaling.Size = .{ .width = target.extent.width, .height = target.extent.height };
     // The previous frame's blit may still be reading the target.
@@ -455,7 +544,9 @@ fn recordScaled(backend: *Backend, command_buffer: vk.CommandBuffer, swapchain_i
         .new_layout = .color_attachment_optimal,
     });
     backend.beginRendering(command_buffer, target.view, target.extent, clear_color);
-    backend.recordQuads(command_buffer, .{ .src = .full(content), .dst = .full(content) }, vertex_buffer);
+    const whole: scaling.Placement = .{ .src = .full(content), .dst = .full(content) };
+    backend.recordScene(command_buffer, prepared, whole, content);
+    backend.recordQuads(command_buffer, whole, prepared.vertex_buffer);
     vkd.cmdEndRendering(command_buffer);
     barrier.transition(vkd, command_buffer, target.image, .{
         .src_stage_mask = .{ .color_attachment_output = true },
@@ -510,7 +601,18 @@ fn recordScaled(backend: *Backend, command_buffer: vk.CommandBuffer, swapchain_i
 /// The colour around the placed content.
 const bar_color: DrawList.Color = .{ 0, 0, 0, 1 };
 
+/// Begins rendering into `view` cleared to `clear_color`, with the depth
+/// buffer (which must match `extent`) cleared to the farthest depth.
 fn beginRendering(backend: *Backend, command_buffer: vk.CommandBuffer, view: vk.ImageView, extent: vk.Extent2D, clear_color: DrawList.Color) void {
+    const depth: vk.RenderingAttachmentInfo = .{
+        .image_view = backend.depth.?.view,
+        .image_layout = .depth_attachment_optimal,
+        .resolve_mode = .{},
+        .resolve_image_layout = .undefined,
+        .load_op = .clear,
+        .store_op = .dont_care,
+        .clear_value = .{ .depth_stencil = .{ .depth = DepthBuffer.clear_depth, .stencil = 0 } },
+    };
     const attachments = [_]vk.RenderingAttachmentInfo{.{
         .image_view = view,
         .image_layout = .color_attachment_optimal,
@@ -526,7 +628,31 @@ fn beginRendering(backend: *Backend, command_buffer: vk.CommandBuffer, view: vk.
         .view_mask = 0,
         .color_attachment_count = attachments.len,
         .p_color_attachments = &attachments,
+        .p_depth_attachment = &depth,
     });
+}
+
+/// Records the draw list's 3D scene, if it has a camera, with the whole
+/// `content` laid out as `placed` lays out its `src` part, clipped to `placed.dst`.
+fn recordScene(backend: *Backend, command_buffer: vk.CommandBuffer, prepared: Prepared, placed: scaling.Placement, content: scaling.Size) void {
+    const scene = prepared.scene orelse return;
+    const src = placed.src;
+    const dst = placed.dst;
+    const scale_x = @as(f32, @floatFromInt(dst.width)) / @as(f32, @floatFromInt(src.width));
+    const scale_y = @as(f32, @floatFromInt(dst.height)) / @as(f32, @floatFromInt(src.height));
+    const x = @as(f32, @floatFromInt(dst.x)) - @as(f32, @floatFromInt(src.x)) * scale_x;
+    const y = @as(f32, @floatFromInt(dst.y)) - @as(f32, @floatFromInt(src.y)) * scale_y;
+    const height = @as(f32, @floatFromInt(content.height)) * scale_y;
+    // Flipped like `Pipeline.flippedViewport`, so clip space keeps +Y up.
+    const viewport: vk.Viewport = .{
+        .x = x,
+        .y = y + height,
+        .width = @as(f32, @floatFromInt(content.width)) * scale_x,
+        .height = -height,
+        .min_depth = 0,
+        .max_depth = 1,
+    };
+    backend.mesh_pass.record(backend.context.device.api(), command_buffer, &backend.meshes, prepared.list, scene, viewport, rect2d(dst));
 }
 
 /// Records the batched quads with `placed.src` (content pixels) spread over

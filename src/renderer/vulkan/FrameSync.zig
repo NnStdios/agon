@@ -66,6 +66,14 @@ pub fn advance(sync: *FrameSync) void {
     sync.submitted += 1;
 }
 
+/// True once every frame that could use a resource destroyed when
+/// `destroyed_at` frames were submitted has finished. Frames finish in
+/// order, so after the wait for frame `submitted`'s slot every frame up to
+/// `submitted - frames_in_flight` is done.
+pub fn isRetired(destroyed_at: u64, submitted: u64) bool {
+    return destroyed_at + frames_in_flight <= submitted + 1;
+}
+
 fn createFrame(device: *const Device, queue_family: u32) !Frame {
     const vkd = device.api();
     const command_pool = try vkd.createCommandPool(&.{
@@ -95,4 +103,11 @@ fn destroyFrame(device: *const Device, frame: *Frame) void {
     vkd.destroyFence(frame.done, null);
     vkd.destroySemaphore(frame.image_acquired, null);
     vkd.destroyCommandPool(frame.command_pool, null);
+}
+
+test "a resource destroyed at frame N retires only once the frames in flight are done" {
+    try std.testing.expect(!isRetired(3, 3));
+    try std.testing.expect(!isRetired(3, 3 + frames_in_flight - 2));
+    try std.testing.expect(isRetired(3, 3 + frames_in_flight - 1));
+    try std.testing.expect(isRetired(3, 100));
 }

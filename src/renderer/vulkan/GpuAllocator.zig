@@ -159,7 +159,9 @@ const Memory = struct {
 /// Allocates and, for host-visible types, maps `size` bytes.
 fn allocMemory(allocator: *GpuAllocator, size: u64, type_index: u32) Error!Memory {
     const vkd = allocator.context.device.api();
-    const memory = vkd.allocateMemory(&.{ .allocation_size = size, .memory_type_index = type_index }, null) catch |err| {
+    // Every buffer may be read through its device address, so all memory allows it.
+    const flags: vk.MemoryAllocateFlagsInfo = .{ .flags = .{ .device_address = true }, .device_mask = 0 };
+    const memory = vkd.allocateMemory(&.{ .p_next = &flags, .allocation_size = size, .memory_type_index = type_index }, null) catch |err| {
         log.err(.render, "vkAllocateMemory of {d} bytes failed: {t}", .{ size, err });
         return error.GpuOutOfMemory;
     };

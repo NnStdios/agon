@@ -1,0 +1,57 @@
+//! A handle to a triangle mesh the renderer owns, uploaded once and drawn
+//! any number of times: an index plus a generation, so a handle kept after
+//! `Renderer.destroyMesh` is detected instead of drawing whatever reused
+//! its slot. Plain data; copy it freely.
+
+const std = @import("std");
+const zpool = @import("zpool");
+const Vec3 = @import("core").math.Vec3;
+
+/// Create with `Renderer.createMesh`, free with `Renderer.destroyMesh`.
+pub const Mesh = @This();
+
+/// Index bits plus generation bits; 65536 live meshes at most.
+pub const Handle = zpool.Handle(index_bits, generation_bits, Mesh);
+
+/// Bits of `Handle` that pick the slot; the backend sizes its pool with these.
+pub const index_bits = 16;
+/// Bits of `Handle` that tell reuses of one slot apart.
+pub const generation_bits = 32 - index_bits;
+
+/// One corner of a triangle, in the mesh's own space (metres, +Y up).
+/// Faces with their own normal need their own vertices. Laid out as
+/// `Vertex` in `shaders/mesh.slang` reads it.
+pub const Vertex = extern struct {
+    position: Vec3,
+    /// sRGB-encoded RGBA bytes, as colour pickers show them; see `rgb`.
+    color: [4]u8,
+    /// Unit length, pointing out of the surface.
+    normal: Vec3,
+    padding: u32 = 0,
+};
+
+/// What to create. Triangles are `indices` taken three at a time; one
+/// whose `(b - a) x (c - a)` points away from the camera is not drawn.
+pub const Desc = struct {
+    vertices: []const Vertex,
+    /// Each below `vertices.len`; a whole number of triangles, at least one.
+    indices: []const u32,
+    /// For the log.
+    name: []const u8,
+};
+
+handle: Handle,
+
+/// The opaque colour written as `0xRRGGBB` (sRGB, as in a colour picker).
+pub fn rgb(hex: u24) [4]u8 {
+    return .{ @truncate(hex >> 16), @truncate(hex >> 8), @truncate(hex), 255 };
+}
+
+comptime {
+    std.debug.assert(@sizeOf(Vertex) == 32);
+    std.debug.assert(@offsetOf(Vertex, "normal") == 16);
+}
+
+test "rgb puts red first" {
+    try std.testing.expectEqual([4]u8{ 0x12, 0x34, 0x56, 0xff }, rgb(0x123456));
+}

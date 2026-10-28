@@ -12,6 +12,8 @@ pub const Renderer = @import("Renderer.zig");
 pub const DrawList = @import("DrawList.zig");
 /// A handle to a texture on the GPU.
 pub const Texture = @import("Texture.zig");
+/// A handle to a triangle mesh on the GPU.
+pub const Mesh = @import("Mesh.zig");
 /// Content size and scale modes: how the game's content maps onto the window.
 pub const scaling = @import("scaling.zig");
 
@@ -26,6 +28,9 @@ test {
     _ = @import("vulkan/Textures.zig");
     _ = @import("vulkan/UploadQueue.zig");
     _ = &Texture;
+    _ = &Mesh;
+    _ = @import("vulkan/Meshes.zig");
+    _ = @import("vulkan/BufferUploads.zig");
     _ = @import("Batcher2d.zig");
     _ = &scaling;
 }

@@ -1,5 +1,6 @@
 //! A graphics pipeline that draws triangles from one SPIR-V module, with
-//! at most one vertex buffer binding, into a single colour attachment with dynamic rendering.
+//! at most one vertex buffer binding, into a single colour attachment and
+//! an optional depth attachment with dynamic rendering.
 //! Viewport and scissor are dynamic, so a window resize does not rebuild it.
 
 const std = @import("std");
@@ -23,6 +24,12 @@ pub const Desc = struct {
     vertex_entry: [:0]const u8,
     fragment_entry: [:0]const u8,
     color_format: vk.Format,
+    /// The depth attachment's format, or `.undefined` when rendering has none.
+    depth_format: vk.Format = .undefined,
+    /// Tests and writes depth, reverse (nearer is greater); needs `depth_format`.
+    depth_test: bool = false,
+    /// Which winding, as seen on screen with +Y up, faces the camera; the back is culled.
+    front_face: vk.FrontFace = .counter_clockwise,
     /// Bytes of push constants the vertex stage reads, starting at offset 0.
     vertex_push_constant_size: u32 = 0,
     /// Per-vertex inputs read from vertex buffer binding 0; empty means no vertex buffer.
@@ -75,7 +82,7 @@ pub fn init(device: *const Device, cache: vk.PipelineCache, desc: Desc) Error!Pi
         .view_mask = 0,
         .color_attachment_count = color_formats.len,
         .p_color_attachment_formats = &color_formats,
-        .depth_attachment_format = .undefined,
+        .depth_attachment_format = desc.depth_format,
         .stencil_attachment_format = .undefined,
     };
     const blend_attachments = [_]vk.PipelineColorBlendAttachmentState{.{
@@ -111,8 +118,8 @@ pub fn init(device: *const Device, cache: vk.PipelineCache, desc: Desc) Error!Pi
             .polygon_mode = .fill,
             .cull_mode = .{ .back = true },
             // Vulkan judges winding in framebuffer space. The flipped viewport
-            // keeps that matching +Y-up clip space, where front faces wind CCW.
-            .front_face = .counter_clockwise,
+            // keeps that matching +Y-up clip space.
+            .front_face = desc.front_face,
             .depth_bias_enable = .false,
             .depth_bias_constant_factor = 0,
             .depth_bias_clamp = 0,
@@ -125,6 +132,17 @@ pub fn init(device: *const Device, cache: vk.PipelineCache, desc: Desc) Error!Pi
             .min_sample_shading = 0,
             .alpha_to_coverage_enable = .false,
             .alpha_to_one_enable = .false,
+        },
+        .p_depth_stencil_state = &.{
+            .depth_test_enable = if (desc.depth_test) .true else .false,
+            .depth_write_enable = if (desc.depth_test) .true else .false,
+            .depth_compare_op = .greater_or_equal,
+            .depth_bounds_test_enable = .false,
+            .stencil_test_enable = .false,
+            .front = no_stencil,
+            .back = no_stencil,
+            .min_depth_bounds = 0,
+            .max_depth_bounds = 1,
         },
         .p_color_blend_state = &.{
             .logic_op_enable = .false,
@@ -141,6 +159,16 @@ pub fn init(device: *const Device, cache: vk.PipelineCache, desc: Desc) Error!Pi
 
     return .{ .handle = handle, .layout = layout, .color_format = desc.color_format };
 }
+
+const no_stencil: vk.StencilOpState = .{
+    .fail_op = .keep,
+    .pass_op = .keep,
+    .depth_fail_op = .keep,
+    .compare_op = .always,
+    .compare_mask = 0,
+    .write_mask = 0,
+    .reference = 0,
+};
 
 /// Destroys the pipeline and its layout. The GPU must be done with them.
 pub fn deinit(pipeline: *Pipeline, device: *const Device) void {

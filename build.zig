@@ -26,7 +26,7 @@ const layers = [_]LayerSpec{
 /// Every shader in `shaders/`, by file name without `.slang`. Each one is
 /// compiled to SPIR-V at build time and reaches the renderer as
 /// `@import("shaders").<name>`.
-const shader_names = [_][]const u8{"quad"};
+const shader_names = [_][]const u8{ "quad", "mesh" };
 
 /// Declares the layered module graph, the `client` and `server` executables,
 /// a `run` step for the client, and test binaries per layer and for the client.

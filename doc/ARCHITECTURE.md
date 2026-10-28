@@ -160,7 +160,8 @@ Lua is the first implementation. A WASM implementation (which also covers Zig-co
 ## Rendering
 
 - Own forward renderer. Quality target: CS 1.6 look with better lighting. Baked lightmaps on static world, a few dynamic lights, optional shadow-mapped lights, skinned models, sprites, particles.
-- A 2D batcher serves Clay's output and 2D games.
+- A 2D batcher serves Clay's output and 2D games, drawn over the 3D scene.
+- 3D: meshes are renderer-owned handles uploaded once to device-local memory. Shaders read vertices and per-frame constants through buffer device addresses (vertex pulling, no vertex input state), so a draw is push constants plus an index buffer; this is the base for GPU-driven drawing later. Depth is 32-bit float with reverse Z and an infinite far plane (`Mat4.perspective`): clear to 0, nearer is greater. The draw list carries the camera's view and field of view; the renderer adds the projection for the content's aspect.
 - The content resolution is independent of the window: the game renders at its own resolution and the renderer places the result by scale mode (native, stretch, fit with black bars, centered). Never through display mode changes or driver scaling, so it works the same in every window mode and on every OS.
 - Game code submits scenes and draw lists, never Vulkan objects. The backend is replaceable by rewriting one module.
 - Shaders are written in Slang and compiled to SPIR-V at build time by `tools/shaderc` (listed in `shader_names` in `build.zig`, embedded in the binary). A pipeline cache is persisted to the user data folder.

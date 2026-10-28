@@ -243,7 +243,7 @@ pub fn collect(textures: *Textures, context: *const Context, allocator: *GpuAllo
     while (live.next()) |handle| {
         const slot = textures.slots.getColumnsAssumeLive(handle);
         const destroyed_at = slot.destroyed_at orelse continue;
-        if (!isRetired(destroyed_at, submitted)) continue;
+        if (!FrameSync.isRetired(destroyed_at, submitted)) continue;
         destroySlot(vkd, allocator, slot);
         textures.slots.removeAssumeLive(handle);
         textures.dying_count -= 1;
@@ -260,14 +260,6 @@ pub fn record(textures: *Textures, context: *const Context, allocator: *GpuAlloc
 /// for null, and null for a handle that is destroyed.
 pub fn descriptorIndex(textures: *const Textures, texture: ?Texture) ?u32 {
     return slotIndex(&textures.slots, texture);
-}
-
-/// True once every frame that could sample a texture destroyed when
-/// `destroyed_at` frames were submitted has finished. Frames finish in
-/// order, so after the wait for frame `submitted`'s slot every frame up to
-/// `submitted - frames_in_flight` is done.
-fn isRetired(destroyed_at: u64, submitted: u64) bool {
-    return destroyed_at + FrameSync.frames_in_flight <= submitted + 1;
 }
 
 fn liveSlot(textures: *const Textures, texture: Texture) ?Slot {
@@ -442,17 +434,12 @@ test "checkLevels accepts a full mip chain and rejects wrong sizes" {
     try testing.expectError(error.TextureCreateFailed, checkLevels(wrong, &buf));
 }
 
-test "a destroyed texture is never drawn and is freed only after the frames in flight" {
+test "a destroyed texture is never drawn" {
     var slots = try Slots.initCapacity(testing.allocator, 2);
     defer slots.deinit();
     const texture: Texture = .{ .handle = try slots.add(test_slot) };
     slots.getColumnPtrAssumeLive(texture.handle, .destroyed_at).* = 3;
     try testing.expectEqual(@as(?u32, null), slotIndex(&slots, texture));
-
-    try testing.expect(!isRetired(3, 3));
-    try testing.expect(!isRetired(3, 3 + FrameSync.frames_in_flight - 2));
-    try testing.expect(isRetired(3, 3 + FrameSync.frames_in_flight - 1));
-    try testing.expect(isRetired(3, 100));
 }
 
 test "checkRegion accepts rects inside the level and rejects the rest" {

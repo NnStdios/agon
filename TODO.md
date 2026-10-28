@@ -230,8 +230,8 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: apply `edge_friction` when walking toward a ledge with a drop beyond it.
   - Done when: tests: step up a stair, step up a CS 18 u stair (0.4572 m) and walk a 45.57° CS ramp at default params, blocked by a too-tall step, slide on a steep slope, no sticking in corners.
 
-- [ ] **4.11 Playground: rendering a test level**
-  - Files: `src/renderer/MeshPass.zig`, `src/client/TestLevel.zig`.
+- [x] **4.11 Playground: rendering a test level**
+  - Files: `src/renderer/vulkan/MeshPass.zig` (it records Vulkan commands, so it lives in the backend), `src/client/TestLevel.zig`.
   - Do: add the minimum flat-shaded mesh path to the renderer interface, build a hard-coded test level (boxes and a ramp) that is both rendered and loaded into `CollisionWorld`.
   - Done when: the test level renders and the collision world matches it (a ray cast test against the same geometry).
 
@@ -239,6 +239,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Files: `src/client/Camera.zig`, `src/client/LocalPlayer.zig`.
   - Do: mouse look sampled per frame, input sampled into `InputCommand`s per tick, local sim stepping with `PlayerMover`, render interpolation between ticks, movement cvars exposed in the console. Build commands with `InputCommand`'s quantizing helpers (`axisFromFloat`, `yawFromRadians`, `pitchFromRadians`) and count jump/duck presses per tick, saturating at 15; predict from the quantized command, not the raw mouse angles.
   - Do: place the camera at the feet plus `duck.eyeHeight(params, state.duck_amount)`, interpolated between ticks like the position.
+  - Do: replace the fixed `overview_camera` in `src/client/main.zig` with the player's camera, spawn the player in `TestLevel` and move it against `TestLevel.collision`, and stop drawing `ui.TestScreen` over the level.
   - Done when: you can walk, jump, duck, and strafe in the test level at any frame rate with smooth rendering.
 
 ---

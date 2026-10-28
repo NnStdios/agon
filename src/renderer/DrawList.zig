@@ -1,11 +1,14 @@
 //! Everything the game wants drawn in one frame, as plain data the renderer
-//! reads during `Renderer.draw`. Reuse one list across frames with `reset`,
-//! so steady frames allocate nothing.
+//! reads during `Renderer.draw`: the 3D scene seen from `camera`, then 2D
+//! quads over it. Reuse one list across frames with `reset`, so steady
+//! frames allocate nothing.
 
 const std = @import("std");
+const Mat4 = @import("core").math.Mat4;
+const Mesh = @import("Mesh.zig");
 const Texture = @import("Texture.zig");
 
-/// Owns its quad storage; free with `deinit`. One thread at a time.
+/// Owns its quad and mesh storage; free with `deinit`. One thread at a time.
 pub const DrawList = @This();
 
 /// An RGBA colour in linear space, each channel 0..1. Alpha blends straight
@@ -36,10 +39,32 @@ pub const Quad = struct {
     clip: ?Rect = null,
 };
 
+/// Where the 3D scene is seen from. The renderer adds the projection, with
+/// the content's aspect ratio.
+pub const Camera = struct {
+    /// World to view space (+X right, +Y up, +Z forward); see `Mat4.lookTo`.
+    view: Mat4,
+    /// The full vertical field of view, in radians, between 0 and pi.
+    fov_y: f32,
+    /// Distance to the near plane, m; nothing closer is drawn. There is no far plane.
+    near: f32 = 0.05,
+};
+
+/// One mesh to draw in the 3D scene.
+pub const MeshDraw = struct {
+    mesh: Mesh,
+    /// Mesh space to world space: rotation, uniform scale, and translation.
+    transform: Mat4 = .identity,
+};
+
 gpa: std.mem.Allocator,
+/// Null draws no 3D scene, and `meshes` is ignored.
+camera: ?Camera = null,
+/// The 3D scene, depth-tested, so their order does not matter.
+meshes: std.ArrayList(MeshDraw) = .empty,
 /// The colour the window is cleared to before anything is drawn.
 clear_color: Color = .{ 0, 0, 0, 1 },
-/// Drawn in order, later quads over earlier ones.
+/// Drawn in order over the 3D scene, later quads over earlier ones.
 quads: std.ArrayList(Quad) = .empty,
 /// Given to every quad added from now on; see `setClip`.
 clip: ?Rect = null,
@@ -49,16 +74,26 @@ pub fn init(gpa: std.mem.Allocator) DrawList {
     return .{ .gpa = gpa };
 }
 
-/// Frees the quad storage.
+/// Frees the quad and mesh storage.
 pub fn deinit(list: *DrawList) void {
     list.quads.deinit(list.gpa);
+    list.meshes.deinit(list.gpa);
 }
 
-/// Empties the list for a new frame cleared to `clear_color`, keeping its memory.
+/// Empties the list for a new frame cleared to `clear_color`, with no
+/// camera, keeping its memory.
 pub fn reset(list: *DrawList, clear_color: Color) void {
     list.clear_color = clear_color;
+    list.camera = null;
     list.clip = null;
     list.quads.clearRetainingCapacity();
+    list.meshes.clearRetainingCapacity();
+}
+
+/// Adds `mesh` to the 3D scene, placed by `transform`. `mesh` must stay
+/// alive until the list is drawn; nothing shows without a `camera`.
+pub fn drawMesh(list: *DrawList, mesh: Mesh, transform: Mat4) std.mem.Allocator.Error!void {
+    try list.meshes.append(list.gpa, .{ .mesh = mesh, .transform = transform });
 }
 
 /// Clips every quad added after this call to `clip` (content pixels), or

@@ -6,6 +6,7 @@ const renderer = @import("renderer");
 const ui = @import("ui");
 const zstbi = @import("zstbi");
 const Bindings = @import("Bindings.zig");
+const TestLevel = @import("TestLevel.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
 const console_keys = @import("console_keys.zig");
@@ -27,8 +28,15 @@ comptime {
 /// Most ticks simulated per frame before the loop drops time instead.
 const max_catch_up_ticks = 8;
 
-/// The colour the window clears to until the game draws something.
-const clear_color: renderer.DrawList.Color = .{ 0.02, 0.02, 0.025, 1.0 };
+/// The colour the window clears to: the sky behind the 3D scene.
+const clear_color: renderer.DrawList.Color = .{ 0.18, 0.26, 0.4, 1.0 };
+
+/// A fixed view over the test level, until the player's camera exists.
+const overview_camera: renderer.DrawList.Camera = .{
+    .view = .lookTo(.{ .x = 0, .y = 6, .z = -14 }, .{ .x = 0, .y = -6, .z = 18 }, .{ .x = 0, .y = 1, .z = 0 }),
+    // CS's 90 degrees across a 4:3 view.
+    .fov_y = std.math.degreesToRadians(73.74),
+};
 
 /// Run at startup when present in the game tree.
 const autoexec_path = "autoexec.cfg";
@@ -119,6 +127,13 @@ pub fn main(init: std.process.Init) u8 {
     layout.init(gpa, &shaper) catch return 1;
     defer layout.deinit();
     var test_screen: ui.TestScreen = .{ .texture = test_texture };
+    var level = TestLevel.init(gpa) catch |err| {
+        core.log.err(.client, "building the test level failed: {t}", .{err});
+        return 1;
+    };
+    defer level.deinit();
+    const level_mesh = gfx.createMesh(level.meshDesc()) catch return 1;
+    defer gfx.destroyMesh(level_mesh);
     var ui_input: UiInput = .{};
     var console_exec = core.ConsoleExec{ .vfs = &vfs };
     commands.setExecSource(console_exec.source());
@@ -170,6 +185,8 @@ pub fn main(init: std.process.Init) u8 {
         const dt = @as(f32, @floatFromInt(elapsed_ns)) / std.time.ns_per_s;
         console.update(dt) catch return outOfMemory();
         draw_list.reset(clear_color);
+        draw_list.camera = overview_camera;
+        draw_list.drawMesh(level_mesh, .identity) catch return outOfMemory();
         glyphs.beginFrame();
         layout.begin(gfx.contentSize(), ui_input.frame(&window, &gfx, dt));
         test_screen.declare(&layout, font_id);
@@ -401,6 +418,7 @@ fn tickRate(cvars: *const core.CvarRegistry) u32 {
 
 test {
     _ = Bindings;
+    _ = TestLevel;
     _ = TickAccumulator;
     _ = UiInput;
     _ = console_keys;

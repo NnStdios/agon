@@ -43,6 +43,29 @@ pub const Mat4 = extern struct {
         return fromZmath(zm.orthographicOffCenterLh(left, right, top, bottom, near, far));
     }
 
+    /// Perspective projection with reverse depth and no far plane, for a
+    /// +Y-up clip space: depth is `near / z`, 1 at `near` falling toward 0
+    /// with distance, which keeps float depth precise far away. Depth tests
+    /// pass on greater values and depth clears to 0. `fov_y` is the full
+    /// vertical field of view in radians; `aspect` is width over height.
+    pub fn perspective(fov_y: f32, aspect: f32, near: f32) Mat4 {
+        std.debug.assert(fov_y > 0 and fov_y < std.math.pi and aspect > 0 and near > 0);
+        const y_scale = 1 / @tan(fov_y / 2);
+        return .{ .m = .{
+            y_scale / aspect, 0,       0,    0,
+            0,                y_scale, 0,    0,
+            0,                0,       0,    1,
+            0,                0,       near, 0,
+        } };
+    }
+
+    /// The view from `eye` looking along `direction`, with `up` (not
+    /// parallel to `direction`) toward the top of the screen: world points
+    /// map to view space with +X right, +Y up, and +Z forward.
+    pub fn lookTo(eye: Vec3, direction: Vec3, up: Vec3) Mat4 {
+        return fromZmath(zm.lookToLh(eye.toF32x4(), direction.toF32x4(), up.toF32x4()));
+    }
+
     /// Composition that applies `a` first, then `b`.
     pub fn mul(a: Mat4, b: Mat4) Mat4 {
         return fromZmath(zm.mul(a.toZmath(), b.toZmath()));
@@ -186,4 +209,32 @@ test "Mat4 invert handles small but valid scales" {
 test "Mat4 invert of singular matrix is null" {
     const s = Mat4.fromScale(.{ .x = 2, .y = 0, .z = 2 });
     try std.testing.expect(s.invert() == null);
+}
+
+/// `p` (w = 1) times `m`, divided by the resulting w.
+fn project(m: Mat4, p: Vec3) Vec3 {
+    const r = zm.mul(zm.f32x4(p.x, p.y, p.z, 1.0), m.toZmath());
+    return .{ .x = r[0] / r[3], .y = r[1] / r[3], .z = r[2] / r[3] };
+}
+
+test "Mat4 perspective puts near at depth 1, far toward 0, and +X right and +Y up" {
+    const near = 0.05;
+    const p = Mat4.perspective(std.math.pi / 2.0, 2, near);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), project(p, .{ .x = 0, .y = 0, .z = near }).z, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, near / 1000.0), project(p, .{ .x = 0, .y = 0, .z = 1000 }).z, 1e-9);
+    const corner = project(p, .{ .x = 20, .y = 10, .z = 10 });
+    try std.testing.expectApproxEqAbs(@as(f32, 1), corner.x, 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), corner.y, 1e-6);
+}
+
+test "Mat4 lookTo maps the eye to the origin and the view direction to +Z" {
+    const eye: Vec3 = .{ .x = 1, .y = 2, .z = 3 };
+    const v = Mat4.lookTo(eye, .{ .x = 1, .y = 0, .z = 0 }, .{ .x = 0, .y = 1, .z = 0 });
+    const at_eye = v.transformPoint(eye);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), at_eye.length(), 1e-6);
+    const ahead = v.transformPoint(.{ .x = 3, .y = 2, .z = 3 });
+    try std.testing.expectApproxEqAbs(@as(f32, 2), ahead.z, 1e-6);
+    // Facing +X with +Y up in a left-handed frame, -Z is to the right.
+    const right = v.transformPoint(.{ .x = 1, .y = 2, .z = 2 });
+    try std.testing.expectApproxEqAbs(@as(f32, 1), right.x, 1e-6);
 }
