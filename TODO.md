@@ -404,6 +404,13 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: billboard sprites and a simple particle system (particles are not ECS entities). znoise may be used for visual variation (jitter, screen shake). Anything that affects simulation must be deterministic and seeded identically on client and server.
   - Done when: a muzzle-flash sprite and an explosion particle effect render.
 
+- [ ] **7.10 Moving map geometry** `PLAN FIRST`
+  - Files: `src/physics/CollisionWorld.zig`, `src/sim/movement/PlayerMover.zig`, the map format's entity list.
+  - Do: doors, elevators, moving platforms, and breakables as map entities, each its own Box3D body with its own pose per tick (plain, replicated data). The static map stays one body.
+  - Do: `castBox` first asks Box3D for the bodies whose bounds the sweep reaches, then runs the per-body encroaching cast on those only, so cost grows with what is near the player, not with how many movers the map has.
+  - Do: players standing on a mover ride it (its velocity carries them), and movers push players or are blocked by them, as in CS. Design it so anything moving can be stood on the same way, including a rocket a player could ride (a possible rocket launcher, not decided).
+  - Done when: tests: riding an elevator up and down, a door pushing a player, standing on a moving platform at speed; a map with many movers costs no more per player than one with a few nearby.
+
 ---
 
 ## Phase 8: Audio
@@ -487,6 +494,12 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Files: `modules/hud/`.
   - Do: scoreboard (hold key) and killfeed from game events.
   - Done when: both display live data during a match.
+
+- [ ] **9.13 Player collision and collision rules** `PLAN FIRST`
+  - Files: `src/physics/CollisionWorld.zig`, `src/sim/movement/PlayerMover.zig`, a host API addition for collision rules (documented).
+  - Do: players collide with each other as in CS: each player's box is in the sweep, at its pose for the tick being simulated (the client predicts against interpolated others).
+  - Do: a per-server rule for who a player collides with: enemies, teammates, both, or neither. Build it as a general collision filter list (players, teams, grenades, rockets, props, movers) that modules can set, not a special case for players. Agree the cvar names with the human (`doc/CVARS.md`).
+  - Done when: tests for each rule (enemies only, teammates only, both, neither), two players stopping each other head-on, and standing on another player's head.
 
 ---
 

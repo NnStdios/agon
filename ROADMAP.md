@@ -17,6 +17,9 @@ Sections:
 10. Movement extras
 11. JPEG XL sources
 12. Ideas parking lot
+13. Ousia: the engine split
+14. Combat extras
+15. Physics extras
 
 ---
 
@@ -122,6 +125,7 @@ Sections:
 - Per-surface friction and sound material system
 - Movement presets (classic, modern, custom) shipped as modules/config
 - Optional input-timing assists as server-configurable rules
+- Curves for values: fall damage, the landing slowdown, and similar values follow a curve, or at least an easing, instead of a straight line between a min and a max. Reuse the easing curves from TODO 10.8, and give them a cvar form (an easing name plus its parameters).
 
 ---
 
@@ -150,3 +154,30 @@ Dump new ideas here. When one grows, give it its own section above.
 - Smooth caret/cursor in input fields: real animated motion between positions, not a shader trail
 - UI animation timelines: chain and stagger tweens and springs (TODO 10.8) for menu transitions such as fades, slides, and list items arriving one by one
 - Console argument completion: map names, cvar values, key names for `bind`, building on the suggestion box (TODO 10.9)
+
+---
+
+## 13. Ousia: the engine split
+
+**Idea:** Extract the engine into its own project, **Ousia**, and make Agon a game built on it. Today the engine and the game share the name Agon.
+
+**Constraints for current code:** keep the engine/game boundary clean: game content and rules stay in modules, the engine never depends on a first-party module, and nothing in a first-party module uses a private API.
+
+**Ideas for Ousia:**
+- Multiple timelines, natively, including stacking them. Details to come from the human.
+
+**Outline:** 1) decide the repository and naming split; 2) move engine code and its docs; 3) Agon depends on Ousia as a package; 4) rename engine-side namespaces, environment variables, and file names.
+
+---
+
+## 14. Combat extras
+
+- **Wallbangs:** a balance of the CS games, but logical first. Damage depends on the thickness of the wall the bullet passes through, its material, and the bullet. Needs per-surface materials (section 10) and the hitscan from TODO 5.13.
+- **Throw strength:** press and hold G to throw a weapon harder or softer. The strengths are configurable per server.
+- **Rocket launcher:** possibly with rockets a player can ride. Not decided; TODO 7.10 keeps riding moving things possible.
+
+---
+
+## 15. Physics extras
+
+- **Good ragdolls,** with ideas from the human's "Ragdoll Physics" notes.
