@@ -1,0 +1,121 @@
+# Cvars and commands
+
+Every console variable (cvar) and command, and the naming scheme they follow.
+Run `help` in the console for commands and `cvar_list` for cvars with their
+current values. When you add, rename, or remove one, update this file in the
+same commit.
+
+## Naming scheme
+
+A name should tell a player what it does without looking it up.
+
+- **Order:** `<prefix>_<mechanic>_<quantity>_<qualifier>_<unit>`, broad to
+  narrow, so related names sort together and tab-complete as a group:
+  `sv_air_acceleration`, `sv_crouch_down_seconds`, `sv_landing_slowdown_max`.
+- **Prefix:** `sv_` for server-owned values every client must match
+  (movement, tick rate); the rest are named after what they belong to
+  (`mouse_`, `window_`, `content_`, `console_`). Commands have no prefix.
+- **Full words:** `acceleration`, not `accel`; `crouch`, not `ducktap`. The
+  common short words `min`, `max`, and `sv` are fine.
+- **Limits go last:** `move_speed_max`, `slope_degrees_max`, `edge_friction_drop_min`.
+- **Units:** lengths are metres and speeds m/s, never written in the name.
+  Other units are a suffix: `_seconds`, `_ticks`, `_degrees`. Values that
+  scale another value end in `_multiplier`.
+- **One word per idea:** crouch (never duck), bunnyhop (never bhop), walk.
+- **On/off features** are named the way players say them: `sv_auto_bunnyhop`.
+- **Buttons** are a `+name`/`-name` pair: `+move_forward` while held, `-move_forward` on release.
+- **Movement cvars** are the `MovementParams` field names with `sv_` in front,
+  so code and console use the same words.
+
+CS names are a starting point, not a constraint; `doc/CS_CONVERSION.md` maps
+CS cvars onto these.
+
+## Server movement (`sv_`)
+
+Defined in `src/sim/MovementParams.zig`. Replicated: the client predicts with
+the server's values.
+
+| Cvar | Default | Meaning |
+|---|---|---|
+| `sv_gravity` | 20 | Downward acceleration, m/s² |
+| `sv_ground_speed` | 6.4 | Ground speed before walk, crouch, or weapon multipliers, m/s |
+| `sv_move_speed_max` | 8 | Cap on the speed the movement keys ask for, after every multiplier, m/s |
+| `sv_velocity_max` | 50 | Cap on each velocity component, m/s |
+| `sv_walk_speed_multiplier` | 0.5 | Multiplies ground speed while walking |
+| `sv_crouch_speed_multiplier` | 0.333 | Multiplies ground speed while crouched |
+| `sv_ground_acceleration` | 5 | Ground acceleration, in wish speeds per second |
+| `sv_air_acceleration` | 10 | Air acceleration, in wish speeds per second |
+| `sv_air_input_speed_max` | 0.75 | Speed the keys push up to in the air, m/s; low makes air strafing gain speed, high gives full air control |
+| `sv_ground_friction` | 4 | Speed lost per second per unit of speed on the ground |
+| `sv_ground_friction_speed_min` | 2 | Friction treats slower speeds as this one, so stopping is quick, m/s |
+| `sv_edge_friction_multiplier` | 2 | Friction multiplier past a ledge's edge |
+| `sv_edge_friction_drop_min` | 0.85 | Drop beyond a ledge deeper than which edge friction applies, m |
+| `sv_jump_speed` | 6.8 | Upward take-off speed, m/s (1.16 m jumps) |
+| `sv_auto_bunnyhop` | off | Holding jump jumps again on landing |
+| `sv_bunnyhop_cap_multiplier` | 0 | Take-off speed above this many ground speeds triggers the bunnyhop cap; 0 is off (CS 1.6: 1.2) |
+| `sv_bunnyhop_cap_kept_multiplier` | 0.65 | Speed kept when the cap triggers, times the cap |
+| `sv_jump_early_window_ticks` | 0 | Ticks an early jump press still fires on landing |
+| `sv_jump_late_window_ticks` | 0 | Ticks after landing a jump still keeps full speed |
+| `sv_jump_off_edge_window_ticks` | 0 | Ticks after walking off an edge a jump still fires |
+| `sv_landing_slowdown_max` | 0.2 | Share of speed lost on a hard landing (0.2 = 20%) |
+| `sv_landing_slowdown_fall_speed_min` | 5 | Falling speed below which landing costs nothing, m/s |
+| `sv_landing_slowdown_fall_speed_max` | 7 | Falling speed that gives the full slowdown, m/s |
+| `sv_landing_slowdown_recovery_seconds` | 1.3 | Time for the full landing slowdown to fade |
+| `sv_crouch_down_seconds` | 0.4 | Time from standing to fully crouched; 0 is instant |
+| `sv_crouch_up_seconds` | 0 | Time from fully crouched to standing; 0 is instant |
+| `sv_crouch_speed_blend` | on | Speed blends toward crouch speed while crouching; off applies it only once fully crouched |
+| `sv_crouch_tap_height` | 0.45 | Pop-up when releasing crouch before fully crouched, m; chained, this is ground strafing; 0 is off |
+| `sv_crouch_cooldown_ticks` | 0 | Ticks after a crouch starts in which a new crouch press is ignored |
+| `sv_crouch_soft_landing` | on | Standing up in the air just before landing lands as if at zero falling speed (CS's crouchbug) |
+| `sv_crouch_soft_landing_window_ticks` | 0 | Ticks before landing that standing up still lands softly |
+| `sv_player_radius` | 0.4 | Collision capsule radius, m |
+| `sv_player_height_standing` | 1.8 | Standing collision height, m |
+| `sv_player_height_crouched` | 0.9 | Crouched collision height, m |
+| `sv_eye_height_standing` | 1.65 | Standing eye height above the feet, m |
+| `sv_eye_height_crouched` | 0.8 | Crouched eye height above the feet, m |
+| `sv_step_height_max` | 0.46 | Tallest ledge walked up without jumping, m |
+| `sv_slope_degrees_max` | 45.6 | Steepest walkable slope, degrees |
+| `sv_look_pitch_degrees_max` | 89 | Highest look up or down, degrees |
+
+## Engine
+
+| Cvar | Default | Meaning |
+|---|---|---|
+| `sv_tick_rate` | 128 | Simulation ticks per second, 1 to 1000 |
+
+## Client
+
+| Cvar | Default | Meaning |
+|---|---|---|
+| `mouse_sensitivity` | 2.5 | Multiplies both mouse axes, as CS's `sensitivity` |
+| `mouse_yaw_degrees_per_count` | 0.022 | Degrees turned per mouse count, before sensitivity |
+| `mouse_pitch_degrees_per_count` | 0.022 | Degrees looked up or down per mouse count, before sensitivity; negative inverts |
+| `mouse_capture` | on | Hide the cursor and turn with raw mouse motion while the console is closed |
+| `window_mode` | 0 | 0 windowed, 1 borderless fullscreen, 2 exclusive fullscreen |
+| `window_width` | 1280 | Windowed width, logical units |
+| `window_height` | 720 | Windowed height, logical units |
+| `content_width` | 0 | Width the game is laid out in, pixels; 0 follows the window |
+| `content_height` | 0 | Height the game is laid out in, pixels; 0 follows the window |
+| `content_scale_mode` | 1 | How content fits the window: 0 stretch, 1 fit with bars, 2 centre 1:1, 3 whole-number scale |
+| `content_scale_resolution` | 0 | 0 draws sharp at window resolution, 1 draws at the content size and scales it |
+| `content_scale_filter` | 1 | Filter for `content_scale_resolution 1`: 0 nearest, 1 linear |
+| `console_log_level` | 1 | Lowest log level the console shows: 0 debug, 1 info, 2 warn, 3 error |
+
+## Commands
+
+| Command | Meaning |
+|---|---|
+| `help [name]` | List commands, or show one |
+| `cvar_list [prefix]` | List cvars and their values, optionally by prefix |
+| `echo <text>` | Print the arguments |
+| `exec <file>` | Run every line of a file as console input |
+| `bind <key> [command]` | Bind a key to a command, or show its binding |
+| `unbind <key>` | Remove a key's binding |
+| `clear` | Empty the console's scrollback |
+| `+move_forward` `+move_back` | Move forward or back while held |
+| `+move_left` `+move_right` | Strafe while held |
+| `+jump` | Jump; a mouse-wheel bind gives one press per notch |
+| `+crouch` | Crouch while held; one wheel notch is a crouch tap |
+| `+walk` | Walk slowly and quietly while held |
+
+Default binds are in `default.cfg`.

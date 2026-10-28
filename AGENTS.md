@@ -84,6 +84,7 @@ Read the doc comments and signatures at the hit, and look at the file's `test` b
 Follow idiomatic Zig and the official Zig style guide.
 
 - **Naming:** types `PascalCase`; functions `camelCase`; variables, fields, parameters `snake_case`; constants `snake_case` (or `SCREAMING_SNAKE` only for true compile-time constants where the std uses it); enum values `snake_case`; namespace files `snake_case.zig`.
+- **Cvar, command, and parameter names** follow the scheme in `doc/CVARS.md`: broad to narrow (`sv_air_acceleration`), full words (never `accel`; `min`/`max` are fine), limits last (`_max`), units as a suffix, one word per idea (crouch, bunnyhop). A name must say what it does to someone who never read the code. When you add, rename, or remove a cvar or command, update the tables in `doc/CVARS.md` in the same commit. If a new name has several good options, ask the human.
 - **File per struct.** A struct gets its own file named `PascalCase.zig`, written as a file-level struct (`const Foo = @This();` with fields at the top). Files that are just collections of functions or constants are namespaces and use `snake_case.zig`. Types that cross serialization, GPU, or C ABI boundaries are declared `extern struct` inside their file instead, so their layout is fixed.
 - **Separation of concerns.** A struct handles only its own concern. If a struct description needs the word "and", consider splitting it. Keep functions short and single-purpose.
 - **Errors:** use error sets and `try`; no silent catches. `catch unreachable` and `@panic` only for genuine invariants, with a comment.
@@ -161,5 +162,6 @@ When a file degrades mid-session — fragmented edits, stale compiler errors, re
 | `TODO.md` | Step-by-step path to a working game. Your task list. |
 | `ROADMAP.md` | Future ideas, split into independent sections. Not current work. |
 | `doc/ARCHITECTURE.md` | Module layout, layering rules, key decisions. |
+| `doc/CVARS.md` | Every cvar and command with its default, and the naming scheme. |
 | `doc/ZIG_NOTES.md` | Zig 0.17 gotchas. Read before coding, append when you learn something. |
 | `CONTRIBUTING.md` | How human contributors and their agents work on this repo. |
