@@ -224,7 +224,9 @@ const ProxyPoints = struct {
 /// the caller turns its velocity into `translation`. The capsule may end up
 /// to 5 mm inside a surface (Box3D's contact slop). Upward-facing surfaces
 /// whose normal's y is below `walkable_normal_y` block like vertical walls,
-/// so a walker cannot climb them; 0 slides up any slope.
+/// so a walker cannot climb them; 0 slides up any slope. Above 0, surfaces
+/// that are walkable leave `velocity` alone: a walker's velocity stays
+/// horizontal, and only walls take speed off it.
 pub fn moveCapsule(world: *const CollisionWorld, capsule: Capsule, origin: Vec3, translation: Vec3, velocity: Vec3, walkable_normal_y: f32) Move {
     const b3_capsule: b3.Capsule = .{
         .center1 = convert.toB3(capsule.center1),
@@ -266,30 +268,52 @@ const PlaneList = struct {
     }
 
     fn collect(shape: b3.Shape, first: *const b3.PlaneResult, count: c_int, context: ?*anyopaque) callconv(.c) bool {
-        _ = shape;
         const list: *PlaneList = @ptrCast(@alignCast(context.?));
         const results = @as([*]const b3.PlaneResult, @ptrCast(first))[0..@intCast(count)];
         for (results) |result| {
             if (list.count == max_move_planes) return false;
-            list.planes[list.count] = .{
-                .plane = list.wallFor(result.plane),
-                .pushLimit = std.math.floatMax(f32),
-                .push = 0,
-                .clipVelocity = true,
-            };
+            list.planes[list.count] = list.collisionPlane(result.plane, triangleNormalY(shape, result.triangleIndex));
             list.count += 1;
         }
         return true;
     }
 
-    /// `plane` turned vertical about its current separation if it faces up
-    /// but is too steep to walk.
-    fn wallFor(list: *const PlaneList, plane: b3.Plane) b3.Plane {
+    /// The mover's plane for `plane`, touched on a triangle whose normal's y
+    /// is `face_normal_y`. Walkable ground leaves the velocity alone. An
+    /// upward-facing surface too steep to walk is turned vertical about its
+    /// current separation, into a wall.
+    fn collisionPlane(list: *const PlaneList, plane: b3.Plane, face_normal_y: f32) b3.CollisionPlane {
         const n = plane.normal;
-        if (n.y <= 0 or n.y >= list.walkable_normal_y) return plane;
-        return .{ .normal = b3.Vec3.init(n.x, 0, n.z).normalize(), .offset = plane.offset };
+        const limit = list.walkable_normal_y;
+        // Near an edge between two triangles the contact normal tilts up to about 10° off both faces,
+        // so the face counts too, or a slope just under the limit would turn into walls there.
+        const walkable = n.y >= limit or face_normal_y >= limit;
+        const too_steep = n.y > 0 and !walkable;
+        return .{
+            .plane = if (too_steep) .{ .normal = b3.Vec3.init(n.x, 0, n.z).normalize(), .offset = plane.offset } else plane,
+            .pushLimit = std.math.floatMax(f32),
+            .push = 0,
+            .clipVelocity = limit == 0 or !walkable,
+        };
     }
 };
+
+/// The y of the unit outward normal of triangle `triangle_index` of mesh
+/// `shape`, or −1 (no walkable face) for other shapes.
+fn triangleNormalY(shape: b3.Shape, triangle_index: c_int) f32 {
+    if (triangle_index < 0 or shape.getType() != .mesh) return -1;
+    const mesh = shape.getMesh();
+    const data = mesh.data orelse return -1;
+    const triangle = data.getTriangles()[@intCast(triangle_index)];
+    const vertices = data.getVertices();
+    const scale = mesh.scale;
+    const a = vertices[@intCast(triangle.index1)].mul(scale);
+    const b = vertices[@intCast(triangle.index2)].mul(scale);
+    const c = vertices[@intCast(triangle.index3)].mul(scale);
+    const normal = b.sub(a).cross(c.sub(a)).normalize();
+    // A mirroring scale flips the winding, as in Box3D's own mesh queries.
+    return if (scale.x * scale.y * scale.z > 0) normal.y else -normal.y;
+}
 
 const testing = std.testing;
 
@@ -520,6 +544,20 @@ test "walking up a 30 degree ramp follows its surface" {
     try testing.expect(walker.position.y > 1.5);
     try testing.expectApproxEqAbs(0, walker.bottomGap(v(0, 0, ramp_toe_z), ramp_normal), contact_tolerance);
     try testing.expectApproxEqAbs(0, walker.position.x, 0.01);
+}
+
+test "a walker's velocity keeps its speed up a walkable ramp and loses only the part into a wall" {
+    var world = try levelWorld();
+    defer world.deinit();
+    const walkable = @cos(std.math.degreesToRadians(45.0));
+    const on_ramp = v(0, @tan(ramp_angle), ramp_toe_z + 1).add(ramp_normal.scale(player_radius)).sub(player.center1);
+    const up_ramp = world.moveCapsule(player, on_ramp, v(0, 0, 3 * tick_seconds), v(0, 0, 3), walkable);
+    try testing.expectEqual(v(0, 0, 3), up_ramp.velocity);
+
+    const at_wall = v(5 - player_radius, 0, -5);
+    const into_wall = world.moveCapsule(player, at_wall, v(3, 0, 3).scale(tick_seconds), v(3, 0, 3), walkable);
+    try testing.expectApproxEqAbs(0, into_wall.velocity.x, 1e-3);
+    try testing.expectApproxEqAbs(3, into_wall.velocity.z, 1e-3);
 }
 
 test "pushing into the corner of a ramp and a wall slides up without sinking or sticking" {

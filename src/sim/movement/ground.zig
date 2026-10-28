@@ -25,16 +25,22 @@ pub fn applyFriction(velocity: Vec3, params: *const MovementParams, scale: f32, 
 }
 
 /// How many times stronger friction is for a player at `position` (feet)
-/// moving horizontally along `velocity`: `edge_friction` when the ground a
-/// hull radius ahead drops away by more than `edge_friction_drop`, else 1.
-/// Ground ahead up to `step_height` higher, such as a ramp, is no ledge.
+/// moving horizontally along `velocity`: `edge_friction` when nothing
+/// under the player's footprint moved a hull radius ahead lies within
+/// `edge_friction_drop` below the feet, else 1. Sweeping the whole
+/// footprint, as CS sweeps its hull, keeps stairs down from counting as a
+/// ledge. Ground ahead up to `step_height` higher, such as a ramp, is no ledge.
 pub fn edgeFrictionScale(collision: *const CollisionWorld, position: Vec3, velocity: Vec3, params: *const MovementParams) f32 {
     const horizontal: Vec3 = .{ .x = velocity.x, .y = 0, .z = velocity.z };
     const speed = horizontal.length();
     if (speed == 0) return 1;
-    const ahead = position.add(horizontal.scale(params.hull_radius / speed)).add(.{ .x = 0, .y = params.step_height, .z = 0 });
-    const drop: Vec3 = .{ .x = 0, .y = -(params.step_height + params.edge_friction_drop), .z = 0 };
-    return if (collision.castRay(ahead, drop) == null) params.edge_friction else 1;
+    // Starting a skin clear of the feet keeps a player resting inside the floor from casting from under it.
+    const lift = params.step_height + 2 * skin;
+    const ahead = position.add(horizontal.scale(params.hull_radius / speed)).add(.{ .x = 0, .y = lift, .z = 0 });
+    const half_width = params.hull_radius - skin;
+    const footprint: CollisionWorld.Shape = .{ .box = .{ .half_extents = .{ .x = half_width, .y = skin, .z = half_width } } };
+    const drop: Vec3 = .{ .x = 0, .y = -(lift + params.edge_friction_drop), .z = 0 };
+    return if (collision.castShape(footprint, ahead, drop) == null) params.edge_friction else 1;
 }
 
 /// `velocity` after accelerating for `seconds` along unit `wish_dir` at
@@ -82,16 +88,18 @@ pub fn findWithin(collision: *const CollisionWorld, capsule: CollisionWorld.Caps
 }
 
 /// The normal of the surface under `hit`, a contact under the capsule's
-/// bottom sphere. Resting on an edge reports a tilted contact normal, so a
-/// steep one is checked by a short ray just past the contact, on the side
-/// away from the capsule.
+/// bottom sphere. Resting on an edge (a ledge's, or one between two
+/// triangles of a slope) reports a tilted contact normal, so a steep one
+/// is checked by a short ray just past the contact, on the side away from
+/// the capsule.
 fn surfaceNormal(collision: *const CollisionWorld, hit: CollisionWorld.Hit, params: *const MovementParams) Vec3 {
     if (hit.normal.y >= walkableNormalY(params)) return hit.normal;
     const away: Vec3 = .{ .x = -hit.normal.x, .y = 0, .z = -hit.normal.z };
     const length = away.length();
     if (length == 0) return hit.normal;
-    const start = hit.point.add(away.scale(skin / length)).add(.{ .x = 0, .y = skin, .z = 0 });
-    const ray = collision.castRay(start, .{ .x = 0, .y = -2 * skin, .z = 0 }) orelse return hit.normal;
+    // Starting two skins up clears slopes up to 63° rising away from the contact.
+    const start = hit.point.add(away.scale(skin / length)).add(.{ .x = 0, .y = 2 * skin, .z = 0 });
+    const ray = collision.castRay(start, .{ .x = 0, .y = -4 * skin, .z = 0 }) orelse return hit.normal;
     return ray.normal;
 }
 
@@ -177,6 +185,21 @@ test "slopes steeper than max_slope_degrees are not ground" {
     }
 }
 
+test "a slope just under max_slope_degrees is ground along the edge between its triangles" {
+    const degrees = 45.57;
+    var world = try geometry.slope(testing.allocator, degrees);
+    defer world.deinit();
+    const capsule = testCapsule();
+    const normal = geometry.slopeNormal(degrees);
+    // The slope's two triangles meet along a diagonal through the origin, so these points straddle it.
+    for (0..9) |i| {
+        const x: f32 = (@as(f32, @floatFromInt(i)) - 4) * 0.02;
+        const on_slope = v(x, 0, 0);
+        const sunk = on_slope.add(normal.scale(capsule.radius - 0.004));
+        try testing.expect(find(&world, capsule, sunk.sub(capsule.center1), &default_params) != null);
+    }
+}
+
 test "a capsule resting on a ledge's edge is on the ground until its bottom passes the edge" {
     var world = try geometry.ledge(testing.allocator);
     defer world.deinit();
@@ -191,15 +214,25 @@ test "a capsule resting on a ledge's edge is on the ground until its bottom pass
     try testing.expectEqual(null, find(&world, capsule, v(0, -r, r + 0.05), &default_params));
 }
 
-test "edge friction applies only moving toward a drop deeper than edge_friction_drop" {
+test "edge friction applies only past a ledge's edge, moving toward a drop deeper than edge_friction_drop" {
     var world = try geometry.ledge(testing.allocator);
     defer world.deinit();
     const p = &default_params;
-    const near_edge = v(0, 0, -0.2);
-    try testing.expectEqual(p.edge_friction, edgeFrictionScale(&world, near_edge, v(0, 0, 3), p));
-    try testing.expectEqual(1, edgeFrictionScale(&world, near_edge, v(0, 0, -3), p));
-    try testing.expectEqual(1, edgeFrictionScale(&world, near_edge, .zero, p));
+    const past_edge = v(0, 0, 0.1);
+    try testing.expectEqual(p.edge_friction, edgeFrictionScale(&world, past_edge, v(0, 0, 3), p));
+    try testing.expectEqual(1, edgeFrictionScale(&world, past_edge, v(0, 0, -3), p));
+    try testing.expectEqual(1, edgeFrictionScale(&world, past_edge, .zero, p));
+    try testing.expectEqual(1, edgeFrictionScale(&world, v(0, 0, -0.2), v(0, 0, 3), p));
     try testing.expectEqual(1, edgeFrictionScale(&world, v(0, 0, -1), v(0, 0, 3), p));
+    var no_steps = default_params;
+    no_steps.step_height = 0;
+    try testing.expectEqual(1, edgeFrictionScale(&world, v(0, -0.005, -1), v(0, 0, 3), &no_steps));
+
+    var staircase = try geometry.stairs(testing.allocator, 0.4572, 4);
+    defer staircase.deinit();
+    const top_edge = geometry.stairs_z + 3 * geometry.stair_depth;
+    const leaving_top = v(0, 4 * 0.4572, top_edge - 0.1);
+    try testing.expectEqual(1, edgeFrictionScale(&staircase, leaving_top, v(0, 0, -3), p));
 
     var stairs = try geometry.stairs(testing.allocator, 0.4572, 1);
     defer stairs.deinit();

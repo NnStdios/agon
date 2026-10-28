@@ -11,12 +11,17 @@ const slide = @import("slide.zig");
 /// How much (m) shorter than asked a move may get across and still count
 /// as unblocked.
 const blocked_tolerance = 0.001;
+/// How far (m) a step-up move reaches into the step at least. A slow walk
+/// would otherwise reach only a sliver past the step's edge, which Box3D's
+/// 5 mm contact slop hides from the landing probe, so the step is never climbed.
+const min_step_reach = 0.03;
 
 /// The ground move of `capsule` from `position` (its feet) along `velocity`
 /// for `seconds`, as `slide.move`. When something stops it short (a step,
-/// a wall, a ramp), the move is retried from higher up and lowered onto the
-/// ground beyond, so edges up to `step_height` are walked up at full speed;
-/// the retry wins when it lands on walkable ground and gets further across.
+/// a wall, a ramp) or it pushes into a wall, the move is retried from
+/// higher up and lowered onto the ground beyond, so edges up to
+/// `step_height` are walked up at full speed; the retry wins when it lands
+/// on walkable ground and gets further across.
 pub fn move(
     collision: *const CollisionWorld,
     capsule: CollisionWorld.Capsule,
@@ -26,28 +31,58 @@ pub fn move(
     params: *const MovementParams,
 ) CollisionWorld.Move {
     const flat = slide.move(collision, capsule, position, velocity, seconds, true, params);
-    const wanted = across(.zero, velocity.scale(seconds));
-    if (across(position, flat.position) >= wanted - blocked_tolerance) return flat;
-    const stepped = stepUp(collision, capsule, position, velocity, seconds, params) orelse return flat;
+    const translation = velocity.scale(seconds);
+    const cut_short = across(position, flat.position) < across(.zero, translation) - blocked_tolerance;
+    // Sliding along a step after it stopped the player keeps the move from falling short, so the push into it counts too.
+    const into_wall = wallPushedInto(flat, translation, params);
+    if (!cut_short and into_wall == null) return flat;
+    const reach = if (into_wall) |direction| reachInto(translation, direction) else translation;
+    const stepped = stepUp(collision, capsule, position, reach, velocity, params) orelse return flat;
     return if (across(position, stepped.position) > across(position, flat.position)) stepped else flat;
 }
 
-/// The move raised by `step_height` (less under a ceiling) and lowered
-/// back by as much, or null when it ends over no walkable ground or rests
-/// on a point higher than `step_height` above the start.
+/// The horizontal unit direction into the wall touched by `flat` that
+/// `translation` pushes into most, or null when it pushes into none.
+fn wallPushedInto(flat: CollisionWorld.Move, translation: Vec3, params: *const MovementParams) ?Vec3 {
+    const walkable = ground.walkableNormalY(params);
+    var into: ?Vec3 = null;
+    var deepest: f32 = 0;
+    for (flat.touching()) |normal| {
+        if (normal.y >= walkable or normal.y <= -walkable) continue;
+        const horizontal: Vec3 = .{ .x = normal.x, .y = 0, .z = normal.z };
+        const pushed = translation.dot(horizontal);
+        if (pushed < deepest) {
+            deepest = pushed;
+            into = horizontal.normalized().neg();
+        }
+    }
+    return into;
+}
+
+/// `translation` lengthened to reach at least `min_step_reach` along `direction`.
+fn reachInto(translation: Vec3, direction: Vec3) Vec3 {
+    const reach = translation.dot(direction);
+    if (reach >= min_step_reach) return translation;
+    return translation.add(direction.scale(min_step_reach - reach));
+}
+
+/// The ground move along `translation` raised by `step_height` (less under
+/// a ceiling) and lowered back by as much, clipping `velocity`, or null
+/// when it ends over no walkable ground or rests on a point higher than
+/// `step_height` above the start.
 fn stepUp(
     collision: *const CollisionWorld,
     capsule: CollisionWorld.Capsule,
     position: Vec3,
+    translation: Vec3,
     velocity: Vec3,
-    seconds: f32,
     params: *const MovementParams,
 ) ?CollisionWorld.Move {
     // The skin allows for a start resting up to 5 mm inside the floor.
     const reach = params.step_height + ground.skin;
     const up = collision.moveCapsule(capsule, position, .{ .x = 0, .y = reach, .z = 0 }, .zero, 0);
     const raised = up.position.y - position.y;
-    var result = slide.move(collision, capsule, up.position, velocity, seconds, true, params);
+    var result = collision.moveCapsule(capsule, up.position, translation, velocity, ground.walkableNormalY(params));
     const landed = ground.findWithin(collision, capsule, result.position, raised, params) orelse return null;
     if (landed.contact.y - position.y > reach) return null;
     result.position = landed.position;
