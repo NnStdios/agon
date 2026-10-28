@@ -22,7 +22,8 @@ tick_seconds: f32,
 
 /// `state` one tick later under `cmd`. A jump fires first, so a jump on
 /// the landing tick, or within `jump_late_ticks` after it, skips friction
-/// and the landing's speed cut. On the
+/// and the landing's speed cut. A jump also fires within
+/// `jump_coyote_ticks` of walking off an edge. On the
 /// ground the player accelerates toward the wished velocity after friction;
 /// in the air under gravity with air acceleration.
 pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerState {
@@ -35,12 +36,15 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
     var next = state;
     if (cmd.presses.jump > 0) next.jump_buffer.press(params.jump_buffer_ticks);
     var velocity = state.velocity;
-    if (next.on_ground and jump.isWanted(next.jump_buffer, cmd, params)) {
+    const can_jump = next.on_ground or next.coyote_ticks_left > 0;
+    next.coyote_ticks_left -|= 1;
+    if (can_jump and jump.isWanted(next.jump_buffer, cmd, params)) {
         velocity = jump.takeOff(velocity, params, landing_scale);
         next.jump_buffer.consume();
         next.on_ground = false;
         next.landing_cut_pending = false;
         next.late_ticks_left = 0;
+        next.coyote_ticks_left = 0;
     }
     if (next.on_ground) {
         if (next.late_ticks_left > 0) {
@@ -77,6 +81,7 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
             if (airborne) land(&next, params, half_gravity - velocity.y);
         }
     }
+    if (!airborne and !next.on_ground) next.coyote_ticks_left = params.jump_coyote_ticks;
     next.jump_buffer.advance();
     return next;
 }
@@ -84,6 +89,7 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
 /// Starts the landing slowdown for a landing at `falling_speed` (m/s, down),
 /// unless the one already fading is larger.
 fn land(state: *PlayerState, params: *const MovementParams, falling_speed: f32) void {
+    state.coyote_ticks_left = 0;
     state.landing_cut_pending = true;
     state.late_ticks_left = params.jump_late_ticks;
     state.landing_slowdown = @max(state.landing_slowdown, jump.landingSlowdown(params, falling_speed));
@@ -406,6 +412,44 @@ test "a jump within the late window keeps full speed and one tick later does not
     }
 }
 
+/// Runs a player off the floor's +Z edge, waits `delay` airborne ticks,
+/// then presses jump; reports whether the jump fired.
+fn jumpsAfterWalkingOff(mover: PlayerMover, delay: usize) bool {
+    const run_forward: InputCommand = .{ .forward = 127 };
+    var state: PlayerState = .{ .position = v(0, 0, 48), .velocity = v(0, 0, mover.params.run_speed), .on_ground = true };
+    while (state.on_ground) state = mover.step(state, run_forward);
+    for (0..delay) |_| state = mover.step(state, run_forward);
+    var cmd = jump_press;
+    cmd.forward = 127;
+    const next = mover.step(state, cmd);
+    return next.velocity.y > 0;
+}
+
+test "a jump fires within the coyote window after walking off an edge and not after it" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    const without: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    try testing.expect(!jumpsAfterWalkingOff(without, 0));
+
+    var params = default_params;
+    params.jump_coyote_ticks = 3;
+    const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
+    try testing.expect(jumpsAfterWalkingOff(mover, 0));
+    try testing.expect(jumpsAfterWalkingOff(mover, 2));
+    try testing.expect(!jumpsAfterWalkingOff(mover, 3));
+}
+
+test "coyote time does not give a second jump in the air" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    var params = default_params;
+    params.jump_coyote_ticks = 3;
+    const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
+    const up = mover.step(.{ .on_ground = true }, jump_press);
+    const again = mover.step(up, jump_press);
+    try testing.expect(again.velocity.y < up.velocity.y);
+}
+
 test "identical inputs give identical states" {
     var world_a = try geometry.floorAndWall(testing.allocator);
     defer world_a.deinit();
@@ -414,6 +458,7 @@ test "identical inputs give identical states" {
     var params = default_params;
     params.jump_buffer_ticks = 12;
     params.jump_late_ticks = 2;
+    params.jump_coyote_ticks = 2;
     const mover_a: PlayerMover = .{ .params = &params, .collision = &world_a, .tick_seconds = seconds_per_tick };
     const mover_b: PlayerMover = .{ .params = &params, .collision = &world_b, .tick_seconds = seconds_per_tick };
     var commands: [1024]InputCommand = undefined;

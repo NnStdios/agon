@@ -18,6 +18,9 @@ pub const PlayerState = extern struct {
     /// Ground ticks left in which friction and the landing cut wait, so a
     /// late jump keeps full speed.
     late_ticks_left: u16 = 0,
+    /// Airborne ticks left in which a jump still fires after walking off
+    /// an edge.
+    coyote_ticks_left: u16 = 0,
     /// A jump press waiting for the player to be able to jump.
     jump_buffer: InputBuffer = .{},
     /// Fraction of ground and jump speed currently lost to landing, 0..1.

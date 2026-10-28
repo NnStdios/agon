@@ -68,6 +68,8 @@ jump_buffer_ticks: u16 = 0,
 /// Ticks after the landing tick that still count as landing: friction and
 /// the landing's speed cut wait, so a jump this late keeps full speed.
 jump_late_ticks: u16 = 0,
+/// Ticks after walking off an edge that a jump still fires (coyote time).
+jump_coyote_ticks: u16 = 0,
 
 /// Time from standing to fully ducked on the ground, s.
 duck_seconds: f32 = 0.4,
@@ -123,6 +125,7 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .autohop = .{ .description = "Holding jump jumps again on landing" },
     .jump_buffer_ticks = .{ .description = "Ticks an early jump press still fires on landing; 0 = landing tick only" },
     .jump_late_ticks = .{ .description = "Ticks after landing a jump still keeps full speed" },
+    .jump_coyote_ticks = .{ .description = "Ticks after walking off an edge a jump still fires" },
     .duck_seconds = .{ .description = "Time from standing to fully ducked (s)" },
     .hull_radius = .{ .description = "Collision capsule radius (m)", .min = 0.05 },
     .standing_height = .{ .description = "Standing collision height (m)", .min = 0.01 },
