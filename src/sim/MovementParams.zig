@@ -61,9 +61,13 @@ landing_slowdown_speed: f32 = 7,
 landing_recovery_seconds: f32 = 1.3,
 /// Holding jump jumps again on the landing tick.
 autohop: bool = false,
-/// How long a jump press waits to fire if it cannot yet, s, rounded to
-/// whole ticks; 0 fires only on the press's own tick.
-jump_buffer_seconds: f32 = 0,
+/// Ticks a jump press made in the air still fires on landing; 0 fires only
+/// a press on the landing tick itself. Counted in ticks, so the window
+/// stays the same number of ticks at any tick rate.
+jump_buffer_ticks: u16 = 0,
+/// Ticks after the landing tick that still count as landing: friction and
+/// the landing's speed cut wait, so a jump this late keeps full speed.
+jump_late_ticks: u16 = 0,
 
 /// Time from standing to fully ducked on the ground, s.
 duck_seconds: f32 = 0.4,
@@ -85,8 +89,8 @@ max_slope_degrees: f32 = 45.6,
 /// Highest pitch up or down, degrees.
 max_pitch_degrees: f32 = 89,
 
-/// Console text and valid range for one parameter. Bounds apply to `f32`
-/// parameters only.
+/// Console text and valid range for one parameter. Bounds apply to number
+/// parameters; an integer's type also bounds it.
 pub const Info = struct {
     description: []const u8,
     min: f32 = 0,
@@ -117,7 +121,8 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .landing_slowdown_speed = .{ .description = "Landing speed down that gives the full slowdown (m/s)", .min = 0.01 },
     .landing_recovery_seconds = .{ .description = "Time for the landing slowdown to fade (s)" },
     .autohop = .{ .description = "Holding jump jumps again on landing" },
-    .jump_buffer_seconds = .{ .description = "How long a jump press waits to fire (s); 0 = its own tick only" },
+    .jump_buffer_ticks = .{ .description = "Ticks an early jump press still fires on landing; 0 = landing tick only" },
+    .jump_late_ticks = .{ .description = "Ticks after landing a jump still keeps full speed" },
     .duck_seconds = .{ .description = "Time from standing to fully ducked (s)" },
     .hull_radius = .{ .description = "Collision capsule radius (m)", .min = 0.05 },
     .standing_height = .{ .description = "Standing collision height (m)", .min = 0.01 },
@@ -133,11 +138,13 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
 pub const cvar_prefix = "sv_";
 
 /// `set` failures: no such parameter, a value of the wrong type, or a
-/// number outside the parameter's `Info` range (non-finite included).
+/// number outside the parameter's `Info` range (non-finite included), or a
+/// fractional value for an integer parameter.
 pub const SetError = error{ UnknownName, TypeMismatch, OutOfRange };
 
 /// Sets the parameter named `name` (no prefix), the entry point for
-/// module-provided tables. Integers are accepted for `f32` parameters.
+/// module-provided tables. Integers are accepted for `f32` parameters, and
+/// whole floats for integer parameters.
 /// Leaves `params` unchanged on error.
 pub fn set(params: *MovementParams, name: []const u8, value: Cvar.Value) SetError!void {
     inline for (field_names, field_types) |field_name, T| {
@@ -153,15 +160,14 @@ pub fn set(params: *MovementParams, name: []const u8, value: Cvar.Value) SetErro
 /// module overrides become defaults the server config can still override.
 pub fn registerCvars(reg: *CvarRegistry, base: MovementParams) CvarRegistry.Error!void {
     inline for (field_names, field_types) |name, T| {
-        const field_info = @field(info, name);
-        const bounded = T == f32;
+        const range = cvarRange(T, @field(info, name));
         _ = try reg.register(.{
             .name = cvar_prefix ++ name,
-            .description = field_info.description,
+            .description = @field(info, name).description,
             .flags = Cvar.Flags.initMany(&.{ .server, .replicated }),
             .default = toValue(@field(base, name)),
-            .min = if (bounded) widen(field_info.min) else null,
-            .max = if (bounded) if (field_info.max) |m| widen(m) else null else null,
+            .min = range.min,
+            .max = range.max,
         });
     }
 }
@@ -180,13 +186,27 @@ pub fn fromCvars(reg: *const CvarRegistry) SetError!MovementParams {
 const field_names = @typeInfo(MovementParams).@"struct".field_names;
 const field_types = @typeInfo(MovementParams).@"struct".field_types;
 
+const Range = struct { min: ?f64, max: ?f64 };
+
+fn cvarRange(comptime T: type, field_info: Info) Range {
+    return switch (@typeInfo(T)) {
+        .bool => .{ .min = null, .max = null },
+        .float => .{ .min = widen(field_info.min), .max = if (field_info.max) |m| widen(m) else null },
+        .int => .{
+            .min = @max(field_info.min, std.math.minInt(T)),
+            .max = if (field_info.max) |m| @min(m, std.math.maxInt(T)) else std.math.maxInt(T),
+        },
+        else => @compileError("unsupported parameter type " ++ @typeName(T)),
+    };
+}
+
 fn coerce(comptime T: type, value: Cvar.Value, field_info: Info) SetError!T {
-    switch (T) {
-        bool => return switch (value) {
+    switch (@typeInfo(T)) {
+        .bool => return switch (value) {
             .boolean => |b| b,
             else => error.TypeMismatch,
         },
-        f32 => {
+        .float => {
             const wide: f64 = switch (value) {
                 .floating => |f| f,
                 .integer => |i| @floatFromInt(i),
@@ -197,14 +217,25 @@ fn coerce(comptime T: type, value: Cvar.Value, field_info: Info) SetError!T {
             if (field_info.max) |m| if (v > m) return error.OutOfRange;
             return v;
         },
+        .int => {
+            const wide: f64 = switch (value) {
+                .integer => |i| @floatFromInt(i),
+                .floating => |f| if (f == @trunc(f)) f else return error.OutOfRange,
+                else => return error.TypeMismatch,
+            };
+            const range = cvarRange(T, field_info);
+            if (!(wide >= range.min.? and wide <= range.max.?)) return error.OutOfRange;
+            return @intFromFloat(wide);
+        },
         else => @compileError("unsupported parameter type " ++ @typeName(T)),
     }
 }
 
 fn toValue(x: anytype) Cvar.Value {
-    return switch (@TypeOf(x)) {
-        bool => .{ .boolean = x },
-        f32 => .{ .floating = widen(x) },
+    return switch (@typeInfo(@TypeOf(x))) {
+        .bool => .{ .boolean = x },
+        .float => .{ .floating = widen(x) },
+        .int => .{ .integer = x },
         else => @compileError("unsupported parameter type " ++ @typeName(@TypeOf(x))),
     };
 }
@@ -233,6 +264,10 @@ test "set applies a module table and rejects bad entries without changing anythi
     try params.set("gravity", .{ .floating = 9.81 });
     try params.set("air_accel", .{ .integer = 100 });
     try params.set("autohop", .{ .boolean = true });
+    try params.set("jump_buffer_ticks", .{ .integer = 3 });
+    try params.set("jump_late_ticks", .{ .floating = 2 });
+    try testing.expectEqual(3, params.jump_buffer_ticks);
+    try testing.expectEqual(2, params.jump_late_ticks);
     try testing.expectEqual(9.81, params.gravity);
     try testing.expectEqual(100, params.air_accel);
     try testing.expect(params.autohop);
@@ -245,6 +280,10 @@ test "set applies a module table and rejects bad entries without changing anythi
     try testing.expectError(error.OutOfRange, params.set("walk_speed_scale", .{ .floating = 1.5 }));
     try testing.expectError(error.OutOfRange, params.set("run_speed", .{ .floating = 1e300 }));
     try testing.expectError(error.OutOfRange, params.set("run_speed", .{ .floating = std.math.nan(f64) }));
+    try testing.expectError(error.OutOfRange, params.set("jump_buffer_ticks", .{ .integer = -1 }));
+    try testing.expectError(error.OutOfRange, params.set("jump_buffer_ticks", .{ .integer = 65536 }));
+    try testing.expectError(error.OutOfRange, params.set("jump_late_ticks", .{ .floating = 1.5 }));
+    try testing.expectError(error.TypeMismatch, params.set("jump_late_ticks", .{ .boolean = true }));
     try testing.expectEqual(before, params);
 }
 
@@ -260,10 +299,13 @@ test "cvars default to the base values and override them" {
 
     try reg.setFromString("sv_friction", "6");
     try reg.setFromString("sv_autohop", "on");
+    try reg.setFromString("sv_jump_buffer_ticks", "4");
+    try testing.expectError(error.OutOfRange, reg.setFromString("sv_jump_late_ticks", "70000"));
     try testing.expectError(error.OutOfRange, reg.setFromString("sv_duck_speed_scale", "2"));
     const params = try fromCvars(&reg);
     try testing.expectEqual(6, params.friction);
     try testing.expect(params.autohop);
+    try testing.expectEqual(4, params.jump_buffer_ticks);
     try testing.expectEqual(8, params.jump_speed);
     try testing.expectEqual(base.duck_speed_scale, params.duck_speed_scale);
 }

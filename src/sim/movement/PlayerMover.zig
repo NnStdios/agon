@@ -6,7 +6,6 @@ const CollisionWorld = @import("physics").CollisionWorld;
 const InputCommand = @import("../InputCommand.zig").InputCommand;
 const MovementParams = @import("../MovementParams.zig");
 const PlayerState = @import("PlayerState.zig").PlayerState;
-const InputBuffer = @import("InputBuffer.zig").InputBuffer;
 const air = @import("air.zig");
 const ground = @import("ground.zig");
 const jump = @import("jump.zig");
@@ -22,7 +21,8 @@ collision: *const CollisionWorld,
 tick_seconds: f32,
 
 /// `state` one tick later under `cmd`. A jump fires first, so a jump on
-/// the landing tick skips friction and the landing's speed cut. On the
+/// the landing tick, or within `jump_late_ticks` after it, skips friction
+/// and the landing's speed cut. On the
 /// ground the player accelerates toward the wished velocity after friction;
 /// in the air under gravity with air acceleration.
 pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerState {
@@ -33,17 +33,23 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
     const wish = wishVelocity(cmd, params);
 
     var next = state;
-    next.just_landed = false;
-    if (cmd.presses.jump > 0) next.jump_buffer.press(InputBuffer.windowTicks(params.jump_buffer_seconds, seconds));
+    if (cmd.presses.jump > 0) next.jump_buffer.press(params.jump_buffer_ticks);
     var velocity = state.velocity;
     if (next.on_ground and jump.isWanted(next.jump_buffer, cmd, params)) {
         velocity = jump.takeOff(velocity, params, landing_scale);
         next.jump_buffer.consume();
         next.on_ground = false;
+        next.landing_cut_pending = false;
+        next.late_ticks_left = 0;
     }
     if (next.on_ground) {
-        if (state.just_landed) velocity = scaleHorizontal(velocity, landing_scale);
-        velocity = ground.applyFriction(velocity, params, seconds);
+        if (next.late_ticks_left > 0) {
+            next.late_ticks_left -= 1;
+        } else {
+            if (next.landing_cut_pending) velocity = scaleHorizontal(velocity, landing_scale);
+            next.landing_cut_pending = false;
+            velocity = ground.applyFriction(velocity, params, seconds);
+        }
         velocity = ground.accelerate(velocity, wish.dir, wish.speed * landing_scale, params.ground_accel, seconds);
         velocity.y = 0;
     } else {
@@ -78,7 +84,8 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
 /// Starts the landing slowdown for a landing at `falling_speed` (m/s, down),
 /// unless the one already fading is larger.
 fn land(state: *PlayerState, params: *const MovementParams, falling_speed: f32) void {
-    state.just_landed = true;
+    state.landing_cut_pending = true;
+    state.late_ticks_left = params.jump_late_ticks;
     state.landing_slowdown = @max(state.landing_slowdown, jump.landingSlowdown(params, falling_speed));
 }
 
@@ -368,11 +375,34 @@ test "a buffered jump fires on landing only within the buffer window" {
     defer world.deinit();
     for ([_]u16{ 0, 10 }) |window| {
         var params = default_params;
-        params.jump_buffer_seconds = @as(f32, @floatFromInt(window)) * seconds_per_tick;
+        params.jump_buffer_ticks = window;
         const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
         const first_ground_tick = landingTick(mover) + 1;
         try testing.expect(jumpsAfterPressAt(mover, first_ground_tick - window));
         try testing.expect(!jumpsAfterPressAt(mover, first_ground_tick - window - 1));
+    }
+}
+
+/// Drops a player moving at 6 m/s, waits `late_ticks` ground ticks after
+/// landing, then jumps and returns the horizontal speed it took off with.
+fn takeOffSpeedJumpingLate(mover: PlayerMover, late_ticks: usize) f32 {
+    var state: PlayerState = .{ .position = v(0, 1, -40), .velocity = v(0, 0, 6) };
+    while (!state.on_ground) state = mover.step(state, .{});
+    for (0..late_ticks) |_| state = mover.step(state, .{});
+    const jumped = mover.step(state, jump_press);
+    std.debug.assert(tookOff(state, jumped));
+    return jumped.velocity.z;
+}
+
+test "a jump within the late window keeps full speed and one tick later does not" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    for ([_]u16{ 0, 3 }) |late| {
+        var params = default_params;
+        params.jump_late_ticks = late;
+        const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
+        try testing.expectApproxEqAbs(6, takeOffSpeedJumpingLate(mover, late), 1e-4);
+        try testing.expect(takeOffSpeedJumpingLate(mover, late + 1) < 6 * (1 - params.landing_slowdown / 2));
     }
 }
 
@@ -382,7 +412,8 @@ test "identical inputs give identical states" {
     var world_b = try geometry.floorAndWall(testing.allocator);
     defer world_b.deinit();
     var params = default_params;
-    params.jump_buffer_seconds = 0.1;
+    params.jump_buffer_ticks = 12;
+    params.jump_late_ticks = 2;
     const mover_a: PlayerMover = .{ .params = &params, .collision = &world_a, .tick_seconds = seconds_per_tick };
     const mover_b: PlayerMover = .{ .params = &params, .collision = &world_b, .tick_seconds = seconds_per_tick };
     var commands: [1024]InputCommand = undefined;

@@ -9,20 +9,11 @@ pub const InputBuffer = extern struct {
     /// included; 0 when nothing is waiting.
     ticks_left: u16 = 0,
 
-    /// The longest window `windowTicks` returns.
-    pub const max_window_ticks = std.math.maxInt(u16) - 1;
-
-    /// `seconds` rounded to whole ticks of `tick_seconds`, at most
-    /// `max_window_ticks`. `seconds` must be finite and non-negative.
-    pub fn windowTicks(seconds: f32, tick_seconds: f32) u16 {
-        return @intFromFloat(@min(@round(seconds / tick_seconds), max_window_ticks));
-    }
-
     /// Records a press on the current tick that stays valid for
-    /// `window_ticks` more ticks; a newer press replaces an older one.
+    /// `window_ticks` more ticks (at most 65534); a newer press replaces
+    /// an older one.
     pub fn press(buffer: *InputBuffer, window_ticks: u16) void {
-        std.debug.assert(window_ticks <= max_window_ticks);
-        buffer.ticks_left = window_ticks + 1;
+        buffer.ticks_left = window_ticks +| 1;
     }
 
     /// A press is waiting on the current tick.
@@ -68,11 +59,8 @@ test "consuming a press clears it" {
     try testing.expect(!buffer.isPending());
 }
 
-test "windows round to whole ticks and saturate" {
-    const tick = 1.0 / 128.0;
-    try testing.expectEqual(0, InputBuffer.windowTicks(0, tick));
-    try testing.expectEqual(13, InputBuffer.windowTicks(0.1, tick));
-    try testing.expectEqual(1, InputBuffer.windowTicks(0.6 * tick, tick));
-    try testing.expectEqual(0, InputBuffer.windowTicks(0.4 * tick, tick));
-    try testing.expectEqual(InputBuffer.max_window_ticks, InputBuffer.windowTicks(1e9, tick));
+test "the longest window saturates instead of wrapping" {
+    var buffer: InputBuffer = .{};
+    buffer.press(std.math.maxInt(u16));
+    try testing.expect(buffer.isPending());
 }

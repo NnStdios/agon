@@ -12,9 +12,12 @@ pub const PlayerState = extern struct {
     velocity: Vec3 = .zero,
     /// Standing on walkable ground, as found at the end of the last step.
     on_ground: bool = false,
-    /// Landed at the end of the last step: the next ground tick that does
-    /// not jump takes `landing_slowdown` off horizontal speed.
-    just_landed: bool = false,
+    /// Landed and has not yet jumped or taken `landing_slowdown` off
+    /// horizontal speed; the cut waits out `late_ticks_left`.
+    landing_cut_pending: bool = false,
+    /// Ground ticks left in which friction and the landing cut wait, so a
+    /// late jump keeps full speed.
+    late_ticks_left: u16 = 0,
     /// A jump press waiting for the player to be able to jump.
     jump_buffer: InputBuffer = .{},
     /// Fraction of ground and jump speed currently lost to landing, 0..1.
