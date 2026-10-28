@@ -26,8 +26,7 @@ pub fn init(link: *TestLink, gpa: std.mem.Allocator, options: LossyTransport.Opt
         side_options.seed +%= side;
         lossy.* = try .init(gpa, end.transport(), side_options);
     }
-    link.channels[0] = .init(link.lossy[0].transport(), link.ends[1].address);
-    link.channels[1] = .init(link.lossy[1].transport(), link.ends[0].address);
+    link.channels = @splat(.empty);
 }
 
 pub fn deinit(link: *TestLink) void {
@@ -38,6 +37,15 @@ pub fn deinit(link: *TestLink) void {
 /// Moves both directions' time to `now`, delivering what is due.
 pub fn advance(link: *TestLink, now: Timestamp) void {
     for (&link.lossy) |*lossy| lossy.update(now);
+}
+
+/// Sends `payload` from side `side`'s channel to the other side and returns
+/// the packet's sequence.
+pub fn send(link: *TestLink, side: usize, now: Timestamp, payload: []const u8) !u16 {
+    var packet_buffer: [Channel.max_packet_size]u8 = undefined;
+    const packet = try link.channels[side].write(now, payload, &packet_buffer);
+    try link.lossy[side].transport().send(link.ends[1 - side].address, packet.bytes);
+    return packet.sequence;
 }
 
 /// Hands each packet waiting for side `side` to its channel, and each one the

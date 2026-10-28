@@ -1,6 +1,5 @@
 const std = @import("std");
 const Transport = @import("Transport.zig");
-const Address = Transport.Address;
 const RoundTripTime = @import("RoundTripTime.zig");
 const sequence = @import("sequence.zig");
 const PacketCrypto = @import("PacketCrypto.zig");
@@ -10,13 +9,12 @@ const Duration = std.Io.Duration;
 /// One side of an unreliable packet stream with a single peer: numbers each
 /// packet it sends, tells the peer which of its packets arrived, learns which
 /// of its own arrived, measures the round trip, and drops duplicate and
-/// too-old packets. It never resends. The caller receives from the transport
-/// and passes each datagram from this peer to `receive`, so one socket can
-/// serve many channels. Allocates nothing. Not thread-safe.
+/// too-old packets. It never resends and never touches the network: the
+/// caller transmits what `write` builds, and passes each packet from this
+/// peer to `receive`, so it can seal packets and one socket can serve many
+/// channels. Allocates nothing. Not thread-safe.
 pub const Channel = @This();
 
-transport: Transport,
-remote: Address,
 next_sequence: u16 = 0,
 sent: sequence.SequenceBuffer(SentPacket, window) = .empty,
 received: sequence.SequenceBuffer(void, window) = .empty,
@@ -33,9 +31,14 @@ pub const window = 256;
 /// Packets each packet acks: the newest received and the 32 before it.
 pub const ack_count = 33;
 
-/// Largest payload `send` takes, bytes; room is left for the header and for
-/// `PacketCrypto` to seal the packet.
-pub const max_payload_size = Transport.max_packet_size - PacketCrypto.overhead - Header.size;
+/// Largest payload `write` takes, bytes; room is left for the header and for
+/// a connection to frame and seal the packet.
+pub const max_payload_size = max_packet_size - Header.size;
+
+/// Largest packet `write` builds, bytes.
+pub const max_packet_size = Transport.max_packet_size - PacketCrypto.overhead;
+
+pub const empty: Channel = .{};
 
 /// The wire header in front of every payload, little-endian.
 pub const Header = struct {
@@ -94,28 +97,26 @@ pub const Received = struct {
     newly_acked: []const u16,
 };
 
-pub fn init(transport: Transport, remote: Address) Channel {
-    return .{ .transport = transport, .remote = remote };
-}
+/// A packet `write` built.
+pub const Packet = struct {
+    /// Remember what went in the packet by this, to match `newly_acked`.
+    sequence: u16,
+    /// Points into the buffer passed to `write`.
+    bytes: []u8,
+};
 
-/// Sends `payload` to the peer as the next packet and returns its sequence,
-/// so the caller can remember what went in it. An empty payload carries only
-/// acks. A packet the transport drops still uses its sequence, as any loss
-/// would; that is not an error.
-pub fn send(channel: *Channel, now: Timestamp, payload: []const u8) Transport.SendError!u16 {
+/// Builds the next packet to the peer around `payload` into `out`, counting
+/// it as sent at `now`; transmit it right away. An empty payload carries only
+/// acks. A packet lost on the way still uses its sequence, as any loss would.
+pub fn write(channel: *Channel, now: Timestamp, payload: []const u8, out: *[max_packet_size]u8) error{PacketTooLarge}!Packet {
     if (payload.len > max_payload_size) return error.PacketTooLarge;
     const packet_sequence = channel.next_sequence;
-    var packet: [Transport.max_packet_size]u8 = undefined;
-    channel.nextHeader(now, packet_sequence).write(packet[0..Header.size]);
-    @memcpy(packet[Header.size..][0..payload.len], payload);
+    channel.nextHeader(now, packet_sequence).write(out[0..Header.size]);
+    @memcpy(out[Header.size..][0..payload.len], payload);
 
     channel.sent.insert(packet_sequence).?.* = .{ .sent_at = now, .acked = false };
     channel.next_sequence +%= 1;
-    channel.transport.send(channel.remote, packet[0 .. Header.size + payload.len]) catch |err| switch (err) {
-        error.PacketDropped => {},
-        else => return err,
-    };
-    return packet_sequence;
+    return .{ .sequence = packet_sequence, .bytes = out[0 .. Header.size + payload.len] };
 }
 
 fn nextHeader(channel: *Channel, now: Timestamp, packet_sequence: u16) Header {
@@ -181,7 +182,6 @@ pub fn isAcked(channel: *Channel, packet_sequence: u16) bool {
 }
 
 const testing = std.testing;
-const LoopbackTransport = @import("LoopbackTransport.zig");
 const Link = @import("TestLink.zig");
 const atMilliseconds = Link.atMilliseconds;
 
@@ -239,8 +239,8 @@ test "under loss, reordering, and duplication, exactly the packets that arrived 
         link.advance(now);
         try link.deliver(now, 1, tally, AckTally.onPeerReceive);
         try link.deliver(now, 0, tally, AckTally.onReceive);
-        if (tick < packet_count) _ = try link.channels[0].send(now, "data");
-        _ = try link.channels[1].send(now, "");
+        if (tick < packet_count) _ = try link.send(0, now, "data");
+        _ = try link.send(1, now, "");
         now_ms += tick_ms;
     }
 
@@ -256,7 +256,7 @@ test "under loss, reordering, and duplication, exactly the packets that arrived 
 }
 
 const Capture = struct {
-    packets: [400][Transport.max_packet_size]u8 = undefined,
+    packets: [400][max_packet_size]u8 = undefined,
     lens: [400]usize = undefined,
 
     fn bytes(capture: *const Capture, index: usize) []const u8 {
@@ -265,21 +265,14 @@ const Capture = struct {
 };
 
 test "duplicates and packets a full window behind are dropped, and a late packet inside the window is accepted once" {
-    var network: LoopbackTransport = .init(testing.allocator);
-    defer network.deinit();
-    const sender_end = try network.open();
-    const receiver_end = try network.open();
-    var sender: Channel = .init(sender_end.transport(), receiver_end.address);
-    var receiver: Channel = .init(receiver_end.transport(), sender_end.address);
+    var sender: Channel = .empty;
+    var receiver: Channel = .empty;
     const capture = try testing.allocator.create(Capture);
     defer testing.allocator.destroy(capture);
-    var buffer: [Transport.max_packet_size]u8 = undefined;
 
     for (0..400) |i| {
-        _ = try sender.send(.zero, std.mem.asBytes(&@as(u16, @intCast(i))));
-        const datagram = (try receiver_end.transport().receive(&buffer)).?;
-        @memcpy(capture.packets[i][0..datagram.data.len], datagram.data);
-        capture.lens[i] = datagram.data.len;
+        const packet = try sender.write(.zero, std.mem.asBytes(&@as(u16, @intCast(i))), &capture.packets[i]);
+        capture.lens[i] = packet.bytes.len;
     }
 
     try testing.expectEqual(0, receiver.receive(.zero, capture.bytes(0)).?.sequence);
@@ -297,21 +290,15 @@ test "duplicates and packets a full window behind are dropped, and a late packet
 }
 
 test "acks name the newest packet and the 32 before it" {
-    var network: LoopbackTransport = .init(testing.allocator);
-    defer network.deinit();
-    const a_end = try network.open();
-    const b_end = try network.open();
-    var a: Channel = .init(a_end.transport(), b_end.address);
-    var b: Channel = .init(b_end.transport(), a_end.address);
-    var buffer: [Transport.max_packet_size]u8 = undefined;
+    var a: Channel = .empty;
+    var b: Channel = .empty;
+    var buffer: [max_packet_size]u8 = undefined;
 
     for (0..40) |i| {
-        _ = try a.send(.zero, "");
-        const datagram = (try b_end.transport().receive(&buffer)).?;
-        if (i != 20) _ = b.receive(.zero, datagram.data);
+        const packet = try a.write(.zero, "", &buffer);
+        if (i != 20) _ = b.receive(.zero, packet.bytes);
     }
-    _ = try b.send(.zero, "");
-    const reply = a.receive(.zero, (try a_end.transport().receive(&buffer)).?.data).?;
+    const reply = a.receive(.zero, (try b.write(.zero, "", &buffer)).bytes).?;
 
     try testing.expectEqual(ack_count - 1, reply.newly_acked.len);
     try testing.expectEqual(7, reply.newly_acked[0]);
@@ -336,8 +323,8 @@ test "the round trip comes out as the network latency even when the peer sends r
         link.advance(now);
         try link.deliver(now, 1, {}, Ignore.onReceive);
         try link.deliver(now, 0, {}, Ignore.onReceive);
-        if (@mod(now_ms, 8) == 0) _ = try link.channels[0].send(now, "");
-        if (@mod(now_ms, 50) == 0) _ = try link.channels[1].send(now, "");
+        if (@mod(now_ms, 8) == 0) _ = try link.send(0, now, "");
+        if (@mod(now_ms, 50) == 0) _ = try link.send(1, now, "");
     }
 
     const rtt = link.channels[0].rtt;
@@ -347,11 +334,11 @@ test "the round trip comes out as the network latency even when the peer sends r
 }
 
 test "a payload too large for one packet is refused without using a sequence" {
-    var network: LoopbackTransport = .init(testing.allocator);
-    defer network.deinit();
-    const end = try network.open();
-    var channel: Channel = .init(end.transport(), end.address);
+    var channel: Channel = .empty;
+    var buffer: [max_packet_size]u8 = undefined;
     const too_large: [max_payload_size + 1]u8 = @splat(0);
-    try testing.expectError(error.PacketTooLarge, channel.send(.zero, &too_large));
-    try testing.expectEqual(0, try channel.send(.zero, &@as([max_payload_size]u8, @splat(1))));
+    try testing.expectError(error.PacketTooLarge, channel.write(.zero, &too_large, &buffer));
+    const packet = try channel.write(.zero, &@as([max_payload_size]u8, @splat(1)), &buffer);
+    try testing.expectEqual(0, packet.sequence);
+    try testing.expectEqual(max_packet_size, packet.bytes.len);
 }

@@ -33,8 +33,7 @@ delivered: std.ArrayList(u8) = .empty,
 delivered_lengths: std.Deque(u32) = .empty,
 delivered_read: usize = 0,
 
-/// Largest fragment, bytes. Leaves room in a packet for other data and for
-/// the encryption overhead to come.
+/// Largest fragment, bytes. Leaves room in a packet for other data.
 pub const fragment_size = 1024;
 
 /// Largest message `enqueue` takes, bytes.
@@ -433,10 +432,10 @@ const Side = struct {
         }
     }
 
-    fn sendPacket(side: *Side, channel: *Channel, now: Timestamp) !void {
+    fn sendPacket(side: *Side, link: *Link, index: usize, now: Timestamp) !void {
         var block: [Channel.max_payload_size]u8 = undefined;
-        const len = side.queue.write(now, channel.rtt, &block);
-        side.queue.packetSent(try channel.send(now, block[0..len]));
+        const len = side.queue.write(now, link.channels[index].rtt, &block);
+        side.queue.packetSent(try link.send(index, now, block[0..len]));
     }
 };
 
@@ -479,7 +478,7 @@ test "under 30% loss, reordering, and duplication, every message arrives exactly
                 try side.queue.enqueue(testMessage(side.sent_count, buffer));
                 side.sent_count += 1;
             }
-            try side.sendPacket(&link.channels[i], now);
+            try side.sendPacket(&link, i, now);
         }
         now_ms += tick_ms;
     }
