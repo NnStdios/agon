@@ -8,9 +8,9 @@ way, and what you can poke at. Read `doc/ARCHITECTURE.md` for the rules and
 
 Agon is split into layers, and `build.zig` enforces who may import whom:
 
-- `core` — pure logic, no OS, no GPU, no audio. Everything else may use it.
-- `physics`, `sim`, `net`, `modules` — shared game logic (placeholder roots only).
-- `platform`, `renderer`, `ui`, `audio` — client-only; the dedicated server
+- `core` - pure logic, no OS, no GPU, no audio. Everything else may use it.
+- `physics`, `sim`, `net`, `modules` - shared game logic (placeholder roots only).
+- `platform`, `renderer`, `ui`, `audio` - client-only; the dedicated server
   must fail to build if it ever references them (`src/server/main.zig` has a
   `comptime` block that force-imports the shared layers, proving the server
   links none of the client-only ones).
@@ -21,16 +21,16 @@ their phases.
 
 ## Core, module by module
 
-### Logging — `src/core/log.zig`
+### Logging - `src/core/log.zig`
 
 Scoped, timestamped lines: `log.info(.server, "connected {}", .{addr})`.
 Scopes mirror the layers (`core`, `server`, `net`, `platform`, ...). Call
 `log.init(io)` once in `main`, with the `Io` std hands to
 `main(init: std.process.Init)`, before any thread logs. Until then (and in
-tests) it falls back to std's `std.Options.debug_io` — one of many 0.17
+tests) it falls back to std's `std.Options.debug_io` - one of many 0.17
 quirks recorded in `doc/ZIG_NOTES.md`.
 
-### Math — `src/core/math/` (re-exported from `src/core/math.zig`)
+### Math - `src/core/math/` (re-exported from `src/core/math.zig`)
 
 `Vec2`, `Vec3`, `Quat`, `Mat4`, `Plane`, `Aabb`, `Ray`, plus `angles`
 helpers (yaw/pitch wrap and shortest-delta). All are `extern struct`s with
@@ -42,13 +42,13 @@ our types are thin, convention-carrying wrappers.
 +X right, +Y up, +Z forward (a left-handed frame, so zmath's `*Lh`
 view/projection variants), 1 unit = 1 metre, yaw 0 faces +Z and increases
 turning right, positive pitch looks up. glTF import will be a reflection
-(negate X), not a rotation — noted for step 7.1.
+(negate X), not a rotation - noted for step 7.1.
 
 Nothing consumes the math yet; the sim starts in phase 4. The tests
 (`zig build test`) are the current users, including axis-pinning tests that
 freeze the conventions so nobody "fixes" them later.
 
-### Bit serialization — `src/core/BitWriter.zig`, `BitReader.zig`
+### Bit serialization - `src/core/BitWriter.zig`, `BitReader.zig`
 
 Bit-level writer/reader built for the future netcode and replays: LSB-first
 within bytes, transactional (a failed write leaves the buffer untouched),
@@ -56,10 +56,10 @@ strict LEB128 varints (overlong encodings rejected), quantized floats
 (written in f64 with an explicit clamp so a value one step above the max
 can't silently wrap), strings capped at 65535 bytes.
 
-Built and fully tested in step 1.2, **used by nothing yet** — first real
+Built and fully tested in step 1.2, **used by nothing yet** - first real
 consumer is the netcode in phase 5.
 
-### Cvars — `src/core/Cvar.zig` + `src/core/CvarRegistry.zig`
+### Cvars - `src/core/Cvar.zig` + `src/core/CvarRegistry.zig`
 
 The engine's typed configuration variables. A cvar is `{name, description,
 flags, type, min/max, value, default, callbacks}` with four value types
@@ -79,7 +79,7 @@ Design points that survived two review rounds:
 - **Registration is the only way to set a readonly cvar** (e.g. a `version`).
 - **Arena ownership.** Names, descriptions, string values and callback lists
   live in one arena freed by `deinit`. Trade-off, documented in the code:
-  repeatedly setting a string cvar grows the arena until deinit — fine at
+  repeatedly setting a string cvar grows the arena until deinit - fine at
   config rate, wrong for per-tick churn.
 - **One definition of the engine cvars:** `CvarRegistry.registerEngineCvars`
   registers `sv_tick_rate` (default 128, range 1..1000, `server|replicated`);
@@ -87,28 +87,28 @@ Design points that survived two review rounds:
 
 `applyEnvMap(reg, env)` applies `AGON_<NAME>` overrides from anything with a
 `get` (tested with a fake map). **Not wired to the real process environment
-yet** — that hookup, and verifying `std.process.Environ.Map` against this
+yet** - that hookup, and verifying `std.process.Environ.Map` against this
 API, is noted on step 5.8.
 
-### Config files — `src/core/config_file.zig`
+### Config files - `src/core/config_file.zig`
 
 The `name value` format: one entry per line, `#` comments, quoted strings
 with escapes (`\" \\ \n \r \t`). `save` skips readonly cvars and sanitizes
-descriptions (non-printable → space); `loadFromString` skips unknown names
+descriptions (non-printable -> space); `loadFromString` skips unknown names
 and bad values with a warning so one config can target several builds.
-String round-trips are exact — including values containing newlines (they
+String round-trips are exact - including values containing newlines (they
 are escaped, so a crafted `motd` value can't inject extra entries) and
 tricky float bit patterns (`1e300`, denormals, `-0.0`).
 
-Note: this is **string-level only** right now — nothing reads or writes
+Note: this is **string-level only** right now - nothing reads or writes
 the config from disk. The VFS below is the intended source; wiring it up
 (and a VFS write path, which does not exist yet) is noted on step 5.8.
 
-### Virtual filesystem — `src/core/Vfs.zig` + `src/core/vfs_path.zig`
+### Virtual filesystem - `src/core/Vfs.zig` + `src/core/vfs_path.zig`
 
 The engine's file layer, built for the CS-style mod pattern: **ordered
 mounts with overlay semantics**. A newer mount shadows an older one
-file-by-file, and a miss falls through — so a mod mounted over the base
+file-by-file, and a miss falls through - so a mod mounted over the base
 game replaces exactly the files it carries and nothing else. `exists`
 checks every covering mount; `list` returns the sorted, deduplicated
 union across them.
@@ -118,20 +118,20 @@ union across them.
   implement the same interface, and callers won't change.
 - `vfs_path.zig` owns the path rules once: `/`-separated, normalised
   (`//` and `.` collapse, `..` cancels but never climbs past the root),
-  and `\`, `:`, NUL rejected outright — so Windows separators and drive
+  and `\`, `:`, NUL rejected outright - so Windows separators and drive
   letters can't smuggle an escape. Everything is bounded: paths cap at
   1024 bytes, dir-source reads at 1 MiB.
 - The server mounts the working directory at `/`, and the console's
-  `exec` goes through it with **relative game paths only** — `exec
+  `exec` goes through it with **relative game paths only** - `exec
   /etc/passwd` and `exec ../x` are refused before the VFS even looks.
 - Known rough edge, documented in the code: `read` returning null covers
   "missing" and "unreadable" alike, so a broken newer override silently
-  serves the older mount's copy — a real error union is planned when mods
+  serves the older mount's copy - a real error union is planned when mods
   exist. Mount points are also not synthesised as directories, and
   `DirSource` follows symlinks (fine for local content, revisited before
   serving downloaded mods).
 
-### Console tokenizer — `src/core/tokenizer.zig`
+### Console tokenizer - `src/core/tokenizer.zig`
 
 Splits a console line into arguments: whitespace runs, double quotes group
 (including empty args like `""`), the config escape set applies *inside*
@@ -140,33 +140,33 @@ quotes). Hard caps: 1024-byte lines, 64 arguments. Unterminated quotes are
 an error, never a silent partial token.
 
 The escape mapping lives here (`tokenizer.unescape`) and `config_file` calls
-it — one shared definition, so the console and config formats cannot drift.
+it - one shared definition, so the console and config formats cannot drift.
 
-### Console commands — `src/core/CommandRegistry.zig`
+### Console commands - `src/core/CommandRegistry.zig`
 
 The console: `execute(line, writer)` tokenizes, dispatches a registered
 command, or falls back to cvar get/set:
 
-- `sv_tick_rate` → `sv_tick_rate 128 # Simulation ticks per second (default 128)`
-- `sv_tick_rate 64` → sets it, prints the same line back
+- `sv_tick_rate` -> `sv_tick_rate 128 # Simulation ticks per second (default 128)`
+- `sv_tick_rate 64` -> sets it, prints the same line back
 - failures render as readable one-liners: `error: sv_tick_rate out of range
-  [1, 1000]`, `... is readonly`, `... invalid value` — and a failed set
+  [1, 1000]`, `... is readonly`, `... invalid value` - and a failed set
   never changes the value.
 
 Worth knowing:
 
-- **Handlers write to a caller-supplied `*std.Io.Writer`**, never stdout —
+- **Handlers write to a caller-supplied `*std.Io.Writer`**, never stdout -
   that is what makes the whole console testable; the in-game console
   passes `ui.Console.writer()`.
-- **Handlers take `*CommandRegistry` and a context pointer** — the registry
+- **Handlers take `*CommandRegistry` and a context pointer** - the registry
   reaches cvars; the `ctx` given at `register` reaches the command's own
   state (the client's `bind` gets its `Bindings` table this way).
 - **Command names allow `+`/`-`** (`+attack`, `-move_back`) for the input
   impulses step 2.2 adds. Lookup is case-sensitive.
-- **A command may not shadow a cvar** — `register` rejects the name with
+- **A command may not shadow a cvar** - `register` rejects the name with
   `DuplicateName`. The reverse order (a cvar registered after a same-named
   command) is caught once at bootstrap by `verifyNoShadows`.
-- **Registering a command during dispatch is safe** — dispatch runs on a
+- **Registering a command during dispatch is safe** - dispatch runs on a
   by-value copy, so a handler can install new commands. Tested.
 - **`exec <file>` reads through an injected `ExecSource`,** not the
   filesystem: core imports no file I/O at all. The server plugs in a
@@ -178,31 +178,31 @@ Worth knowing:
   the file instead of running it blind.
 - Built-ins: `help [name]`, `cvar_list [prefix]` (registration order), `echo`.
 
-## The dedicated server — `src/server/main.zig`
+## The dedicated server - `src/server/main.zig`
 
 `zig build && ./zig-out/bin/server` gives you an interactive console on
 stdin (try `help`, `cvar_list sv_`, `sv_tick_rate 64`, `sv_tick_rate 0`).
-Also scriptable — piping works, and a final line without a trailing newline
+Also scriptable - piping works, and a final line without a trailing newline
 still runs:
 
 ```
 printf 'cvar_list sv_\necho hi' | ./zig-out/bin/server
 ```
 
-`exec` reads through the VFS above — create a `test.cfg` in the working
+`exec` reads through the VFS above - create a `test.cfg` in the working
 directory with `echo hello` and one broken line, run `exec test.cfg`, and
 you'll see the per-line error format. Absolute paths and `..` are refused
 (`exec /etc/passwd` just reports "cannot read").
 
 Startup is deliberately boring: register engine cvars, register built-ins,
-log the tickrate, serve the console, exit 0 on EOF. It blocks on stdin —
+log the tickrate, serve the console, exit 0 on EOF. It blocks on stdin -
 fine now, and step 5.8 carries the note to move it onto a queue-drained-by-
 tick-loop design (the registries are not thread-safe).
 
 ## What deliberately does not work yet
 
 - **No config disk I/O**: the VFS exists but nothing loads or saves
-  configs through it yet, and `Vfs` has no write path — both noted on
+  configs through it yet, and `Vfs` has no write path - both noted on
   step 5.8.
 - **No pack/zip mounts**: directory mounts only; the `Source` interface
   is the seam they will slot into.
@@ -263,7 +263,7 @@ tick-loop design (the registries are not thread-safe).
   binds stay quiet; releases always reach binds. The scrollback eases with
   `ui.SmoothScroll`, follows the newest line through Clay's bottom
   alignment, and stays put while scrolled up as lines arrive.
-- **No simulation**: fixed-tick loop, movement, ECS are phase 4–5.
+- **No simulation**: fixed-tick loop, movement, ECS are phase 4-5.
 - **`BitWriter`/`BitReader` unused** until netcode (phase 5).
 
 None of these are oversights; each is a note on the step that will do it,
@@ -271,11 +271,11 @@ so nothing gets lost between sessions.
 
 ## Reading list
 
-- `doc/ARCHITECTURE.md` — layering rules and the world conventions.
-- `doc/ZIG_NOTES.md` — read before writing Zig here. 0.17 removed `**`,
+- `doc/ARCHITECTURE.md` - layering rules and the world conventions.
+- `doc/ZIG_NOTES.md` - read before writing Zig here. 0.17 removed `**`,
   moved the filesystem into `std.Io`, reshaped `std.Io.Writer` errors; every
   entry was hit and verified against the std source.
-- `TODO.md` — the step list; steps 0.1–1.5 are done.
+- `TODO.md` - the step list; steps 0.1-1.5 are done.
 - Tests: `zig build test` runs 133 of them, and they double as usage
   examples (e.g. the `CommandRegistry` tests show every error message
   verbatim).

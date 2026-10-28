@@ -216,7 +216,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Files: `src/sim/movement/air.zig`, `jump.zig`, `InputBuffer.zig`.
   - Do: air acceleration and speed rules, jump (including the tick-of-landing rules driven by params), autohop on/off, and buffering of jump/wheel events with a configurable window, deterministic per tick.
   - Do: keep `ground.find` from snapping a player who is moving up (a jump) back onto the ground.
-  - Done when: tests: jump height matches `jump_speed² / (2 × gravity)`, landing then jumping, autohop on and off, buffering window edges (just inside, just outside), identical results for identical inputs.
+  - Done when: tests: jump height matches `jump_speed^2 / (2 * gravity)`, landing then jumping, autohop on and off, buffering window edges (just inside, just outside), identical results for identical inputs.
 
 - [x] **4.9 Movement: crouch**
   - Files: `src/sim/movement/crouch.zig`.
@@ -228,7 +228,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Files: `src/sim/movement/step.zig`, `slide.zig`.
   - Do: step-up using `step_height_max`, slope walking limit and sliding on steep slopes, wall sliding, using the collision approach chosen in step 4.5.
   - Do: apply `edge_friction_multiplier` when walking toward a ledge with a drop beyond it.
-  - Done when: tests: step up a stair, step up a CS 18 u stair (0.4572 m) and walk a 45.57° CS ramp at default params, blocked by a too-tall step, slide on a steep slope, no sticking in corners.
+  - Done when: tests: step up a stair, step up a CS 18 u stair (0.4572 m) and walk a 45.57 deg CS ramp at default params, blocked by a too-tall step, slide on a steep slope, no sticking in corners.
 
 - [x] **4.11 Playground: rendering a test level**
   - Files: `src/renderer/vulkan/MeshPass.zig` (it records Vulkan commands, so it lives in the backend), `src/client/TestLevel.zig`.
@@ -284,7 +284,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **5.8 Dedicated server executable**
   - Files: `src/server/main.zig`, `src/server/Server.zig`.
-  - Do: load config and cvars, run the tick loop at `sv_tick_rate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. The 1.4 stdin console loop blocks on reads — move it onto a thread that only pushes complete lines into a queue the tick thread drains and executes (`CvarRegistry`, `CommandRegistry`, and cvar callbacks are not thread-safe, so the console thread must not run commands itself). When the server first reads real environment variables, verify `std.process.Environ.Map.get` matches `CvarRegistry.applyEnvMap`'s lookup against the 0.17 source. Persisting configs needs a VFS write path (`Vfs` only reads today); add `Vfs.write` or a writable mount when configs are first saved. No platform, renderer, or audio links.
+  - Do: load config and cvars, run the tick loop at `sv_tick_rate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. The 1.4 stdin console loop blocks on reads - move it onto a thread that only pushes complete lines into a queue the tick thread drains and executes (`CvarRegistry`, `CommandRegistry`, and cvar callbacks are not thread-safe, so the console thread must not run commands itself). When the server first reads real environment variables, verify `std.process.Environ.Map.get` matches `CvarRegistry.applyEnvMap`'s lookup against the 0.17 source. Persisting configs needs a VFS write path (`Vfs` only reads today); add `Vfs.write` or a writable mount when configs are first saved. No platform, renderer, or audio links.
   - Done when: the server runs headless; the build proves it links no SDL or Vulkan; two test clients can connect.
 
 - [ ] **5.9 Client input sending**
@@ -369,7 +369,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **7.3 assetc: Blender map conversion**
   - Files: `tools/assetc/map_import.zig`, `doc/MAPS.md`.
-  - Do: convert a Blender-exported GLB map into the packed map format: render mesh, collision mesh, entities from custom properties. Document the Blender export conventions (naming, custom properties, collision mesh marking) in `doc/MAPS.md`. glTF is right-handed (Y up, asset front +Z); importing into our left-handed world reflects — negate X on positions/normals/translations, quaternions `(x,y,z,w) -> (x,-y,-z,w)`, reverse winding (see `doc/ARCHITECTURE.md`). Verify the Blender exporter's Y-up output and the +Z front convention against the spec here.
+  - Do: convert a Blender-exported GLB map into the packed map format: render mesh, collision mesh, entities from custom properties. Document the Blender export conventions (naming, custom properties, collision mesh marking) in `doc/MAPS.md`. glTF is right-handed (Y up, asset front +Z); importing into our left-handed world reflects - negate X on positions/normals/translations, quaternions `(x,y,z,w) -> (x,-y,-z,w)`, reverse winding (see `doc/ARCHITECTURE.md`). Verify the Blender exporter's Y-up output and the +Z front convention against the spec here.
   - Done when: a Blender-made test map loads into both renderer and `CollisionWorld`.
 
 - [ ] **7.4 Texture pipeline**

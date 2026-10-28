@@ -22,7 +22,7 @@ pub fn floorAndWall(allocator: std.mem.Allocator) !CollisionWorld {
 pub const ceiling_height = 1.3;
 
 /// The `floorAndWall` floor without the wall, and a ceiling facing down at
-/// `ceiling_height` over z ≥ 0. Free with `deinit`.
+/// `ceiling_height` over z >= 0. Free with `deinit`.
 pub fn lowCeiling(allocator: std.mem.Allocator) !CollisionWorld {
     var world: CollisionWorld = .init(allocator);
     errdefer world.deinit();
@@ -55,7 +55,7 @@ pub fn stairs(allocator: std.mem.Allocator, rise: f32, count: u32) !CollisionWor
 /// Height of the plateau at the top of `ramp`.
 pub const ramp_height = 3;
 
-/// A floor over z ≤ 0, a ramp rising along +Z from z = 0 at `degrees` to
+/// A floor over z <= 0, a ramp rising along +Z from z = 0 at `degrees` to
 /// `ramp_height`, and a plateau beyond. Free with `deinit`.
 pub fn ramp(allocator: std.mem.Allocator, degrees: f32) !CollisionWorld {
     var world: CollisionWorld = .init(allocator);
@@ -71,7 +71,7 @@ pub fn ramp(allocator: std.mem.Allocator, degrees: f32) !CollisionWorld {
 /// Depth of the drop in `ledge`.
 pub const ledge_drop = 2;
 
-/// A floor over z ≤ 0, a drop of `ledge_drop` at z = 0, and a lower floor
+/// A floor over z <= 0, a drop of `ledge_drop` at z = 0, and a lower floor
 /// beyond. Free with `deinit`.
 pub fn ledge(allocator: std.mem.Allocator) !CollisionWorld {
     var world: CollisionWorld = .init(allocator);

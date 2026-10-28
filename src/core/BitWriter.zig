@@ -1,5 +1,5 @@
 //! Bit-level writer for netcode and packed formats. Bits are packed
-//! LSB-first within each byte and little-endian across bytes — a fixed
+//! LSB-first within each byte and little-endian across bytes - a fixed
 //! on-wire order, never host-endian. Failed writes leave the writer where
 //! it was. No allocator: the caller owns the buffer, and `init` zeroes it.
 
@@ -37,7 +37,7 @@ pub fn written(w: *const BitWriter) []const u8 {
 }
 
 /// Writes the low `bits` of `value`. Zero bits is a no-op; more than 64
-/// bits, or a value with set bits outside `bits`, is an error — never a
+/// bits, or a value with set bits outside `bits`, is an error - never a
 /// silent mask.
 pub fn writeBits(w: *BitWriter, value: u64, bits: u8) Error!void {
     if (bits > 64) return error.InvalidBitCount;

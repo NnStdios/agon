@@ -14,7 +14,7 @@ pub const PhysicsWorld = @This();
 
 /// Settings fixed for the world's lifetime.
 pub const Config = struct {
-    /// Downward acceleration along -Y in m/s².
+    /// Downward acceleration along -Y in m/s^2.
     gravity: f32,
     /// Solver sub-steps per `step`; more is more accurate and slower. Nonzero.
     sub_steps: u8 = 4,
@@ -59,7 +59,7 @@ pub fn addStaticBox(world: *PhysicsWorld, center: Vec3, half_extents: Vec3) Body
     return fromBody(body);
 }
 
-/// Adds a sphere moved by gravity and collisions. `density` is in kg/m³.
+/// Adds a sphere moved by gravity and collisions. `density` is in kg/m^3.
 pub fn addDynamicSphere(world: *PhysicsWorld, center: Vec3, radius: f32, density: f32) BodyId {
     var def = b3.defaultBodyDef();
     def.type = .dynamic;

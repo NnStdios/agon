@@ -37,7 +37,7 @@ the server's values.
 
 | Cvar | Default | Meaning |
 |---|---|---|
-| `sv_gravity` | 20 | Downward acceleration, m/s² |
+| `sv_gravity` | 20 | Downward acceleration, m/s^2 |
 | `sv_ground_speed` | 6.4 | Ground speed before walk, crouch, or weapon multipliers, m/s |
 | `sv_move_speed_max` | 8 | Cap on the speed the movement keys ask for, after every multiplier, m/s |
 | `sv_velocity_max` | 50 | Cap on each velocity component, m/s |

@@ -96,7 +96,7 @@ pub fn deinit(self: *CommandRegistry) void {
 /// Registers a command. Names are `[a-zA-Z0-9_+-]` (`+`/`-` for the
 /// input impulses 2.2 adds) and lookup is case-sensitive like cvars. A
 /// name already taken by a cvar is rejected too, so a command cannot
-/// silently shadow it — register cvars first, since the cvar registry
+/// silently shadow it - register cvars first, since the cvar registry
 /// cannot see commands. Registering during a dispatch is safe: dispatch
 /// runs on a copy.
 pub fn register(self: *CommandRegistry, spec: Spec) Error!void {
@@ -435,7 +435,7 @@ test "CommandRegistry rejects duplicate and invalid names" {
     try std.testing.expectError(error.DuplicateName, commands.register(.{ .name = "echo", .handler = Fixture.record }));
     try std.testing.expectError(error.InvalidName, commands.register(.{ .name = "", .handler = Fixture.record }));
     try std.testing.expectError(error.InvalidName, commands.register(.{ .name = "has space", .handler = Fixture.record }));
-    try std.testing.expectError(error.InvalidName, commands.register(.{ .name = "naïve", .handler = Fixture.record }));
+    try std.testing.expectError(error.InvalidName, commands.register(.{ .name = "na\u{ef}ve", .handler = Fixture.record }));
 }
 
 test "CommandRegistry lookup is case-sensitive" {

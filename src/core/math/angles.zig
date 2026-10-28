@@ -2,7 +2,7 @@
 
 const std = @import("std");
 
-/// τ / 360.
+/// tau / 360.
 pub const radians_per_degree: f32 = std.math.tau / 360.0;
 
 /// Degrees to radians.
@@ -15,7 +15,7 @@ pub fn toDegrees(radians: f32) f32 {
     return radians / radians_per_degree;
 }
 
-/// Wraps into `[-π, π)`; both `+π` and `-π` come out as `-π`.
+/// Wraps into `[-pi, pi)`; both `+pi` and `-pi` come out as `-pi`.
 pub fn wrapRadians(a: f32) f32 {
     const tau: f32 = std.math.tau;
     const half: f32 = std.math.pi;
@@ -29,7 +29,7 @@ pub fn wrapDegrees(a: f32) f32 {
     return if (wrapped >= 180.0) wrapped - 360.0 else wrapped;
 }
 
-/// Shortest signed rotation from `from` to `to`, in `[-π, π)`.
+/// Shortest signed rotation from `from` to `to`, in `[-pi, pi)`.
 pub fn deltaRadians(from: f32, to: f32) f32 {
     return wrapRadians(to - from);
 }

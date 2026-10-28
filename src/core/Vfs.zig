@@ -64,7 +64,7 @@ pub fn mount(vfs: *Vfs, point: []const u8, source: Source) Error!void {
 /// Reads the whole file at absolute `path`: the newest covering mount
 /// that has it wins, older mounts catch the misses. Null when the path is
 /// not absolute, escapes the root (`..`), is over-long, is not mounted,
-/// or is unreadable — null covers all of those alike, so a broken newer
+/// or is unreadable - null covers all of those alike, so a broken newer
 /// override (unreadable, over-size) silently serves the older mount's
 /// copy; give `Source.read` a real error union when mods land. The caller
 /// frees the result.
@@ -101,7 +101,7 @@ pub fn exists(vfs: *Vfs, path: []const u8) bool {
 /// Lists the directory at absolute `path`: the sorted, deduplicated union
 /// of every covering mount that lists it (newest mounts shadow by name,
 /// not by hiding the base). A file in one mount and a same-named
-/// directory in another still merge to a single name — reconcile that
+/// directory in another still merge to a single name - reconcile that
 /// when pack mounts land. The caller frees each name and the slice. Null
 /// when no covering mount lists the path.
 pub fn list(vfs: *Vfs, path: []const u8, allocator: std.mem.Allocator) ?[][]u8 {
@@ -187,7 +187,7 @@ fn normalizePoint(point: []const u8, buf: []u8) ?[]const u8 {
 }
 
 /// Mount backend reading one real directory tree. The handle must be
-/// opened with `.{ .iterate = true }` — `std.Io.Dir.cwd()` cannot iterate,
+/// opened with `.{ .iterate = true }` - `std.Io.Dir.cwd()` cannot iterate,
 /// so open it via `openDir(io, ".", .{ .iterate = true })` first. Follows
 /// symlinks by default, so a link inside the tree can reach outside it:
 /// fine for local content, revisit before serving downloaded mods.

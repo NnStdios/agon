@@ -39,7 +39,7 @@ pub const Vec3 = extern struct {
         return a.x * b.x + a.y * b.y + a.z * b.z;
     }
 
-    /// Cross product `a x b`, by right-hand-rule algebra — independent of
+    /// Cross product `a x b`, by right-hand-rule algebra - independent of
     /// the world's left-handed frame (see `doc/ARCHITECTURE.md`).
     pub fn cross(a: Vec3, b: Vec3) Vec3 {
         return .{

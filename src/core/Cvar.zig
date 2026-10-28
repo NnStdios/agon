@@ -69,7 +69,7 @@ in_callback: bool = false,
 
 /// Runs callbacks with the pre-change value. A set from inside a callback
 /// still updates the value but does not dispatch again, so a self-writing
-/// cvar cannot recurse — but a listener misses that follow-up change.
+/// cvar cannot recurse - but a listener misses that follow-up change.
 pub fn notify(cvar: *Cvar, old: Value) void {
     if (cvar.in_callback) return;
     cvar.in_callback = true;

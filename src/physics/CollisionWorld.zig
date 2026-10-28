@@ -394,7 +394,7 @@ const ramp_toe_z = 2.0;
 const ramp_top_z = 8.0;
 const ramp_angle = std.math.degreesToRadians(30.0);
 const ramp_top_y = (ramp_top_z - ramp_toe_z) * std.math.tan(ramp_angle);
-/// A 30° ramp rising along +Z, from the floor at x = -4 to the wall.
+/// A 30 deg ramp rising along +Z, from the floor at x = -4 to the wall.
 const ramp_quad: Quad = .{
     .corners = .{ v(-4, 0, ramp_toe_z), v(5, 0, ramp_toe_z), v(5, ramp_top_y, ramp_top_z), v(-4, ramp_top_y, ramp_top_z) },
     .front = v(0, 1, -1),
@@ -405,14 +405,14 @@ const surf_toe_x = -5.0;
 const surf_top_x = -7.0;
 const surf_angle = std.math.degreesToRadians(60.0);
 const surf_top_y = (surf_toe_x - surf_top_x) * std.math.tan(surf_angle);
-/// A 60° surf ramp rising toward -X.
+/// A 60 deg surf ramp rising toward -X.
 const surf_quad: Quad = .{
     .corners = .{ v(surf_toe_x, 0, -10), v(surf_toe_x, 0, 10), v(surf_top_x, surf_top_y, 10), v(surf_top_x, surf_top_y, -10) },
     .front = v(1, 1, 0),
 };
 const surf_normal = v(@sin(surf_angle), @cos(surf_angle), 0);
 
-/// Two 45° faces meeting in a V along the Z axis at the origin.
+/// Two 45 deg faces meeting in a V along the Z axis at the origin.
 const trough_quads = [_]Quad{
     .{ .corners = .{ v(0, 0, -5), v(0, 0, 5), v(5, 5, 5), v(5, 5, -5) }, .front = v(-1, 1, 0) },
     .{ .corners = .{ v(0, 0, -5), v(0, 0, 5), v(-5, 5, 5), v(-5, 5, -5) }, .front = v(1, 1, 0) },

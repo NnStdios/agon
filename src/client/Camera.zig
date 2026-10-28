@@ -34,7 +34,7 @@ pub const Sensitivity = struct {
     }
 };
 
-/// Radians, wrapped to [−π, π); positive turns right (see `doc/ARCHITECTURE.md`).
+/// Radians, wrapped to [-pi, pi); positive turns right (see `doc/ARCHITECTURE.md`).
 yaw: f32 = 0,
 /// Radians, positive looks up; kept within the pitch limit `look` is given.
 pitch: f32 = 0,
@@ -64,7 +64,7 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
 }
 
 /// Turns by a mouse motion of `dx` right and `dy` down, in mouse counts,
-/// keeping pitch within ±`look_pitch_degrees_max`.
+/// keeping pitch within +/-`look_pitch_degrees_max`.
 pub fn look(camera: *Camera, dx: f32, dy: f32, sensitivity: Sensitivity, max_pitch_degrees: f32) void {
     const max_pitch = angles.toRadians(max_pitch_degrees);
     camera.yaw = angles.wrapRadians(camera.yaw + angles.toRadians(dx * sensitivity.scale * sensitivity.yaw_degrees));

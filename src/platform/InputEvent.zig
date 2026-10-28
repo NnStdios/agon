@@ -101,7 +101,7 @@ test "Key.parse ignores case and rejects unknown names" {
 
 test "textChunkLen never splits a UTF-8 character" {
     try std.testing.expectEqual(@as(usize, 3), textChunkLen("abc", 15));
-    // "ab" then a 3-byte "€": a 4-byte budget stops before the euro sign.
+    // "ab" then a 3-byte euro sign: a 4-byte budget stops before the euro sign.
     try std.testing.expectEqual(@as(usize, 2), textChunkLen("ab\u{20ac}", 4));
     try std.testing.expectEqual(@as(usize, 5), textChunkLen("ab\u{20ac}d", 5));
 }

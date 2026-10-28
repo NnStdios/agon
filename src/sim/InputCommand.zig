@@ -72,17 +72,17 @@ pub const InputCommand = extern struct {
         return @bitCast(angleUnits(radians));
     }
 
-    /// `yaw` in [0, τ).
+    /// `yaw` in [0, tau).
     pub fn yawToRadians(yaw: u16) f32 {
         return @as(f32, @floatFromInt(yaw)) * radians_per_unit;
     }
 
-    /// Pitch units for `radians`, which should lie within ±π/2.
+    /// Pitch units for `radians`, which should lie within +/-pi/2.
     pub fn pitchFromRadians(radians: f32) i16 {
         return angleUnits(radians);
     }
 
-    /// `pitch` in [−π, π).
+    /// `pitch` in [-pi, pi).
     pub fn pitchToRadians(pitch: i16) f32 {
         return @as(f32, @floatFromInt(pitch)) * radians_per_unit;
     }

@@ -89,7 +89,7 @@ pub fn readString(r: *BitReader, out: []u8) Error![]const u8 {
 }
 
 /// Reads an unsigned LEB128 varint (at most 10 bytes). Overlong encodings
-/// — a final zero group after more than one byte — and groups that
+/// - a final zero group after more than one byte - and groups that
 /// overflow 64 bits are rejected.
 pub fn readVarint(r: *BitReader) Error!u64 {
     const start = r.bit_pos;
@@ -119,7 +119,7 @@ pub fn readVarint(r: *BitReader) Error!u64 {
 /// endpoints return exactly, and out-of-range steps clamp. Like the
 /// writer, internals run in f64 so huge finite ranges stay exact. The
 /// range comes from our code, not the wire; pass the same finite range
-/// the writer used — a NaN range yields NaN.
+/// the writer used - a NaN range yields NaN.
 pub fn dequantizeF32(q: u64, min: f32, max: f32, bits: u8) Error!f32 {
     if (bits > 32) return error.InvalidBitCount;
     if (bits == 0 or min == max) return min;
@@ -286,7 +286,7 @@ test "BitReader stream quantization huge and invalid ranges" {
     try w_mid.writeQuantizedF32(0.0, lo, hi, 32);
     var r_mid = BitReader.init(w_mid.written());
     // Midpoint rounds to step 2^31, decoding ~7.9e28 above zero: inside
-    // the 1e29 tolerance, but barely — the margin is intentional.
+    // the 1e29 tolerance, but barely - the margin is intentional.
     try std.testing.expectApproxEqAbs(@as(f32, 0.0), try r_mid.readQuantizedF32(lo, hi, 32), 1e29);
 
     try std.testing.expectError(error.InvalidValue, BitWriter.quantizeF32(0.0, -std.math.inf(f32), std.math.inf(f32), 8));

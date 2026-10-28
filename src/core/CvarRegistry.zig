@@ -104,7 +104,7 @@ pub fn register(reg: *CvarRegistry, spec: Spec) Error!*const Cvar {
 
 /// Sets by name with full validation; leaves the old value untouched on
 /// any error and fires callbacks only on a real change. String sets copy
-/// into the arena, so repeated sets grow it until `deinit` — fine at
+/// into the arena, so repeated sets grow it until `deinit` - fine at
 /// config rate, not for per-tick churn.
 pub fn set(reg: *CvarRegistry, name: []const u8, new: Cvar.Value) Error!void {
     const cvar = reg.getMutable(name) orelse return error.UnknownName;

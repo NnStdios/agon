@@ -7,7 +7,7 @@ const Quat = @import("Quat.zig").Quat;
 const Vec3 = @import("Vec3.zig").Vec3;
 
 /// 4x4 matrix with plain `f32` fields and C layout, laid out
-/// `m[row * 4 + col]` — the same order as `zmath.matToArr`. Points transform
+/// `m[row * 4 + col]` - the same order as `zmath.matToArr`. Points transform
 /// as `p' = p * M` (`transformPoint`), translation lives in row 3, and
 /// `mul(a, b)` applies `a` first, then `b`.
 pub const Mat4 = extern struct {

@@ -51,7 +51,7 @@ pub fn loadFromString(reg: *CvarRegistry, text: []const u8) usize {
 
 /// Writes every non-readonly cvar as `name value` (readonly values live
 /// only in code), with descriptions as trailing comments (non-printable
-/// bytes, including non-ASCII, become spaces — lossy, but a comment never
+/// bytes, including non-ASCII, become spaces - lossy, but a comment never
 /// breaks the line structure).
 pub fn save(reg: *CvarRegistry, w: *std.Io.Writer) std.Io.Writer.Error!void {
     var it = reg.cvars.iterator();

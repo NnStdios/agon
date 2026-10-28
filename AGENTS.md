@@ -34,6 +34,7 @@ Read `doc/ARCHITECTURE.md` before touching anything structural. Read `TODO.md` t
 7. **Do not invent features.** Implement what the step says. If you notice something worth doing, add a short note under "Notes for the human" in your final report, not in code.
 8. **Plan first for big steps.** If a step is marked `PLAN FIRST` in `TODO.md`, or you find it will touch more than about five files, post a short plan (files to create or change, key types, order of work) and wait for the human's go-ahead before writing code.
 9. **Small follow-ups go into `TODO.md`, not the report.** When your work leaves a small concrete task for later (debug logging to remove, a stopgap to replace, a cleanup a later step makes possible), add it as one line to the `Do:` of the future step where it belongs, so the agent doing that step does it then. Write it as a plain task; do not label it temporary. Report only what needs the human: questions, design concerns, and bugs or missing bindings in dependencies (verify those fully before reporting).
+10. **Plain ASCII only.** Code, comments, docs, commit messages, and `TODO.md` use plain ASCII characters: `-` (never an em or en dash, or a Unicode minus), `*` (never a multiplication sign), `->`, `<=`, `>=`, `+/-`, `^2`, `deg`, `pi`. Write non-ASCII test data with `\u{...}` escapes. The only exceptions are the human's own text that is non-ASCII on purpose (the Greek in `README.md` and `src/ui/TestScreen.zig`). Before committing, check with `git diff --cached | grep -P '[^\x00-\x7F]'`.
 
 ## Reading documentation and large files
 
@@ -97,7 +98,7 @@ Follow idiomatic Zig and the official Zig style guide.
   - contain commented-out code
   - are TODO or note-to-self comments (put follow-ups in `TODO.md`, see hard rule 9)
 
-  Every **public** declaration gets a brief `///` doc comment in the style of the Zig standard library: one to three lines, written for someone *using* the engine — what it does, units, ownership, constraints, and which thread may call it. Do not repeat the name or narrate the body; write what a reader of the signature alone cannot know. Layer roots may carry a one-line `//!` header saying what belongs in that layer.
+  Every **public** declaration gets a brief `///` doc comment in the style of the Zig standard library: one to three lines, written for someone *using* the engine - what it does, units, ownership, constraints, and which thread may call it. Do not repeat the name or narrate the body; write what a reader of the signature alone cannot know. Layer roots may carry a one-line `//!` header saying what belongs in that layer.
 
   Exceptions: tunable parameters in `MovementParams` and similar parameter structs get a short `///` comment (units and meaning), because server operators read them. Ownership of allocated memory is stated in one line on the struct's `deinit` only when it is not obvious. If you are unsure whether an *inline* comment is needed, leave it out.
 - **Magic numbers:** name them. Tunable gameplay values live in parameter structs (see below), never hard-coded inside logic.
@@ -153,7 +154,7 @@ These are cheap now and expensive later.
 
 If a step is too big or its instructions seem wrong, stop and say so instead of improvising.
 
-When a file degrades mid-session — fragmented edits, stale compiler errors, reads that do not match — rewrite it whole instead of patching. In long sessions, watch for edit discipline slipping and suggest a break before it costs a step. After any confusing stretch, re-verify the real state (`git status`, `ls`, a fresh build) instead of trusting remembered results: phantom tool outputs look identical to real ones.
+When a file degrades mid-session - fragmented edits, stale compiler errors, reads that do not match - rewrite it whole instead of patching. In long sessions, watch for edit discipline slipping and suggest a break before it costs a step. After any confusing stretch, re-verify the real state (`git status`, `ls`, a fresh build) instead of trusting remembered results: phantom tool outputs look identical to real ones.
 
 ## Where things are
 
