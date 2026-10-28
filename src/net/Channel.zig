@@ -3,6 +3,7 @@ const Transport = @import("Transport.zig");
 const Address = Transport.Address;
 const RoundTripTime = @import("RoundTripTime.zig");
 const sequence = @import("sequence.zig");
+const PacketCrypto = @import("PacketCrypto.zig");
 const Timestamp = std.Io.Timestamp;
 const Duration = std.Io.Duration;
 
@@ -32,8 +33,9 @@ pub const window = 256;
 /// Packets each packet acks: the newest received and the 32 before it.
 pub const ack_count = 33;
 
-/// Largest payload `send` takes, bytes.
-pub const max_payload_size = Transport.max_packet_size - Header.size;
+/// Largest payload `send` takes, bytes; room is left for the header and for
+/// `PacketCrypto` to seal the packet.
+pub const max_payload_size = Transport.max_packet_size - PacketCrypto.overhead - Header.size;
 
 /// The wire header in front of every payload, little-endian.
 pub const Header = struct {

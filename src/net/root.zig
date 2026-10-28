@@ -26,6 +26,18 @@ pub const Channel = @import("Channel.zig");
 /// Reliable, ordered messages carried inside channel packets.
 pub const ReliableQueue = @import("ReliableQueue.zig");
 
+/// Encrypted, authenticated packets with replay protection, for one connection.
+pub const PacketCrypto = @import("PacketCrypto.zig");
+
+/// Agreeing on a connection's packet keys with X25519.
+pub const key_exchange = @import("key_exchange.zig");
+
+/// The server's sealed, address-bound offer of a connection.
+pub const ConnectToken = @import("ConnectToken.zig");
+
+/// The connect tokens a server has accepted, so each opens one connection.
+pub const UsedTokens = @import("UsedTokens.zig");
+
 /// The version of every on-wire format; bump it on any change. The handshake
 /// refuses a mismatch and packet authentication binds it.
 pub const protocol_version: u32 = 1;
@@ -39,4 +51,8 @@ test {
     _ = @import("RoundTripTime.zig");
     _ = @import("Channel.zig");
     _ = @import("ReliableQueue.zig");
+    _ = @import("PacketCrypto.zig");
+    _ = @import("key_exchange.zig");
+    _ = @import("ConnectToken.zig");
+    _ = @import("UsedTokens.zig");
 }

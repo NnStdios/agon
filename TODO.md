@@ -262,7 +262,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: record which messages went in each packet by the sequence `Channel.send` returns, mark them delivered from `Received.newly_acked`, and resend after `rtt.smoothed + 4 * rtt.variation` (with a floor) when a packet is not acked.
   - Done when: tests prove exactly-once, in-order delivery under 30% loss, reordering, and duplication.
 
-- [ ] **5.4 Connect tokens and encryption**
+- [x] **5.4 Connect tokens and encryption**
   - Files: `src/net/ConnectToken.zig`, `src/net/PacketCrypto.zig`.
   - ASK: confirm the crypto primitives (prefer `std.crypto`) and the connect-token design before implementing.
   - Do: server-issued connect tokens, encrypted and authenticated packets, replay protection.
@@ -274,6 +274,8 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: connect flow using the token, timeouts, clean disconnect. The handshake carries tick rate, map name, and the list of required modules with hashes.
   - Do: the handshake carries `net.protocol_version` and refuses a mismatch with a clear message. Keep a connection sending (empty `Channel` packets carry acks) at a minimum rate so acks and the round trip stay fresh while idle.
   - Do: send handshake and other reliable data through `ReliableQueue`, and drop the connection when its `read` returns an error. The reliable resend wait leaves out the peer's ack delay, so keep both sides' minimum send rate at or above 50 Hz (`ReliableQueue.resend_delay_min`), or fragments get resent before their ack can arrive.
+  - Do: connect with the flow in `doc/ARCHITECTURE.md` (client X25519 key padded to at least the reply's size, server reply with identity key, ephemeral key, and sealed `ConnectToken`, then the token back with the first sealed packet), open the token with the datagram's source address, claim it in `UsedTokens`, and seal every channel packet with `PacketCrypto`, dropping packets whose `open` fails. A token sent again from an address that already has a connection is a resend of the client's first packet, not a new connection. Give packets a kind byte if the flow needs one, and take it out of `Channel.max_payload_size` too.
+  - Do: cap how many connect requests the server answers per second, since each one costs two X25519 operations and the source address can be spoofed.
   - Done when: a client connects to a server on localhost and receives handshake data; tests cover timeouts and disconnects using the lossy transport.
 
 - [ ] **5.6 Replication: components and full snapshots**
@@ -290,6 +292,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Files: `src/server/main.zig`, `src/server/Server.zig`.
   - Do: load config and cvars, run the tick loop at `sv_tick_rate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. The 1.4 stdin console loop blocks on reads - move it onto a thread that only pushes complete lines into a queue the tick thread drains and executes (`CvarRegistry`, `CommandRegistry`, and cvar callbacks are not thread-safe, so the console thread must not run commands itself). When the server first reads real environment variables, verify `std.process.Environ.Map.get` matches `CvarRegistry.applyEnvMap`'s lookup against the 0.17 source. Persisting configs needs a VFS write path (`Vfs` only reads today); add `Vfs.write` or a writable mount when configs are first saved. No platform, renderer, or audio links.
   - Do: expose `LossyTransport` as server and client cheat-protected dev cvars (fake loss, latency, jitter, duplication, like CS 1.6 `net_fakelag` and `net_fakeloss`), named per `doc/CVARS.md`, so netcode feel can be tested by hand.
+  - Do: make the server's identity key pair (`key_exchange.KeyPair.generate`) and its token key (`ConnectToken.generateKey`) once at start-up, from `std.Io` randomness.
   - Done when: the server runs headless; the build proves it links no SDL or Vulkan; two test clients can connect.
 
 - [ ] **5.9 Client input sending**
