@@ -7,7 +7,7 @@ const std = @import("std");
 /// Plain counters; no allocation. Main thread only.
 pub const TickAccumulator = @This();
 
-/// One tick's worth of banked time; banked units are ns × Hz.
+/// One tick's worth of banked time; banked units are ns * Hz.
 const tick_units = std.time.ns_per_s;
 
 /// The result of one `advance`.

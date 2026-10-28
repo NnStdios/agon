@@ -1,6 +1,8 @@
 //! One player's input for one simulation tick, and its bit-level wire form.
 
 const std = @import("std");
+const testing = std.testing;
+
 const core = @import("core");
 const BitWriter = core.BitWriter;
 const BitReader = core.BitReader;
@@ -11,11 +13,11 @@ const BitReader = core.BitReader;
 pub const InputCommand = extern struct {
     /// The simulation tick this command is for.
     tick: u32 = 0,
-    /// Forward (+) and back (−), −127..127 for −1..1. −128 is invalid.
+    /// Forward (+) and back (-), -127..127 for -1..1. -128 is invalid.
     forward: i8 = 0,
-    /// Right (+) and left (−), −127..127 for −1..1. −128 is invalid.
+    /// Right (+) and left (-), -127..127 for -1..1. -128 is invalid.
     side: i8 = 0,
-    /// Up (+) and down (−) for ladders and water, −127..127. −128 is invalid.
+    /// Up (+) and down (-) for ladders and water, -127..127. -128 is invalid.
     up: i8 = 0,
     /// Yaw in 1/65536 turns; see `doc/ARCHITECTURE.md` for the axes.
     yaw: u16 = 0,
@@ -55,12 +57,12 @@ pub const InputCommand = extern struct {
     /// `read` failures: running out of input, or a field outside its range.
     pub const ReadError = BitReader.Error || error{InvalidCommand};
 
-    /// Movement axis value for `value` in −1..1 (clamped).
+    /// Movement axis value for `value` in -1..1 (clamped).
     pub fn axisFromFloat(value: f32) i8 {
         return @intFromFloat(@round(std.math.clamp(value, -1, 1) * axis_max));
     }
 
-    /// `axis` as −1..1.
+    /// `axis` as -1..1.
     pub fn axisToFloat(axis: i8) f32 {
         return @as(f32, @floatFromInt(axis)) / axis_max;
     }
@@ -118,7 +120,7 @@ pub const InputCommand = extern struct {
         return cmd;
     }
 
-    /// False when an axis is −128 or a reserved button bit is set.
+    /// False when an axis is -128 or a reserved button bit is set.
     pub fn isValid(cmd: InputCommand) bool {
         const min = std.math.minInt(i8);
         return cmd.forward != min and cmd.side != min and cmd.up != min and cmd.buttons.reserved == 0;
@@ -131,7 +133,7 @@ pub const InputCommand = extern struct {
     fn angleUnits(radians: f32) i16 {
         const turns = core.math.angles.wrapRadians(radians) / std.math.tau;
         const units: i32 = @intFromFloat(@round(turns * units_per_turn));
-        // Just under half a turn rounds up to +32768, which wraps to the same angle, −32768.
+        // Just under half a turn rounds up to +32768, which wraps to the same angle, -32768.
         return @truncate(units);
     }
 };
@@ -139,8 +141,6 @@ pub const InputCommand = extern struct {
 comptime {
     std.debug.assert(InputCommand.wire_bits == 14 * 8);
 }
-
-const testing = std.testing;
 
 fn roundTrip(cmd: InputCommand) !InputCommand {
     var buf: [InputCommand.wire_bits / 8]u8 = undefined;

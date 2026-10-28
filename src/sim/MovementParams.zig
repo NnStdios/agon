@@ -2,6 +2,8 @@
 //! from module tables and cvars.
 
 const std = @import("std");
+const testing = std.testing;
+
 const core = @import("core");
 const Cvar = core.Cvar;
 const CvarRegistry = core.CvarRegistry;
@@ -12,7 +14,7 @@ const CvarRegistry = core.CvarRegistry;
 /// the cvars are replicated.
 pub const MovementParams = @This();
 
-/// Downward acceleration, m/s². About twice real gravity: short, snappy jumps.
+/// Downward acceleration, m/s^2. About twice real gravity: short, snappy jumps.
 gravity: f32 = 20,
 /// Ground speed before walk, crouch, or weapon scaling, m/s.
 ground_speed: f32 = 6.4,
@@ -45,7 +47,7 @@ edge_friction_multiplier: f32 = 2,
 edge_friction_drop_min: f32 = 0.85,
 
 /// Upward take-off speed of a jump, m/s. Jump height is
-/// `jump_speed² / (2 × gravity)`: 1.16 m with the defaults.
+/// `jump_speed^2 / (2 * gravity)`: 1.16 m with the defaults.
 jump_speed: f32 = 6.8,
 /// Jumping with horizontal speed above this many ground speeds triggers the
 /// bunnyhop cap; 0 disables it. Off by default, as in CS:S; CS 1.6 uses 1.2.
@@ -292,8 +294,6 @@ fn widen(x: f32) f64 {
     const text = std.fmt.bufPrint(&buf, "{d}", .{x}) catch unreachable; // an f32 prints in under 32 bytes
     return std.fmt.parseFloat(f64, text) catch unreachable; // `{d}` output always parses
 }
-
-const testing = std.testing;
 
 test "defaults lie within their own ranges" {
     const defaults: MovementParams = .{};

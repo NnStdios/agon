@@ -1,15 +1,20 @@
 //! Advances one player's movement by one tick from their input.
 
 const std = @import("std");
-const Vec3 = @import("core").math.Vec3;
+const testing = std.testing;
+
 const CollisionWorld = @import("physics").CollisionWorld;
+const Vec3 = @import("core").math.Vec3;
+
 const InputCommand = @import("../InputCommand.zig").InputCommand;
 const MovementParams = @import("../MovementParams.zig");
-const PlayerState = @import("PlayerState.zig").PlayerState;
 const air = @import("air.zig");
 const crouch = @import("crouch.zig");
+const geometry = @import("test_geometry.zig");
+const v = geometry.v;
 const ground = @import("ground.zig");
 const jump = @import("jump.zig");
+const PlayerState = @import("PlayerState.zig").PlayerState;
 const slide = @import("slide.zig");
 const step_up = @import("step.zig");
 
@@ -159,10 +164,6 @@ fn clampComponents(velocity: Vec3, limit: f32) Vec3 {
     };
 }
 
-const testing = std.testing;
-const geometry = @import("test_geometry.zig");
-const v = geometry.v;
-
 const default_params: MovementParams = .{};
 const seconds_per_tick = 1.0 / 128.0;
 const quarter_turn = 1 << 14;
@@ -281,7 +282,7 @@ test "a player walking into a wall stays on the ground and stops at it" {
     try testing.expectApproxEqAbs(0, state.velocity.x, 1e-3);
 }
 
-test "a jump peaks at jump_speed² / (2 × gravity) and is not snapped back to the ground" {
+test "a jump peaks at jump_speed^2 / (2 * gravity) and is not snapped back to the ground" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };

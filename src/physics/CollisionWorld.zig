@@ -459,7 +459,7 @@ const Walker = struct {
         }
     }
 
-    /// Distance from the box's point deepest along −`normal` to the plane
+    /// Distance from the box's point deepest along -`normal` to the plane
     /// through `point` with unit `normal`: zero when touching.
     fn gap(walker: *const Walker, point: Vec3, normal: Vec3) f32 {
         return boxGap(walker.position, point, normal);
