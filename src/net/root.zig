@@ -53,6 +53,18 @@ pub const ServerConnection = @import("ServerConnection.zig");
 /// Connecting to a server and staying connected.
 pub const ClientConnection = @import("ClientConnection.zig");
 
+/// One entity's replicated components, and how each goes on the wire.
+pub const Replicated = @import("replication/Replicated.zig");
+
+/// The replicated part of the server's world on one tick.
+pub const Snapshot = @import("replication/Snapshot.zig");
+
+/// Captures the server's world and encodes it as a snapshot.
+pub const SnapshotWriter = @import("replication/SnapshotWriter.zig");
+
+/// Decodes snapshots and mirrors them in the client's world.
+pub const SnapshotReader = @import("replication/SnapshotReader.zig");
+
 /// The version of every on-wire format; bump it on any change. The handshake
 /// refuses a mismatch and packet authentication binds it.
 pub const protocol_version: u32 = 1;
@@ -75,4 +87,8 @@ test {
     _ = @import("Listener.zig");
     _ = @import("ServerConnection.zig");
     _ = @import("ClientConnection.zig");
+    _ = @import("replication/Replicated.zig");
+    _ = @import("replication/Snapshot.zig");
+    _ = @import("replication/SnapshotWriter.zig");
+    _ = @import("replication/SnapshotReader.zig");
 }

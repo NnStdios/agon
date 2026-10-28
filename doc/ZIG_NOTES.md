@@ -98,3 +98,4 @@ When unsure about any std function, grep the std source for its definition befor
 - **A dual-stack IPv6 socket reports IPv4 peers as IPv4-mapped addresses** (`[::ffff:127.0.0.1]`), which do not `eql` the plain `127.0.0.1`. Convert with `Ip4Address.fromIp6`; sending to a plain IPv4 address from such a socket works.
 - **`@abs` of a signed integer returns the unsigned type:** `@abs(a - b)` on `i96` values is a `u96`, so adding it to an `i96` fails with "incompatible types"; `@intCast` it back.
 - **`std.crypto` length constants can be narrow typed integers:** AEGIS `tag_length` is `tag_bits / 8` with `tag_bits: u9`, so `1200 - (8 + Aead.tag_length)` fails at comptime with "type 'u9' cannot represent integer value '1200'". Give constants built from them a type (`const overhead: usize = ...`).
+- **`std.meta.Int` is gone:** build an integer type with the `@Int(.unsigned, bits)` builtin instead.

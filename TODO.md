@@ -279,7 +279,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: cap how many connect requests the server answers per second, since each one costs two X25519 operations and the source address can be spoofed.
   - Done when: a client connects to a server on localhost and receives handshake data; tests cover timeouts and disconnects using the lossy transport.
 
-- [ ] **5.6 Replication: components and full snapshots**
+- [x] **5.6 Replication: components and full snapshots**
   - Files: `src/net/replication/Replicated.zig`, `SnapshotWriter.zig`, `SnapshotReader.zig`.
   - Do: declare which components replicate and how they quantize; encode a **full** snapshot of the world and apply it on the client.
   - Done when: round-trip tests (encode, decode, apply) and the snapshot size is logged.
@@ -287,6 +287,8 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **5.7 Replication: delta snapshots and acks** `PLAN FIRST`
   - Files: `src/net/replication/SnapshotHistory.zig`, `DeltaWriter.zig`, `DeltaReader.zig`.
   - Do: server keeps a small history ring; per-client snapshots are **delta-compressed against the last acked snapshot**, falling back to a full snapshot when the baseline is too old.
+  - Do: handle a full snapshot too large for one packet (`SnapshotWriter.writeFull` returns `error.Overflow`); 32 moving players take about 830 of the about 1160 unreliable bytes a packet holds.
+  - Do: log full snapshots only when the delta baseline is lost, so `SnapshotWriter.writeFull`'s debug line does not repeat every tick.
   - Done when: tests with lost snapshots, acks arriving late, acks from the past, baseline eviction, and entity create/destroy in deltas.
 
 - [ ] **5.8 Dedicated server executable**
@@ -307,6 +309,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **5.10 Client prediction and reconciliation** `PLAN FIRST`
   - Files: `src/client/Prediction.zig`.
   - Do: the client predicts the local player with `PlayerMover`; on each server snapshot it compares state at the acked tick and, on mismatch, rewinds and re-simulates unacknowledged inputs. Small corrections are smoothed.
+  - Do: compare the predicted state with the server's within half a `Replicated` quantization step (1/2048 m for position, 1/512 m/s for velocity), since snapshots quantize it.
   - Done when: tests with the lossy transport: no correction when state matches; correction converges after a forced mismatch; with simulated 100 ms latency and 5% loss, local movement still responds instantly.
 
 - [ ] **5.11 Remote entity interpolation**
