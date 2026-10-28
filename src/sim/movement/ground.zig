@@ -10,7 +10,7 @@ const MovementParams = @import("../MovementParams.zig");
 /// of floors and walls it rests up to 5 mm inside (Box3D's slop).
 pub const skin = 0.01;
 /// How far below the feet ground still counts, m (2 CS units).
-const ground_probe_distance = 0.05;
+pub const probe_distance = 0.05;
 
 /// `velocity` after `seconds` of ground friction, `scale` times as strong
 /// as `ground_friction`. Speeds under `ground_friction_speed_min` lose speed as if moving at
@@ -69,7 +69,7 @@ pub const Ground = struct {
 /// a ledge's edge, as under a CS box hull. Accepts a capsule resting inside
 /// the floor or a wall by up to Box3D's 5 mm slop.
 pub fn find(collision: *const CollisionWorld, capsule: CollisionWorld.Capsule, position: Vec3, params: *const MovementParams) ?Ground {
-    return findWithin(collision, capsule, position, ground_probe_distance, params);
+    return findWithin(collision, capsule, position, probe_distance, params);
 }
 
 /// Like `find`, but looks `distance` (m) below the feet.

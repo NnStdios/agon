@@ -37,6 +37,10 @@ Agon's capsule is round where the CS hull is a box. Agon fits through
 everything CS fits through, and it slides around corners a CS player
 would catch on.
 
+For new maps, build stairs a few centimetres below the step height (0.4 m
+steps for the default 0.46): a step at exactly the limit climbs
+unreliably. CS's 18 u stairs are tested and work.
+
 ## Axes
 
 GoldSrc is right-handed and Z-up: +X forward, +Y left, +Z up. Agon is
@@ -81,7 +85,7 @@ Agon's cvars are the `MovementParams` fields with an `sv_` prefix (see
 | air wish speed cap (fixed 30) | `sv_air_input_speed_max` | × 0.0254 | 30 → 0.762 |
 | jump speed (fixed 268.3) | `sv_jump_speed` | × 0.0254 | 268.3 → 6.816 |
 | bunnyhop cap (fixed 1.2 × maxspeed, keeps 0.65) | `sv_bunnyhop_cap_multiplier`, `sv_bunnyhop_cap_kept_multiplier` | unchanged | 1.2, 0.65 (Agon: off by default, as in CS:S) |
-| jump stamina (fixed) | `sv_landing_slowdown_max`, `sv_landing_slowdown_fall_speed_min`, `sv_landing_slowdown_fall_speed_max`, `sv_landing_slowdown_recovery_seconds` | — | 0.19, —, —, 1.315 |
+| jump stamina (fixed; also lowers repeated jumps) | `sv_landing_slowdown_min`, `sv_landing_slowdown_max`, `sv_landing_slowdown_fall_speed_min`, `sv_landing_slowdown_fall_speed_max`, `sv_landing_slowdown_recovery_seconds` | — | 0.19, 0.19, —, —, 1.315 (Agon scales with the fall instead and never lowers jumps) |
 | duck time (fixed 0.4 s) | `sv_crouch_down_seconds` | unchanged | 0.4 |
 | unduck time (instant) | `sv_crouch_up_seconds` | — | 0 |
 | ducktap pop-up (fixed 18 u) | `sv_crouch_tap_height` | × 0.0254 | 18 → 0.457 |

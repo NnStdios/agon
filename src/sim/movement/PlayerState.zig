@@ -12,18 +12,18 @@ pub const PlayerState = extern struct {
     velocity: Vec3 = .zero,
     /// Standing on walkable ground, as found at the end of the last step.
     on_ground: bool = false,
-    /// Landed and has not yet jumped or taken `landing_slowdown` off
-    /// horizontal speed; the cut waits out `jump_late_ticks_left`.
-    landing_cut_pending: bool = false,
-    /// Ground ticks left in which friction and the landing cut wait, so a
-    /// late jump keeps full speed.
-    jump_late_ticks_left: u16 = 0,
+    /// Share of speed the last landing will take off, 0..1, waiting out
+    /// `landing_grace_ticks_left`; a jump or crouch tap first drops it.
+    landing_slowdown_pending: f32 = 0,
+    /// Ground ticks left in which friction and the landing slowdown wait,
+    /// so a late jump or crouch tap keeps full speed.
+    landing_grace_ticks_left: u16 = 0,
     /// Airborne ticks left in which a jump still fires after walking off
     /// an edge.
     jump_off_edge_ticks_left: u16 = 0,
     /// A jump press waiting for the player to be able to jump.
     jump_buffer: InputBuffer = .{},
-    /// Fraction of ground and jump speed currently lost to landing, 0..1.
+    /// Share of ground speed currently lost to landing, 0..1; fades over time.
     landing_slowdown: f32 = 0,
     /// How far crouched: 0 standing, 1 fully crouched. Sets the capsule, eyes,
     /// and speed.

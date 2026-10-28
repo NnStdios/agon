@@ -53,30 +53,34 @@ bunnyhop_cap_multiplier: f32 = 0,
 /// When the bunnyhop cap triggers, horizontal speed drops to the cap times
 /// this.
 bunnyhop_cap_kept_multiplier: f32 = 0.65,
-/// Share of speed lost (0.2 = 20%) on landing at `landing_slowdown_fall_speed_max` or
-/// faster; slower landings lose less, down to none at
-/// `landing_slowdown_fall_speed_min`. Taken off horizontal
-/// speed once, unless the player jumps on the landing tick, then off
-/// ground and jump speed while it fades.
-landing_slowdown_max: f32 = 0.2,
+/// Share of speed lost (0.25 = 25%) on landing at `landing_slowdown_fall_speed_min`;
+/// faster landings lose more, up to `landing_slowdown_max`. Slower ones lose
+/// nothing. Taken off horizontal speed once `landing_grace_ticks` have
+/// passed, then off ground speed while it fades. A jump or crouch tap
+/// before then skips it.
+landing_slowdown_min: f32 = 0.25,
+/// Share of speed lost on landing at `landing_slowdown_fall_speed_max` or faster.
+landing_slowdown_max: f32 = 0.6,
 /// Downward speed at landing below which it costs nothing, m/s. Above a
 /// crouch tap's landing (about 4.2 m/s) so ground strafing keeps its speed.
+/// A jump on flat ground lands at about `jump_speed`.
 landing_slowdown_fall_speed_min: f32 = 5,
-/// Downward speed at landing that gives the full landing slowdown, m/s. A
-/// jump on flat ground lands at about `jump_speed`.
-landing_slowdown_fall_speed_max: f32 = 7,
-/// How long the full landing slowdown takes to fade, s; smaller ones fade
+/// Downward speed at landing that gives `landing_slowdown_max`, m/s: a
+/// 5.6 m drop with the default gravity.
+landing_slowdown_fall_speed_max: f32 = 15,
+/// How long `landing_slowdown_max` takes to fade, s; smaller slowdowns fade
 /// sooner at the same rate.
 landing_slowdown_recovery_seconds: f32 = 1.3,
+/// Ticks after the landing tick in which friction and the landing slowdown
+/// wait, so a jump or crouch tap this late keeps full speed. Counted in
+/// ticks, so the window stays the same number of ticks at any tick rate.
+landing_grace_ticks: u16 = 2,
 /// Holding jump jumps again on the landing tick.
 auto_bunnyhop: bool = false,
 /// Ticks a jump press made in the air still fires on landing; 0 fires only
 /// a press on the landing tick itself. Counted in ticks, so the window
 /// stays the same number of ticks at any tick rate.
 jump_early_window_ticks: u16 = 0,
-/// Ticks after the landing tick that still count as landing: friction and
-/// the landing's speed cut wait, so a jump this late keeps full speed.
-jump_late_window_ticks: u16 = 0,
 /// Ticks after walking off an edge that a jump still fires (coyote time).
 jump_off_edge_window_ticks: u16 = 0,
 
@@ -110,7 +114,9 @@ eye_height_standing: f32 = 1.65,
 /// Crouched eye height above the feet, m.
 eye_height_crouched: f32 = 0.8,
 
-/// Tallest ledge walked up without jumping, m. The round capsule also
+/// Tallest ledge walked up without jumping, m. Build steps a few
+/// centimetres lower (0.4 m for the default): a step at exactly this height
+/// climbs unreliably. The round capsule also
 /// rolls over lips up to `player_radius × (1 − cos slope_degrees_max)` by
 /// itself (12 cm by default), even at 0.
 step_height_max: f32 = 0.46,
@@ -148,13 +154,14 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .jump_speed = .{ .description = "Upward take-off speed of a jump (m/s)" },
     .bunnyhop_cap_multiplier = .{ .description = "Bunnyhop cap in ground speeds; 0 disables it" },
     .bunnyhop_cap_kept_multiplier = .{ .description = "Multiplies the bunnyhop cap to give the speed kept when it triggers", .max = 1 },
-    .landing_slowdown_max = .{ .description = "Share of speed lost on a hard landing (0.2 = 20%)", .max = 1 },
-    .landing_slowdown_fall_speed_min = .{ .description = "Landing speed down below which landing costs nothing (m/s)" },
-    .landing_slowdown_fall_speed_max = .{ .description = "Landing speed down that gives the full slowdown (m/s)" },
-    .landing_slowdown_recovery_seconds = .{ .description = "Time for the landing slowdown to fade (s)" },
+    .landing_slowdown_min = .{ .description = "Share of speed lost landing at the min falling speed (0.25 = 25%)", .max = 1 },
+    .landing_slowdown_max = .{ .description = "Share of speed lost landing at the max falling speed or faster (0.6 = 60%)", .max = 1 },
+    .landing_slowdown_fall_speed_min = .{ .description = "Falling speed below which landing costs nothing (m/s)" },
+    .landing_slowdown_fall_speed_max = .{ .description = "Falling speed that gives the max landing slowdown (m/s)" },
+    .landing_slowdown_recovery_seconds = .{ .description = "Time for the max landing slowdown to fade (s)" },
+    .landing_grace_ticks = .{ .description = "Ticks after landing before friction and the landing slowdown start; a jump or crouch tap in them keeps full speed" },
     .auto_bunnyhop = .{ .description = "Holding jump jumps again on landing" },
     .jump_early_window_ticks = .{ .description = "Ticks an early jump press still fires on landing; 0 = landing tick only" },
-    .jump_late_window_ticks = .{ .description = "Ticks after landing a jump still keeps full speed" },
     .jump_off_edge_window_ticks = .{ .description = "Ticks after walking off an edge a jump still fires" },
     .crouch_down_seconds = .{ .description = "Time from standing to fully crouched (s); 0 = instant", .max = 10 },
     .crouch_up_seconds = .{ .description = "Time from fully crouched to standing (s); 0 = instant", .max = 10 },
@@ -168,7 +175,7 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .player_height_crouched = .{ .description = "Crouched collision height (m)", .min = 0.01 },
     .eye_height_standing = .{ .description = "Standing eye height above the feet (m)" },
     .eye_height_crouched = .{ .description = "Crouched eye height above the feet (m)" },
-    .step_height_max = .{ .description = "Tallest ledge walked up without jumping (m)" },
+    .step_height_max = .{ .description = "Tallest ledge walked up without jumping (m); build steps a few cm lower" },
     .slope_degrees_max = .{ .description = "Steepest walkable slope (degrees)", .max = 89.9 },
     .look_pitch_degrees_max = .{ .description = "Highest pitch up or down (degrees)", .max = 89.9 },
 };
@@ -304,9 +311,9 @@ test "set applies a module table and rejects bad entries without changing anythi
     try params.set("air_acceleration", .{ .integer = 100 });
     try params.set("auto_bunnyhop", .{ .boolean = true });
     try params.set("jump_early_window_ticks", .{ .integer = 3 });
-    try params.set("jump_late_window_ticks", .{ .floating = 2 });
+    try params.set("landing_grace_ticks", .{ .floating = 4 });
     try testing.expectEqual(3, params.jump_early_window_ticks);
-    try testing.expectEqual(2, params.jump_late_window_ticks);
+    try testing.expectEqual(4, params.landing_grace_ticks);
     try testing.expectEqual(9.81, params.gravity);
     try testing.expectEqual(100, params.air_acceleration);
     try testing.expect(params.auto_bunnyhop);
@@ -321,8 +328,8 @@ test "set applies a module table and rejects bad entries without changing anythi
     try testing.expectError(error.OutOfRange, params.set("ground_speed", .{ .floating = std.math.nan(f64) }));
     try testing.expectError(error.OutOfRange, params.set("jump_early_window_ticks", .{ .integer = -1 }));
     try testing.expectError(error.OutOfRange, params.set("jump_early_window_ticks", .{ .integer = 65536 }));
-    try testing.expectError(error.OutOfRange, params.set("jump_late_window_ticks", .{ .floating = 1.5 }));
-    try testing.expectError(error.TypeMismatch, params.set("jump_late_window_ticks", .{ .boolean = true }));
+    try testing.expectError(error.OutOfRange, params.set("landing_grace_ticks", .{ .floating = 1.5 }));
+    try testing.expectError(error.TypeMismatch, params.set("landing_grace_ticks", .{ .boolean = true }));
     try testing.expectEqual(before, params);
 }
 
@@ -339,7 +346,7 @@ test "cvars default to the base values and override them" {
     try reg.setFromString("sv_ground_friction", "6");
     try reg.setFromString("sv_auto_bunnyhop", "on");
     try reg.setFromString("sv_jump_early_window_ticks", "4");
-    try testing.expectError(error.OutOfRange, reg.setFromString("sv_jump_late_window_ticks", "70000"));
+    try testing.expectError(error.OutOfRange, reg.setFromString("sv_landing_grace_ticks", "70000"));
     try testing.expectError(error.OutOfRange, reg.setFromString("sv_crouch_speed_multiplier", "2"));
     const params = try fromCvars(&reg);
     try testing.expectEqual(6, params.ground_friction);

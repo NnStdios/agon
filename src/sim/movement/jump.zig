@@ -13,10 +13,10 @@ pub fn isWanted(buffer: InputBuffer, cmd: InputCommand, params: *const MovementP
     return buffer.isPending() or (params.auto_bunnyhop and cmd.buttons.jump);
 }
 
-/// `velocity` at take-off: moving up at `jump_speed × speed_scale`, with
+/// `velocity` at take-off: moving up at `jump_speed`, with
 /// horizontal speed cut to `bunnyhop_cap_kept_multiplier` of the cap when it is above
 /// `bunnyhop_cap_multiplier` ground speeds.
-pub fn takeOff(velocity: Vec3, params: *const MovementParams, speed_scale: f32) Vec3 {
+pub fn takeOff(velocity: Vec3, params: *const MovementParams) Vec3 {
     var result = velocity;
     const cap = params.bunnyhop_cap_multiplier * params.ground_speed;
     const speed = std.math.hypot(velocity.x, velocity.z);
@@ -25,19 +25,21 @@ pub fn takeOff(velocity: Vec3, params: *const MovementParams, speed_scale: f32) 
         result.x *= kept;
         result.z *= kept;
     }
-    result.y = params.jump_speed * speed_scale;
+    result.y = params.jump_speed;
     return result;
 }
 
-/// Fraction of speed lost by landing while falling at `falling_speed`
-/// (m/s, positive down): none up to `landing_slowdown_fall_speed_min`, rising
-/// linearly to `landing_slowdown_max` at `landing_slowdown_fall_speed_max`.
+/// Share of speed lost by landing while falling at `falling_speed`
+/// (m/s, positive down): none below `landing_slowdown_fall_speed_min`, then
+/// rising linearly from `landing_slowdown_min` to `landing_slowdown_max` at
+/// `landing_slowdown_fall_speed_max`.
 pub fn landingSlowdown(params: *const MovementParams, falling_speed: f32) f32 {
     const min = params.landing_slowdown_fall_speed_min;
     const max = params.landing_slowdown_fall_speed_max;
+    if (falling_speed < min) return 0;
     if (falling_speed >= max) return params.landing_slowdown_max;
-    if (falling_speed <= min) return 0;
-    return params.landing_slowdown_max * (falling_speed - min) / (max - min);
+    const t = (falling_speed - min) / (max - min);
+    return params.landing_slowdown_min + (params.landing_slowdown_max - params.landing_slowdown_min) * t;
 }
 
 /// `slowdown` after `seconds` of recovery. The full `landing_slowdown_max`
@@ -66,37 +68,39 @@ test "a buffered press or held jump with auto_bunnyhop wants a jump" {
 }
 
 test "take-off sets the jump speed and keeps horizontal speed under the cap" {
-    const slow = takeOff(v(3, 0, 4), &default_params, 1);
+    const slow = takeOff(v(3, -2, 4), &default_params);
     try testing.expectEqual(v(3, default_params.jump_speed, 4), slow);
-    try testing.expectApproxEqAbs(default_params.jump_speed * 0.5, takeOff(.zero, &default_params, 0.5).y, 1e-6);
 }
 
 test "the bunnyhop cap cuts horizontal speed and is off by default" {
     var capped_params = default_params;
     capped_params.bunnyhop_cap_multiplier = 1.2;
     const cap = capped_params.bunnyhop_cap_multiplier * capped_params.ground_speed;
-    const capped = takeOff(v(0, 0, 10), &capped_params, 1);
+    const capped = takeOff(v(0, 0, 10), &capped_params);
     try testing.expectApproxEqAbs(cap * capped_params.bunnyhop_cap_kept_multiplier, capped.z, 1e-5);
     try testing.expectEqual(0, capped.x);
 
-    const at_cap = takeOff(v(cap, 0, 0), &capped_params, 1);
+    const at_cap = takeOff(v(cap, 0, 0), &capped_params);
     try testing.expectEqual(cap, at_cap.x);
 
-    try testing.expectEqual(10, takeOff(v(0, 0, 10), &default_params, 1).z);
+    try testing.expectEqual(10, takeOff(v(0, 0, 10), &default_params).z);
 }
 
-test "the landing slowdown is free below the min speed and grows to its cap at the max speed" {
+test "the landing slowdown is free below the min speed, then grows from its min to its max share" {
     const p = default_params;
     const min = p.landing_slowdown_fall_speed_min;
     const max = p.landing_slowdown_fall_speed_max;
     try testing.expectEqual(0, landingSlowdown(&p, -3));
-    try testing.expectEqual(0, landingSlowdown(&p, min));
-    try testing.expectApproxEqAbs(p.landing_slowdown_max / 2, landingSlowdown(&p, (min + max) / 2), 1e-6);
+    try testing.expectEqual(0, landingSlowdown(&p, min - 0.01));
+    try testing.expectEqual(p.landing_slowdown_min, landingSlowdown(&p, min));
+    const halfway = (p.landing_slowdown_min + p.landing_slowdown_max) / 2;
+    try testing.expectApproxEqAbs(halfway, landingSlowdown(&p, (min + max) / 2), 1e-6);
     try testing.expectEqual(p.landing_slowdown_max, landingSlowdown(&p, max));
     try testing.expectEqual(p.landing_slowdown_max, landingSlowdown(&p, 40));
 
     var step = p;
     step.landing_slowdown_fall_speed_min = 7;
+    step.landing_slowdown_fall_speed_max = 7;
     try testing.expectEqual(0, landingSlowdown(&step, 6.99));
     try testing.expectEqual(p.landing_slowdown_max, landingSlowdown(&step, 7));
 }
