@@ -12,10 +12,11 @@ pub const PlayerState = extern struct {
     velocity: Vec3 = .zero,
     /// Standing on walkable ground, as found at the end of the last step.
     on_ground: bool = false,
-    /// Airborne from a jump, so landing starts the landing slowdown.
-    jumped: bool = false,
+    /// Landed at the end of the last step: the next ground tick that does
+    /// not jump takes `landing_slowdown` off horizontal speed.
+    just_landed: bool = false,
     /// A jump press waiting for the player to be able to jump.
     jump_buffer: InputBuffer = .{},
-    /// Time left until the landing slowdown has faded, s.
-    landing_recovery_left: f32 = 0,
+    /// Fraction of ground and jump speed currently lost to landing, 0..1.
+    landing_slowdown: f32 = 0,
 };

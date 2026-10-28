@@ -48,10 +48,16 @@ bhop_cap_scale: f32 = 1.2,
 /// When the bunnyhop cap triggers, horizontal speed drops to this fraction
 /// of the cap.
 bhop_cap_kept: f32 = 0.65,
-/// Fraction of ground and jump speed lost right after landing from a
-/// jump, fading over `landing_recovery_seconds`.
+/// Fraction of speed lost on landing at `landing_slowdown_speed` or
+/// faster; slower landings lose proportionally less. Taken off horizontal
+/// speed once, unless the player jumps on the landing tick, then off
+/// ground and jump speed while it fades.
 landing_slowdown: f32 = 0.2,
-/// How long the landing slowdown takes to fade, s.
+/// Downward speed at landing that gives the full landing slowdown, m/s. A
+/// jump on flat ground lands at about `jump_speed`.
+landing_slowdown_speed: f32 = 7,
+/// How long the full landing slowdown takes to fade, s; smaller ones fade
+/// sooner at the same rate.
 landing_recovery_seconds: f32 = 1.3,
 /// Holding jump jumps again on the landing tick.
 autohop: bool = false,
@@ -107,7 +113,8 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .jump_speed = .{ .description = "Upward take-off speed of a jump (m/s)" },
     .bhop_cap_scale = .{ .description = "Bunnyhop cap in run speeds; 0 disables it" },
     .bhop_cap_kept = .{ .description = "Fraction of the bunnyhop cap kept when it triggers", .max = 1 },
-    .landing_slowdown = .{ .description = "Fraction of speed lost right after landing a jump", .max = 1 },
+    .landing_slowdown = .{ .description = "Fraction of speed lost on a hard landing", .max = 1 },
+    .landing_slowdown_speed = .{ .description = "Landing speed down that gives the full slowdown (m/s)", .min = 0.01 },
     .landing_recovery_seconds = .{ .description = "Time for the landing slowdown to fade (s)" },
     .autohop = .{ .description = "Holding jump jumps again on landing" },
     .jump_buffer_seconds = .{ .description = "How long a jump press waits to fire (s); 0 = its own tick only" },

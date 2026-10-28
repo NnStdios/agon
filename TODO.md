@@ -221,6 +221,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **4.9 Movement: duck**
   - Files: `src/sim/movement/duck.zig`.
   - Do: duck state machine (standing, ducking, ducked, unducking; duck in the air; blocked unduck when there is no room), hull size changes via `CollisionWorld`, speed effects from params.
+  - Do: crouchbug: a player falling ducked who unducks at the right moment, with the ground within the legs' reach, lands as if at zero falling speed, so with no landing slowdown and no fall damage; make its timing window a `MovementParams` value.
   - Done when: tests for each transition, unduck blocked under a low ceiling, jumping while ducked.
 
 - [ ] **4.10 Movement: steps and slopes**

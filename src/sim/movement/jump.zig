@@ -29,13 +29,20 @@ pub fn takeOff(velocity: Vec3, params: *const MovementParams, speed_scale: f32) 
     return result;
 }
 
-/// Fraction of ground and jump speed the player has with `seconds_left` of
-/// landing recovery to go: `1 − landing_slowdown` right after landing,
-/// rising linearly to 1.
-pub fn landingScale(params: *const MovementParams, seconds_left: f32) f32 {
-    if (params.landing_recovery_seconds == 0) return 1;
-    const fade = @min(seconds_left / params.landing_recovery_seconds, 1);
-    return 1 - params.landing_slowdown * fade;
+/// Fraction of speed lost by landing while falling at `falling_speed`
+/// (m/s, positive down): proportional to it, up to `landing_slowdown` at
+/// `landing_slowdown_speed`.
+pub fn landingSlowdown(params: *const MovementParams, falling_speed: f32) f32 {
+    const hardness = std.math.clamp(falling_speed / params.landing_slowdown_speed, 0, 1);
+    return params.landing_slowdown * hardness;
+}
+
+/// `slowdown` after `seconds` of recovery. The full `landing_slowdown`
+/// fades to 0 in `landing_recovery_seconds`; smaller ones at the same rate.
+pub fn recoverLanding(params: *const MovementParams, slowdown: f32, seconds: f32) f32 {
+    if (params.landing_recovery_seconds == 0) return 0;
+    const rate = params.landing_slowdown / params.landing_recovery_seconds;
+    return @max(slowdown - rate * seconds, 0);
 }
 
 const testing = std.testing;
@@ -75,13 +82,23 @@ test "the bunnyhop cap cuts horizontal speed and can be disabled" {
     try testing.expectEqual(10, takeOff(v(0, 0, 10), &uncapped, 1).z);
 }
 
-test "the landing slowdown fades linearly and is off without a recovery time" {
+test "the landing slowdown grows with the falling speed up to its cap" {
     const p = default_params;
-    try testing.expectApproxEqAbs(1 - p.landing_slowdown, landingScale(&p, p.landing_recovery_seconds), 1e-6);
-    try testing.expectApproxEqAbs(1 - p.landing_slowdown / 2, landingScale(&p, p.landing_recovery_seconds / 2), 1e-6);
-    try testing.expectEqual(1, landingScale(&p, 0));
+    try testing.expectEqual(0, landingSlowdown(&p, 0));
+    try testing.expectEqual(0, landingSlowdown(&p, -3));
+    try testing.expectApproxEqAbs(p.landing_slowdown / 2, landingSlowdown(&p, p.landing_slowdown_speed / 2), 1e-6);
+    try testing.expectEqual(p.landing_slowdown, landingSlowdown(&p, p.landing_slowdown_speed));
+    try testing.expectEqual(p.landing_slowdown, landingSlowdown(&p, 40));
+}
+
+test "the landing slowdown fades at a fixed rate and is gone without a recovery time" {
+    const p = default_params;
+    const full = p.landing_slowdown;
+    try testing.expectApproxEqAbs(full / 2, recoverLanding(&p, full, p.landing_recovery_seconds / 2), 1e-6);
+    try testing.expectEqual(0, recoverLanding(&p, full, p.landing_recovery_seconds));
+    try testing.expectEqual(0, recoverLanding(&p, full / 4, p.landing_recovery_seconds / 2));
 
     var instant = p;
     instant.landing_recovery_seconds = 0;
-    try testing.expectEqual(1, landingScale(&instant, 0));
+    try testing.expectEqual(0, recoverLanding(&instant, full, 0));
 }
