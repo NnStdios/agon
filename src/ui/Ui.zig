@@ -57,6 +57,9 @@ input: Input = .{},
 size: renderer.scaling.Size = .{ .width = 0, .height = 0 },
 /// The primary button was down in the previous frame.
 was_down: bool = false,
+/// How every corner curves: 2 circular, about 4 a squircle; see
+/// `renderer.DrawList.CornerRadius.power`.
+corner_power: f32 = 2,
 
 /// A layout instance that measures and draws text through `shaper`, which
 /// must outlive it.
@@ -110,7 +113,7 @@ pub fn begin(ui: *Ui, size: renderer.scaling.Size, input: Input) void {
 /// text elements must stay valid until this returns.
 pub fn end(ui: *Ui, list: *renderer.DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas) GlyphAtlas.Error!void {
     std.debug.assert(zclay.getCurrentContext() == ui.context);
-    try clay_render.draw(zclay.endLayout(), list, gfx, atlas, ui.measure.shaper);
+    try clay_render.draw(zclay.endLayout(), list, gfx, atlas, ui.measure.shaper, ui.corner_power);
 }
 
 /// Whether the element `id` was clicked this frame: the primary button

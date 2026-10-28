@@ -18,6 +18,7 @@ struct VertexInput
     [[vk::location(5)]] float2 half_size : TEXCOORD3;
     [[vk::location(6)]] float4 corner_radius : TEXCOORD4;
     [[vk::location(7)]] float4 border : TEXCOORD5;
+    [[vk::location(8)]] float corner_power : TEXCOORD6;
 };
 
 // Must match `QuadConstants` in src/renderer/vulkan/Backend.zig.
@@ -48,6 +49,8 @@ struct VertexOutput
     nointerpolation float4 corner_radius : TEXCOORD4;
     // Left, right, top, bottom; all zero fills the shape.
     nointerpolation float4 border : TEXCOORD5;
+    // 2 is a circular corner, higher squarer (a superellipse).
+    nointerpolation float corner_power : TEXCOORD6;
 };
 
 [shader("vertex")]
@@ -62,17 +65,25 @@ VertexOutput vertexMain(VertexInput input)
     output.half_size = input.half_size;
     output.corner_radius = input.corner_radius;
     output.border = input.border;
+    output.corner_power = input.corner_power;
     return output;
 }
 
+// Length of `v` (both parts >= 0) in the p-norm; 2 is the usual length.
+float powerLength(float2 v, float power)
+{
+    return pow(pow(v.x, power) + pow(v.y, power), 1.0 / power);
+}
+
 // Distance from `p` (relative to the box's centre, +Y down) to the edge of
-// a box with rounded corners; negative inside.
-float roundedBoxDistance(float2 p, float2 half_size, float4 corner_radius)
+// a box with rounded corners; negative inside. Corners other than circular
+// give an approximate distance, close enough for a one-pixel edge.
+float roundedBoxDistance(float2 p, float2 half_size, float4 corner_radius, float power)
 {
     float r = p.x < 0.0 ? (p.y < 0.0 ? corner_radius.x : corner_radius.w)
                         : (p.y < 0.0 ? corner_radius.y : corner_radius.z);
     float2 q = abs(p) - half_size + r;
-    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+    return min(max(q.x, q.y), 0.0) + powerLength(max(q, 0.0), power) - r;
 }
 
 // How much of a pixel `distance` content pixels from an edge is inside it.
@@ -83,7 +94,7 @@ float coverage(float distance, float pixel)
 
 float shapeCoverage(VertexOutput input, float pixel)
 {
-    float outer = coverage(roundedBoxDistance(input.local, input.half_size, input.corner_radius), pixel);
+    float outer = coverage(roundedBoxDistance(input.local, input.half_size, input.corner_radius, input.corner_power), pixel);
     float4 b = input.border;
     if (all(b == 0.0))
         return outer;
@@ -93,7 +104,7 @@ float shapeCoverage(VertexOutput input, float pixel)
     float2 inner_centre = float2(b.x - b.y, b.z - b.w) * 0.5;
     float4 thickest = float4(max(b.x, b.z), max(b.y, b.z), max(b.y, b.w), max(b.x, b.w));
     float4 inner_radius = min(max(input.corner_radius - thickest, 0.0), min(inner_half.x, inner_half.y));
-    float hole = coverage(roundedBoxDistance(input.local - inner_centre, inner_half, inner_radius), pixel);
+    float hole = coverage(roundedBoxDistance(input.local - inner_centre, inner_half, inner_radius, input.corner_power), pixel);
     return outer * (1.0 - hole);
 }
 

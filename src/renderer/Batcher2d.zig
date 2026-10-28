@@ -26,6 +26,8 @@ pub const Vertex = extern struct {
     /// Top-left, top-right, bottom-right, bottom-left; each at most the
     /// smaller of `half_size`.
     corner_radius: [4]f32,
+    /// `DrawList.CornerRadius.power`, clamped to its range.
+    corner_power: f32,
     /// Left, right, top, bottom outline widths; all zero fills the shape.
     border: [4]f32,
 };
@@ -87,6 +89,7 @@ pub fn build(batcher: *Batcher2d, list: *const DrawList, slots: anytype) std.mem
                 .local = .{ (corner[0] - 0.5) * quad.rect.width, (corner[1] - 0.5) * quad.rect.height },
                 .half_size = half_size,
                 .corner_radius = radius,
+                .corner_power = std.math.clamp(quad.corner_radius.power, DrawList.CornerRadius.power_min, DrawList.CornerRadius.power_max),
                 .border = border,
             });
         }
@@ -226,7 +229,9 @@ test "rounded quads and borders carry their shape, radii reduced to fit" {
     defer list.deinit();
     try list.quad(.{ .x = 0, .y = 0, .width = 8, .height = 8 }, .{ 1, 1, 1, 1 });
     try list.roundedQuad(.{ .x = 10, .y = 20, .width = 100, .height = 30 }, .{ 1, 1, 1, 1 }, .{ .top_left = 4, .top_right = 40, .bottom_right = -2, .bottom_left = 15 });
-    try list.border(.{ .x = 0, .y = 0, .width = 50, .height = 50 }, .{ 1, 1, 1, 1 }, .all(6), .{ .left = 1, .right = 2, .top = 3, .bottom = 4 });
+    var squircle: DrawList.CornerRadius = .all(6);
+    squircle.power = 40;
+    try list.border(.{ .x = 0, .y = 0, .width = 50, .height = 50 }, .{ 1, 1, 1, 1 }, squircle, .{ .left = 1, .right = 2, .top = 3, .bottom = 4 });
     try list.border(.{ .x = 0, .y = 0, .width = 50, .height = 50 }, .{ 1, 1, 1, 1 }, .all(6), .{});
     var batcher = init(std.testing.allocator);
     defer batcher.deinit();
@@ -241,6 +246,7 @@ test "rounded quads and borders carry their shape, radii reduced to fit" {
     const rounded = v[vertices_per_quad .. 2 * vertices_per_quad];
     try std.testing.expectEqual([2]f32{ 50, 15 }, rounded[0].half_size);
     try std.testing.expectEqual([4]f32{ 4, 15, 0, 15 }, rounded[0].corner_radius);
+    try std.testing.expectEqual(2, rounded[0].corner_power);
     try std.testing.expectEqual([2]f32{ -50, -15 }, rounded[0].local);
     try std.testing.expectEqual([2]f32{ -50, 15 }, rounded[1].local);
     try std.testing.expectEqual([2]f32{ 50, 15 }, rounded[2].local);
@@ -248,6 +254,7 @@ test "rounded quads and borders carry their shape, radii reduced to fit" {
     const outline = v[2 * vertices_per_quad ..];
     try std.testing.expectEqual([4]f32{ 1, 2, 3, 4 }, outline[0].border);
     try std.testing.expectEqual([4]f32{ 6, 6, 6, 6 }, outline[0].corner_radius);
+    try std.testing.expectEqual(DrawList.CornerRadius.power_max, outline[0].corner_power);
     try std.testing.expectEqual(1, batcher.batches.items.len);
 }
 

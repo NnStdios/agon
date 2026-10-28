@@ -258,7 +258,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Files: `src/ui/widgets/` (one file per widget), `src/ui/Theme.zig`, `src/ui/Ui.zig`, `src/ui/SmoothScroll.zig`.
   - Do: immediate-mode widgets declared through Clay, each a function that takes an id and the value it edits and says whether the value changed: button, toggle, slider (drag, or click to jump; snaps to a step; shows its value), choice (a drop-down list in a Clay floating element), number and text fields (on `LineEdit`), tabs, and a tooltip shown after hovering a moment.
   - Do: pointer capture in `Ui`: the widget the button went down on keeps the pointer until release, so a slider keeps dragging when the cursor leaves it.
-  - Do: one `Theme` with every colour, size, spacing, radius, and font size the widgets use.
+  - Do: one `Theme` with every colour, size, spacing, corner radius, and font size the widgets use, plus the corner power it sets on `Ui.corner_power` (2 circular, about 4 a squircle, like Hyprland's `rounding_power`). Keep it plain data with defaults, so a user theme file can later override any value.
   - Do: scroll containers eased with `src/ui/SmoothScroll.zig`, as the console does; `Ui.begin` passes wheel notches to Clay as instant jumps.
   - Do: remove `src/ui/TestScreen.zig`; nothing draws it since 4.12.
   - Done when: tests for slider value-to-position mapping, step snapping, clamping, and drag capture, number field parsing and range rejection, and choice selection; the human tries each widget.

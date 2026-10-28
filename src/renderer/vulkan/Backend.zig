@@ -456,6 +456,7 @@ const vertex_attributes = [_]vk.VertexInputAttributeDescription{
     .{ .location = 5, .binding = 0, .format = .r32g32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "half_size") },
     .{ .location = 6, .binding = 0, .format = .r32g32b32a32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "corner_radius") },
     .{ .location = 7, .binding = 0, .format = .r32g32b32a32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "border") },
+    .{ .location = 8, .binding = 0, .format = .r32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "corner_power") },
 };
 
 /// Batches `list` and copies its vertices into the current frame's

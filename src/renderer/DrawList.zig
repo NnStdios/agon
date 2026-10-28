@@ -33,6 +33,13 @@ pub const CornerRadius = struct {
     top_right: f32 = 0,
     bottom_right: f32 = 0,
     bottom_left: f32 = 0,
+    /// The corners' curve: 2 is a circular arc, higher is squarer (about
+    /// 4 is a squircle), lower bends inward toward a straight bevel at 1.
+    /// Clamped to `power_min`..`power_max`.
+    power: f32 = 2,
+
+    pub const power_min = 1;
+    pub const power_max = 10;
 
     /// Square corners.
     pub const square: CornerRadius = .{};
