@@ -17,6 +17,20 @@ pub fn floorAndWall(allocator: std.mem.Allocator) !CollisionWorld {
     return world;
 }
 
+/// Height of the ceiling in `lowCeiling`: room to duck, not to stand.
+pub const ceiling_height = 1.3;
+
+/// The `floorAndWall` floor without the wall, and a ceiling facing down at
+/// `ceiling_height` over z ≥ 0. Free with `deinit`.
+pub fn lowCeiling(allocator: std.mem.Allocator) !CollisionWorld {
+    var world: CollisionWorld = .init(allocator);
+    errdefer world.deinit();
+    const h = ceiling_height;
+    try addQuad(&world, .{ v(-50, 0, -50), v(-50, 0, 50), v(50, 0, 50), v(50, 0, -50) });
+    try addQuad(&world, .{ v(50, h, 0), v(50, h, 50), v(-50, h, 50), v(-50, h, 0) });
+    return world;
+}
+
 /// A plane through the origin rising along +Z at `degrees`, facing up and
 /// toward −Z. Free with `deinit`.
 pub fn slope(allocator: std.mem.Allocator, degrees: f32) !CollisionWorld {

@@ -34,6 +34,7 @@ test {
     _ = @import("movement/air.zig");
     _ = @import("movement/jump.zig");
     _ = @import("movement/InputBuffer.zig");
+    _ = @import("movement/duck.zig");
     _ = @import("ecs/sparse_set.zig");
     _ = @import("ecs/ecs.zig");
 }

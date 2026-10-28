@@ -73,6 +73,12 @@ jump_coyote_ticks: u16 = 0,
 
 /// Time from standing to fully ducked on the ground, s.
 duck_seconds: f32 = 0.4,
+/// Unducking in the air just before landing lands as if at zero falling
+/// speed: no landing slowdown and no fall damage.
+crouchbug: bool = true,
+/// Ticks before the landing tick that an unduck in the air still counts
+/// as a crouchbug; 0 counts only an unduck on the landing tick itself.
+crouchbug_ticks: u16 = 0,
 /// Collision capsule radius, m.
 hull_radius: f32 = 0.4,
 /// Standing collision height, m.
@@ -126,7 +132,9 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .jump_buffer_ticks = .{ .description = "Ticks an early jump press still fires on landing; 0 = landing tick only" },
     .jump_late_ticks = .{ .description = "Ticks after landing a jump still keeps full speed" },
     .jump_coyote_ticks = .{ .description = "Ticks after walking off an edge a jump still fires" },
-    .duck_seconds = .{ .description = "Time from standing to fully ducked (s)" },
+    .duck_seconds = .{ .description = "Time from standing to fully ducked (s)", .max = 10 },
+    .crouchbug = .{ .description = "Unducking in the air just before landing lands softly" },
+    .crouchbug_ticks = .{ .description = "Ticks before landing an unduck still lands softly; 0 = landing tick only" },
     .hull_radius = .{ .description = "Collision capsule radius (m)", .min = 0.05 },
     .standing_height = .{ .description = "Standing collision height (m)", .min = 0.01 },
     .ducked_height = .{ .description = "Ducked collision height (m)", .min = 0.01 },

@@ -82,6 +82,7 @@ Agon's cvars are the `MovementParams` fields with an `sv_` prefix (see
 | bunnyhop cap (fixed 1.2 × maxspeed, keeps 0.65) | `sv_bhop_cap_scale`, `sv_bhop_cap_kept` | unchanged | 1.2, 0.65 |
 | jump stamina (fixed) | `sv_landing_slowdown`, `sv_landing_slowdown_speed`, `sv_landing_recovery_seconds` | — | 0.19, —, 1.315 |
 | duck time (fixed 0.4 s) | `sv_duck_seconds` | unchanged | 0.4 |
+| crouchbug / jumpbug (an engine quirk) | `sv_crouchbug`, `sv_crouchbug_ticks` | — | on, — |
 
 Values marked "fixed" are hard-coded in CS (servers change them only
 through plugins); in Agon they are ordinary cvars. Agon's own defaults are

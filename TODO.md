@@ -218,7 +218,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: keep `ground.find` from snapping a player who is moving up (a jump) back onto the ground.
   - Done when: tests: jump height matches `jump_speed² / (2 × gravity)`, landing then jumping, autohop on and off, buffering window edges (just inside, just outside), identical results for identical inputs.
 
-- [ ] **4.9 Movement: duck**
+- [x] **4.9 Movement: duck**
   - Files: `src/sim/movement/duck.zig`.
   - Do: duck state machine (standing, ducking, ducked, unducking; duck in the air; blocked unduck when there is no room), hull size changes via `CollisionWorld`, speed effects from params.
   - Do: crouchbug: a player falling ducked who unducks at the right moment, with the ground within the legs' reach, lands as if at zero falling speed, so with no landing slowdown and no fall damage; make its timing window a `MovementParams` value.
@@ -517,7 +517,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 
 - [ ] **10.5 Dedicated server configuration**
   - Files: `src/server/ServerConfig.zig`, `doc/SERVER.md`.
-  - Do: a documented server config file covering tick rate, max players, module list, map rotation, and movement overrides. Tick rate and max players feed `World.Config`. Link `doc/CS_CONVERSION.md` from `doc/SERVER.md` for operators porting CS configs. Movement overrides: apply module tables with `MovementParams.set`, pass the result to `MovementParams.registerCvars` as the base, and build the world's params with `MovementParams.fromCvars` after the config file and environment load. Add `sv_jump_buffer_seconds`, `sv_jump_late_seconds`, and `sv_jump_coyote_seconds` mirrors of the three `_ticks` cvars: setting one sets the other through cvar callbacks, converted at `sv_tickrate` and rounded to whole ticks; the tick values stay fixed when the tick rate changes, and the seconds mirrors are recomputed from them.
+  - Do: a documented server config file covering tick rate, max players, module list, map rotation, and movement overrides. Tick rate and max players feed `World.Config`. Link `doc/CS_CONVERSION.md` from `doc/SERVER.md` for operators porting CS configs. Movement overrides: apply module tables with `MovementParams.set`, pass the result to `MovementParams.registerCvars` as the base, and build the world's params with `MovementParams.fromCvars` after the config file and environment load. Add `sv_jump_buffer_seconds`, `sv_jump_late_seconds`, `sv_jump_coyote_seconds`, and `sv_crouchbug_seconds` mirrors of the four `_ticks` cvars: setting one sets the other through cvar callbacks, converted at `sv_tickrate` and rounded to whole ticks; the tick values stay fixed when the tick rate changes, and the seconds mirrors are recomputed from them.
   - Done when: a server is fully configured from config and environment alone.
 
 - [ ] **10.6 Remote admin console**

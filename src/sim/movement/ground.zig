@@ -6,10 +6,9 @@ const Vec3 = @import("core").math.Vec3;
 const CollisionWorld = @import("physics").CollisionWorld;
 const MovementParams = @import("../MovementParams.zig");
 
-/// The ground probe is the player capsule shrunk by this much (metres), so
-/// it starts clear of floors and walls the capsule rests up to 5 mm inside
-/// (Box3D's slop), and then swept down past that distance.
-const ground_skin = 0.01;
+/// How much (m) probes shrink the player capsule by, so they start clear
+/// of floors and walls it rests up to 5 mm inside (Box3D's slop).
+pub const skin = 0.01;
 /// How far below the feet ground still counts, m (2 CS units).
 const ground_probe_distance = 0.05;
 
@@ -47,13 +46,13 @@ pub const Ground = struct {
 /// `max_slope_degrees`. Accepts a capsule resting inside the floor or a
 /// wall by up to Box3D's 5 mm slop.
 pub fn find(collision: *const CollisionWorld, capsule: CollisionWorld.Capsule, position: Vec3, params: *const MovementParams) ?Ground {
-    std.debug.assert(capsule.radius > ground_skin);
+    std.debug.assert(capsule.radius > skin);
     var probe = capsule;
-    probe.radius -= ground_skin;
-    const drop: Vec3 = .{ .x = 0, .y = -(ground_skin + ground_probe_distance), .z = 0 };
+    probe.radius -= skin;
+    const drop: Vec3 = .{ .x = 0, .y = -(skin + ground_probe_distance), .z = 0 };
     const hit = collision.castShape(.{ .capsule = probe }, position, drop) orelse return null;
     if (hit.normal.y < minWalkableNormalY(params)) return null;
-    const lift: Vec3 = .{ .x = 0, .y = ground_skin, .z = 0 };
+    const lift: Vec3 = .{ .x = 0, .y = skin, .z = 0 };
     return .{ .position = position.add(drop.scale(hit.fraction)).add(lift), .normal = hit.normal };
 }
 
