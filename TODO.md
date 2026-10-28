@@ -256,7 +256,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: packet sequence numbers, ack bitfield, RTT estimate, an unreliable send path. `LossyTransport` wraps any transport to simulate loss, latency, reordering, and duplication for tests.
   - Done when: tests show acks are correct under loss, reordering, and duplication, and old or duplicate packets are dropped.
 
-- [ ] **5.3 Channel: reliable messages**
+- [x] **5.3 Channel: reliable messages**
   - Files: `src/net/ReliableQueue.zig`.
   - Do: reliable, ordered messages on top of the channel with retransmit, and fragmenting for messages larger than the MTU.
   - Do: record which messages went in each packet by the sequence `Channel.send` returns, mark them delivered from `Received.newly_acked`, and resend after `rtt.smoothed + 4 * rtt.variation` (with a floor) when a packet is not acked.
@@ -273,6 +273,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Files: `src/net/ServerConnection.zig`, `src/net/ClientConnection.zig`, `src/net/handshake.zig`.
   - Do: connect flow using the token, timeouts, clean disconnect. The handshake carries tick rate, map name, and the list of required modules with hashes.
   - Do: the handshake carries `net.protocol_version` and refuses a mismatch with a clear message. Keep a connection sending (empty `Channel` packets carry acks) at a minimum rate so acks and the round trip stay fresh while idle.
+  - Do: send handshake and other reliable data through `ReliableQueue`, and drop the connection when its `read` returns an error. The reliable resend wait leaves out the peer's ack delay, so keep both sides' minimum send rate at or above 50 Hz (`ReliableQueue.resend_delay_min`), or fragments get resent before their ack can arrive.
   - Done when: a client connects to a server on localhost and receives handshake data; tests cover timeouts and disconnects using the lossy transport.
 
 - [ ] **5.6 Replication: components and full snapshots**

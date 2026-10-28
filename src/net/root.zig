@@ -23,6 +23,9 @@ pub const RoundTripTime = @import("RoundTripTime.zig");
 /// An unreliable packet stream with one peer: sequences, acks, and the round trip.
 pub const Channel = @import("Channel.zig");
 
+/// Reliable, ordered messages carried inside channel packets.
+pub const ReliableQueue = @import("ReliableQueue.zig");
+
 /// The version of every on-wire format; bump it on any change. The handshake
 /// refuses a mismatch and packet authentication binds it.
 pub const protocol_version: u32 = 1;
@@ -35,4 +38,5 @@ test {
     _ = @import("sequence.zig");
     _ = @import("RoundTripTime.zig");
     _ = @import("Channel.zig");
+    _ = @import("ReliableQueue.zig");
 }
