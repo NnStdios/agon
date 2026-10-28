@@ -31,6 +31,9 @@ test {
     _ = @import("MovementParams.zig");
     _ = @import("movement/PlayerMover.zig");
     _ = @import("movement/ground.zig");
+    _ = @import("movement/air.zig");
+    _ = @import("movement/jump.zig");
+    _ = @import("movement/InputBuffer.zig");
     _ = @import("ecs/sparse_set.zig");
     _ = @import("ecs/ecs.zig");
 }

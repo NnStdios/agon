@@ -6,7 +6,10 @@ const CollisionWorld = @import("physics").CollisionWorld;
 const InputCommand = @import("../InputCommand.zig").InputCommand;
 const MovementParams = @import("../MovementParams.zig");
 const PlayerState = @import("PlayerState.zig").PlayerState;
+const InputBuffer = @import("InputBuffer.zig").InputBuffer;
+const air = @import("air.zig");
 const ground = @import("ground.zig");
+const jump = @import("jump.zig");
 
 /// The rules and world a tick of movement runs against. Cheap to build per
 /// tick; holds no state between ticks, so the same `PlayerState` and
@@ -18,34 +21,59 @@ collision: *const CollisionWorld,
 /// Length of one tick, s.
 tick_seconds: f32,
 
-/// `state` one tick later under `cmd`. On the ground the player accelerates
-/// toward the wished velocity after friction; in the air only gravity acts.
+/// `state` one tick later under `cmd`. A jump fires first, so a jump on
+/// the landing tick skips friction. On the ground the player accelerates
+/// toward the wished velocity after friction; in the air under gravity with
+/// air acceleration.
 pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerState {
     const params = mover.params;
-    const half_gravity = params.gravity * mover.tick_seconds / 2;
+    const seconds = mover.tick_seconds;
+    const half_gravity = params.gravity * seconds / 2;
+    const landing_scale = jump.landingScale(params, state.landing_recovery_left);
+    const wish = wishVelocity(cmd, params);
+
+    var next = state;
+    if (cmd.presses.jump > 0) next.jump_buffer.press(InputBuffer.windowTicks(params.jump_buffer_seconds, seconds));
     var velocity = state.velocity;
-    if (state.on_ground) {
-        const wish = wishVelocity(cmd, params);
-        velocity = ground.applyFriction(velocity, params, mover.tick_seconds);
-        velocity = ground.accelerate(velocity, wish.dir, wish.speed, params.ground_accel, mover.tick_seconds);
+    if (next.on_ground and jump.isWanted(next.jump_buffer, cmd, params)) {
+        velocity = jump.takeOff(velocity, params, landing_scale);
+        next.jump_buffer.consume();
+        next.on_ground = false;
+        next.jumped = true;
+    }
+    if (next.on_ground) {
+        velocity = ground.applyFriction(velocity, params, seconds);
+        velocity = ground.accelerate(velocity, wish.dir, wish.speed * landing_scale, params.ground_accel, seconds);
         velocity.y = 0;
     } else {
         // Half the gravity before the move and half after integrates a fall exactly.
         velocity.y -= half_gravity;
+        velocity = air.accelerate(velocity, wish.dir, wish.speed, params, seconds);
     }
     velocity = clampComponents(velocity, params.max_velocity);
 
     const capsule = standingCapsule(params);
-    const move = mover.collision.moveCapsule(capsule, state.position, velocity.scale(mover.tick_seconds), velocity);
-    var next: PlayerState = .{ .position = move.position, .velocity = move.velocity };
-    if (!state.on_ground) next.velocity.y -= half_gravity;
+    const move = mover.collision.moveCapsule(capsule, state.position, velocity.scale(seconds), velocity);
+    next.position = move.position;
+    next.velocity = move.velocity;
+    if (!next.on_ground) next.velocity.y -= half_gravity;
+    next.landing_recovery_left = @max(state.landing_recovery_left - seconds, 0);
 
-    if (ground.find(mover.collision, capsule, next.position, params)) |found| {
-        next.position = found.position;
-        next.velocity.y = 0;
-        next.on_ground = true;
+    const rising = !next.on_ground and next.velocity.y > 0;
+    next.on_ground = false;
+    if (!rising) {
+        if (ground.find(mover.collision, capsule, next.position, params)) |found| land(&next, found.position, params);
     }
+    next.jump_buffer.advance();
     return next;
+}
+
+fn land(state: *PlayerState, position: Vec3, params: *const MovementParams) void {
+    state.position = position;
+    state.velocity.y = 0;
+    state.on_ground = true;
+    if (state.jumped) state.landing_recovery_left = params.landing_recovery_seconds;
+    state.jumped = false;
 }
 
 const Wish = struct {
@@ -97,6 +125,12 @@ const quarter_turn = 1 << 14;
 
 fn horizontalSpeed(state: PlayerState) f32 {
     return v(state.velocity.x, 0, state.velocity.z).length();
+}
+
+const jump_press: InputCommand = .{ .buttons = .{ .jump = true }, .presses = .{ .jump = 1 } };
+
+fn tookOff(before: PlayerState, after: PlayerState) bool {
+    return before.on_ground and !after.on_ground and after.velocity.y > 0;
 }
 
 fn run(mover: PlayerMover, start: PlayerState, cmd: InputCommand, ticks: usize) PlayerState {
@@ -203,30 +237,142 @@ test "a player walking into a wall stays on the ground and stops at it" {
     try testing.expectApproxEqAbs(0, state.velocity.x, 1e-3);
 }
 
+test "a jump peaks at jump_speed² / (2 × gravity) and is not snapped back to the ground" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    var state = mover.step(.{ .on_ground = true }, jump_press);
+    try testing.expect(!state.on_ground);
+    try testing.expect(state.position.y > 0);
+
+    var peak: f32 = 0;
+    while (!state.on_ground) {
+        state = mover.step(state, .{});
+        peak = @max(peak, state.position.y);
+    }
+    const height = default_params.jump_speed * default_params.jump_speed / (2 * default_params.gravity);
+    try testing.expectApproxEqAbs(height, peak, 0.01);
+    try testing.expectApproxEqAbs(0, state.position.y, 0.006);
+
+    const fast_ticks: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = 1.0 / 1000.0 };
+    const first_tick = fast_ticks.step(.{ .on_ground = true }, jump_press);
+    try testing.expect(!first_tick.on_ground);
+    try testing.expect(first_tick.velocity.y > 0);
+}
+
+test "jumping on the landing tick skips friction and takes off slowed by the landing" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    const run_speed = default_params.run_speed;
+    var state = mover.step(.{ .position = v(0, 0, -40), .velocity = v(0, 0, run_speed), .on_ground = true }, jump_press);
+    try testing.expectApproxEqAbs(default_params.jump_speed - default_params.gravity * seconds_per_tick, state.velocity.y, 1e-4);
+    while (!state.on_ground) state = mover.step(state, .{});
+    try testing.expectApproxEqAbs(run_speed, state.velocity.z, 1e-4);
+    try testing.expectEqual(default_params.landing_recovery_seconds, state.landing_recovery_left);
+    try testing.expect(!state.jumped);
+
+    const again = mover.step(state, jump_press);
+    try testing.expect(tookOff(state, again));
+    try testing.expectApproxEqAbs(run_speed, again.velocity.z, 1e-4);
+    const slowed = default_params.jump_speed * (1 - default_params.landing_slowdown);
+    try testing.expectApproxEqAbs(slowed - default_params.gravity * seconds_per_tick, again.velocity.y, 1e-3);
+}
+
+test "landing from a fall starts no landing slowdown" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    var state: PlayerState = .{ .position = v(0, 1, 0) };
+    while (!state.on_ground) state = mover.step(state, .{});
+    try testing.expectEqual(0, state.landing_recovery_left);
+    try testing.expectApproxEqAbs(default_params.jump_speed - default_params.gravity * seconds_per_tick, mover.step(state, jump_press).velocity.y, 1e-4);
+}
+
+fn countTakeOffsHoldingJump(params: *const MovementParams, world: *const CollisionWorld) usize {
+    const mover: PlayerMover = .{ .params = params, .collision = world, .tick_seconds = seconds_per_tick };
+    var state: PlayerState = .{ .on_ground = true };
+    var take_offs: usize = 0;
+    for (0..300) |i| {
+        const cmd: InputCommand = if (i == 0) jump_press else .{ .buttons = .{ .jump = true } };
+        const next = mover.step(state, cmd);
+        if (tookOff(state, next)) take_offs += 1;
+        state = next;
+    }
+    return take_offs;
+}
+
+test "holding jump hops again on landing only with autohop on" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    try testing.expectEqual(1, countTakeOffsHoldingJump(&default_params, &world));
+    var autohop = default_params;
+    autohop.autohop = true;
+    try testing.expect(countTakeOffsHoldingJump(&autohop, &world) >= 3);
+}
+
+/// Drops the player from 1 m with one jump press on tick `press_tick`, and
+/// reports whether it jumped after landing.
+fn jumpsAfterPressAt(mover: PlayerMover, press_tick: usize) bool {
+    var state: PlayerState = .{ .position = v(0, 1, 0) };
+    for (0..256) |i| {
+        const next = mover.step(state, if (i == press_tick) jump_press else .{});
+        if (tookOff(state, next)) return true;
+        state = next;
+    }
+    return false;
+}
+
+fn landingTick(mover: PlayerMover) usize {
+    var state: PlayerState = .{ .position = v(0, 1, 0) };
+    var i: usize = 0;
+    while (!state.on_ground) : (i += 1) state = mover.step(state, .{});
+    return i - 1;
+}
+
+test "a buffered jump fires on landing only within the buffer window" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    for ([_]u16{ 0, 10 }) |window| {
+        var params = default_params;
+        params.jump_buffer_seconds = @as(f32, @floatFromInt(window)) * seconds_per_tick;
+        const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
+        const first_ground_tick = landingTick(mover) + 1;
+        try testing.expect(jumpsAfterPressAt(mover, first_ground_tick - window));
+        try testing.expect(!jumpsAfterPressAt(mover, first_ground_tick - window - 1));
+    }
+}
+
 test "identical inputs give identical states" {
     var world_a = try geometry.floorAndWall(testing.allocator);
     defer world_a.deinit();
     var world_b = try geometry.floorAndWall(testing.allocator);
     defer world_b.deinit();
-    const mover_a: PlayerMover = .{ .params = &default_params, .collision = &world_a, .tick_seconds = seconds_per_tick };
-    const mover_b: PlayerMover = .{ .params = &default_params, .collision = &world_b, .tick_seconds = seconds_per_tick };
-    var commands: [512]InputCommand = undefined;
+    var params = default_params;
+    params.jump_buffer_seconds = 0.1;
+    const mover_a: PlayerMover = .{ .params = &params, .collision = &world_a, .tick_seconds = seconds_per_tick };
+    const mover_b: PlayerMover = .{ .params = &params, .collision = &world_b, .tick_seconds = seconds_per_tick };
+    var commands: [1024]InputCommand = undefined;
     var prng: std.Random.DefaultPrng = .init(7);
     const random = prng.random();
     for (&commands) |*cmd| cmd.* = .{
         .forward = random.intRangeAtMost(i8, -127, 127),
         .side = random.intRangeAtMost(i8, -127, 127),
         .yaw = random.int(u16),
-        .buttons = .{ .walk = random.boolean() },
+        .buttons = .{ .walk = random.boolean(), .jump = random.uintLessThan(u8, 4) == 0 },
+        .presses = .{ .jump = if (random.uintLessThan(u8, 16) == 0) 1 else 0 },
     };
 
     const start: PlayerState = .{ .position = v(0, 0.5, 0) };
     var a = start;
     var b = start;
+    var take_offs: usize = 0;
     for (commands) |cmd| {
-        a = mover_a.step(a, cmd);
+        const next = mover_a.step(a, cmd);
+        if (tookOff(a, next)) take_offs += 1;
+        a = next;
         b = mover_b.step(b, cmd);
         try testing.expectEqual(a, b);
     }
-    try testing.expect(a.on_ground);
+    try testing.expect(take_offs > 0);
 }

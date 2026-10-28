@@ -212,7 +212,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: ground detection must accept the player resting up to 5 mm inside the floor (Box3D's mover slop, see `doc/ZIG_NOTES.md`).
   - Done when: headless tests with scripted inputs: standing still, accelerating to the cap, friction stopping, results identical for identical inputs. (Feel is judged by the human at step 10.2.)
 
-- [ ] **4.8 Movement: air, jump, input buffering**
+- [x] **4.8 Movement: air, jump, input buffering**
   - Files: `src/sim/movement/air.zig`, `jump.zig`, `InputBuffer.zig`.
   - Do: air acceleration and speed rules, jump (including the tick-of-landing rules driven by params), autohop on/off, and buffering of jump/wheel events with a configurable window, deterministic per tick.
   - Do: keep `ground.find` from snapping a player who is moving up (a jump) back onto the ground.
