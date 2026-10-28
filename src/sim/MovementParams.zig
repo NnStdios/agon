@@ -46,8 +46,8 @@ edge_friction_drop: f32 = 0.85,
 /// `jump_speed² / (2 × gravity)`: 1.16 m with the defaults.
 jump_speed: f32 = 6.8,
 /// Jumping with horizontal speed above this many run speeds triggers the
-/// bunnyhop cap; 0 disables it.
-bhop_cap_scale: f32 = 1.2,
+/// bunnyhop cap; 0 disables it. Off by default, as in CS:S; CS 1.6 uses 1.2.
+bhop_cap_scale: f32 = 0,
 /// When the bunnyhop cap triggers, horizontal speed drops to this fraction
 /// of the cap.
 bhop_cap_kept: f32 = 0.65,

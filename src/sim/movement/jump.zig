@@ -71,18 +71,18 @@ test "take-off sets the jump speed and keeps horizontal speed under the cap" {
     try testing.expectApproxEqAbs(default_params.jump_speed * 0.5, takeOff(.zero, &default_params, 0.5).y, 1e-6);
 }
 
-test "the bunnyhop cap cuts horizontal speed and can be disabled" {
-    const cap = default_params.bhop_cap_scale * default_params.run_speed;
-    const capped = takeOff(v(0, 0, 10), &default_params, 1);
-    try testing.expectApproxEqAbs(cap * default_params.bhop_cap_kept, capped.z, 1e-5);
+test "the bunnyhop cap cuts horizontal speed and is off by default" {
+    var capped_params = default_params;
+    capped_params.bhop_cap_scale = 1.2;
+    const cap = capped_params.bhop_cap_scale * capped_params.run_speed;
+    const capped = takeOff(v(0, 0, 10), &capped_params, 1);
+    try testing.expectApproxEqAbs(cap * capped_params.bhop_cap_kept, capped.z, 1e-5);
     try testing.expectEqual(0, capped.x);
 
-    const at_cap = takeOff(v(cap, 0, 0), &default_params, 1);
+    const at_cap = takeOff(v(cap, 0, 0), &capped_params, 1);
     try testing.expectEqual(cap, at_cap.x);
 
-    var uncapped = default_params;
-    uncapped.bhop_cap_scale = 0;
-    try testing.expectEqual(10, takeOff(v(0, 0, 10), &uncapped, 1).z);
+    try testing.expectEqual(10, takeOff(v(0, 0, 10), &default_params, 1).z);
 }
 
 test "the landing slowdown is free below the min speed and grows to its cap at the max speed" {

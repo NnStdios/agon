@@ -80,7 +80,7 @@ Agon's cvars are the `MovementParams` fields with an `sv_` prefix (see
 | weapon max speed (knife 250) | `sv_run_speed` | × 0.0254 | 250 → 6.35 |
 | air wish speed cap (fixed 30) | `sv_air_speed_cap` | × 0.0254 | 30 → 0.762 |
 | jump speed (fixed 268.3) | `sv_jump_speed` | × 0.0254 | 268.3 → 6.816 |
-| bunnyhop cap (fixed 1.2 × maxspeed, keeps 0.65) | `sv_bhop_cap_scale`, `sv_bhop_cap_kept` | unchanged | 1.2, 0.65 |
+| bunnyhop cap (fixed 1.2 × maxspeed, keeps 0.65) | `sv_bhop_cap_scale`, `sv_bhop_cap_kept` | unchanged | 1.2, 0.65 (Agon: off by default, as in CS:S) |
 | jump stamina (fixed) | `sv_landing_slowdown`, `sv_landing_slowdown_min_speed`, `sv_landing_slowdown_max_speed`, `sv_landing_recovery_seconds` | — | 0.19, —, —, 1.315 |
 | duck time (fixed 0.4 s) | `sv_duck_seconds` | unchanged | 0.4 |
 | unduck time (instant) | `sv_unduck_seconds` | — | 0 |
@@ -93,8 +93,8 @@ rounded versions of the right-hand column.
 
 Example: a surf server running `sv_airaccelerate 150`,
 `sv_maxvelocity 3500`, and `sv_gravity 800` becomes `sv_air_accel 150`,
-`sv_max_velocity 88.9`, and `sv_gravity 20.32`. Surf servers usually also
-disable the bunnyhop cap: `sv_bhop_cap_scale 0`.
+`sv_max_velocity 88.9`, and `sv_gravity 20.32`. The bunnyhop cap is off by
+default; a server matching CS 1.6 turns it on with `sv_bhop_cap_scale 1.2`.
 
 ## Tick rate
 
