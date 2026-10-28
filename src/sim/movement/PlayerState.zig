@@ -6,7 +6,7 @@ const InputBuffer = @import("InputBuffer.zig").InputBuffer;
 /// Plain, pointer-free data that `PlayerMover.step` advances one tick at a
 /// time; client prediction re-runs it from a past copy.
 pub const PlayerState = extern struct {
-    /// The bottom of the collision capsule (the feet), in world metres.
+    /// The bottom of the collision box (the feet), in world metres.
     position: Vec3 = .zero,
     /// m/s.
     velocity: Vec3 = .zero,
@@ -25,7 +25,7 @@ pub const PlayerState = extern struct {
     jump_buffer: InputBuffer = .{},
     /// Share of ground speed currently lost to landing, 0..1; fades over time.
     landing_slowdown: f32 = 0,
-    /// How far crouched: 0 standing, 1 fully crouched. Sets the capsule, eyes,
+    /// How far crouched: 0 standing, 1 fully crouched. Sets the box, eyes,
     /// and speed.
     crouch_amount: f32 = 0,
     /// Crouch is held and was not ignored by the cooldown.

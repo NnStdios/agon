@@ -84,7 +84,7 @@ jump_early_window_ticks: u16 = 0,
 /// Ticks after walking off an edge that a jump still fires (coyote time).
 jump_off_edge_window_ticks: u16 = 0,
 
-/// Time from standing to fully crouched, s; the capsule, eyes, and (with
+/// Time from standing to fully crouched, s; the box, eyes, and (with
 /// `crouch_speed_blend`) speed follow it. 0 crouches at once.
 crouch_down_seconds: f32 = 0.4,
 /// Time from fully crouched to standing, s. 0 stands at once.
@@ -103,8 +103,9 @@ crouch_soft_landing: bool = true,
 /// Ticks before the landing tick that standing up in the air still counts
 /// as a soft landing; 0 counts only standing up on the landing tick itself.
 crouch_soft_landing_window_ticks: u16 = 0,
-/// Collision capsule radius, m.
-player_radius: f32 = 0.4,
+/// Width and depth of the collision box, m. The player is an axis-aligned
+/// box, as in CS: it does not turn with the view.
+player_width: f32 = 0.8,
 /// Standing collision height, m.
 player_height_standing: f32 = 1.8,
 /// Crouched collision height, m.
@@ -114,11 +115,9 @@ eye_height_standing: f32 = 1.65,
 /// Crouched eye height above the feet, m.
 eye_height_crouched: f32 = 0.8,
 
-/// Tallest ledge walked up without jumping, m. Build steps a few
+/// Tallest ledge walked up or down without jumping, m. Build steps a few
 /// centimetres lower (0.4 m for the default): a step at exactly this height
-/// climbs unreliably. The round capsule also
-/// rolls over lips up to `player_radius × (1 − cos slope_degrees_max)` by
-/// itself (12 cm by default), even at 0.
+/// climbs unreliably.
 step_height_max: f32 = 0.46,
 /// Steepest walkable slope, degrees; steeper ground slides the player.
 slope_degrees_max: f32 = 45.6,
@@ -170,7 +169,7 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .crouch_cooldown_ticks = .{ .description = "Ticks after a crouch starts in which a new crouch press is ignored" },
     .crouch_soft_landing = .{ .description = "Standing up in the air just before landing lands softly" },
     .crouch_soft_landing_window_ticks = .{ .description = "Ticks before landing that standing up still lands softly; 0 = landing tick only" },
-    .player_radius = .{ .description = "Collision capsule radius (m)", .min = 0.05 },
+    .player_width = .{ .description = "Width and depth of the collision box (m)", .min = 0.1 },
     .player_height_standing = .{ .description = "Standing collision height (m)", .min = 0.01 },
     .player_height_crouched = .{ .description = "Crouched collision height (m)", .min = 0.01 },
     .eye_height_standing = .{ .description = "Standing eye height above the feet (m)" },

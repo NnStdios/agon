@@ -6,8 +6,7 @@ const Vec3 = @import("core").math.Vec3;
 const CollisionWorld = @import("physics").CollisionWorld;
 const MovementParams = @import("../MovementParams.zig");
 
-/// How much (m) probes shrink the player capsule by, so they start clear
-/// of floors and walls it rests up to 5 mm inside (Box3D's slop).
+/// Clearance (m) that probes starting next to a surface keep from it.
 pub const skin = 0.01;
 /// How far below the feet ground still counts, m (2 CS units).
 pub const probe_distance = 0.05;
@@ -26,21 +25,20 @@ pub fn applyFriction(velocity: Vec3, params: *const MovementParams, scale: f32, 
 
 /// How many times stronger friction is for a player at `position` (feet)
 /// moving horizontally along `velocity`: `edge_friction_multiplier` when nothing
-/// under the player's footprint moved a capsule radius ahead lies within
+/// under the player's footprint moved half a player width ahead lies within
 /// `edge_friction_drop_min` below the feet, else 1. Sweeping the whole
-/// footprint, as CS sweeps its box hull, keeps stairs down from counting as a
-/// ledge. Ground ahead up to `step_height_max` higher, such as a ramp, is no ledge.
+/// footprint keeps stairs down from counting as a ledge. Ground ahead up to `step_height_max` higher, such as a ramp, is no ledge.
 pub fn edgeFrictionScale(collision: *const CollisionWorld, position: Vec3, velocity: Vec3, params: *const MovementParams) f32 {
     const horizontal: Vec3 = .{ .x = velocity.x, .y = 0, .z = velocity.z };
     const speed = horizontal.length();
     if (speed == 0) return 1;
     // Starting a skin clear of the feet keeps a player resting inside the floor from casting from under it.
     const lift = params.step_height_max + 2 * skin;
-    const ahead = position.add(horizontal.scale(params.player_radius / speed)).add(.{ .x = 0, .y = lift, .z = 0 });
-    const half_width = params.player_radius - skin;
-    const footprint: CollisionWorld.Shape = .{ .box = .{ .half_extents = .{ .x = half_width, .y = skin, .z = half_width } } };
+    const ahead = position.add(horizontal.scale(params.player_width / 2 / speed)).add(.{ .x = 0, .y = lift, .z = 0 });
+    const half_width = params.player_width / 2 - skin;
+    const footprint: CollisionWorld.Box = .{ .half_extents = .{ .x = half_width, .y = skin, .z = half_width } };
     const drop: Vec3 = .{ .x = 0, .y = -(lift + params.edge_friction_drop_min), .z = 0 };
-    return if (collision.castShape(footprint, ahead, drop) == null) params.edge_friction_multiplier else 1;
+    return if (collision.castBox(footprint, ahead, drop) == null) params.edge_friction_multiplier else 1;
 }
 
 /// `velocity` after accelerating for `seconds` along unit `wish_dir` at
@@ -63,44 +61,20 @@ pub const Ground = struct {
     contact: Vec3,
 };
 
-/// The walkable ground within a few centimetres under `capsule` at
-/// `position` (its feet), or null when there is none or it is steeper than
-/// `slope_degrees_max`. Ground under any part of the capsule counts, even
-/// a ledge's edge, as under a CS box hull. Accepts a capsule resting inside
-/// the floor or a wall by up to Box3D's 5 mm slop.
-pub fn find(collision: *const CollisionWorld, capsule: CollisionWorld.Capsule, position: Vec3, params: *const MovementParams) ?Ground {
-    return findWithin(collision, capsule, position, probe_distance, params);
+/// The walkable ground within a few centimetres under `box` at `position`
+/// (its feet), or null when there is none or it is steeper than
+/// `slope_degrees_max`. Ground under any part of the box counts, even a
+/// ledge's edge, as in CS.
+pub fn find(collision: *const CollisionWorld, box: CollisionWorld.Box, position: Vec3, params: *const MovementParams) ?Ground {
+    return findWithin(collision, box, position, probe_distance, params);
 }
 
 /// Like `find`, but looks `distance` (m) below the feet.
-pub fn findWithin(collision: *const CollisionWorld, capsule: CollisionWorld.Capsule, position: Vec3, distance: f32, params: *const MovementParams) ?Ground {
-    std.debug.assert(capsule.radius > skin);
-    var probe = capsule;
-    probe.radius -= skin;
-    const drop: Vec3 = .{ .x = 0, .y = -(skin + distance), .z = 0 };
-    const hit = collision.castShape(.{ .capsule = probe }, position, drop) orelse return null;
-    const resting = position.add(drop.scale(hit.fraction));
-    const under_bottom = hit.point.y < resting.y + capsule.center1.y;
-    const normal = if (under_bottom) surfaceNormal(collision, hit, params) else hit.normal;
-    if (normal.y < walkableNormalY(params)) return null;
-    const lift: Vec3 = .{ .x = 0, .y = skin, .z = 0 };
-    return .{ .position = resting.add(lift), .normal = normal, .contact = hit.point };
-}
-
-/// The normal of the surface under `hit`, a contact under the capsule's
-/// bottom sphere. Resting on an edge (a ledge's, or one between two
-/// triangles of a slope) reports a tilted contact normal, so a steep one
-/// is checked by a short ray just past the contact, on the side away from
-/// the capsule.
-fn surfaceNormal(collision: *const CollisionWorld, hit: CollisionWorld.Hit, params: *const MovementParams) Vec3 {
-    if (hit.normal.y >= walkableNormalY(params)) return hit.normal;
-    const away: Vec3 = .{ .x = -hit.normal.x, .y = 0, .z = -hit.normal.z };
-    const length = away.length();
-    if (length == 0) return hit.normal;
-    // Starting two skins up clears slopes up to 63° rising away from the contact.
-    const start = hit.point.add(away.scale(skin / length)).add(.{ .x = 0, .y = 2 * skin, .z = 0 });
-    const ray = collision.castRay(start, .{ .x = 0, .y = -4 * skin, .z = 0 }) orelse return hit.normal;
-    return ray.normal;
+pub fn findWithin(collision: *const CollisionWorld, box: CollisionWorld.Box, position: Vec3, distance: f32, params: *const MovementParams) ?Ground {
+    const drop: Vec3 = .{ .x = 0, .y = -distance, .z = 0 };
+    const hit = collision.castBox(box, position, drop) orelse return null;
+    if (hit.normal.y < walkableNormalY(params)) return null;
+    return .{ .position = position.add(drop.scale(hit.fraction)), .normal = hit.normal, .contact = hit.point };
 }
 
 /// The smallest normal y of walkable ground, from `slope_degrees_max`.
@@ -115,9 +89,17 @@ const v = geometry.v;
 const default_params: MovementParams = .{};
 const tick_seconds = 1.0 / 128.0;
 
-fn testCapsule() CollisionWorld.Capsule {
-    const r = default_params.player_radius;
-    return .{ .center1 = v(0, r, 0), .center2 = v(0, default_params.player_height_standing - r, 0), .radius = r };
+fn testBox() CollisionWorld.Box {
+    const half_width = default_params.player_width / 2;
+    const half_height = default_params.player_height_standing / 2;
+    return .{ .half_extents = v(half_width, half_height, half_width), .center = v(0, half_height, 0) };
+}
+
+/// Where `testBox` comes to rest dropped from `above` (its feet).
+fn dropOnto(world: *const CollisionWorld, above: Vec3) Vec3 {
+    const drop = v(0, -10, 0);
+    const hit = world.castBox(testBox(), above, drop).?;
+    return above.add(drop.scale(hit.fraction));
 }
 
 test "friction removes speed in proportion above stop speed and at stop speed below it" {
@@ -147,38 +129,35 @@ test "acceleration stops at the wish speed and keeps speed already past it" {
     try testing.expectEqual(fast, accelerate(fast, dir, 6.4, 5, tick_seconds));
 }
 
-test "ground is found under a capsule resting 5 mm inside the floor and against a wall" {
+test "ground is found under a box resting on the floor and against a wall" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
-    const capsule = testCapsule();
-    const in_floor = find(&world, capsule, v(0, -0.005, 0), &default_params).?;
-    try testing.expectApproxEqAbs(1, in_floor.normal.y, 1e-3);
-    try testing.expectApproxEqAbs(0, in_floor.position.y, 0.006);
+    const box = testBox();
+    const resting = find(&world, box, v(0, 0.004, 0), &default_params).?;
+    try testing.expectApproxEqAbs(1, resting.normal.y, 1e-3);
+    try testing.expectApproxEqAbs(0, resting.position.y, 0.006);
 
-    const against_wall = v(geometry.wall_x - capsule.radius + 0.005, -0.005, 0);
-    try testing.expect(find(&world, capsule, against_wall, &default_params) != null);
+    const against_wall = v(geometry.wall_x - box.half_extents.x - 0.004, 0.004, 0);
+    try testing.expect(find(&world, box, against_wall, &default_params) != null);
 
-    const hovering = find(&world, capsule, v(0, 0.04, 0), &default_params).?;
+    const hovering = find(&world, box, v(0, 0.04, 0), &default_params).?;
     try testing.expectApproxEqAbs(0, hovering.position.y, 0.006);
 }
 
 test "ground is not found beyond the probe distance" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
-    try testing.expectEqual(null, find(&world, testCapsule(), v(0, 0.1, 0), &default_params));
+    try testing.expectEqual(null, find(&world, testBox(), v(0, 0.1, 0), &default_params));
 }
 
 test "slopes steeper than max_slope_degrees are not ground" {
-    const capsule = testCapsule();
     for ([_]f32{ 30, 60 }) |degrees| {
         var world = try geometry.slope(testing.allocator, degrees);
         defer world.deinit();
-        const normal = geometry.slopeNormal(degrees);
-        const bottom_center = v(10, 0, 0).add(normal.scale(capsule.radius));
-        const feet = bottom_center.sub(capsule.center1);
-        const ground = find(&world, capsule, feet, &default_params);
+        const feet = dropOnto(&world, v(10, 5, 0));
+        const ground = find(&world, testBox(), feet, &default_params);
         if (degrees < default_params.slope_degrees_max) {
-            try testing.expectApproxEqAbs(normal.y, ground.?.normal.y, 1e-3);
+            try testing.expectApproxEqAbs(geometry.slopeNormal(degrees).y, ground.?.normal.y, 1e-3);
         } else {
             try testing.expectEqual(null, ground);
         }
@@ -186,32 +165,24 @@ test "slopes steeper than max_slope_degrees are not ground" {
 }
 
 test "a slope just under max_slope_degrees is ground along the edge between its triangles" {
-    const degrees = 45.57;
-    var world = try geometry.slope(testing.allocator, degrees);
+    var world = try geometry.slope(testing.allocator, 45.57);
     defer world.deinit();
-    const capsule = testCapsule();
-    const normal = geometry.slopeNormal(degrees);
     // The slope's two triangles meet along a diagonal through the origin, so these points straddle it.
     for (0..9) |i| {
-        const x: f32 = (@as(f32, @floatFromInt(i)) - 4) * 0.02;
-        const on_slope = v(x, 0, 0);
-        const sunk = on_slope.add(normal.scale(capsule.radius - 0.004));
-        try testing.expect(find(&world, capsule, sunk.sub(capsule.center1), &default_params) != null);
+        const x: f32 = (@as(f32, @floatFromInt(i)) - 4) * 0.1;
+        const feet = dropOnto(&world, v(x, 5, 0));
+        try testing.expect(find(&world, testBox(), feet, &default_params) != null);
     }
 }
 
-test "a capsule resting on a ledge's edge is on the ground until its bottom passes the edge" {
+test "a box over a ledge's edge is on flat ground until it is wholly past the edge" {
     var world = try geometry.ledge(testing.allocator);
     defer world.deinit();
-    const capsule = testCapsule();
-    const r = capsule.radius;
-    const probe_r = r - skin;
-    const past = 0.33;
-    const rest_y = @sqrt(probe_r * probe_r - past * past) - r + skin;
-    const on_edge = find(&world, capsule, v(0, rest_y + 0.02, past), &default_params).?;
-    try testing.expectApproxEqAbs(1, on_edge.normal.y, 1e-3);
-    try testing.expectApproxEqAbs(rest_y, on_edge.position.y, 0.01);
-    try testing.expectEqual(null, find(&world, capsule, v(0, -r, r + 0.05), &default_params));
+    const half_width = testBox().half_extents.x;
+    const on_edge = find(&world, testBox(), v(0, 0.004, half_width - 0.01), &default_params).?;
+    try testing.expectEqual(1, on_edge.normal.y);
+    try testing.expectApproxEqAbs(0, on_edge.position.y, 0.006);
+    try testing.expectEqual(null, find(&world, testBox(), v(0, 0.004, half_width + 0.01), &default_params));
 }
 
 test "edge friction applies only past a ledge's edge, moving toward a drop deeper than edge_friction_drop" {

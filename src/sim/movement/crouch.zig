@@ -1,12 +1,11 @@
-//! Crouching: how far the player is crouched, and the capsule, eye height, and
-//! speed that follow from it.
+//! Crouching: how far the player is crouched, and the collision box, eye
+//! height, and speed that follow from it.
 
 const std = @import("std");
 const Vec3 = @import("core").math.Vec3;
 const CollisionWorld = @import("physics").CollisionWorld;
 const MovementParams = @import("../MovementParams.zig");
 const PlayerState = @import("PlayerState.zig").PlayerState;
-const ground = @import("ground.zig");
 
 /// Collision height at `amount` crouched (0 standing, 1 crouched), m.
 pub fn playerHeight(params: *const MovementParams, amount: f32) f32 {
@@ -18,13 +17,13 @@ pub fn eyeHeight(params: *const MovementParams, amount: f32) f32 {
     return blend(params.eye_height_standing, params.eye_height_crouched, amount);
 }
 
-/// The collision capsule at `amount` crouched, with the feet at the query origin.
-pub fn capsule(params: *const MovementParams, amount: f32) CollisionWorld.Capsule {
-    const r = params.player_radius;
+/// The collision box at `amount` crouched, with the feet at the query origin.
+pub fn box(params: *const MovementParams, amount: f32) CollisionWorld.Box {
+    const half_width = params.player_width / 2;
+    const half_height = playerHeight(params, amount) / 2;
     return .{
-        .center1 = .{ .x = 0, .y = r, .z = 0 },
-        .center2 = .{ .x = 0, .y = @max(playerHeight(params, amount) - r, r), .z = 0 },
-        .radius = r,
+        .half_extents = .{ .x = half_width, .y = half_height, .z = half_width },
+        .center = .{ .x = 0, .y = half_height, .z = 0 },
     };
 }
 
@@ -36,7 +35,7 @@ pub fn speedScale(params: *const MovementParams, amount: f32) f32 {
 }
 
 /// Advances `state`'s crouch by one tick of `seconds` with crouch `pressed`.
-/// The capsule shrinks over `crouch_down_seconds` and grows back over
+/// The box shrinks over `crouch_down_seconds` and grows back over
 /// `crouch_up_seconds`, keeping the feet in place on the ground and the centre
 /// in the air; growing waits until there is room. Releasing crouch on the
 /// ground before fully crouched is a crouch tap: the player pops up
@@ -67,19 +66,19 @@ pub fn update(state: *PlayerState, pressed: bool, collision: *const CollisionWor
 fn crouchTap(state: *PlayerState, collision: *const CollisionWorld, params: *const MovementParams) void {
     if (params.crouch_tap_height == 0) return;
     const lifted = state.position.add(.{ .x = 0, .y = params.crouch_tap_height, .z = 0 });
-    if (!hasRoom(collision, capsule(params, state.crouch_amount), lifted)) return;
+    if (!hasRoom(collision, box(params, state.crouch_amount), lifted)) return;
     state.position = lifted;
     state.on_ground = false;
 }
 
-/// Sets the crouch to `amount` unless the grown capsule would not fit; returns
+/// Sets the crouch to `amount` unless the grown box would not fit; returns
 /// whether it changed.
 fn resize(state: *PlayerState, collision: *const CollisionWorld, params: *const MovementParams, amount: f32) bool {
     const old_height = playerHeight(params, state.crouch_amount);
     const new_height = playerHeight(params, amount);
     const shift: f32 = if (state.on_ground) 0 else (old_height - new_height) / 2;
     const feet = state.position.add(.{ .x = 0, .y = shift, .z = 0 });
-    if (new_height > old_height and !hasRoom(collision, capsule(params, amount), feet)) return false;
+    if (new_height > old_height and !hasRoom(collision, box(params, amount), feet)) return false;
     state.position = feet;
     state.crouch_amount = amount;
     return true;
@@ -95,12 +94,9 @@ fn blend(a: f32, b: f32, t: f32) f32 {
     return a * (1 - t) + b * t;
 }
 
-/// `capsule` at `feet` is clear of every surface, allowing for a capsule resting
-/// up to Box3D's slop inside the floor or a wall.
-fn hasRoom(collision: *const CollisionWorld, shape: CollisionWorld.Capsule, feet: Vec3) bool {
-    var probe = shape;
-    probe.radius -= ground.skin;
-    return !collision.overlaps(.{ .capsule = probe }, feet);
+/// `shape` at `feet` is clear of every surface.
+fn hasRoom(collision: *const CollisionWorld, shape: CollisionWorld.Box, feet: Vec3) bool {
+    return !collision.overlaps(shape, feet);
 }
 
 const testing = std.testing;
@@ -115,7 +111,7 @@ fn ticksToCrouch(params: *const MovementParams) usize {
     return @intFromFloat(@ceil(params.crouch_down_seconds / tick_seconds));
 }
 
-test "crouching on the ground shrinks the capsule and lowers the eyes over crouch_down_seconds, feet in place" {
+test "crouching on the ground shrinks the box and lowers the eyes over crouch_down_seconds, feet in place" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
     var state: PlayerState = .{ .on_ground = true };
@@ -173,7 +169,7 @@ test "releasing crouch on the ground before fully crouched pops the player up" {
     try testing.expectEqual(Vec3.zero, grounded.position);
 }
 
-test "crouching in the air keeps the capsule centre, so the feet rise, and standing up lowers them" {
+test "crouching in the air keeps the box centre, so the feet rise, and standing up lowers them" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
     const shift = (default_params.player_height_standing - default_params.player_height_crouched) / 2;
@@ -195,11 +191,11 @@ test "standing up under a low ceiling waits for room, and pressing crouch again 
     var world = try geometry.lowCeiling(testing.allocator);
     defer world.deinit();
     var state = fully_ducked;
-    state.position = v(0, -0.005, 10);
+    state.position = v(0, 0.004, 10);
     state.on_ground = true;
     update(&state, false, &world, &default_params, tick_seconds);
     try testing.expectEqual(1, state.crouch_amount);
-    try testing.expectEqual(v(0, -0.005, 10), state.position);
+    try testing.expectEqual(v(0, 0.004, 10), state.position);
     update(&state, true, &world, &default_params, tick_seconds);
     try testing.expectEqual(1, state.crouch_amount);
 

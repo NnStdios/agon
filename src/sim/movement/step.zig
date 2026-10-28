@@ -13,10 +13,10 @@ const slide = @import("slide.zig");
 const blocked_tolerance = 0.001;
 /// How far (m) a step-up move reaches into the step at least. A slow walk
 /// would otherwise reach only a sliver past the step's edge, which Box3D's
-/// 5 mm contact slop hides from the landing probe, so the step is never climbed.
+/// 5 mm contact gap hides from the landing probe, so the step is never climbed.
 const min_step_reach = 0.03;
 
-/// The ground move of `capsule` from `position` (its feet) along `velocity`
+/// The ground move of `box` from `position` (its feet) along `velocity`
 /// for `seconds`, as `slide.move`. When something stops it short (a step,
 /// a wall, a ramp) or it pushes into a wall, the move is retried from
 /// higher up and lowered onto the ground beyond, so edges up to
@@ -24,20 +24,20 @@ const min_step_reach = 0.03;
 /// on walkable ground and gets further across.
 pub fn move(
     collision: *const CollisionWorld,
-    capsule: CollisionWorld.Capsule,
+    box: CollisionWorld.Box,
     position: Vec3,
     velocity: Vec3,
     seconds: f32,
     params: *const MovementParams,
 ) CollisionWorld.Move {
-    const flat = slide.move(collision, capsule, position, velocity, seconds, true, params);
+    const flat = slide.move(collision, box, position, velocity, seconds, true, params);
     const translation = velocity.scale(seconds);
     const cut_short = across(position, flat.position) < across(.zero, translation) - blocked_tolerance;
     // Sliding along a step after it stopped the player keeps the move from falling short, so the push into it counts too.
     const into_wall = wallPushedInto(flat, translation, params);
     if (!cut_short and into_wall == null) return flat;
     const reach = if (into_wall) |direction| reachInto(translation, direction) else translation;
-    const stepped = stepUp(collision, capsule, position, reach, velocity, params) orelse return flat;
+    const stepped = stepUp(collision, box, position, reach, velocity, params) orelse return flat;
     return if (across(position, stepped.position) > across(position, flat.position)) stepped else flat;
 }
 
@@ -72,18 +72,18 @@ fn reachInto(translation: Vec3, direction: Vec3) Vec3 {
 /// `step_height_max` above the start.
 fn stepUp(
     collision: *const CollisionWorld,
-    capsule: CollisionWorld.Capsule,
+    box: CollisionWorld.Box,
     position: Vec3,
     translation: Vec3,
     velocity: Vec3,
     params: *const MovementParams,
 ) ?CollisionWorld.Move {
-    // The skin allows for a start resting up to 5 mm inside the floor.
+    // The skin allows for the box resting up to 5 mm above the floor it starts on.
     const reach = params.step_height_max + ground.skin;
-    const up = collision.moveCapsule(capsule, position, .{ .x = 0, .y = reach, .z = 0 }, .zero, 0);
+    const up = collision.moveBox(box, position, .{ .x = 0, .y = reach, .z = 0 }, .zero, 0);
     const raised = up.position.y - position.y;
-    var result = collision.moveCapsule(capsule, up.position, translation, velocity, ground.walkableNormalY(params));
-    const landed = ground.findWithin(collision, capsule, result.position, raised, params) orelse return null;
+    var result = collision.moveBox(box, up.position, translation, velocity, ground.walkableNormalY(params));
+    const landed = ground.findWithin(collision, box, result.position, raised, params) orelse return null;
     if (landed.contact.y - position.y > reach) return null;
     result.position = landed.position;
     return result;
@@ -102,9 +102,10 @@ const v = geometry.v;
 const default_params: MovementParams = .{};
 const tick_seconds = 1.0 / 128.0;
 
-fn standingCapsule() CollisionWorld.Capsule {
-    const r = default_params.player_radius;
-    return .{ .center1 = v(0, r, 0), .center2 = v(0, default_params.player_height_standing - r, 0), .radius = r };
+fn standingBox() CollisionWorld.Box {
+    const half_width = default_params.player_width / 2;
+    const half_height = default_params.player_height_standing / 2;
+    return .{ .half_extents = v(half_width, half_height, half_width), .center = v(0, half_height, 0) };
 }
 
 /// Feet after `ticks` ground moves toward +Z at `speed`, starting on the
@@ -112,7 +113,7 @@ fn standingCapsule() CollisionWorld.Capsule {
 fn walk(world: *const CollisionWorld, params: *const MovementParams, speed: f32, ticks: usize) Vec3 {
     var position = v(0, 0, geometry.stairs_z - 1);
     for (0..ticks) |_| {
-        position = move(world, standingCapsule(), position, v(0, 0, speed), tick_seconds, params).position;
+        position = move(world, standingBox(), position, v(0, 0, speed), tick_seconds, params).position;
     }
     return position;
 }

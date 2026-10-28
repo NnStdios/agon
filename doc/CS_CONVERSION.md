@@ -28,14 +28,13 @@ works at default settings.
 |---|---|---|---|
 | Standing hull height | 72 u | 1.829 | 1.8 |
 | Ducked hull height | 36 u | 0.914 | 0.9 |
-| Hull width | 32 u (box) | 0.813 | 0.8 (capsule diameter) |
+| Hull width | 32 u (box) | 0.813 | 0.8 (box) |
 | Step height | 18 u | 0.457 | 0.46 |
 | Walkable slope | normal y ≥ 0.7 | 45.57° | 45.6° |
 | Jump height | 45 u | 1.143 | 1.16 |
 
-Agon's capsule is round where the CS hull is a box. Agon fits through
-everything CS fits through, and it slides around corners a CS player
-would catch on.
+Agon's player is an axis-aligned box like the CS hull, 1.3 cm narrower so
+it fits every 32 u gap with room for Box3D's few-millimetre contact gap.
 
 For new maps, build stairs a few centimetres below the step height (0.4 m
 steps for the default 0.46): a step at exactly the limit climbs

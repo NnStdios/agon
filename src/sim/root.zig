@@ -25,7 +25,7 @@ pub const PlayerState = @import("movement/PlayerState.zig").PlayerState;
 /// Advances a `PlayerState` by one tick from an `InputCommand`.
 pub const PlayerMover = @import("movement/PlayerMover.zig");
 
-/// Crouching: the crouch state machine and the capsule and eye height it sets.
+/// Crouching: the crouch state machine and the collision box and eye height it sets.
 pub const crouch = @import("movement/crouch.zig");
 
 test {

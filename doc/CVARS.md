@@ -69,7 +69,7 @@ the server's values.
 | `sv_crouch_cooldown_ticks` | 0 | Ticks after a crouch starts in which a new crouch press is ignored |
 | `sv_crouch_soft_landing` | on | Standing up in the air just before landing lands as if at zero falling speed (CS's crouchbug) |
 | `sv_crouch_soft_landing_window_ticks` | 0 | Ticks before landing that standing up still lands softly |
-| `sv_player_radius` | 0.4 | Collision capsule radius, m |
+| `sv_player_width` | 0.8 | Width and depth of the collision box, m; an axis-aligned box, as in CS |
 | `sv_player_height_standing` | 1.8 | Standing collision height, m |
 | `sv_player_height_crouched` | 0.9 | Crouched collision height, m |
 | `sv_eye_height_standing` | 1.65 | Standing eye height above the feet, m |

@@ -70,11 +70,11 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
     }
     velocity = clampComponents(velocity, params.velocity_max);
 
-    const capsule = crouch.capsule(params, next.crouch_amount);
+    const box = crouch.box(params, next.crouch_amount);
     const move = if (next.on_ground)
-        step_up.move(mover.collision, capsule, next.position, velocity, seconds, params)
+        step_up.move(mover.collision, box, next.position, velocity, seconds, params)
     else
-        slide.move(mover.collision, capsule, next.position, velocity, seconds, false, params);
+        slide.move(mover.collision, box, next.position, velocity, seconds, false, params);
     next.position = move.position;
     next.velocity = move.velocity;
     next.landing_slowdown = jump.recoverLanding(params, next.landing_slowdown, seconds);
@@ -85,7 +85,7 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
     if (!airborne or next.velocity.y <= 0) {
         // Walking off a step lowers the player onto the one below, as CS:GO and CS2 do, instead of falling.
         const reach = if (airborne) ground.probe_distance else ground.probe_distance + params.step_height_max;
-        if (ground.findWithin(mover.collision, capsule, next.position, reach, params)) |found| {
+        if (ground.findWithin(mover.collision, box, next.position, reach, params)) |found| {
             next.position = found.position;
             next.velocity.y = 0;
             next.on_ground = true;
@@ -277,7 +277,7 @@ test "a player walking into a wall stays on the ground and stops at it" {
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
     const state = run(mover, .{ .on_ground = true }, .{ .side = 127 }, 256);
     try testing.expect(state.on_ground);
-    try testing.expectApproxEqAbs(geometry.wall_x - default_params.player_radius, state.position.x, 0.006);
+    try testing.expectApproxEqAbs(geometry.wall_x - (default_params.player_width / 2), state.position.x, 0.006);
     try testing.expectApproxEqAbs(0, state.velocity.x, 1e-3);
 }
 
@@ -503,7 +503,7 @@ test "a crouched player under a low ceiling stays crouched until walking out fro
     var ticks: usize = 0;
     while (state.crouch_amount > 0) : (ticks += 1) {
         try testing.expect(ticks < 256);
-        try testing.expect(state.position.z > -default_params.player_radius);
+        try testing.expect(state.position.z > -(default_params.player_width / 2));
         state = mover.step(state, .{ .forward = -127 });
         try testing.expect(state.on_ground);
     }
@@ -681,14 +681,43 @@ test "running down CS 18 u stairs stays on the ground at full speed" {
     try testing.expectApproxEqAbs(0, state.position.y, 0.006);
 }
 
-test "walking off a ledge taller than step_height_max falls" {
+test "walking off a ledge taller than step_height_max falls straight off its edge" {
     var world = try geometry.ledge(testing.allocator);
     defer world.deinit();
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
     var state: PlayerState = .{ .position = v(0, 0, -1), .velocity = v(0, 0, default_params.ground_speed), .on_ground = true };
     while (state.on_ground) state = mover.step(state, forward_run);
-    try testing.expect(state.position.y > -geometry.ledge_drop / 2.0);
-    try testing.expect(state.position.z > 0);
+    try testing.expectApproxEqAbs(0, state.position.y, 0.006);
+    try testing.expect(state.position.z > default_params.player_width / 2);
+}
+
+/// The landing slowdown of a player falling at 8 m/s down and forward from
+/// just above the floor of `ledge`, starting `past_edge` m beyond its edge.
+fn slowdownFallingPastLedge(mover: PlayerMover, past_edge: f32) struct { airborne_after_edge: bool, slowdown: f32 } {
+    var state: PlayerState = .{ .position = v(0, 0.03, past_edge), .velocity = v(0, -8, 8) };
+    state = mover.step(state, .{});
+    const airborne = !state.on_ground;
+    while (!state.on_ground) state = mover.step(state, .{});
+    return .{ .airborne_after_edge = airborne, .slowdown = state.landing_slowdown_pending };
+}
+
+test "landing on a ledge's lip at speed is an edgebug: the fall stops without landing, and the drop below lands softer" {
+    var world = try geometry.ledge(testing.allocator);
+    defer world.deinit();
+    const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    const half_width = default_params.player_width / 2;
+
+    var state: PlayerState = .{ .position = v(0, 0.03, half_width - 0.05), .velocity = v(0, -8, 8) };
+    state = mover.step(state, .{});
+    try testing.expect(!state.on_ground);
+    try testing.expect(state.velocity.y > -0.2);
+    try testing.expectEqual(8, state.velocity.z);
+    try testing.expect(state.position.z > half_width);
+
+    const edgebug = slowdownFallingPastLedge(mover, half_width - 0.05);
+    const straight = slowdownFallingPastLedge(mover, half_width + 0.05);
+    try testing.expect(edgebug.airborne_after_edge and straight.airborne_after_edge);
+    try testing.expect(edgebug.slowdown < straight.slowdown - 0.05);
 }
 
 test "walking down CS 18 u stairs crouched keeps crouch speed" {
@@ -708,7 +737,8 @@ test "walking down CS 18 u stairs crouched keeps crouch speed" {
     const cmd: InputCommand = .{ .forward = 127, .yaw = 2 * quarter_turn, .buttons = .{ .crouch = true } };
     while (state.position.z > geometry.stairs_z - 1) {
         state = mover.step(state, cmd);
-        try testing.expect(horizontalSpeed(state) > 0.99 * crouch_speed);
+        // Leaving each of these steep steps, the box still stands on its lip over a two-step drop: one tick of edge friction, as in CS.
+        try testing.expect(horizontalSpeed(state) > 0.97 * crouch_speed);
     }
     try testing.expectApproxEqAbs(0, state.position.y, 0.006);
 }
@@ -738,7 +768,7 @@ test "a player cannot walk up a too-steep slope and slides down it from the air"
     try testing.expectApproxEqAbs(0, walked.position.y, 0.006);
     try testing.expect(walked.position.z < 0);
 
-    var state: PlayerState = .{ .position = v(0, 2.5, 1.2) };
+    var state: PlayerState = .{ .position = v(0, 2.5, 1.0) };
     var fastest_down_slope: f32 = 0;
     for (0..256) |_| {
         state = mover.step(state, .{});
@@ -754,7 +784,7 @@ test "walking diagonally into a corner stops in it, and walking out is not held 
     var world = try geometry.corner(testing.allocator);
     defer world.deinit();
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
-    const r = default_params.player_radius;
+    const r = (default_params.player_width / 2);
     const cornered = run(mover, .{ .on_ground = true }, diagonal_run, 256);
     try testing.expect(cornered.on_ground);
     try testing.expectApproxEqAbs(geometry.wall_x - r, cornered.position.x, 0.01);
@@ -773,7 +803,7 @@ test "climbing stairs diagonally into a side wall slides along it" {
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
     const state = run(mover, .{ .position = v(3, 0, 0), .on_ground = true }, diagonal_run, 256);
     try testing.expect(state.on_ground);
-    try testing.expectApproxEqAbs(geometry.wall_x - default_params.player_radius, state.position.x, 0.01);
+    try testing.expectApproxEqAbs(geometry.wall_x - (default_params.player_width / 2), state.position.x, 0.01);
     try testing.expectApproxEqAbs(1.5, state.position.y, 0.006);
     try testing.expect(state.position.z > geometry.stairs_z + 5 * geometry.stair_depth);
 }

@@ -364,7 +364,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **7.2 Packed map format and loader**
   - Files: `src/core/map_format.zig`, `src/sim/MapLoader.zig`.
-  - Do: a versioned binary map format: render mesh, separate collision mesh, entity list, light data, lightmap references. The loader reads it through the VFS and feeds `CollisionWorld` and the renderer.
+  - Do: a versioned binary map format: render mesh, separate collision mesh, entity list, light data, lightmap references. The loader reads it through the VFS and feeds `CollisionWorld` and the renderer. Add the collision mesh as one `addMesh` call (or a few): `CollisionWorld.castBox` checks the body's mesh shapes one by one, with no bounds tree across them.
   - Done when: round-trip tests (including a bad version number and truncated data); a hand-built map file loads in the playground.
 
 - [ ] **7.3 assetc: Blender map conversion**
@@ -499,7 +499,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 
 - [ ] **10.2 Movement tuning session (human playtest)**
   - Files: `src/sim/MovementParams.zig` (defaults), console tooling.
-  - Do: with the human, tune `MovementParams` defaults and add missing parameters until bhop, ground-strafe chains, and general movement feel right. Provide a console workflow for live-editing parameters. Record the final defaults in doc comments.
+  - Do: with the human, tune `MovementParams` defaults and add missing parameters until bhop, ground-strafe chains, and general movement feel right. Ground strafing (SGS) still feels less smooth than in CS 1.6 even with `sv_air_acceleration 100`; compare frame by frame with GoldSrc's `PM_Duck`/`PM_UnDuck` (instant duck in the air, the one ground frame a ducktap needs) and close the gap. Provide a console workflow for live-editing parameters. Record the final defaults in doc comments.
   - Done when: the human says the feel is right at the default tick rate and at least one other rate.
 
 - [ ] **10.3 Main menu**
