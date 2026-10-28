@@ -78,7 +78,7 @@ pub fn takeCommand(input: *PlayerInput, tick: u32, yaw: f32, pitch: f32) InputCo
     };
 }
 
-/// 1 with only `positive` held, −1 with only `negative`, 0 with both or neither.
+/// 1 with only `positive` held, -1 with only `negative`, 0 with both or neither.
 fn axis(input: *const PlayerInput, positive: Action, negative: Action) f32 {
     const plus: f32 = if (input.isHeld(positive)) 1 else 0;
     const minus: f32 = if (input.isHeld(negative)) 1 else 0;
