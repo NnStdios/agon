@@ -2,7 +2,7 @@ const std = @import("std");
 const Transport = @import("Transport.zig");
 const RoundTripTime = @import("RoundTripTime.zig");
 const sequence = @import("sequence.zig");
-const PacketCrypto = @import("PacketCrypto.zig");
+const handshake = @import("handshake.zig");
 const Timestamp = std.Io.Timestamp;
 const Duration = std.Io.Duration;
 
@@ -36,7 +36,7 @@ pub const ack_count = 33;
 pub const max_payload_size = max_packet_size - Header.size;
 
 /// Largest packet `write` builds, bytes.
-pub const max_packet_size = Transport.max_packet_size - PacketCrypto.overhead;
+pub const max_packet_size = Transport.max_packet_size - handshake.sealed_overhead;
 
 pub const empty: Channel = .{};
 

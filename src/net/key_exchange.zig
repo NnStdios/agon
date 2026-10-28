@@ -21,6 +21,20 @@ pub const KeyPair = X25519.KeyPair;
 /// Bytes in a public key on the wire.
 pub const public_key_size = X25519.public_length;
 
+/// An X25519 public key as sent on the wire.
+pub const PublicKey = [public_key_size]u8;
+
+/// A short form of a public key for people to compare: the first 8 bytes of
+/// its SHA-256, as lowercase hex.
+pub const Fingerprint = [16]u8;
+
+/// The fingerprint shown when a server's identity key is not the expected one.
+pub fn fingerprint(public_key: PublicKey) Fingerprint {
+    var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(&public_key, &digest, .{});
+    return std.fmt.bytesToHex(digest[0..8], .lower);
+}
+
 pub const Error = error{
     /// The peer sent a public key that would make the shared secret
     /// predictable; a real peer never does.
@@ -30,13 +44,13 @@ pub const Error = error{
 /// The server's answer to a client's public key.
 pub const ServerReply = struct {
     /// Sent to the client with the server's identity public key.
-    ephemeral_public_key: [public_key_size]u8,
+    ephemeral_public_key: PublicKey,
     keys: Keys,
 };
 
 /// Server side: derives the connection's keys from the client's fresh public
 /// key, using a fresh key pair of its own that is forgotten on return.
-pub fn reply(io: std.Io, identity: KeyPair, client_public_key: [public_key_size]u8) Error!ServerReply {
+pub fn reply(io: std.Io, identity: KeyPair, client_public_key: PublicKey) Error!ServerReply {
     var ephemeral: KeyPair = .generate(io);
     defer std.crypto.secureZero(u8, &ephemeral.secret_key);
     return .{
@@ -55,8 +69,8 @@ pub fn reply(io: std.Io, identity: KeyPair, client_public_key: [public_key_size]
 /// Forget `client` afterwards; it is for one handshake only.
 pub fn finish(
     client: KeyPair,
-    server_identity_public_key: [public_key_size]u8,
-    server_ephemeral_public_key: [public_key_size]u8,
+    server_identity_public_key: PublicKey,
+    server_ephemeral_public_key: PublicKey,
 ) Error!Keys {
     return derive(
         try sharedSecret(client.secret_key, server_ephemeral_public_key),
@@ -67,7 +81,7 @@ pub fn finish(
     );
 }
 
-fn sharedSecret(secret_key: [X25519.secret_length]u8, public_key: [public_key_size]u8) Error![X25519.shared_length]u8 {
+fn sharedSecret(secret_key: [X25519.secret_length]u8, public_key: PublicKey) Error![X25519.shared_length]u8 {
     return X25519.scalarmult(secret_key, public_key) catch error.WeakPublicKey;
 }
 
@@ -76,9 +90,9 @@ fn sharedSecret(secret_key: [X25519.secret_length]u8, public_key: [public_key_si
 fn derive(
     ephemeral_secret: [X25519.shared_length]u8,
     identity_secret: [X25519.shared_length]u8,
-    client_public_key: [public_key_size]u8,
-    server_identity_public_key: [public_key_size]u8,
-    server_ephemeral_public_key: [public_key_size]u8,
+    client_public_key: PublicKey,
+    server_identity_public_key: PublicKey,
+    server_ephemeral_public_key: PublicKey,
 ) Keys {
     var salt: [12]u8 = undefined;
     salt[0..8].* = "agon-key".*;
@@ -122,8 +136,13 @@ test "a client told the wrong identity key derives different keys" {
 
 test "a weak public key is refused" {
     const identity: KeyPair = .generate(testing.io);
-    const zero: [public_key_size]u8 = @splat(0);
+    const zero: PublicKey = @splat(0);
     try testing.expectError(error.WeakPublicKey, reply(testing.io, identity, zero));
     const client: KeyPair = .generate(testing.io);
     try testing.expectError(error.WeakPublicKey, finish(client, identity.public_key, zero));
+}
+
+test "a fingerprint is the first 8 bytes of the key's SHA-256 in lowercase hex, so it stays the same across versions" {
+    const zero: PublicKey = @splat(0);
+    try testing.expectEqualStrings("66687aadf862bd77", &fingerprint(zero));
 }

@@ -269,7 +269,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: bind `net.protocol_version` into each packet's authentication, so packets from a different protocol version fail to decrypt; subtract the encryption overhead from `Channel.max_payload_size`. The channel already drops duplicate and old sequences; replay protection can build on that window.
   - Done when: tests reject tampered, replayed, and expired tokens and packets.
 
-- [ ] **5.5 Connection state machine and handshake**
+- [x] **5.5 Connection state machine and handshake**
   - Files: `src/net/ServerConnection.zig`, `src/net/ClientConnection.zig`, `src/net/handshake.zig`.
   - Do: connect flow using the token, timeouts, clean disconnect. The handshake carries tick rate, map name, and the list of required modules with hashes.
   - Do: the handshake carries `net.protocol_version` and refuses a mismatch with a clear message. Keep a connection sending (empty `Channel` packets carry acks) at a minimum rate so acks and the round trip stay fresh while idle.
@@ -294,6 +294,9 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: load config and cvars, run the tick loop at `sv_tick_rate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. The 1.4 stdin console loop blocks on reads - move it onto a thread that only pushes complete lines into a queue the tick thread drains and executes (`CvarRegistry`, `CommandRegistry`, and cvar callbacks are not thread-safe, so the console thread must not run commands itself). When the server first reads real environment variables, verify `std.process.Environ.Map.get` matches `CvarRegistry.applyEnvMap`'s lookup against the 0.17 source. Persisting configs needs a VFS write path (`Vfs` only reads today); add `Vfs.write` or a writable mount when configs are first saved. No platform, renderer, or audio links.
   - Do: expose `LossyTransport` as server and client cheat-protected dev cvars (fake loss, latency, jitter, duplication, like CS 1.6 `net_fakelag` and `net_fakeloss`), named per `doc/CVARS.md`, so netcode feel can be tested by hand.
   - Do: make the server's token key (`ConnectToken.generateKey`) at start-up, from `std.Io` randomness. Load the identity key pair from `server_identity.key`, or generate it (`key_exchange.KeyPair.generate`) and save it there on first start, readable only by the server's user, so it stays the same across restarts. Print its fingerprint at start-up.
+  - Do: route datagrams as the test server in `ClientConnection.zig` does: one from a connected address goes to its `ServerConnection` when it `owns` it, the rest to `Listener.receive`, and a connection the listener accepts from a connected address replaces the old one. Encode the `handshake.Welcome` once and give each new connection the bytes.
+  - Do: refuse connect requests while the server is full, with a new `handshake.ConnectRefused.Reason` and its message in `ClientConnection.writeCloseMessage`.
+  - Do: expose `Connection.Params`, `ClientConnection.Params`, and `Listener.Params` as cvars named per `doc/CVARS.md`.
   - Done when: the server runs headless; the build proves it links no SDL or Vulkan; two test clients can connect.
 
 - [ ] **5.9 Client input sending**

@@ -38,6 +38,21 @@ pub const ConnectToken = @import("ConnectToken.zig");
 /// The connect tokens a server has accepted, so each opens one connection.
 pub const UsedTokens = @import("UsedTokens.zig");
 
+/// The wire formats of connecting, sealed packets, and the welcome message.
+pub const handshake = @import("handshake.zig");
+
+/// An open, encrypted connection with one peer, shared by client and server.
+pub const Connection = @import("Connection.zig");
+
+/// The server's front door: answers connect requests and accepts tokens.
+pub const Listener = @import("Listener.zig");
+
+/// One client's connection on the server.
+pub const ServerConnection = @import("ServerConnection.zig");
+
+/// Connecting to a server and staying connected.
+pub const ClientConnection = @import("ClientConnection.zig");
+
 /// The version of every on-wire format; bump it on any change. The handshake
 /// refuses a mismatch and packet authentication binds it.
 pub const protocol_version: u32 = 1;
@@ -55,4 +70,9 @@ test {
     _ = @import("key_exchange.zig");
     _ = @import("ConnectToken.zig");
     _ = @import("UsedTokens.zig");
+    _ = @import("handshake.zig");
+    _ = @import("Connection.zig");
+    _ = @import("Listener.zig");
+    _ = @import("ServerConnection.zig");
+    _ = @import("ClientConnection.zig");
 }
