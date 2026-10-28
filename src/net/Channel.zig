@@ -180,11 +180,8 @@ pub fn isAcked(channel: *Channel, packet_sequence: u16) bool {
 
 const testing = std.testing;
 const LoopbackTransport = @import("LoopbackTransport.zig");
-const LossyTransport = @import("LossyTransport.zig");
-
-fn atMilliseconds(milliseconds: i64) Timestamp {
-    return .fromNanoseconds(@as(i96, milliseconds) * std.time.ns_per_ms);
-}
+const Link = @import("TestLink.zig");
+const atMilliseconds = Link.atMilliseconds;
 
 test "a header survives writing and reading, and unknown flags or short packets are refused" {
     const original: Header = .{ .sequence = 65535, .ack = 7, .ack_bits = 0x8000_0001, .ack_delay = 1234, .has_acks = true };
@@ -197,45 +194,6 @@ test "a header survives writing and reading, and unknown flags or short packets 
     try testing.expectEqual(null, Header.read(&bytes));
 }
 
-/// Two channels joined over loopback, each side sending through a lossy wrapper.
-const Link = struct {
-    network: LoopbackTransport,
-    ends: [2]*LoopbackTransport.Endpoint,
-    lossy: [2]LossyTransport,
-    channels: [2]Channel,
-    buffer: [Transport.max_packet_size]u8 = undefined,
-
-    fn init(link: *Link, options: LossyTransport.Options) !void {
-        link.network = .init(testing.allocator);
-        errdefer link.network.deinit();
-        for (&link.ends) |*end| end.* = try link.network.open();
-        for (&link.lossy, link.ends, 0..) |*lossy, end, side| {
-            var side_options = options;
-            side_options.seed +%= side;
-            lossy.* = try .init(testing.allocator, end.transport(), side_options);
-        }
-        link.channels[0] = .init(link.lossy[0].transport(), link.ends[1].address);
-        link.channels[1] = .init(link.lossy[1].transport(), link.ends[0].address);
-    }
-
-    fn deinit(link: *Link) void {
-        for (&link.lossy) |*lossy| lossy.deinit();
-        link.network.deinit();
-    }
-
-    /// Moves both directions' time to `now`, delivering what is due.
-    fn advance(link: *Link, now: Timestamp) void {
-        for (&link.lossy) |*lossy| lossy.update(now);
-    }
-
-    /// Hands each packet waiting for side `side` to its channel, and what the channel accepts to `on_receive`.
-    fn deliver(link: *Link, now: Timestamp, side: usize, context: anytype, on_receive: fn (@TypeOf(context), Received) void) !void {
-        while (try link.ends[side].transport().receive(&link.buffer)) |datagram| {
-            if (link.channels[side].receive(now, datagram.data)) |received| on_receive(context, received);
-        }
-    }
-};
-
 const AckTally = struct {
     /// Sequences of side 0's packets that side 1 accepted.
     received_by_peer: std.StaticBitSet(65536) = .empty,
@@ -243,12 +201,12 @@ const AckTally = struct {
     acked: std.StaticBitSet(65536) = .empty,
     acked_twice: bool = false,
 
-    fn onPeerReceive(tally: *AckTally, received: Received) void {
+    fn onPeerReceive(tally: *AckTally, received: Received) anyerror!void {
         std.debug.assert(!tally.received_by_peer.isSet(received.sequence));
         tally.received_by_peer.set(received.sequence);
     }
 
-    fn onReceive(tally: *AckTally, received: Received) void {
+    fn onReceive(tally: *AckTally, received: Received) anyerror!void {
         for (received.newly_acked) |acked| {
             if (tally.acked.isSet(acked)) tally.acked_twice = true;
             tally.acked.set(acked);
@@ -258,7 +216,7 @@ const AckTally = struct {
 
 test "under loss, reordering, and duplication, exactly the packets that arrived are acked, once, across the sequence wrap" {
     var link: Link = undefined;
-    try link.init(.{
+    try link.init(testing.allocator, .{
         .loss_chance = 0.3,
         .duplicate_chance = 0.1,
         .latency = .fromMilliseconds(40),
@@ -362,12 +320,12 @@ test "acks name the newest packet and the 32 before it" {
 }
 
 const Ignore = struct {
-    fn onReceive(_: void, _: Received) void {}
+    fn onReceive(_: void, _: Received) anyerror!void {}
 };
 
 test "the round trip comes out as the network latency even when the peer sends rarely" {
     var link: Link = undefined;
-    try link.init(.{ .latency = .fromMilliseconds(30) });
+    try link.init(testing.allocator, .{ .latency = .fromMilliseconds(30) });
     defer link.deinit();
 
     var now_ms: i64 = 0;
