@@ -251,7 +251,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Do: non-blocking UDP wrapper (IPv4 and IPv6) and an in-process loopback transport behind the same `Transport` interface.
   - Done when: tests send and receive over loopback; real UDP works between two processes on localhost.
 
-- [ ] **5.2 Channel: sequencing and acks** `PLAN FIRST`
+- [x] **5.2 Channel: sequencing and acks** `PLAN FIRST`
   - Files: `src/net/Channel.zig`, `src/net/LossyTransport.zig`.
   - Do: packet sequence numbers, ack bitfield, RTT estimate, an unreliable send path. `LossyTransport` wraps any transport to simulate loss, latency, reordering, and duplication for tests.
   - Done when: tests show acks are correct under loss, reordering, and duplication, and old or duplicate packets are dropped.
@@ -259,17 +259,20 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **5.3 Channel: reliable messages**
   - Files: `src/net/ReliableQueue.zig`.
   - Do: reliable, ordered messages on top of the channel with retransmit, and fragmenting for messages larger than the MTU.
+  - Do: record which messages went in each packet by the sequence `Channel.send` returns, mark them delivered from `Received.newly_acked`, and resend after `rtt.smoothed + 4 * rtt.variation` (with a floor) when a packet is not acked.
   - Done when: tests prove exactly-once, in-order delivery under 30% loss, reordering, and duplication.
 
 - [ ] **5.4 Connect tokens and encryption**
   - Files: `src/net/ConnectToken.zig`, `src/net/PacketCrypto.zig`.
   - ASK: confirm the crypto primitives (prefer `std.crypto`) and the connect-token design before implementing.
   - Do: server-issued connect tokens, encrypted and authenticated packets, replay protection.
+  - Do: bind `net.protocol_version` into each packet's authentication, so packets from a different protocol version fail to decrypt; subtract the encryption overhead from `Channel.max_payload_size`. The channel already drops duplicate and old sequences; replay protection can build on that window.
   - Done when: tests reject tampered, replayed, and expired tokens and packets.
 
 - [ ] **5.5 Connection state machine and handshake**
   - Files: `src/net/ServerConnection.zig`, `src/net/ClientConnection.zig`, `src/net/handshake.zig`.
   - Do: connect flow using the token, timeouts, clean disconnect. The handshake carries tick rate, map name, and the list of required modules with hashes.
+  - Do: the handshake carries `net.protocol_version` and refuses a mismatch with a clear message. Keep a connection sending (empty `Channel` packets carry acks) at a minimum rate so acks and the round trip stay fresh while idle.
   - Done when: a client connects to a server on localhost and receives handshake data; tests cover timeouts and disconnects using the lossy transport.
 
 - [ ] **5.6 Replication: components and full snapshots**
@@ -285,6 +288,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **5.8 Dedicated server executable**
   - Files: `src/server/main.zig`, `src/server/Server.zig`.
   - Do: load config and cvars, run the tick loop at `sv_tick_rate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. The 1.4 stdin console loop blocks on reads - move it onto a thread that only pushes complete lines into a queue the tick thread drains and executes (`CvarRegistry`, `CommandRegistry`, and cvar callbacks are not thread-safe, so the console thread must not run commands itself). When the server first reads real environment variables, verify `std.process.Environ.Map.get` matches `CvarRegistry.applyEnvMap`'s lookup against the 0.17 source. Persisting configs needs a VFS write path (`Vfs` only reads today); add `Vfs.write` or a writable mount when configs are first saved. No platform, renderer, or audio links.
+  - Do: expose `LossyTransport` as server and client cheat-protected dev cvars (fake loss, latency, jitter, duplication, like CS 1.6 `net_fakelag` and `net_fakeloss`), named per `doc/CVARS.md`, so netcode feel can be tested by hand.
   - Done when: the server runs headless; the build proves it links no SDL or Vulkan; two test clients can connect.
 
 - [ ] **5.9 Client input sending**
@@ -301,6 +305,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
   - Files: `src/client/Interpolation.zig`.
   - Do: remote entities are interpolated between snapshots with a configurable delay, handling missing snapshots with a short documented extrapolation limit.
   - Do: expose the smoothing as client cvars (CS 1.6 `cl_interp`/`ex_interp` style) so players choose between choppier but more precise positions and smoother motion, within server-set bounds.
+  - Do: adapt the interpolation delay from `Channel.rtt.variation` (the measured jitter) and snapshot loss, as low as the network allows.
   - Done when: tests for interpolation at, between, and beyond snapshot times; two clients see each other moving smoothly.
 
 - [ ] **5.12 Singleplayer through the server path**

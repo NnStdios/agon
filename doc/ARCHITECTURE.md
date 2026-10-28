@@ -119,7 +119,7 @@ Exact names may change; the layering may not.
 
 Own protocol over UDP, written in Zig, no C dependency on the server.
 
-- Server-authoritative, fixed tick.
+- Server-authoritative, fixed tick. No subtick: input and shots apply on whole ticks, as in CS 1.6, never with timestamps inside a tick (CS2's subtick).
 - Client-side prediction with reconciliation for the local player.
 - Delta-compressed, bit-packed, quantized snapshots against the last acknowledged state.
 - Each packet redundantly carries recent input commands, so one lost packet costs nothing.
@@ -130,6 +130,8 @@ Own protocol over UDP, written in Zig, no C dependency on the server.
 - Encrypted connection with connect tokens.
 - Singleplayer runs a local in-process server through the same code path.
 - Everything above sends datagrams through `net.Transport`: non-blocking, unreliable, at most `max_packet_size` (1200) bytes so packets fit the minimum IPv6 MTU. `Socket` is UDP over IPv4 or IPv6; an IPv6 socket is dual-stack and reports IPv4 peers by their plain IPv4 address. `LoopbackTransport` is an in-process network of endpoints, instant and lossless until a queue fills, for singleplayer and tests.
+- A `Channel` is one peer's unreliable packet stream. Each packet starts with an 11-byte header: its 16-bit sequence (wrapping), the newest sequence received from the peer plus a 32-bit field for the 32 before it (so every packet acks the last 33, and one lost reply loses no ack), the ack delay (how long the newest was held before this reply, as in QUIC), and a flags byte. The round trip is smoothed as in QUIC (RFC 9002) with the ack delay taken out, so it measures the network alone whatever the send rates. Duplicates and packets 256 or more behind the newest are dropped; late packets inside that window are accepted once, since later layers judge staleness by tick. `LossyTransport` wraps any transport with seeded loss, duplication, latency, and jitter for tests.
+- `net.protocol_version` covers every wire format and is bumped on any change; the handshake checks it and packet authentication binds it, so headers carry no version byte.
 
 ## Modules (content)
 

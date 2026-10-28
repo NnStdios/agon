@@ -10,8 +10,29 @@ pub const Socket = @import("Socket.zig");
 /// An in-process network of `Transport` endpoints, for a local server.
 pub const LoopbackTransport = @import("LoopbackTransport.zig");
 
+/// A wrapper that loses, duplicates, delays, and reorders a transport's
+/// packets, for tests.
+pub const LossyTransport = @import("LossyTransport.zig");
+
+/// Sequence numbers that wrap, and a ring buffer keyed by them.
+pub const sequence = @import("sequence.zig");
+
+/// A smoothed round-trip time estimate.
+pub const RoundTripTime = @import("RoundTripTime.zig");
+
+/// An unreliable packet stream with one peer: sequences, acks, and the round trip.
+pub const Channel = @import("Channel.zig");
+
+/// The version of every on-wire format; bump it on any change. The handshake
+/// refuses a mismatch and packet authentication binds it.
+pub const protocol_version: u32 = 1;
+
 test {
     _ = @import("Transport.zig");
     _ = @import("Socket.zig");
     _ = @import("LoopbackTransport.zig");
+    _ = @import("LossyTransport.zig");
+    _ = @import("sequence.zig");
+    _ = @import("RoundTripTime.zig");
+    _ = @import("Channel.zig");
 }
