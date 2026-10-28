@@ -244,6 +244,54 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 ---
 
+## Phase 4B: Menus and settings
+
+Done between 5.6 and 5.7, so the game can be shown to people before networking is finished. Nothing here depends on the rest of Phase 5, and cvars added later (network, audio) show up in the settings screen on their own.
+
+- [ ] **4B.1 Rounded shapes**
+  - Files: `src/renderer/Batcher2d.zig`, `src/renderer/DrawList.zig`, `shaders/quad.slang`, `src/ui/clay_render.zig`.
+  - Do: rounded rectangles and rounded borders in the 2D batcher: a per-corner radius and a border width in each quad's vertices, drawn in `quad.slang` as a signed distance with an antialiased edge about one pixel wide. Plain quads and text stay as they are and keep batching together.
+  - Do: draw Clay's `corner_radius` for rectangles, borders, and images in `clay_render`, and drop the "square corners" note from its header.
+  - Done when: a test covers the vertex data for radius and border; the human sees smooth rounded panels with no validation errors.
+
+- [ ] **4B.2 Widgets**
+  - Files: `src/ui/widgets/` (one file per widget), `src/ui/Theme.zig`, `src/ui/Ui.zig`, `src/ui/SmoothScroll.zig`.
+  - Do: immediate-mode widgets declared through Clay, each a function that takes an id and the value it edits and says whether the value changed: button, toggle, slider (drag, or click to jump; snaps to a step; shows its value), choice (a drop-down list in a Clay floating element), number and text fields (on `LineEdit`), tabs, and a tooltip shown after hovering a moment.
+  - Do: pointer capture in `Ui`: the widget the button went down on keeps the pointer until release, so a slider keeps dragging when the cursor leaves it.
+  - Do: one `Theme` with every colour, size, spacing, radius, and font size the widgets use.
+  - Do: scroll containers eased with `src/ui/SmoothScroll.zig`, as the console does; `Ui.begin` passes wheel notches to Clay as instant jumps.
+  - Do: remove `src/ui/TestScreen.zig`; nothing draws it since 4.12.
+  - Done when: tests for slider value-to-position mapping, step snapping, clamping, and drag capture, number field parsing and range rejection, and choice selection; the human tries each widget.
+
+- [ ] **4B.3 Cvar metadata for menus**
+  - Files: `src/core/Cvar.zig`, `src/core/CvarRegistry.zig`, the files that register cvars.
+  - Do: optional `choices` on a cvar spec: a label for each value of an integer cvar that runs from 0 to the last label (`window_mode`, the `content_scale_*` cvars, `console_log_level`), checked against `min` and `max` at registration. Optional `step` for sliders, defaulting to 1 for integers.
+  - Do: `CvarRegistry.reset(name)` back to the default (callbacks run as for any change), and a way to visit cvars in registration order.
+  - Do: give every registered cvar its `choices`, a `step` where a slider needs one, and `min` and `max` wherever a sensible range exists, so the settings screen can show a slider.
+  - Done when: tests: choices that disagree with the range are refused at registration; reset restores the default and runs callbacks; visiting order is registration order.
+
+- [ ] **4B.4 Pause menu and settings screen** `PLAN FIRST`
+  - Files: `src/client/menu/PauseMenu.zig`, `src/client/menu/Settings.zig`, `src/client/menu/settings_tabs.zig`, `src/platform/Window.zig`, `src/client/main.zig`.
+  - Do: Escape opens a pause menu over the game (Resume, Settings, Quit) and frees the mouse; Escape again goes back one level. The console still opens over it.
+  - Do: the settings screen has tabs. Video: window mode; window size from common presets up to the desktop size (`Window` reports the display's size); content resolution from presets (follow the window, 16:9 sizes, and 4:3 sizes such as 1280x960 and 1024x768 for stretched play); scale mode; scale resolution; filter. Mouse: sensitivity, the per-count degrees, invert pitch, capture. Controls: every action with its keys; click one and press a key to bind it, Escape cancels, and a button clears it. Movement: every `sv_` cvar, in groups (speed; acceleration and friction; jumping and bunnyhop; landing; crouching; player size; steps and slopes). Other: tick rate, console log level. An "All cvars" tab lists every cvar with a search box, so cvars no tab names still show up.
+  - Do: each cvar row shows a readable label, the control its type and metadata call for (a toggle for booleans, a choice when it has `choices`, a slider when it has `min` and `max`, a number or text field otherwise), the value, the default and range, a mark when it differs from the default, and a reset button. Hovering shows the description and the console name. Each tab has a "reset all" button. Changes apply live, as from the console.
+  - Do: a present-mode cvar (vsync on as FIFO; off as MAILBOX, else IMMEDIATE where supported) applied by rebuilding the swapchain, shown in Video; it is fixed to FIFO in `src/renderer/vulkan/Swapchain.zig`.
+  - Done when: every client and movement cvar and every bind can be changed from the menu and applies at once; the human goes through each tab.
+
+- [ ] **4B.5 Saving settings**
+  - Files: `src/core/Vfs.zig` (or a writable user-data mount), `src/core/config_file.zig`, `src/client/Bindings.zig`, `src/client/main.zig`.
+  - Do: a VFS write path for the user-data directory, writing to a temporary file and renaming it over the old one so a crash never leaves half a config.
+  - Do: save the cvars that differ from their defaults, and every bind, to `config.cfg` in the user-data directory when the settings screen closes and on quit; load it after `default.cfg` at startup. Cvars left at their default are not saved, so a new default reaches players.
+  - Do: load the saved `window_mode`, `window_width`, and `window_height` before creating the window and open it in that mode, so a fullscreen setting does not first show a windowed frame (the client applies them on the first loop frame today).
+  - Done when: settings and binds persist across restarts; tests: a save and load round trip, defaults left out, and a failed write keeping the old file.
+
+- [ ] **4B.6 Stats overlay**
+  - Files: `src/client/StatsOverlay.zig`.
+  - Do: a corner overlay toggled by a client cvar named per `doc/CVARS.md`, and in the Other tab: frames per second, frame time, tick rate, the player's horizontal speed in m/s, position, and whether they are on the ground. Speed is what shows a bunnyhop or ground-strafe chain working.
+  - Done when: the overlay shows and hides from the menu and the console, and adds no visible frame time.
+
+---
+
 ## Phase 5: Networking and the dedicated server
 
 - [x] **5.1 Socket layer**
@@ -293,7 +341,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 - [ ] **5.8 Dedicated server executable**
   - Files: `src/server/main.zig`, `src/server/Server.zig`.
-  - Do: load config and cvars, run the tick loop at `sv_tick_rate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. The 1.4 stdin console loop blocks on reads - move it onto a thread that only pushes complete lines into a queue the tick thread drains and executes (`CvarRegistry`, `CommandRegistry`, and cvar callbacks are not thread-safe, so the console thread must not run commands itself). When the server first reads real environment variables, verify `std.process.Environ.Map.get` matches `CvarRegistry.applyEnvMap`'s lookup against the 0.17 source. Persisting configs needs a VFS write path (`Vfs` only reads today); add `Vfs.write` or a writable mount when configs are first saved. No platform, renderer, or audio links.
+  - Do: load config and cvars, run the tick loop at `sv_tick_rate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. The 1.4 stdin console loop blocks on reads - move it onto a thread that only pushes complete lines into a queue the tick thread drains and executes (`CvarRegistry`, `CommandRegistry`, and cvar callbacks are not thread-safe, so the console thread must not run commands itself). When the server first reads real environment variables, verify `std.process.Environ.Map.get` matches `CvarRegistry.applyEnvMap`'s lookup against the 0.17 source. Persist configs through the VFS write path from 4B.5. No platform, renderer, or audio links.
   - Do: expose `LossyTransport` as server and client cheat-protected dev cvars (fake loss, latency, jitter, duplication, like CS 1.6 `net_fakelag` and `net_fakeloss`), named per `doc/CVARS.md`, so netcode feel can be tested by hand.
   - Do: make the server's token key (`ConnectToken.generateKey`) at start-up, from `std.Io` randomness. Load the identity key pair from `server_identity.key`, or generate it (`key_exchange.KeyPair.generate`) and save it there on first start, readable only by the server's user, so it stays the same across restarts. Print its fingerprint at start-up.
   - Do: route datagrams as the test server in `ClientConnection.zig` does: one from a connected address goes to its `ServerConnection` when it `owns` it, the rest to `Listener.receive`, and a connection the listener accepts from a connected address replaces the old one. Encode the `handshake.Welcome` once and give each new connection the bytes.
@@ -322,6 +370,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 - [ ] **5.12 Singleplayer through the server path**
   - Files: `src/client/LocalServer.zig`.
   - Do: singleplayer starts an in-process server over the loopback transport and connects to it, using the same code path as multiplayer. `LoopbackTransport` is not thread-safe: if the server runs on its own thread, guard its queues with a mutex.
+  - Do: the settings screen's Movement tab (4B.4) changes the local server's `sv_` cvars in singleplayer, and shows them read-only while connected to a remote server.
   - Done when: singleplayer works with no sockets opened.
 
 - [ ] **5.13 Lag compensation and hitscan**
@@ -533,20 +582,15 @@ All of these are **modules** using only the public module API. If the API lacks 
 
 - [ ] **10.3 Main menu**
   - Files: `src/client/menu/MainMenu.zig`.
-  - Do: connect by address, start singleplayer, quit.
+  - Do: connect by address, start singleplayer, settings (4B.4), quit, built from the 4B.2 widgets.
   - Do: remember each server's identity key in a `known_servers` file (address to key) the first time it is joined, and pass it to `ClientConnection` on later connects. When the key changed, show a warning with both fingerprints: someone may be intercepting the connection, or the operator reinstalled the server. Offer cancel (the default) and connect anyway, which saves the new key.
-  - Do: draw Clay's `corner_radius` (rectangles, borders, images) if the menu uses rounded corners; `src/ui/clay_render.zig` draws them square.
   - Do: apply Clay's `letter_spacing` and `line_height` in `TextMeasure.measure` and `text.draw` if the menu sets them; both ignore them.
-  - Do: remove `src/ui/TestScreen.zig` and the client's test screen once the menu replaces it.
-  - Do: ease the menu's scroll containers with `src/ui/SmoothScroll.zig`, as the console does; `Ui.begin` passes wheel notches to Clay as instant jumps.
   - Done when: a match can be started without the console.
 
-- [ ] **10.4 Settings screen and persistence**
-  - Files: `src/client/menu/Settings.zig`.
-  - Do: sensitivity, volume, keybinds, video basics, saved to the config file.
-  - Do: a present-mode cvar (vsync on as FIFO; off as MAILBOX, else IMMEDIATE where supported) applied by rebuilding the swapchain; it is fixed to FIFO in `src/renderer/vulkan/Swapchain.zig`.
-  - Do: load the saved `window_mode`, `window_width`, and `window_height` before creating the window and open it in that mode, so a fullscreen setting does not first show a windowed frame (the client applies them on the first loop frame today).
-  - Done when: settings persist across restarts.
+- [ ] **10.4 Settings: audio**
+  - Files: `src/client/menu/settings_tabs.zig`.
+  - Do: an Audio tab in the settings screen (4B.4) for the volume cvars from 8.1 and 8.2.
+  - Done when: volume changes apply live and persist across restarts.
 
 - [ ] **10.5 Dedicated server configuration**
   - Files: `src/server/ServerConfig.zig`, `doc/SERVER.md`.
