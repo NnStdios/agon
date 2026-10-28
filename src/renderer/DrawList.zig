@@ -26,7 +26,34 @@ pub const Rect = struct {
     pub const full_uv: Rect = .{ .x = 0, .y = 0, .width = 1, .height = 1 };
 };
 
-/// A rectangle filled with part of a texture, tinted by `color`.
+/// How far each corner is rounded, in content pixels. Radii larger than
+/// half the rectangle's shorter side are reduced to it.
+pub const CornerRadius = struct {
+    top_left: f32 = 0,
+    top_right: f32 = 0,
+    bottom_right: f32 = 0,
+    bottom_left: f32 = 0,
+
+    /// Square corners.
+    pub const square: CornerRadius = .{};
+
+    /// Every corner rounded by `radius`.
+    pub fn all(radius: f32) CornerRadius {
+        return .{ .top_left = radius, .top_right = radius, .bottom_right = radius, .bottom_left = radius };
+    }
+};
+
+/// The width of each side of an outline, in content pixels, measured
+/// inward from the rectangle's edge.
+pub const BorderWidth = struct {
+    left: f32 = 0,
+    right: f32 = 0,
+    top: f32 = 0,
+    bottom: f32 = 0,
+};
+
+/// A rectangle filled with part of a texture, tinted by `color`, with
+/// optionally rounded corners, or only its outline.
 pub const Quad = struct {
     /// In content pixels (`Renderer.contentSize`).
     rect: Rect,
@@ -37,6 +64,10 @@ pub const Quad = struct {
     uv: Rect = Rect.full_uv,
     /// Only pixels inside this content-pixel rectangle are drawn; null draws anywhere.
     clip: ?Rect = null,
+    corner_radius: CornerRadius = .square,
+    /// Null fills the whole shape; otherwise only this outline is drawn,
+    /// following the rounded corners.
+    border: ?BorderWidth = null,
 };
 
 /// Where the 3D scene is seen from. The renderer adds the projection, with
@@ -112,4 +143,21 @@ pub fn quad(list: *DrawList, rect: Rect, color: Color) std.mem.Allocator.Error!v
 /// until the list is drawn.
 pub fn texturedQuad(list: *DrawList, rect: Rect, texture: Texture, uv: Rect, color: Color) std.mem.Allocator.Error!void {
     try list.quads.append(list.gpa, .{ .rect = rect, .color = color, .texture = texture, .uv = uv, .clip = list.clip });
+}
+
+/// Adds a solid quad with rounded corners, edges antialiased.
+pub fn roundedQuad(list: *DrawList, rect: Rect, color: Color, radius: CornerRadius) std.mem.Allocator.Error!void {
+    try list.quads.append(list.gpa, .{ .rect = rect, .color = color, .clip = list.clip, .corner_radius = radius });
+}
+
+/// Like `texturedQuad`, with the image's corners rounded.
+pub fn roundedTexturedQuad(list: *DrawList, rect: Rect, texture: Texture, uv: Rect, color: Color, radius: CornerRadius) std.mem.Allocator.Error!void {
+    try list.quads.append(list.gpa, .{ .rect = rect, .color = color, .texture = texture, .uv = uv, .clip = list.clip, .corner_radius = radius });
+}
+
+/// Adds the outline of `rect`, `width` thick on each side inside it,
+/// following corners rounded by `radius`.
+pub fn border(list: *DrawList, rect: Rect, color: Color, radius: CornerRadius, width: BorderWidth) std.mem.Allocator.Error!void {
+    if (width.left <= 0 and width.right <= 0 and width.top <= 0 and width.bottom <= 0) return;
+    try list.quads.append(list.gpa, .{ .rect = rect, .color = color, .clip = list.clip, .corner_radius = radius, .border = width });
 }

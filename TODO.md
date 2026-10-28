@@ -248,7 +248,7 @@ Tick-rate default is 128 Hz everywhere; always read it from config, never hard-c
 
 Done between 5.6 and 5.7, so the game can be shown to people before networking is finished. Nothing here depends on the rest of Phase 5, and cvars added later (network, audio) show up in the settings screen on their own.
 
-- [ ] **4B.1 Rounded shapes**
+- [x] **4B.1 Rounded shapes**
   - Files: `src/renderer/Batcher2d.zig`, `src/renderer/DrawList.zig`, `shaders/quad.slang`, `src/ui/clay_render.zig`.
   - Do: rounded rectangles and rounded borders in the 2D batcher: a per-corner radius and a border width in each quad's vertices, drawn in `quad.slang` as a signed distance with an antialiased edge about one pixel wide. Plain quads and text stay as they are and keep batching together.
   - Do: draw Clay's `corner_radius` for rectangles, borders, and images in `clay_render`, and drop the "square corners" note from its header.

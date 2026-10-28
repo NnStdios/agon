@@ -1,6 +1,6 @@
-//! Turns Clay's render commands into draw-list quads. Rectangles, borders,
-//! and images are drawn with square corners: the batcher has no rounded
-//! shapes, so `corner_radius` is ignored. Custom elements draw nothing.
+//! Turns Clay's render commands into draw-list quads, with rectangles,
+//! borders, and images rounded by their `corner_radius`. Custom elements
+//! draw nothing.
 
 const std = @import("std");
 const renderer = @import("renderer");
@@ -18,7 +18,10 @@ pub fn draw(commands: []const zclay.RenderCommand, list: *DrawList, gfx: *render
     for (commands) |*command| {
         const box = rect(command.bounding_box);
         switch (command.command_type) {
-            .rectangle => try list.quad(box, command.render_data.rectangle.background_color),
+            .rectangle => {
+                const data = command.render_data.rectangle;
+                try list.roundedQuad(box, data.background_color, cornerRadius(data.corner_radius));
+            },
             .border => try drawBorder(list, box, command.render_data.border),
             .text => try drawText(list, gfx, atlas, shaper, box, command.render_data.text),
             .image => try drawImage(list, box, command.render_data.image),
@@ -33,17 +36,23 @@ fn rect(box: zclay.BoundingBox) Rect {
     return .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height };
 }
 
-/// Clay borders sit inside the element's box.
+fn cornerRadius(radius: zclay.CornerRadius) DrawList.CornerRadius {
+    return .{
+        .top_left = radius.top_left,
+        .top_right = radius.top_right,
+        .bottom_right = radius.bottom_right,
+        .bottom_left = radius.bottom_left,
+    };
+}
+
+/// Clay borders sit inside the element's box. `between_children` is not drawn.
 fn drawBorder(list: *DrawList, box: Rect, border: zclay.BorderRenderData) std.mem.Allocator.Error!void {
-    const left: f32 = @floatFromInt(border.width.left);
-    const right: f32 = @floatFromInt(border.width.right);
-    const top: f32 = @floatFromInt(border.width.top);
-    const bottom: f32 = @floatFromInt(border.width.bottom);
-    const middle = @max(box.height - top - bottom, 0);
-    if (top > 0) try list.quad(.{ .x = box.x, .y = box.y, .width = box.width, .height = top }, border.color);
-    if (bottom > 0) try list.quad(.{ .x = box.x, .y = box.y + box.height - bottom, .width = box.width, .height = bottom }, border.color);
-    if (left > 0) try list.quad(.{ .x = box.x, .y = box.y + top, .width = left, .height = middle }, border.color);
-    if (right > 0) try list.quad(.{ .x = box.x + box.width - right, .y = box.y + top, .width = right, .height = middle }, border.color);
+    try list.border(box, border.color, cornerRadius(border.corner_radius), .{
+        .left = @floatFromInt(border.width.left),
+        .right = @floatFromInt(border.width.right),
+        .top = @floatFromInt(border.width.top),
+        .bottom = @floatFromInt(border.width.bottom),
+    });
 }
 
 fn drawText(list: *DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas, shaper: *Shaper, box: Rect, data: zclay.TextRenderData) GlyphAtlas.Error!void {
@@ -61,25 +70,22 @@ fn drawImage(list: *DrawList, box: Rect, image: zclay.ImageRenderData) std.mem.A
     // Clay leaves the tint all zero when the element sets no colour.
     const untinted = std.mem.allEqual(f32, &image.background_color, 0);
     const tint: DrawList.Color = if (untinted) .{ 1, 1, 1, 1 } else image.background_color;
-    try list.texturedQuad(box, texture.*, .full_uv, tint);
+    try list.roundedTexturedQuad(box, texture.*, .full_uv, tint, cornerRadius(image.corner_radius));
 }
 
-test "borders sit inside the box and their edges do not overlap" {
+test "a border becomes one outline quad with its widths and corners" {
     var list = DrawList.init(std.testing.allocator);
     defer list.deinit();
-    const color: DrawList.Color = .{ 1, 1, 1, 1 };
     const border: zclay.BorderRenderData = .{
-        .color = color,
-        .corner_radius = .{},
+        .color = .{ 1, 1, 1, 1 },
+        .corner_radius = .{ .top_left = 1, .top_right = 2, .bottom_left = 3, .bottom_right = 4 },
         .width = .{ .left = 1, .right = 2, .top = 3, .bottom = 4 },
     };
-    try drawBorder(&list, .{ .x = 10, .y = 20, .width = 100, .height = 50 }, border);
-    const expected = [_]Rect{
-        .{ .x = 10, .y = 20, .width = 100, .height = 3 },
-        .{ .x = 10, .y = 66, .width = 100, .height = 4 },
-        .{ .x = 10, .y = 23, .width = 1, .height = 43 },
-        .{ .x = 108, .y = 23, .width = 2, .height = 43 },
-    };
-    try std.testing.expectEqual(expected.len, list.quads.items.len);
-    for (expected, list.quads.items) |want, quad| try std.testing.expectEqual(want, quad.rect);
+    const box: Rect = .{ .x = 10, .y = 20, .width = 100, .height = 50 };
+    try drawBorder(&list, box, border);
+    try std.testing.expectEqual(1, list.quads.items.len);
+    const quad = list.quads.items[0];
+    try std.testing.expectEqual(box, quad.rect);
+    try std.testing.expectEqual(DrawList.BorderWidth{ .left = 1, .right = 2, .top = 3, .bottom = 4 }, quad.border.?);
+    try std.testing.expectEqual(DrawList.CornerRadius{ .top_left = 1, .top_right = 2, .bottom_right = 4, .bottom_left = 3 }, quad.corner_radius);
 }

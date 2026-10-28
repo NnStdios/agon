@@ -19,6 +19,15 @@ pub const Vertex = extern struct {
     color: DrawList.Color,
     /// The texture's descriptor slot.
     texture: u32,
+    /// Content pixels from the quad's centre, for the shader's corner and border shape.
+    local: [2]f32,
+    /// Half the quad's width and height, in content pixels.
+    half_size: [2]f32,
+    /// Top-left, top-right, bottom-right, bottom-left; each at most the
+    /// smaller of `half_size`.
+    corner_radius: [4]f32,
+    /// Left, right, top, bottom outline widths; all zero fills the shape.
+    border: [4]f32,
 };
 
 /// Consecutive vertices drawn with the same clip.
@@ -66,15 +75,35 @@ pub fn build(batcher: *Batcher2d, list: *const DrawList, slots: anytype) std.mem
     for (list.quads.items) |quad| {
         try batcher.extendBatch(quad.clip);
         const texture = slots.textureIndex(quad.texture);
+        const half_size: [2]f32 = .{ @abs(quad.rect.width) / 2, @abs(quad.rect.height) / 2 };
+        const radius = cornerRadius(quad.corner_radius, half_size);
+        const border = borderWidths(quad.border);
         for (corners) |corner| {
             batcher.vertices.appendAssumeCapacity(.{
                 .position = .{ quad.rect.x + corner[0] * quad.rect.width, quad.rect.y + corner[1] * quad.rect.height },
                 .uv = .{ quad.uv.x + corner[0] * quad.uv.width, quad.uv.y + corner[1] * quad.uv.height },
                 .color = quad.color,
                 .texture = texture,
+                .local = .{ (corner[0] - 0.5) * quad.rect.width, (corner[1] - 0.5) * quad.rect.height },
+                .half_size = half_size,
+                .corner_radius = radius,
+                .border = border,
             });
         }
     }
+}
+
+/// The shader's distance field needs radii no larger than the shorter half side.
+fn cornerRadius(radius: DrawList.CornerRadius, half_size: [2]f32) [4]f32 {
+    const limit = @min(half_size[0], half_size[1]);
+    var out: [4]f32 = .{ radius.top_left, radius.top_right, radius.bottom_right, radius.bottom_left };
+    for (&out) |*r| r.* = std.math.clamp(r.*, 0, limit);
+    return out;
+}
+
+fn borderWidths(border: ?DrawList.BorderWidth) [4]f32 {
+    const width = border orelse return .{ 0, 0, 0, 0 };
+    return .{ @max(width.left, 0), @max(width.right, 0), @max(width.top, 0), @max(width.bottom, 0) };
 }
 
 /// Adds one quad's vertices to the last batch, or starts a batch when the clip changes.
@@ -190,6 +219,36 @@ test "building again replaces the previous frame and keeps its memory" {
     try std.testing.expectEqual(1, batcher.batches.items.len);
     try std.testing.expectEqual(6, batcher.batches.items[0].vertex_count);
     try std.testing.expectEqual(capacity, batcher.vertices.capacity);
+}
+
+test "rounded quads and borders carry their shape, radii reduced to fit" {
+    var list = DrawList.init(std.testing.allocator);
+    defer list.deinit();
+    try list.quad(.{ .x = 0, .y = 0, .width = 8, .height = 8 }, .{ 1, 1, 1, 1 });
+    try list.roundedQuad(.{ .x = 10, .y = 20, .width = 100, .height = 30 }, .{ 1, 1, 1, 1 }, .{ .top_left = 4, .top_right = 40, .bottom_right = -2, .bottom_left = 15 });
+    try list.border(.{ .x = 0, .y = 0, .width = 50, .height = 50 }, .{ 1, 1, 1, 1 }, .all(6), .{ .left = 1, .right = 2, .top = 3, .bottom = 4 });
+    try list.border(.{ .x = 0, .y = 0, .width = 50, .height = 50 }, .{ 1, 1, 1, 1 }, .all(6), .{});
+    var batcher = init(std.testing.allocator);
+    defer batcher.deinit();
+    try batcher.build(&list, TestSlots{});
+
+    const v = batcher.vertices.items;
+    try std.testing.expectEqual(3 * vertices_per_quad, v.len);
+    for (v[0..vertices_per_quad]) |vertex| {
+        try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, vertex.corner_radius);
+        try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, vertex.border);
+    }
+    const rounded = v[vertices_per_quad .. 2 * vertices_per_quad];
+    try std.testing.expectEqual([2]f32{ 50, 15 }, rounded[0].half_size);
+    try std.testing.expectEqual([4]f32{ 4, 15, 0, 15 }, rounded[0].corner_radius);
+    try std.testing.expectEqual([2]f32{ -50, -15 }, rounded[0].local);
+    try std.testing.expectEqual([2]f32{ -50, 15 }, rounded[1].local);
+    try std.testing.expectEqual([2]f32{ 50, 15 }, rounded[2].local);
+    try std.testing.expectEqual([2]f32{ 50, -15 }, rounded[5].local);
+    const outline = v[2 * vertices_per_quad ..];
+    try std.testing.expectEqual([4]f32{ 1, 2, 3, 4 }, outline[0].border);
+    try std.testing.expectEqual([4]f32{ 6, 6, 6, 6 }, outline[0].corner_radius);
+    try std.testing.expectEqual(1, batcher.batches.items.len);
 }
 
 test "reset stops clipping" {
