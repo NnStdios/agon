@@ -149,7 +149,10 @@ These are cheap now and expensive later.
    - how you verified it
    - gotchas added to `doc/ZIG_NOTES.md`
    - notes for the human (questions, concerns, follow-ups)
-   - whether now is a good point to compact the conversation: recommend it when the step is committed, nothing is pending, and its history would not help the next step (the next step reads `TODO.md` and the code fresh). Say so when it is not (an open review, a half-verified fix, a question awaiting an answer).
+   - whether to clear, compact, or keep the conversation:
+     - **clear** (`/clear`) when the step is committed, nothing is pending, and nothing from this session is needed next: the next step reads `TODO.md` and the code fresh. This is the usual case after a finished step.
+     - **compact** (`/compact`) when the conversation is long but something must carry over: an open review, a half-verified fix, a question awaiting an answer, or feedback the human is still giving on this step.
+     - **keep** when the conversation is short and work on this step continues.
 7. **Stop.** Wait for the human. Review feedback is implemented as a new commit on top.
 
 If a step is too big or its instructions seem wrong, stop and say so instead of improvising.

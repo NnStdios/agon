@@ -254,7 +254,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: draw Clay's `corner_radius` for rectangles, borders, and images in `clay_render`, and drop the "square corners" note from its header.
   - Done when: a test covers the vertex data for radius and border; the human sees smooth rounded panels with no validation errors.
 
-- [ ] **4B.2 Widgets**
+- [x] **4B.2 Widgets**
   - Files: `src/ui/widgets/` (one file per widget), `src/ui/Theme.zig`, `src/ui/Ui.zig`, `src/ui/SmoothScroll.zig`.
   - Do: immediate-mode widgets declared through Clay, each a function that takes an id and the value it edits and says whether the value changed: button, toggle, slider (drag, or click to jump; snaps to a step; shows its value), choice (a drop-down list in a Clay floating element), number and text fields (on `LineEdit`), tabs, and a tooltip shown after hovering a moment.
   - Do: pointer capture in `Ui`: the widget the button went down on keeps the pointer until release, so a slider keeps dragging when the cursor leaves it.
