@@ -263,7 +263,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: remove `src/ui/TestScreen.zig`; nothing draws it since 4.12.
   - Done when: tests for slider value-to-position mapping, step snapping, clamping, and drag capture, number field parsing and range rejection, and choice selection; the human tries each widget.
 
-- [ ] **4B.3 Cvar metadata for menus**
+- [x] **4B.3 Cvar metadata for menus**
   - Files: `src/core/Cvar.zig`, `src/core/CvarRegistry.zig`, the files that register cvars.
   - Do: optional `choices` on a cvar spec: a label for each value of an integer cvar that runs from 0 to the last label (`window_mode`, the `content_scale_*` cvars, `console_log_level`), checked against `min` and `max` at registration. Optional `step` for sliders, defaulting to 1 for integers.
   - Do: `CvarRegistry.reset(name)` back to the default (callbacks run as for any change), and a way to visit cvars in registration order.

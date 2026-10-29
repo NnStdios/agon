@@ -117,6 +117,7 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .integer = @backingInt(default_log_level) },
         .min = 0,
         .max = @backingInt(log.Level.err),
+        .choices = &.{ "debug", "info", "warn", "err" },
     });
     try cvars.addCallback("console_log_level", .{ .function = applyLogLevel });
 }

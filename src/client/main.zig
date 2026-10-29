@@ -247,6 +247,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .integer = @backingInt(platform.Window.Mode.windowed) },
         .min = 0,
         .max = @backingInt(platform.Window.Mode.exclusive),
+        .choices = &.{ "windowed", "borderless fullscreen", "exclusive fullscreen" },
     });
     _ = try cvars.register(.{
         .name = "window_width",
@@ -283,6 +284,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .integer = @backingInt(default_scaling.mode) },
         .min = 0,
         .max = @backingInt(renderer.scaling.Mode.integer),
+        .choices = &.{ "stretch", "fit with bars", "center 1:1", "whole-number scale" },
     });
     _ = try cvars.register(.{
         .name = "content_scale_resolution",
@@ -290,6 +292,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .integer = @backingInt(default_scaling.resolution) },
         .min = 0,
         .max = @backingInt(renderer.scaling.Resolution.fixed),
+        .choices = &.{ "window resolution", "content resolution" },
     });
     _ = try cvars.register(.{
         .name = "content_scale_filter",
@@ -297,6 +300,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .integer = @backingInt(default_scaling.filter) },
         .min = 0,
         .max = @backingInt(renderer.scaling.Filter.linear),
+        .choices = &.{ "nearest", "linear" },
     });
 }
 
@@ -429,4 +433,17 @@ test {
     _ = TickAccumulator;
     _ = UiInput;
     _ = console_keys;
+}
+
+test "every client cvar registers, and every number cvar has a range for a slider" {
+    var cvars = core.CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    try registerCvars(&cvars);
+    for (cvars.list()) |cvar| switch (cvar.type) {
+        .integer, .floating => if (cvar.min == null or cvar.max == null) {
+            std.debug.print("{s} has no full range\n", .{cvar.name});
+            return error.TestUnexpectedResult;
+        },
+        .boolean, .string => {},
+    };
 }

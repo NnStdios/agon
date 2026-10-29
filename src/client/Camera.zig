@@ -39,6 +39,9 @@ yaw: f32 = 0,
 /// Radians, positive looks up; kept within the pitch limit `look` is given.
 pitch: f32 = 0,
 
+/// Largest turn per mouse count the cvars take, degrees; CS uses 0.022.
+const degrees_per_count_max = 1;
+
 /// Registers the `Sensitivity` cvars.
 pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     const defaults: Sensitivity = .{};
@@ -48,18 +51,26 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .flags = .initOne(.client),
         .default = .{ .floating = defaults.scale },
         .min = 0,
+        .max = 20,
+        .step = 0.01,
     });
     _ = try cvars.register(.{
         .name = "mouse_yaw_degrees_per_count",
         .description = "Degrees of turn per mouse count, before sensitivity",
         .flags = .initOne(.client),
         .default = .{ .floating = defaults.yaw_degrees },
+        .min = 0,
+        .max = degrees_per_count_max,
+        .step = 0.001,
     });
     _ = try cvars.register(.{
         .name = "mouse_pitch_degrees_per_count",
         .description = "Degrees of look up or down per mouse count, before sensitivity; negative inverts",
         .flags = .initOne(.client),
         .default = .{ .floating = defaults.pitch_degrees },
+        .min = -degrees_per_count_max,
+        .max = degrees_per_count_max,
+        .step = 0.001,
     });
 }
 

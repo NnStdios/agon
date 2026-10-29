@@ -28,6 +28,12 @@ pub const Spec = struct {
     default: Cvar.Value,
     min: ?f64 = null,
     max: ?f64 = null,
+    /// What a menu's slider moves in; must be positive, and whole for an
+    /// integer cvar. Integers default to 1.
+    step: ?f64 = null,
+    /// A label per value, for an integer cvar whose `min` is 0 and whose
+    /// `max` is the last label's index; must outlive `register`.
+    choices: []const []const u8 = &.{},
 };
 
 allocator: std.mem.Allocator,
@@ -95,11 +101,26 @@ pub fn register(reg: *CvarRegistry, spec: Spec) Error!*const Cvar {
         .type = std.meta.activeTag(spec.default),
         .min = spec.min,
         .max = spec.max,
+        .step = spec.step orelse if (spec.default == .integer) 1 else null,
+        .choices = try dupeLabels(a, spec.choices),
         .value = try dupeValue(a, spec.default),
         .default = try dupeValue(a, spec.default),
     };
     try reg.cvars.put(reg.allocator, cvar.name, cvar);
     return cvar;
+}
+
+/// Every cvar, in the order they were registered.
+pub fn list(reg: *const CvarRegistry) []const *const Cvar {
+    return reg.cvars.values();
+}
+
+/// Puts the named cvar back to its default, running callbacks as for any
+/// change; a cvar already at its default, readonly ones included, is left alone.
+pub fn reset(reg: *CvarRegistry, name: []const u8) Error!void {
+    const cvar = reg.getMutable(name) orelse return error.UnknownName;
+    if (Cvar.valuesEqual(cvar.value, cvar.default)) return;
+    try reg.setCvar(cvar, cvar.default);
 }
 
 /// Sets by name with full validation; leaves the old value untouched on
@@ -195,6 +216,31 @@ fn validateSpec(spec: *const Spec) Error!void {
             if (spec.min != null or spec.max != null) return error.InvalidValue;
         },
     }
+    try validateStep(spec);
+    try validateChoices(spec);
+}
+
+fn validateStep(spec: *const Spec) Error!void {
+    const step = spec.step orelse return;
+    if (!std.math.isFinite(step) or step <= 0) return error.InvalidValue;
+    switch (spec.default) {
+        .integer => if (@floor(step) != step) return error.InvalidValue,
+        .floating => {},
+        .boolean, .string => return error.InvalidValue,
+    }
+}
+
+fn validateChoices(spec: *const Spec) Error!void {
+    if (spec.choices.len == 0) return;
+    if (spec.default != .integer) return error.InvalidValue;
+    const last: f64 = @floatFromInt(spec.choices.len - 1);
+    if (spec.min != 0 or spec.max != last) return error.InvalidValue;
+}
+
+fn dupeLabels(a: std.mem.Allocator, labels: []const []const u8) std.mem.Allocator.Error![]const []const u8 {
+    const copies = try a.alloc([]const u8, labels.len);
+    for (copies, labels) |*copy, label| copy.* = try a.dupe(u8, label);
+    return copies;
 }
 
 fn dupeValue(a: std.mem.Allocator, v: Cvar.Value) std.mem.Allocator.Error!Cvar.Value {
@@ -426,4 +472,59 @@ test "CvarRegistry applyEnvMap overrides values and reports bad ones" {
     } });
     try std.testing.expectEqual(@as(usize, 0), applied_bad);
     try std.testing.expectEqual(@as(i64, 64), reg.get("sv_tick_rate").?.value.integer);
+}
+
+test "CvarRegistry refuses choices that disagree with the range, and bad steps" {
+    var reg = CvarRegistry.init(std.testing.allocator);
+    defer reg.deinit();
+    const labels: []const []const u8 = &.{ "off", "low", "high" };
+    const mode = try reg.register(.{ .name = "mode", .default = .{ .integer = 1 }, .min = 0, .max = 2, .choices = labels });
+    try std.testing.expectEqualStrings("high", mode.choices[2]);
+    try std.testing.expectEqual(1, mode.step);
+
+    try std.testing.expectError(error.InvalidValue, reg.register(.{ .name = "a", .default = .{ .integer = 1 }, .min = 0, .max = 3, .choices = labels }));
+    try std.testing.expectError(error.InvalidValue, reg.register(.{ .name = "a", .default = .{ .integer = 1 }, .min = 1, .max = 2, .choices = labels }));
+    try std.testing.expectError(error.InvalidValue, reg.register(.{ .name = "a", .default = .{ .integer = 1 }, .choices = labels }));
+    try std.testing.expectError(error.InvalidValue, reg.register(.{ .name = "a", .default = .{ .floating = 1 }, .min = 0, .max = 2, .choices = labels }));
+
+    try std.testing.expectError(error.InvalidValue, reg.register(.{ .name = "a", .default = .{ .integer = 1 }, .step = 0.5 }));
+    try std.testing.expectError(error.InvalidValue, reg.register(.{ .name = "a", .default = .{ .floating = 1 }, .step = 0 }));
+    try std.testing.expectError(error.InvalidValue, reg.register(.{ .name = "a", .default = .{ .boolean = true }, .step = 1 }));
+    const fine = try reg.register(.{ .name = "fine", .default = .{ .floating = 1 }, .step = 0.25 });
+    try std.testing.expectEqual(0.25, fine.step);
+    try std.testing.expectEqual(null, (try reg.register(.{ .name = "free", .default = .{ .floating = 1 } })).step);
+}
+
+test "CvarRegistry reset restores the default and runs callbacks" {
+    var reg = CvarRegistry.init(std.testing.allocator);
+    defer reg.deinit();
+    _ = try reg.register(.{ .name = "name", .default = .{ .string = "player" } });
+    var calls: u32 = 0;
+    try reg.addCallback("name", .{ .ctx = &calls, .function = struct {
+        fn count(ctx: ?*anyopaque, _: *const Cvar, _: Cvar.Value) void {
+            const counter: *u32 = @ptrCast(@alignCast(ctx.?));
+            counter.* += 1;
+        }
+    }.count });
+
+    try reg.setFromString("name", "someone");
+    try reg.reset("name");
+    try std.testing.expectEqualStrings("player", reg.get("name").?.value.string);
+    try std.testing.expectEqual(2, calls);
+    try reg.reset("name");
+    try std.testing.expectEqual(2, calls);
+
+    _ = try reg.register(.{ .name = "locked", .flags = .initOne(.readonly), .default = .{ .integer = 3 } });
+    try reg.reset("locked");
+    try std.testing.expectError(error.UnknownName, reg.reset("nope"));
+}
+
+test "CvarRegistry lists cvars in registration order" {
+    var reg = CvarRegistry.init(std.testing.allocator);
+    defer reg.deinit();
+    const names = [_][]const u8{ "zeta", "alpha", "mid", "beta" };
+    for (names) |name| _ = try reg.register(.{ .name = name, .default = .{ .integer = 0 } });
+    const cvars = reg.list();
+    try std.testing.expectEqual(names.len, cvars.len);
+    for (names, cvars) |name, cvar| try std.testing.expectEqualStrings(name, cvar.name);
 }
