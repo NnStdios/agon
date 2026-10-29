@@ -10,7 +10,7 @@ pub const Theme = @This();
 
 /// How every corner curves: 2 circular, about 4 a squircle (like
 /// Hyprland's `rounding_power`); see `renderer.DrawList.CornerRadius.power`.
-corner_power: f32 = 2,
+corner_power: f32 = 4,
 
 /// Body text, in pixels.
 font_size: u16 = 16,
@@ -44,11 +44,11 @@ caret: Color = .{ 1.0, 0.85, 0.5, 1 },
 tooltip: Color = .{ 0.02, 0.02, 0.03, 0.97 },
 
 /// Corner radius of controls, in pixels.
-control_radius: f32 = 6,
+control_radius: f32 = 20,
 /// Corner radius of panels, drop-down lists, and tooltips, in pixels.
-panel_radius: f32 = 10,
+panel_radius: f32 = 20,
 /// Outline width of panels and focused fields, in pixels.
-border_width: u16 = 1,
+border_width: u16 = 2,
 /// Inside a control, between its edge and its text, in pixels.
 control_padding: u16 = 10,
 /// Inside a panel, in pixels.
