@@ -109,7 +109,56 @@ pub fn coloredText(ui: *const Ui, utf8: []const u8, size: u16, color: Color) voi
     zclay.text(utf8, .{ .font_id = Ui.fontId(ui.face), .font_size = size, .color = color, .wrap_mode = .none });
 }
 
+/// Text clipped to the room its parent gives it (`width`, the rest of the
+/// row by default). While `sliding`, text too wide for that room slides to
+/// show its end and back, pausing at each end. `element` names the clip box
+/// and must be unique on screen; `utf8` must stay valid until `end`.
+pub fn scrollingText(ui: *Ui, element: zclay.ElementId, utf8: []const u8, size: u16, color: Color, sliding: bool) void {
+    const room = zclay.getElementData(element);
+    const overflow = if (room.found) ui.measure.measure(ui.face, size, utf8).width - room.bounding_box.width else 0;
+    var offset: f32 = 0;
+    if (sliding and overflow > 0) {
+        if (ui.textScrollSeconds(element)) |seconds| {
+            offset = slideOffset(overflow, seconds, ui.theme.text_scroll_speed, ui.theme.text_scroll_pause_seconds);
+        }
+    }
+    zclay.UI()(.{
+        .id = element,
+        .layout = .{ .sizing = .{ .w = .grow } },
+        .clip = .{ .horizontal = true, .child_offset = .{ .x = -offset, .y = 0 } },
+    })({
+        coloredText(ui, utf8, size, color);
+    });
+}
+
+/// How far text `overflow` pixels too wide has slid after `seconds`: it
+/// rests at the start for `pause` seconds, slides to the end at `speed`
+/// pixels per second, rests there, slides back, and repeats.
+pub fn slideOffset(overflow: f32, seconds: f32, speed: f32, pause: f32) f32 {
+    if (overflow <= 0 or speed <= 0) return 0;
+    const travel = overflow / speed;
+    var t = @mod(seconds, 2 * (pause + travel));
+    if (t < pause) return 0;
+    t -= pause;
+    if (t < travel) return t * speed;
+    t -= travel;
+    if (t < pause) return overflow;
+    return overflow - (t - pause) * speed;
+}
+
 /// Empty room that grows to push its siblings apart.
 pub fn spacer() void {
     zclay.UI()(.{ .layout = .{ .sizing = .grow } })({});
+}
+
+test "overflowing text rests, slides to its end, rests, and slides back" {
+    const expectEqual = @import("std").testing.expectEqual;
+    try expectEqual(0, slideOffset(100, 0.5, 50, 1));
+    try expectEqual(50, slideOffset(100, 2, 50, 1));
+    try expectEqual(100, slideOffset(100, 3.5, 50, 1));
+    try expectEqual(50, slideOffset(100, 5, 50, 1));
+    try expectEqual(0, slideOffset(100, 6.5, 50, 1));
+    try expectEqual(50, slideOffset(100, 8, 50, 1));
+    try expectEqual(0, slideOffset(0, 3, 50, 1));
+    try expectEqual(0, slideOffset(-20, 3, 50, 1));
 }

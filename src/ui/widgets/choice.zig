@@ -34,8 +34,7 @@ pub fn choice(ui: *Ui, id: Ui.Id, selected: *usize, labels: []const []const u8) 
         .corner_radius = .all(theme.control_radius),
     })({
         const shown = if (selected.* < labels.len) labels[selected.*] else "";
-        layout.coloredText(ui, shown, theme.font_size, theme.text);
-        layout.spacer();
+        layout.scrollingText(ui, Ui.childId(element, "text", 0), shown, theme.font_size, theme.text, ui.hovered(element) and !is_open);
         layout.coloredText(ui, open_mark, theme.small_font_size, theme.text_dim);
     });
     if (is_open) declareList(ui, element, selected.*, labels);
@@ -87,7 +86,8 @@ fn declareList(ui: *Ui, element: zclay.ElementId, selected: usize, labels: []con
                 .background_color = if (ui.hovered(item)) theme.control_hovered else .{ 0, 0, 0, 0 },
                 .corner_radius = .all(theme.control_radius - 2),
             })({
-                layout.coloredText(ui, text, theme.font_size, if (i == selected) theme.accent else theme.text);
+                const color = if (i == selected) theme.accent else theme.text;
+                layout.scrollingText(ui, Ui.childId(item, "text", 0), text, theme.font_size, color, ui.hovered(item));
             });
         }
     });
@@ -145,4 +145,27 @@ test "pressing outside an open choice closes it unchanged, and pressing it again
     try testing.expectEqual(null, fixture.ui.popup);
     try testing.expectEqual(1, scene.selected);
     try testing.expectEqual(0, scene.changes);
+}
+
+const LongScene = struct {
+    selected: usize = 0,
+
+    fn declare(scene: *LongScene, ui: *Ui) void {
+        _ = choice(ui, .{ .name = "long" }, &scene.selected, &.{"a label far too long to fit in a closed drop-down"});
+    }
+};
+
+test "a label too long for the drop-down is clipped inside it" {
+    var fixture: TestUi = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var scene: LongScene = .{};
+    fixture.frame(.{}, &scene, LongScene.declare);
+    fixture.frame(.{}, &scene, LongScene.declare);
+    const outer = fixture.box(.{ .name = "long" });
+    const text = zclay.getElementData(Ui.childId(Ui.Id.element(.{ .name = "long" }), "text", 0));
+    try testing.expect(text.found);
+    try testing.expectEqual(fixture.ui.theme.choice_width, outer.width);
+    try testing.expect(text.bounding_box.width > 0);
+    try testing.expect(text.bounding_box.x + text.bounding_box.width <= outer.x + outer.width - @as(f32, @floatFromInt(fixture.ui.theme.control_padding)));
 }

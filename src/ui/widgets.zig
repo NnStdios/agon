@@ -17,6 +17,8 @@ pub const panel = layout.panel;
 pub const centered = layout.centered;
 /// A line of text in the theme's font.
 pub const label = layout.label;
+/// Text clipped to its room, sliding to show the rest while asked to.
+pub const scrollingText = layout.scrollingText;
 /// Room that grows to push its siblings apart.
 pub const spacer = layout.spacer;
 
@@ -45,6 +47,7 @@ pub const tooltip = @import("widgets/tooltip.zig").tooltip;
 pub const scrollArea = @import("widgets/scroll_area.zig").scrollArea;
 
 test {
+    _ = @import("widgets/layout.zig");
     _ = @import("widgets/slider.zig");
     _ = @import("widgets/choice.zig");
     _ = @import("widgets/number_field.zig");

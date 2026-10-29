@@ -8,9 +8,10 @@ const layout = @import("layout.zig");
 pub fn tabs(ui: *Ui, id: Ui.Id, selected: *usize, labels: []const []const u8) bool {
     const theme = &ui.theme;
     const before = selected.*;
-    zclay.UI()(.{ .id = id.element(), .layout = .{ .child_gap = 2 } })({
+    const row = id.element();
+    zclay.UI()(.{ .id = row, .layout = .{ .child_gap = 2 } })({
         for (labels, 0..) |text, i| {
-            const element: zclay.ElementId = .localIDI("tab", @intCast(i));
+            const element = Ui.childId(row, "tab", @intCast(i));
             if (ui.press(element)) selected.* = i;
             const is_selected = selected.* == i;
             zclay.UI()(.{

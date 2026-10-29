@@ -61,6 +61,13 @@ pub const Id = struct {
     }
 };
 
+/// An id for a part of the element `parent`, unique to it. (zclay's
+/// `localID` hashes with the open element's parent instead, so it only
+/// works inside the part's own declaration.)
+pub fn childId(parent: zclay.ElementId, name: []const u8, index: u32) zclay.ElementId {
+    return zclay.cdefs.Clay__HashString(.fromSlice(name), index, parent.id);
+}
+
 /// Bytes of text widgets can format per frame (`print`).
 const frame_text_size = 16 * 1024;
 
@@ -103,6 +110,10 @@ popup_request: ?u32 = null,
 hover_target: ?u32 = null,
 hover_seconds: f32 = 0,
 hover_seen: bool = false,
+/// The overflowing text that slides while hovered, and for how long it has.
+text_scroll_target: ?u32 = null,
+text_scroll_seconds: f32 = 0,
+text_scroll_seen: bool = false,
 frame_text: [frame_text_size]u8 = undefined,
 frame_text_used: usize = 0,
 
@@ -156,6 +167,8 @@ pub fn begin(ui: *Ui, size: renderer.scaling.Size, input: Input) void {
     ui.popup_request = null;
     if (ui.hover_seen) ui.hover_seconds += input.dt else ui.hover_target = null;
     ui.hover_seen = false;
+    if (ui.text_scroll_seen) ui.text_scroll_seconds += input.dt else ui.text_scroll_target = null;
+    ui.text_scroll_seen = false;
     ui.frame_text_used = 0;
     zclay.setLayoutDimensions(.{ .w = @floatFromInt(size.width), .h = @floatFromInt(size.height) });
     const pointer: zclay.Vector2 = if (input.pointer) |p| .{ .x = p[0], .y = p[1] } else no_pointer;
@@ -228,6 +241,18 @@ pub fn hasFocus(ui: *const Ui, element: zclay.ElementId) bool {
 pub fn requestFocus(ui: *Ui, element: zclay.ElementId, text: []const u8) void {
     ui.focus_request = element.id;
     if (ui.focus != element.id) ui.focus_request_text.set(text);
+}
+
+/// Seconds the text `element` has been sliding, starting from 0 on the
+/// first frame it asks; one text slides at a time, and the first to ask wins.
+pub fn textScrollSeconds(ui: *Ui, element: zclay.ElementId) ?f32 {
+    if (ui.text_scroll_seen and ui.text_scroll_target != element.id) return null;
+    if (ui.text_scroll_target != element.id) {
+        ui.text_scroll_target = element.id;
+        ui.text_scroll_seconds = 0;
+    }
+    ui.text_scroll_seen = true;
+    return ui.text_scroll_seconds;
 }
 
 /// The wheel's vertical notches this frame, taken so that only one scroll

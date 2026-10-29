@@ -80,3 +80,7 @@ tooltip_delay_seconds: f32 = 0.5,
 tooltip_width_max: f32 = 360,
 /// Pixels one wheel notch scrolls a scroll area.
 scroll_step: f32 = 60,
+/// How fast text too long for its box slides while hovered, in pixels per second.
+text_scroll_speed: f32 = 50,
+/// Seconds overflowing text rests at each end before sliding back.
+text_scroll_pause_seconds: f32 = 1,
