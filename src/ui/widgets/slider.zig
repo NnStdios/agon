@@ -11,12 +11,12 @@ pub const Range = struct {
     step: ?f64 = null,
 };
 
-/// Most decimals a slider's value shows.
+/// Most decimals `decimals` gives.
 const decimals_max = 6;
 
 /// A slider for `value` over `range`: press anywhere on the track to jump
-/// there, and drag, even off the track, until release. Shows the value to
-/// its right. True when the value changed.
+/// there, and drag, even off the track, until release. Shows no number;
+/// pair it with a number field for that. True when the value changed.
 pub fn slider(ui: *Ui, id: Ui.Id, value: *f64, range: Range) bool {
     const element = id.element();
     const theme = &ui.theme;
@@ -35,23 +35,20 @@ pub fn slider(ui: *Ui, id: Ui.Id, value: *f64, range: Range) bool {
     const hovered = ui.hovered(element) or ui.isActive(element);
     const travel = theme.slider_width - theme.slider_knob;
     const filled: f32 = @floatCast(fraction(value.*, range) * travel);
-    layout.box(.{ .direction = .row, .gap = theme.gap, .align_y = .center })({
+    zclay.UI()(.{
+        .id = element,
+        .layout = .{
+            .sizing = .{ .w = .fixed(theme.slider_width), .h = .fixed(theme.control_height) },
+            .child_alignment = .{ .y = .center },
+        },
+    })({
+        track(theme.slider_track, .{ .fixed = filled }, if (hovered) theme.accent_hovered else theme.accent);
         zclay.UI()(.{
-            .id = element,
-            .layout = .{
-                .sizing = .{ .w = .fixed(theme.slider_width), .h = .fixed(theme.control_height) },
-                .child_alignment = .{ .y = .center },
-            },
-        })({
-            track(theme.slider_track, .{ .fixed = filled }, if (hovered) theme.accent_hovered else theme.accent);
-            zclay.UI()(.{
-                .layout = .{ .sizing = .{ .w = .fixed(theme.slider_knob), .h = .fixed(theme.slider_knob) } },
-                .background_color = theme.knob,
-                .corner_radius = .all(theme.slider_knob / 2),
-            })({});
-            track(theme.slider_track, .grow, if (hovered) theme.control_hovered else theme.control);
-        });
-        layout.coloredText(ui, ui.print("{d:.[1]}", .{ value.*, decimals(range) }), theme.small_font_size, theme.text);
+            .layout = .{ .sizing = .{ .w = .fixed(theme.slider_knob), .h = .fixed(theme.slider_knob) } },
+            .background_color = theme.knob,
+            .corner_radius = .all(theme.slider_knob / 2),
+        })({});
+        track(theme.slider_track, .grow, if (hovered) theme.control_hovered else theme.control);
     });
     return changed;
 }

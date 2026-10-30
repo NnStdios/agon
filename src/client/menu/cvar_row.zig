@@ -13,7 +13,7 @@ const Ui = ui.Ui;
 const w = ui.widgets;
 
 /// Width of the label column, in pixels.
-const label_width = 290;
+const label_width = 250;
 /// Size of the dot marking a value that differs from its default, in pixels.
 const mark_size = 8;
 /// Longest label `declare` shows.
@@ -98,13 +98,16 @@ fn control(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar) void {
     }
 }
 
-/// A slider when the cvar has a full range, a number field otherwise.
+/// A number field for exact values, with a slider before it when the cvar
+/// has a full range.
 fn numeric(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar, id: Ui.Id) void {
     var value = toNumber(cvar.value);
-    const changed = if (cvar.min != null and cvar.max != null)
-        w.slider(layout, id, &value, .{ .min = cvar.min.?, .max = cvar.max.?, .step = cvar.step })
-    else
-        w.numberField(layout, id, &value, .{ .min = cvar.min, .max = cvar.max, .integer = cvar.type == .integer });
+    var changed = false;
+    if (cvar.min != null and cvar.max != null) {
+        changed = w.slider(layout, id, &value, .{ .min = cvar.min.?, .max = cvar.max.?, .step = cvar.step });
+    }
+    const limits: w.NumberLimits = .{ .min = cvar.min, .max = cvar.max, .integer = cvar.type == .integer };
+    if (w.numberField(layout, partId(cvar.name, .extra), &value, limits)) changed = true;
     if (changed) set(cvars, cvar, fromNumber(cvar.type, value));
 }
 
