@@ -66,6 +66,11 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     }).module("box3d"));
+    layerModule(&layers, &layer_mods, "modules").addImport("zlua", b.dependency("zlua", .{
+        .target = target,
+        .optimize = optimize,
+        .lang = .lua55,
+    }).module("zlua"));
     const renderer_mod = layerModule(&layers, &layer_mods, "renderer");
     renderer_mod.addImport("zpool", b.dependency("zpool", .{}).module("root"));
     const vk_registry = b.option(

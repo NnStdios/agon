@@ -437,7 +437,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: define the `ScriptRuntime` interface (load module, deliver events, tick budget, memory limit). Define the host API **once** in a single canonical description from which a runtime derives bindings. Start small: logging, cvar read, entity create/destroy, component get/set for approved components, event subscribe, timers.
   - Done when: a fake in-test runtime implements the interface and exercises the host API; the API is documented.
 
-- [ ] **6.3 Lua runtime: embed and run** `PLAN FIRST`
+- [x] **6.3 Lua runtime: embed and run** `PLAN FIRST`
   - Files: `src/modules/lua/LuaRuntime.zig`, `bindings.zig`.
   - ASK: confirm Lua vs Luau and how it is built.
   - Do: implement `ScriptRuntime` for Lua; load a module's entry script through the VFS; bind the host API functions.
@@ -449,6 +449,8 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Files: `src/modules/lua/Sandbox.zig`.
   - Do: expose only what the host API provides (no `os`, `io`, `package`, `debug`, `load`, `dofile`, `require`; provide our own `require` that resolves inside the module only). Instruction count and memory limits.
   - Do: count what a module makes through the host API (entities, timers, event handlers) against its limits, so it cannot exhaust host memory through `Host`.
+  - Do: enforce `LuaRuntime.limits`, which 6.3 only stores: a counting allocator per module's Lua state and a count hook refilled by `beginTick`.
+  - Do: drop or redirect the base library's `print`, `dofile`, `loadfile`, and `load` that `LuaRuntime.openLibraries` opens.
   - Done when: tests prove a script cannot reach the filesystem or OS, an infinite loop is stopped by the budget, and a memory bomb is stopped.
 
 - [ ] **6.5 Module events and game hooks**

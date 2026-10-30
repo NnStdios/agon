@@ -16,9 +16,14 @@ pub const host_api = @import("host_api.zig");
 /// The world, cvars, event handlers, and timers the host API acts on.
 pub const Host = @import("Host.zig");
 
+/// The Lua 5.5 script runtime.
+pub const LuaRuntime = @import("lua/LuaRuntime.zig");
+
 test {
     _ = &Manifest;
     _ = &ModuleManager;
     _ = &host_api;
     _ = &Host;
+    _ = &LuaRuntime;
+    _ = @import("lua/bindings.zig");
 }

@@ -21,7 +21,7 @@ Living document. Update it when a decision changes. Keep it short.
 | UI layout | Clay via zclay | Wired to `ui` as `zclay`; builds Clay from source. Own renderer-side drawing. Own console UI. No Dear ImGui. |
 | Physics / queries | Box3D via zig-box3d (user's fork) | Built from source by the binding. World collision (concave triangle meshes), queries, dynamic objects. See "Player movement". Tuned for metres, kilograms, and seconds (moving shapes 0.1 to 10 m), matching our units; `physics/PhysicsWorld.zig` wraps it. |
 | Audio | miniaudio via zaudio | Wrapped behind `audio`. |
-| Scripting | Lua first | Behind a `ScriptRuntime` interface. Others later (see ROADMAP). |
+| Scripting | Lua 5.5 first | Built from source by `zlua` (ziglua). Behind a `ScriptRuntime` interface. Others later (see ROADMAP). |
 | Fonts | FreeType + HarfBuzz, fontconfig on Linux | Ask human before adding each. |
 | Textures | KTX2 (BC7) produced offline | PNG/JPEG sources decoded with zstbi in `assetc`. JPEG XL later (ROADMAP), offline only. |
 | Models/maps | glTF from Blender | Parsed in `assetc` with zmesh (cgltf, meshoptimizer). Custom properties for entities. |
@@ -173,7 +173,7 @@ ScriptRuntime (interface)
 
 - `modules.ScriptRuntime` is the interface (`load`, `call`, `release`, `beginTick`, and the `Limits` every runtime enforces). `modules.host_api.functions` is the one host API table: name, typed parameters, result, and implementation; a runtime binds every entry by name and passes converted arguments to `host_api.call`. `modules.Host` holds what the API acts on (the `World`, the cvars) and the scripts' event handlers and timers, run by `Host.tick` once per world tick. Module authors read `doc/HOST_API.md`.
 
-Lua is the first implementation. A WASM implementation (which also covers Zig-compiled mods and other languages) is planned later. Language bindings are derived from a single host API description so they cannot drift.
+Lua 5.5 (built from source through the `zlua` binding) is the first implementation: `modules.LuaRuntime`, with one Lua state per module and the host API bound as the global table `agon`. A WASM implementation (which also covers Zig-compiled mods and other languages) is planned later. Language bindings are derived from a single host API description so they cannot drift.
 
 ## Assets and maps
 

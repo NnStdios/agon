@@ -19,6 +19,10 @@ The canonical definition is `functions` in `src/modules/host_api.zig`: every scr
 
 Any function may return nil where its description says so. Calling a function with the wrong number or types of arguments, or in a way it refuses, raises a script error with a readable message; it never crashes the server.
 
+## Lua
+
+Lua modules are Lua 5.5. The functions below are in the global table `agon`, so `log_info` is `agon.log_info("hello")`. An `entity` is an integer (compare with `==`, use as a table key, never do arithmetic on it), a `vec3` is a table `{ x = 1, y = 2, z = 3 }`, and a `callback` is a Lua function. Arguments are not converted: a string `"3"` is not a number, and an `integer` parameter takes a whole number only. A script error is reported as `agon.<function>: <reason>`, with the script line when called from Lua code, and can be caught with `pcall`. Only text scripts load, never precompiled Lua bytecode.
+
 ## Functions
 
 | Function | Parameters | Returns | What it does |
