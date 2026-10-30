@@ -166,6 +166,14 @@ pub fn sample(interpolation: *const Interpolation, entity: Entity) ?Replicated {
     return moved;
 }
 
+/// The entities at the view time, as the server names them, with their
+/// components then; `sample` each for where to draw it. Empty before the
+/// first snapshot. Valid until the next `observe`.
+pub fn entities(interpolation: *const Interpolation) []const Snapshot.Entry {
+    const from = interpolation.frame.from orelse return &.{};
+    return interpolation.snapshots.get(from).?.entries.items;
+}
+
 /// The delay, in seconds, the view time is drifting toward.
 pub fn delaySeconds(interpolation: *const Interpolation) f64 {
     return interpolation.delay_ticks / interpolation.tick_rate;

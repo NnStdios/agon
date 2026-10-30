@@ -167,7 +167,7 @@ fn runLine(commands: *core.CommandRegistry, stdout: *std.Io.File.Writer, line: [
 /// port, player count, and interpolation bounds apply on the next start; connection params on
 /// the next connection.
 fn applyCvars(cvars: *const core.CvarRegistry, server: *Server, fake_network: *net.LossyTransport) !void {
-    server.world.movement = try sim.MovementParams.fromCvars(cvars);
+    try server.setMovement(try sim.MovementParams.fromCvars(cvars));
     server.listener.params = try net.net_cvars.listenerParams(cvars);
     server.connection_params = try net.net_cvars.connectionParams(cvars);
     try net.net_cvars.readFakeNetwork(cvars, &fake_network.options);

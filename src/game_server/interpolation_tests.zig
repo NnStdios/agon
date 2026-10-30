@@ -54,7 +54,7 @@ test "two clients see each other moving smoothly, close to the server's path" {
 
         for (0..2) |viewer| {
             const other = 1 - viewer;
-            const interpolation = &game.clients[viewer].interpolation.?;
+            const interpolation = game.clients[viewer].interpolation();
             const shown = interpolation.sample(game.playerEntity(&game.clients[other])).?.player_state.?.position;
             if (interpolation.frame.to == null) {
                 extrapolated_frames += 1;
@@ -77,5 +77,5 @@ test "two clients see each other moving smoothly, close to the server's path" {
     try testing.expect(error_sum / @as(f32, @floatFromInt(2 * frames - extrapolated_frames)) < 0.002);
     try testing.expect(step_max < true_step_max * 1.1);
     try testing.expect(extrapolated_frames < frames * 2 / 50);
-    for (game.clients[0..2]) |*client| try testing.expect(client.interpolation.?.delaySeconds() < 0.04);
+    for (game.clients[0..2]) |*client| try testing.expect(client.interpolation().delaySeconds() < 0.04);
 }

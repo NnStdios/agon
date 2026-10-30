@@ -41,6 +41,12 @@ pub const UsedTokens = @import("UsedTokens.zig");
 /// The wire formats of connecting, sealed packets, and the welcome message.
 pub const handshake = @import("handshake.zig");
 
+/// `sim.MovementParams` on the wire, checked against their ranges when read.
+pub const movement_wire = @import("movement_wire.zig");
+
+/// The reliable messages a server sends after the welcome.
+pub const server_message = @import("server_message.zig");
+
 /// An open, encrypted connection with one peer, shared by client and server.
 pub const Connection = @import("Connection.zig");
 
@@ -80,6 +86,9 @@ pub const Interpolation = @import("Interpolation.zig");
 /// Picks the client's command ticks, about a round trip ahead of the server's.
 pub const InputLead = @import("InputLead.zig");
 
+/// The client's side of a game on a server: prediction, interpolation, and input.
+pub const ServerSession = @import("ServerSession.zig");
+
 /// The cvars that tune connections, and the params read from them.
 pub const net_cvars = @import("net_cvars.zig");
 
@@ -88,7 +97,7 @@ pub const Mirrors = @import("replication/Mirrors.zig");
 
 /// The version of every on-wire format; bump it on any change. The handshake
 /// refuses a mismatch and packet authentication binds it.
-pub const protocol_version: u32 = 6;
+pub const protocol_version: u32 = 7;
 
 test {
     _ = @import("Transport.zig");
@@ -104,6 +113,8 @@ test {
     _ = @import("ConnectToken.zig");
     _ = @import("UsedTokens.zig");
     _ = @import("handshake.zig");
+    _ = @import("movement_wire.zig");
+    _ = @import("server_message.zig");
     _ = @import("Connection.zig");
     _ = @import("Listener.zig");
     _ = @import("ServerConnection.zig");
@@ -119,4 +130,5 @@ test {
     _ = @import("Prediction.zig");
     _ = @import("InputLead.zig");
     _ = @import("Interpolation.zig");
+    _ = @import("ServerSession.zig");
 }

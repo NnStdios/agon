@@ -84,7 +84,7 @@ pub fn init(
 ) InitError!Server {
     const welcome_buffer = try gpa.create([net.handshake.Welcome.size_max]u8);
     errdefer gpa.destroy(welcome_buffer);
-    _ = try welcomeFor(config.tick_rate_hz, config.map_name, config.interpolation, 0).encode(welcome_buffer);
+    _ = try welcomeFor(config.tick_rate_hz, config.map_name, config.interpolation, config.movement, 0).encode(welcome_buffer);
     const map_name = try gpa.dupe(u8, config.map_name);
     errdefer gpa.free(map_name);
 
@@ -113,8 +113,14 @@ pub fn init(
     };
 }
 
-fn welcomeFor(tick_rate: u16, map_name: []const u8, interpolation: net.Interpolation.Bounds, id: sim.PlayerId) net.handshake.Welcome {
-    return .{ .tick_rate = tick_rate, .player_id = id, .map_name = map_name, .modules = &.{}, .interpolation = interpolation };
+fn welcomeFor(
+    tick_rate: u16,
+    map_name: []const u8,
+    interpolation: net.Interpolation.Bounds,
+    movement: sim.MovementParams,
+    id: sim.PlayerId,
+) net.handshake.Welcome {
+    return .{ .tick_rate = tick_rate, .player_id = id, .map_name = map_name, .modules = &.{}, .interpolation = interpolation, .movement = movement };
 }
 
 /// Disconnects nobody; call `disconnectAll` first for a clean shutdown.
@@ -149,6 +155,22 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
     }
     server.removeClosed();
     server.listener.full = server.freeSlot() == null;
+}
+
+/// Runs the world under `movement` from the next tick, and sends it to
+/// every client so their prediction follows. Does nothing when unchanged.
+pub fn setMovement(server: *Server, movement: sim.MovementParams) error{OutOfMemory}!void {
+    if (std.meta.eql(server.world.movement, movement)) return;
+    server.world.movement = movement;
+    var buffer: [net.server_message.size_max]u8 = undefined;
+    const message = net.server_message.encode(.{ .movement = movement }, &buffer);
+    for (server.clients) |*slot| {
+        const client = &(slot.* orelse continue);
+        client.connection().enqueue(message) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
+        };
+    }
 }
 
 /// Players connected now.
@@ -202,7 +224,7 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
     state.position = server.spawn_position;
 
     const tick_rate: u16 = @intCast(server.world.tick_rate_hz);
-    const welcome = welcomeFor(tick_rate, server.map_name, server.interpolation, id).encode(server.welcome_buffer) catch
+    const welcome = welcomeFor(tick_rate, server.map_name, server.interpolation, server.world.movement, id).encode(server.welcome_buffer) catch
         unreachable; // `init` encoded it with another id, which cannot change the outcome
     var server_connection = net.ServerConnection.init(server.gpa, server.transport, accepted, now, welcome, server.connection_params) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,

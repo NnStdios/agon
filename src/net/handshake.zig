@@ -13,7 +13,9 @@ const ReliableQueue = @import("ReliableQueue.zig");
 const key_exchange = @import("key_exchange.zig");
 const PublicKey = key_exchange.PublicKey;
 const Interpolation = @import("Interpolation.zig");
-const PlayerId = @import("sim").PlayerId;
+const sim = @import("sim");
+const PlayerId = sim.PlayerId;
+const movement_wire = @import("movement_wire.zig");
 
 pub const Kind = enum(u8) {
     /// Client to server, in the clear: a `ConnectRequest`.
@@ -166,6 +168,9 @@ pub const Welcome = struct {
     modules: []const Module,
     /// The interpolation delay range the server allows.
     interpolation: Interpolation.Bounds = .{},
+    /// The server's movement rules, which the client predicts with until a
+    /// `server_message.Message.movement` changes them.
+    movement: sim.MovementParams = .{},
 
     pub const Module = struct {
         id: []const u8,
@@ -181,7 +186,7 @@ pub const Welcome = struct {
     pub const module_count_max = 512;
 
     /// Largest encoded welcome, bytes.
-    pub const size_max = 2 + 2 + 1 + name_size_max + 2 + module_count_max * (1 + name_size_max + @sizeOf(Hash)) + 2 + 2;
+    pub const size_max = 2 + 2 + 1 + name_size_max + 2 + module_count_max * (1 + name_size_max + @sizeOf(Hash)) + 2 + 2 + movement_wire.size;
 
     pub const EncodeError = error{
         /// A name empty or over `name_size_max`, over `module_count_max`
@@ -202,7 +207,8 @@ pub const Welcome = struct {
     /// Layout, little-endian: the tick rate (`u16`), the player id (`u16`), the map name (a `u8`
     /// length, then the bytes), the module count (`u16`), then per module
     /// its id (as the map name) and hash, then the interpolation delay's
-    /// least and most milliseconds (`u16` each). Returns a prefix of `out`.
+    /// least and most milliseconds (`u16` each), then the movement rules
+    /// (`movement_wire`). Returns a prefix of `out`.
     pub fn encode(welcome: Welcome, out: *[size_max]u8) EncodeError![]u8 {
         if (welcome.tick_rate == 0 or welcome.modules.len > module_count_max) return error.InvalidWelcome;
         if (!welcome.interpolation.isValid()) return error.InvalidWelcome;
@@ -217,6 +223,9 @@ pub const Welcome = struct {
         }
         writer.writeInt(u16, welcome.interpolation.delay_min_milliseconds, .little) catch unreachable;
         writer.writeInt(u16, welcome.interpolation.delay_max_milliseconds, .little) catch unreachable;
+        var movement: [movement_wire.size]u8 = undefined;
+        movement_wire.write(welcome.movement, &movement);
+        writer.writeAll(&movement) catch unreachable;
         return writer.buffered();
     }
 
@@ -247,8 +256,16 @@ pub const Welcome = struct {
             .delay_max_milliseconds = try reader.takeInt(u16, .little),
         };
         if (!interpolation.isValid()) return error.Malformed;
+        const movement = movement_wire.read(try reader.takeArray(movement_wire.size)) catch return error.Malformed;
         if (reader.bufferedLen() != 0) return error.Malformed;
-        return .{ .tick_rate = tick_rate, .player_id = player_id, .map_name = map_name, .modules = modules, .interpolation = interpolation };
+        return .{
+            .tick_rate = tick_rate,
+            .player_id = player_id,
+            .map_name = map_name,
+            .modules = modules,
+            .interpolation = interpolation,
+            .movement = movement,
+        };
     }
 
     /// `out` always has room for valid names, so writes cannot fail.
@@ -320,9 +337,17 @@ test "a welcome survives encoding and decoding, at the name and module limits" {
     const buffer = try testing.allocator.create([Welcome.size_max]u8);
     defer testing.allocator.destroy(buffer);
 
-    const welcome: Welcome = .{ .tick_rate = 128, .player_id = 31, .map_name = "de_test", .modules = &test_modules, .interpolation = .{ .delay_min_milliseconds = 15, .delay_max_milliseconds = 250 } };
+    const welcome: Welcome = .{
+        .tick_rate = 128,
+        .player_id = 31,
+        .map_name = "de_test",
+        .modules = &test_modules,
+        .interpolation = .{ .delay_min_milliseconds = 15, .delay_max_milliseconds = 250 },
+        .movement = .{ .gravity = 9.81, .auto_bunnyhop = true },
+    };
     const decoded = try Welcome.decode(arena.allocator(), try welcome.encode(buffer));
     try testing.expectEqual(128, decoded.tick_rate);
+    try testing.expectEqual(welcome.movement, decoded.movement);
     try testing.expectEqual(welcome.interpolation, decoded.interpolation);
     try testing.expectEqual(31, decoded.player_id);
     try testing.expectEqualStrings("de_test", decoded.map_name);
@@ -379,4 +404,6 @@ test "a cut-short, overlong, or garbled welcome is refused when decoding" {
     for ([_][]const u8{ &zero_tick_rate, &empty_name, &long_name, &too_many_modules, &min_over_max, &max_over_limit }) |garbled| {
         try testing.expectError(error.Malformed, Welcome.decode(arena.allocator(), garbled));
     }
+    const bad_movement: Welcome = .{ .tick_rate = 64, .player_id = 2, .map_name = "map", .modules = &.{}, .movement = .{ .gravity = -1 } };
+    try testing.expectError(error.Malformed, Welcome.decode(arena.allocator(), try bad_movement.encode(&buffer)));
 }

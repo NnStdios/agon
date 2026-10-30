@@ -1,0 +1,197 @@
+const std = @import("std");
+const sim = @import("sim");
+const Transport = @import("Transport.zig");
+const ClientConnection = @import("ClientConnection.zig");
+const Connection = @import("Connection.zig");
+const DeltaReader = @import("replication/DeltaReader.zig");
+const Snapshot = @import("replication/Snapshot.zig");
+const SnapshotHistory = @import("replication/SnapshotHistory.zig");
+const InputSender = @import("InputSender.zig");
+const InputLead = @import("InputLead.zig");
+const Prediction = @import("Prediction.zig");
+const Interpolation = @import("Interpolation.zig");
+const Channel = @import("Channel.zig");
+const server_message = @import("server_message.zig");
+const key_exchange = @import("key_exchange.zig");
+const BitWriter = @import("core").BitWriter;
+const Timestamp = std.Io.Timestamp;
+
+/// The client's side of a game on a server: connects, takes in snapshots
+/// and the server's movement rules, predicts the client's own player,
+/// interpolates everything else, and sends a command each tick. The same
+/// for a remote server and the local one of singleplayer. Owns its
+/// connection and snapshot copies; free with `deinit`. Not thread-safe.
+pub const ServerSession = @This();
+
+/// The map's static geometry the player moves against.
+pub const Collision = @FieldType(sim.PlayerMover, "collision");
+
+pub const Params = struct {
+    connection: ClientConnection.Params = .{},
+    prediction: Prediction.Params = .{},
+    input_lead: InputLead.Params = .{},
+    interpolation: Interpolation.Params = .{},
+};
+
+gpa: std.mem.Allocator,
+transport: Transport,
+collision: Collision,
+params: Params,
+connection: ClientConnection,
+reader: DeltaReader,
+sender: InputSender = .init(.{}),
+lead: InputLead,
+/// Created from the first snapshot holding this client's player.
+prediction: ?Prediction = null,
+/// Created from the first snapshot.
+interpolation: ?Interpolation = null,
+/// The server's movement rules, from the welcome and later messages; the
+/// client's own `sv_` cvars never apply to a server's game.
+movement: sim.MovementParams = .{},
+welcomed: bool = false,
+buffer: [Transport.max_packet_size]u8 = undefined,
+
+/// Starts connecting to `server` through `transport`, which this session
+/// alone receives from. `expected_identity` is as for `ClientConnection.init`;
+/// `collision` must outlive the session.
+pub fn init(
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    transport: Transport,
+    server: Transport.Address,
+    expected_identity: ?key_exchange.PublicKey,
+    collision: Collision,
+    now: Timestamp,
+    params: Params,
+) std.mem.Allocator.Error!ServerSession {
+    return .{
+        .gpa = gpa,
+        .transport = transport,
+        .collision = collision,
+        .params = params,
+        .connection = .init(gpa, io, transport, server, expected_identity, now, params.connection),
+        .reader = try .init(gpa, SnapshotHistory.capacity_default),
+        .lead = .init(params.input_lead),
+    };
+}
+
+/// Frees everything without telling the server; `disconnect` first for that.
+pub fn deinit(session: *ServerSession) void {
+    if (session.interpolation) |*interpolation| interpolation.deinit();
+    session.reader.deinit();
+    session.connection.deinit();
+}
+
+/// Applies changed client params to the parts already running. Connection
+/// params apply to the next session.
+pub fn setParams(session: *ServerSession, params: Params) void {
+    session.params = params;
+    session.lead.params = params.input_lead;
+    if (session.prediction) |*prediction| prediction.params = params.prediction;
+    if (session.interpolation) |*interpolation| interpolation.params = params.interpolation;
+}
+
+pub const ReceiveError = Transport.ReceiveError || std.mem.Allocator.Error;
+
+/// Takes in every waiting datagram: snapshots, the welcome, and the
+/// server's messages. A server that breaks the protocol is dropped, with
+/// `connection.close_reason` saying so.
+pub fn receive(session: *ServerSession, now: Timestamp) ReceiveError!void {
+    while (try session.transport.receive(&session.buffer)) |datagram| {
+        const received = try session.connection.receive(now, datagram) orelse continue;
+        if (session.connection.phase != .connected) continue;
+        if (!session.welcomed) {
+            session.welcomed = true;
+            session.movement = session.connection.welcome.?.movement;
+        }
+        try session.takeMessages();
+        if (session.connection.connection.?.closed != null) return;
+        if (received.unreliable.len == 0) continue;
+        const snapshot = session.reader.read(received.unreliable) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            // The server falls back to a full snapshot once it sees the baseline is gone.
+            error.MissingBaseline => continue,
+            error.Malformed => return session.dropServer(),
+        } orelse continue;
+        try session.takeSnapshot(snapshot);
+    }
+}
+
+pub const TickError = Connection.SendError || BitWriter.Error;
+
+/// Runs one client tick with `command` (its tick is filled in here):
+/// predicts it, sends it, and keeps the connection going. Before the first
+/// snapshot only the connection runs.
+pub fn tick(session: *ServerSession, now: Timestamp, command: sim.InputCommand) TickError!void {
+    if (session.prediction) |*prediction| {
+        const step = session.lead.step(prediction.next_tick);
+        for (0..step.count) |i| {
+            var next = command;
+            next.tick = step.first_tick + @as(u32, @intCast(i));
+            // A catch-up tick runs the same buttons, but a press happens once.
+            if (i > 0) next.presses = .{};
+            prediction.tick(session.mover(), next);
+            session.sender.push(next);
+        }
+        const connection = &session.connection.connection.?;
+        var bytes: [Channel.max_payload_size]u8 = undefined;
+        try connection.send(now, try session.sender.write(session.reader.newest_tick, bytes[0..connection.unreliableSizeMax()]));
+    }
+    try session.connection.update(now);
+}
+
+/// Moves interpolation and correction smoothing on by `elapsed_seconds` of
+/// real time; call once per frame, before drawing.
+pub fn frame(session: *ServerSession, elapsed_seconds: f64) void {
+    if (session.interpolation) |*interpolation| interpolation.advance(elapsed_seconds);
+    if (session.prediction) |*prediction| prediction.smooth(@floatCast(elapsed_seconds));
+}
+
+/// The player this client controls, once connected.
+pub fn playerId(session: *const ServerSession) ?sim.PlayerId {
+    const welcome = session.connection.welcome orelse return null;
+    return welcome.player_id;
+}
+
+/// The server's tick length, s, once connected.
+pub fn tickSeconds(session: *const ServerSession) ?f32 {
+    const welcome = session.connection.welcome orelse return null;
+    return 1 / @as(f32, @floatFromInt(welcome.tick_rate));
+}
+
+/// Moves the client's own player under the server's rules.
+pub fn mover(session: *const ServerSession) sim.PlayerMover {
+    return .{ .params = &session.movement, .collision = session.collision, .tick_seconds = session.tickSeconds().? };
+}
+
+fn takeMessages(session: *ServerSession) std.mem.Allocator.Error!void {
+    while (session.connection.nextMessage()) |bytes| {
+        const message = server_message.decode(bytes) catch return session.dropServer();
+        switch (message) {
+            .movement => |params| session.movement = params,
+        }
+    }
+}
+
+fn takeSnapshot(session: *ServerSession, snapshot: *const Snapshot) std.mem.Allocator.Error!void {
+    const rtt = session.connection.connection.?.channel.rtt;
+    const welcome = session.connection.welcome.?;
+    if (session.interpolation == null) {
+        session.interpolation = try .init(session.gpa, session.params.interpolation, welcome.interpolation, welcome.tick_rate);
+    }
+    try session.interpolation.?.observe(snapshot, rtt);
+
+    const state = for (snapshot.entries.items) |entry| {
+        if (entry.components.player == welcome.player_id) break entry.components.player_state orelse return;
+    } else return;
+    if (session.prediction) |*prediction| {
+        _ = prediction.reconcile(session.mover(), snapshot.tick, state);
+    } else {
+        session.prediction = .init(session.params.prediction, snapshot.tick, state);
+    }
+    session.lead.observe(snapshot.tick, session.prediction.?.next_tick, rtt, session.tickSeconds().?);
+}
+
+fn dropServer(session: *ServerSession) void {
+    session.connection.connection.?.closed = .malformed;
+}

@@ -22,34 +22,33 @@ loopback: net.LoopbackTransport,
 server_end: *net.LoopbackTransport.Endpoint,
 server_lossy: net.LossyTransport,
 level: sim.TestLevel,
-movement: sim.MovementParams = .{},
 server: Server,
 clients: [clients_max]Client,
 client_count: usize,
 now_ns: i64 = 0,
-buffer: [Transport.max_packet_size]u8 = undefined,
 
 pub const Client = struct {
     end: *net.LoopbackTransport.Endpoint,
     lossy: net.LossyTransport,
-    connection: net.ClientConnection,
-    reader: net.DeltaReader,
-    sender: net.InputSender = .init(.{}),
-    lead: net.InputLead = .init(.{}),
-    prediction: ?net.Prediction = null,
-    interpolation: ?net.Interpolation = null,
-    /// The command sent each tick, with its tick filled in.
+    session: net.ServerSession,
+    /// The command sent each tick; its tick is filled in.
     input: sim.InputCommand = .{},
 
     fn deinit(client: *Client) void {
-        if (client.interpolation) |*interpolation| interpolation.deinit();
-        client.connection.deinit();
-        client.reader.deinit();
+        client.session.deinit();
         client.lossy.deinit();
     }
 
     pub fn playerId(client: *const Client) sim.PlayerId {
-        return client.connection.welcome.?.player_id;
+        return client.session.playerId().?;
+    }
+
+    pub fn prediction(client: *Client) *net.Prediction {
+        return &client.session.prediction.?;
+    }
+
+    pub fn interpolation(client: *Client) *net.Interpolation {
+        return &client.session.interpolation.?;
     }
 };
 
@@ -79,13 +78,8 @@ pub fn init(game: *TestGame, client_count: usize, network: net.LossyTransport.Op
         var client_network = network;
         client_network.seed +%= 2 + i;
         const end = try game.loopback.open();
-        client.* = .{
-            .end = end,
-            .lossy = try .init(testing.allocator, end.transport(), client_network),
-            .connection = undefined,
-            .reader = try .init(testing.allocator, net.SnapshotHistory.capacity_default),
-        };
-        client.connection = .init(testing.allocator, testing.io, client.lossy.transport(), game.server_end.address, game.server.listener.identity.public_key, .zero, .{});
+        client.* = .{ .end = end, .lossy = try .init(testing.allocator, end.transport(), client_network), .session = undefined };
+        client.session = try .init(testing.allocator, testing.io, client.lossy.transport(), game.server_end.address, game.server.listener.identity.public_key, &game.level.collision, .zero, .{});
         game.client_count += 1;
     }
 }
@@ -98,10 +92,6 @@ pub fn deinit(game: *TestGame) void {
     game.loopback.deinit();
 }
 
-pub fn mover(game: *const TestGame) sim.PlayerMover {
-    return .{ .params = &game.movement, .collision = &game.level.collision, .tick_seconds = @floatCast(tick_seconds) };
-}
-
 /// Runs whole ticks, ending just after the clients' tick.
 pub fn runTicks(game: *TestGame, ticks: u32) !void {
     for (0..ticks * 4) |quarter| {
@@ -110,53 +100,15 @@ pub fn runTicks(game: *TestGame, ticks: u32) !void {
         for (game.clients[0..game.client_count]) |*client| client.lossy.update(now);
         switch (quarter % 4) {
             0 => try game.server.step(now),
-            2 => for (game.clients[0..game.client_count]) |*client| try game.clientTick(client, now),
+            2 => for (game.clients[0..game.client_count]) |*client| {
+                try client.session.receive(now);
+                client.session.frame(tick_seconds);
+                try client.session.tick(now, client.input);
+            },
             else => {},
         }
         game.now_ns += tick_ns / 4;
     }
-}
-
-fn clientTick(game: *TestGame, client: *Client, now: Timestamp) !void {
-    while (try client.end.transport().receive(&game.buffer)) |datagram| {
-        const received = try client.connection.receive(now, datagram) orelse continue;
-        if (client.connection.phase != .connected or received.unreliable.len == 0) continue;
-        const snapshot = try client.reader.read(received.unreliable) orelse continue;
-        try game.takeSnapshot(client, snapshot);
-    }
-    if (client.interpolation) |*interpolation| interpolation.advance(tick_seconds);
-    if (client.prediction) |*prediction| {
-        const step = client.lead.step(prediction.next_tick);
-        for (0..step.count) |i| {
-            var command = client.input;
-            command.tick = step.first_tick + @as(u32, @intCast(i));
-            if (i > 0) command.presses = .{};
-            prediction.tick(game.mover(), command);
-            client.sender.push(command);
-        }
-        prediction.smooth(@floatCast(tick_seconds));
-        const connection = &client.connection.connection.?;
-        var bytes: [net.Channel.max_payload_size]u8 = undefined;
-        try connection.send(now, try client.sender.write(client.reader.newest_tick, bytes[0..connection.unreliableSizeMax()]));
-    }
-    try client.connection.update(now);
-}
-
-fn takeSnapshot(game: *TestGame, client: *Client, snapshot: *const net.Snapshot) !void {
-    const rtt = client.connection.connection.?.channel.rtt;
-    const welcome = client.connection.welcome.?;
-    if (client.interpolation == null) client.interpolation = try .init(testing.allocator, .{}, welcome.interpolation, welcome.tick_rate);
-    try client.interpolation.?.observe(snapshot, rtt);
-
-    const state = for (snapshot.entries.items) |entry| {
-        if (entry.components.player == welcome.player_id) break entry.components.player_state orelse return;
-    } else return;
-    if (client.prediction) |*prediction| {
-        _ = prediction.reconcile(game.mover(), snapshot.tick, state);
-    } else {
-        client.prediction = .init(.{}, snapshot.tick, state);
-    }
-    client.lead.observe(snapshot.tick, client.prediction.?.next_tick, rtt, tick_seconds);
 }
 
 /// The server's entity for `client`'s player.
