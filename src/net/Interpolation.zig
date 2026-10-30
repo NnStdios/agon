@@ -174,6 +174,16 @@ pub fn entities(interpolation: *const Interpolation) []const Snapshot.Entry {
     return interpolation.snapshots.get(from).?.entries.items;
 }
 
+/// The server time `sample` draws entities at, in ticks: `view_tick` held
+/// to the kept snapshots and the extrapolation limit. Null before the first
+/// snapshot.
+pub fn shownTick(interpolation: *const Interpolation) ?f64 {
+    const frame = interpolation.frame;
+    const from: f64 = @floatFromInt(frame.from orelse return null);
+    if (frame.to) |to| return from + (@as(f64, @floatFromInt(to)) - from) * frame.fraction;
+    return from + frame.extrapolation_seconds * interpolation.tick_rate;
+}
+
 /// The delay, in seconds, the view time is drifting toward.
 pub fn delaySeconds(interpolation: *const Interpolation) f64 {
     return interpolation.delay_ticks / interpolation.tick_rate;

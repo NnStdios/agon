@@ -28,6 +28,12 @@ pub const PlayerMover = @import("movement/PlayerMover.zig");
 /// Crouching: the crouch state machine and the collision box and eye height it sets.
 pub const crouch = @import("movement/crouch.zig");
 
+/// Every player's hitbox over recent ticks, for lag compensation.
+pub const HitboxHistory = @import("HitboxHistory.zig").HitboxHistory;
+
+/// An instant shot through the map and the players' hitboxes.
+pub const Hitscan = @import("Hitscan.zig").Hitscan;
+
 /// The hard-coded level both the client and the server load until real maps.
 pub const TestLevel = @import("TestLevel.zig");
 
@@ -35,6 +41,8 @@ test {
     _ = @import("World.zig");
     _ = @import("TestLevel.zig");
     _ = @import("InputCommand.zig");
+    _ = @import("HitboxHistory.zig");
+    _ = @import("Hitscan.zig");
     _ = @import("MovementParams.zig");
     _ = @import("movement/PlayerMover.zig");
     _ = @import("movement/ground.zig");

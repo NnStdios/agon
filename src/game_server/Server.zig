@@ -31,6 +31,11 @@ clients: []?Client,
 inputs: []?sim.InputCommand,
 /// The world after the latest tick, encoded for each client.
 snapshot: net.Snapshot = .empty,
+/// Every player's hitbox over the last ticks, so shots are judged against
+/// the world as the shooter saw it.
+hitboxes: sim.HitboxHistory,
+/// Room for one rewound tick of `hitboxes`, one entry per player slot.
+rewound: []?sim.HitboxHistory.Hitbox,
 connection_params: net.Connection.Params,
 /// The map every `handshake.Welcome` names; owned.
 map_name: []u8,
@@ -51,6 +56,9 @@ pub const Config = struct {
     listener: net.Listener.Params = .{},
     connection: net.Connection.Params = .{},
     interpolation: net.Interpolation.Bounds = .{},
+    /// Furthest back a shot is judged, ms, at most
+    /// `sim.HitboxHistory.rewind_max_milliseconds_limit`.
+    lag_compensation_max_milliseconds: u16 = sim.HitboxHistory.rewind_max_milliseconds_default,
 };
 
 /// A connected client and the player it controls.
@@ -88,8 +96,14 @@ pub fn init(
     const map_name = try gpa.dupe(u8, config.map_name);
     errdefer gpa.free(map_name);
 
-    var world: sim.World = try .init(gpa, .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement });
+    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement };
+    var world: sim.World = try .init(gpa, world_config);
     errdefer world.deinit();
+    std.debug.assert(config.lag_compensation_max_milliseconds <= sim.HitboxHistory.rewind_max_milliseconds_limit);
+    var hitboxes: sim.HitboxHistory = try .init(gpa, world_config, config.lag_compensation_max_milliseconds);
+    errdefer hitboxes.deinit();
+    const rewound = try gpa.alloc(?sim.HitboxHistory.Hitbox, config.players_max);
+    errdefer gpa.free(rewound);
     const clients = try gpa.alloc(?Client, config.players_max);
     errdefer gpa.free(clients);
     @memset(clients, null);
@@ -102,6 +116,8 @@ pub fn init(
         .transport = transport,
         .listener = .init(io, transport, identity, now, config.listener),
         .world = world,
+        .hitboxes = hitboxes,
+        .rewound = rewound,
         .collision = collision,
         .spawn_position = config.spawn_position,
         .clients = clients,
@@ -129,6 +145,8 @@ pub fn deinit(server: *Server) void {
     server.gpa.free(server.clients);
     server.gpa.free(server.inputs);
     server.snapshot.deinit(server.gpa);
+    server.gpa.free(server.rewound);
+    server.hitboxes.deinit();
     server.world.deinit();
     server.gpa.free(server.map_name);
     server.gpa.destroy(server.welcome_buffer);
@@ -146,6 +164,7 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
     }
     server.world.tick(server.inputs, server.collision);
     try server.snapshot.capture(server.gpa, &server.world);
+    server.hitboxes.record(&server.world);
     for (server.clients, 0..) |*slot, id| {
         const client = &(slot.* orelse continue);
         server.sendSnapshot(client, now) catch |err| {
@@ -171,6 +190,19 @@ pub fn setMovement(server: *Server, movement: sim.MovementParams) error{OutOfMem
             error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
         };
     }
+}
+
+/// Fires an instant shot for `shooter` from `origin` along `translation`
+/// (its direction and range, m), judged against the other players as the
+/// shooter saw them when building its latest command: rewound to that
+/// command's view time, within the interpolation bound and the lag
+/// compensation window. The shooter's own hitbox is passed through.
+pub fn hitscan(server: *Server, shooter: sim.PlayerId, origin: core.math.Vec3, translation: core.math.Vec3) ?sim.Hitscan.Hit {
+    const command = server.world.players[shooter].?.input;
+    const delay_max_seconds = @as(f32, @floatFromInt(server.interpolation.delay_max_milliseconds)) / std.time.ms_per_s;
+    server.hitboxes.rewind(server.hitboxes.viewTick(command, delay_max_seconds), server.rewound);
+    const shot: sim.Hitscan = .{ .origin = origin, .translation = translation, .shooter = shooter };
+    return shot.cast(server.collision, server.rewound);
 }
 
 /// Players connected now.

@@ -100,7 +100,8 @@ Set them in `server.cfg` (in the game folder or `server_data/`), with
 | `sv_players_max` | 32 | Player slots, 1 to 255; read at start-up. A full server refuses connects |
 | `sv_connect_requests_per_second_max` | 128 | Most connect requests answered per second from everyone; each costs two X25519 operations |
 | `sv_interpolation_delay_min_milliseconds` | 0 | Least delay clients draw other entities with; read at start-up and sent to clients when they connect |
-| `sv_interpolation_delay_max_milliseconds` | 100 | Most delay clients draw other entities with, up to 1000; read at start-up and sent to clients when they connect |
+| `sv_interpolation_delay_max_milliseconds` | 100 | Most delay clients draw other entities with, up to 1000; read at start-up and sent to clients when they connect. Lag compensation holds a shot's claimed delay to it |
+| `sv_lag_compensation_max_milliseconds` | 500 | Furthest back in time a shot is judged, up to 1000 (CS's `sv_maxunlag`); players with a higher ping are compensated only this far. Read at start-up |
 
 ## Network
 

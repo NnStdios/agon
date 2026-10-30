@@ -13,4 +13,5 @@ test {
     _ = @import("InputReceiver.zig");
     _ = @import("prediction_tests.zig");
     _ = @import("interpolation_tests.zig");
+    _ = @import("lag_compensation_tests.zig");
 }

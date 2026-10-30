@@ -382,7 +382,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: send the server's `MovementParams` to each client (in the `Welcome`, and again whenever an `sv_` movement cvar changes) and predict with them, so prediction follows the server's rules instead of the client's own `sv_` cvars.
   - Done when: singleplayer works with no sockets opened.
 
-- [ ] **5.13 Lag compensation and hitscan**
+- [x] **5.13 Lag compensation and hitscan**
   - Files: `src/sim/HitboxHistory.zig`, `src/sim/Hitscan.zig`.
   - Do: the server keeps per-player position/hitbox history; a hitscan request is evaluated against the world rewound to the shooter's view time, clamped by a configurable maximum. Hitscan is a ray cast, not an entity.
   - Do: the shooter's view time is its `net.Interpolation.view_tick` when the shot's command was built; send it with the command, and let the server clamp it to the delay bounds it sent in the `Welcome` (`sv_interpolation_delay_max_milliseconds`).
@@ -525,6 +525,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 - [ ] **9.2 Weapons module: firing**
   - Files: `modules/weapons/scripts/fire.lua`.
   - Do: firing logic honoring fire rate, spread, and recoil, using the engine hitscan with lag compensation; hit results are events.
+  - Do: fire through `game_server.Server.hitscan`, from the shooter's eye on the server, in the tick that runs the firing command: it judges the shooter's latest command's view time.
   - Done when: two clients can shoot each other and see hit events.
 
 - [ ] **9.3 Weapons module: reload and switching**

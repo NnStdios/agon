@@ -27,13 +27,23 @@ pub const InputCommand = extern struct {
     /// Presses since the previous tick's command, so wheel binds that fire
     /// faster than the tick rate are not lost.
     presses: Presses = .{},
+    /// The newest snapshot tick the client had when it built this command;
+    /// with `view_delay`, when the world it showed was. Lag compensation
+    /// rewinds shots to that time.
+    view_snapshot_tick: u32 = 0,
+    /// How far behind `view_snapshot_tick` the client drew other players,
+    /// in `view_delay_step_seconds`; negative while extrapolating past it.
+    view_delay: i16 = 0,
 
     /// Bumped whenever the wire layout changes; the network protocol
     /// version includes it, so it is not sent per command.
-    pub const wire_version: u16 = 1;
+    pub const wire_version: u16 = 2;
 
     /// Size of the wire form.
-    pub const wire_bits = 32 + 3 * 8 + 16 + 16 + 16 + 8;
+    pub const wire_bits = 32 + 3 * 8 + 16 + 16 + 16 + 8 + 32 + 16;
+
+    /// One `view_delay` step, s: 1/8 ms, so the delay reaches +/-4 s.
+    pub const view_delay_step_seconds: f32 = 1.0 / 8000.0;
 
     /// Held buttons.
     pub const Buttons = packed struct(u16) {
@@ -87,6 +97,17 @@ pub const InputCommand = extern struct {
         return @as(f32, @floatFromInt(pitch)) * radians_per_unit;
     }
 
+    /// `view_delay` for `seconds`, rounded to a step and clamped to its range.
+    pub fn viewDelayFromSeconds(seconds: f64) i16 {
+        const steps = @round(seconds / view_delay_step_seconds);
+        return @intFromFloat(std.math.clamp(steps, std.math.minInt(i16), std.math.maxInt(i16)));
+    }
+
+    /// `delay` in seconds.
+    pub fn viewDelayToSeconds(delay: i16) f32 {
+        return @as(f32, @floatFromInt(delay)) * view_delay_step_seconds;
+    }
+
     /// Appends the command's `wire_bits` to `w`, or nothing on error.
     pub fn write(cmd: InputCommand, w: *BitWriter) BitWriter.Error!void {
         if (w.bitsWritten() + wire_bits > w.buf.len * 8) return error.Overflow;
@@ -98,6 +119,8 @@ pub const InputCommand = extern struct {
         w.writeBits(@as(u16, @bitCast(cmd.pitch)), 16) catch unreachable;
         w.writeBits(@as(u16, @bitCast(cmd.buttons)), 16) catch unreachable;
         w.writeBits(@as(u8, @bitCast(cmd.presses)), 8) catch unreachable;
+        w.writeBits(cmd.view_snapshot_tick, 32) catch unreachable;
+        w.writeBits(@as(u16, @bitCast(cmd.view_delay)), 16) catch unreachable;
     }
 
     /// Reads one command written by `write`. On error the reader is left
@@ -115,6 +138,8 @@ pub const InputCommand = extern struct {
             .pitch = @bitCast(@as(u16, @intCast(try r.readBits(16)))),
             .buttons = @bitCast(@as(u16, @intCast(try r.readBits(16)))),
             .presses = @bitCast(@as(u8, @intCast(try r.readBits(8)))),
+            .view_snapshot_tick = @intCast(try r.readBits(32)),
+            .view_delay = @bitCast(@as(u16, @intCast(try r.readBits(16)))),
         };
         if (!cmd.isValid()) return error.InvalidCommand;
         return cmd;
@@ -139,7 +164,7 @@ pub const InputCommand = extern struct {
 };
 
 comptime {
-    std.debug.assert(InputCommand.wire_bits == 14 * 8);
+    std.debug.assert(InputCommand.wire_bits == 20 * 8);
 }
 
 fn roundTrip(cmd: InputCommand) !InputCommand {
@@ -164,14 +189,16 @@ test "commands round-trip bit-identically, extremes included" {
             .pitch = std.math.minInt(i16),
             .buttons = .{ .attack = true, .jump = true, .reload = true },
             .presses = .{ .jump = 15, .crouch = 1 },
+            .view_snapshot_tick = std.math.maxInt(u32),
+            .view_delay = std.math.minInt(i16),
         },
-        .{ .tick = 1, .forward = -127, .side = 127, .pitch = std.math.maxInt(i16), .buttons = .{ .crouch = true, .walk = true, .use = true, .attack2 = true } },
+        .{ .tick = 1, .forward = -127, .side = 127, .pitch = std.math.maxInt(i16), .buttons = .{ .crouch = true, .walk = true, .use = true, .attack2 = true }, .view_delay = std.math.maxInt(i16) },
     };
     for (commands) |cmd| try testing.expectEqual(cmd, try roundTrip(cmd));
 }
 
 test "commands pack back to back at unaligned positions" {
-    var buf: [32]u8 = undefined;
+    var buf: [2 * InputCommand.wire_bits / 8 + 1]u8 = undefined;
     var w = BitWriter.init(&buf);
     try w.writeBits(1, 3);
     const a: InputCommand = .{ .tick = 7, .forward = 64, .yaw = 1234 };
@@ -227,4 +254,9 @@ test "angles and axes quantize to the nearest step and wrap" {
     try testing.expectEqual(127, InputCommand.axisFromFloat(2));
     try testing.expectEqual(-127, InputCommand.axisFromFloat(-1));
     try testing.expectEqual(1, InputCommand.axisToFloat(127));
+    try testing.expectEqual(800, InputCommand.viewDelayFromSeconds(0.1));
+    try testing.expectEqual(-400, InputCommand.viewDelayFromSeconds(-0.05));
+    try testing.expectEqual(std.math.maxInt(i16), InputCommand.viewDelayFromSeconds(10));
+    try testing.expectEqual(std.math.minInt(i16), InputCommand.viewDelayFromSeconds(-10));
+    try testing.expectApproxEqAbs(0.1, InputCommand.viewDelayToSeconds(800), 1e-6);
 }

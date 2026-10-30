@@ -120,6 +120,7 @@ fn run(
         .listener = try net.net_cvars.listenerParams(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),
         .interpolation = try net.net_cvars.interpolationBounds(cvars),
+        .lag_compensation_max_milliseconds = try net.net_cvars.lagCompensationMaxMilliseconds(cvars),
     });
     defer server.deinit();
 
@@ -250,4 +251,5 @@ test "every server cvar registers, and the params read back from them" {
     _ = try net.net_cvars.listenerParams(&cvars);
     _ = try net.net_cvars.connectionParams(&cvars);
     _ = try net.net_cvars.interpolationBounds(&cvars);
+    _ = try net.net_cvars.lagCompensationMaxMilliseconds(&cvars);
 }

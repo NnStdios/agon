@@ -15,6 +15,7 @@ const Prediction = @import("Prediction.zig");
 const InputLead = @import("InputLead.zig");
 const Interpolation = @import("Interpolation.zig");
 const ReliableQueue = @import("ReliableQueue.zig");
+const HitboxHistory = @import("sim").HitboxHistory;
 const Duration = std.Io.Duration;
 
 /// Error from reading params: `UnknownName` when their cvars are not registered.
@@ -183,6 +184,14 @@ pub fn registerServer(reg: *CvarRegistry) CvarRegistry.Error!void {
         .min = 0,
         .max = Interpolation.Bounds.delay_limit_milliseconds,
     });
+    _ = try reg.register(.{
+        .name = "sv_lag_compensation_max_milliseconds",
+        .description = "Furthest back in time a shot is judged, so players with a higher ping are not compensated further; read at start-up",
+        .flags = .initOne(.server),
+        .default = .{ .integer = HitboxHistory.rewind_max_milliseconds_default },
+        .min = 0,
+        .max = HitboxHistory.rewind_max_milliseconds_limit,
+    });
 }
 
 /// Reads the cvars `registerShared` made.
@@ -231,6 +240,11 @@ pub fn interpolationBounds(reg: *const CvarRegistry) ReadError!Interpolation.Bou
     const max: u16 = @intCast(try integer(reg, "sv_interpolation_delay_max_milliseconds"));
     const min: u16 = @intCast(try integer(reg, "sv_interpolation_delay_min_milliseconds"));
     return .{ .delay_min_milliseconds = @min(min, max), .delay_max_milliseconds = max };
+}
+
+/// Reads the lag compensation window `registerServer` made, ms.
+pub fn lagCompensationMaxMilliseconds(reg: *const CvarRegistry) ReadError!u16 {
+    return @intCast(try integer(reg, "sv_lag_compensation_max_milliseconds"));
 }
 
 /// Reads the cvars `registerServer` made.

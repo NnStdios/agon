@@ -119,14 +119,15 @@ pub fn receive(session: *ServerSession, now: Timestamp) ReceiveError!void {
 
 pub const TickError = Connection.SendError || BitWriter.Error;
 
-/// Runs one client tick with `command` (its tick is filled in here):
-/// predicts it, sends it, and keeps the connection going. Before the first
-/// snapshot only the connection runs.
+/// Runs one client tick with `command` (its tick and view time are filled
+/// in here): predicts it, sends it, and keeps the connection going. Before
+/// the first snapshot only the connection runs.
 pub fn tick(session: *ServerSession, now: Timestamp, command: sim.InputCommand) TickError!void {
     if (session.prediction) |*prediction| {
+        const viewed = session.withViewTime(command);
         const step = session.lead.step(prediction.next_tick);
         for (0..step.count) |i| {
-            var next = command;
+            var next = viewed;
             next.tick = step.first_tick + @as(u32, @intCast(i));
             // A catch-up tick runs the same buttons, but a press happens once.
             if (i > 0) next.presses = .{};
@@ -162,6 +163,19 @@ pub fn tickSeconds(session: *const ServerSession) ?f32 {
 /// Moves the client's own player under the server's rules.
 pub fn mover(session: *const ServerSession) sim.PlayerMover {
     return .{ .params = &session.movement, .collision = session.collision, .tick_seconds = session.tickSeconds().? };
+}
+
+/// `command` stamped with when the world it was aimed at was: the newest
+/// snapshot and how far behind it other players are drawn, so the server's
+/// lag compensation judges its shots there.
+fn withViewTime(session: *const ServerSession, command: sim.InputCommand) sim.InputCommand {
+    const interpolation = &(session.interpolation orelse return command);
+    const shown = interpolation.shownTick() orelse return command;
+    const newest = interpolation.newest_tick.?; // a shown tick needs a snapshot
+    var viewed = command;
+    viewed.view_snapshot_tick = newest;
+    viewed.view_delay = sim.InputCommand.viewDelayFromSeconds((@as(f64, @floatFromInt(newest)) - shown) / interpolation.tick_rate);
+    return viewed;
 }
 
 fn takeMessages(session: *ServerSession) std.mem.Allocator.Error!void {
