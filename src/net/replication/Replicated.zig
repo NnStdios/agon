@@ -139,6 +139,102 @@ pub fn read(r: *BitReader) BitReader.Error!Replicated {
     return replicated;
 }
 
+/// The same components with every float rounded to what the wire carries,
+/// so it equals what `read` and `readDelta` give back on the other side.
+/// `error.InvalidValue` for a NaN float.
+pub fn quantized(replicated: Replicated) BitWriter.Error!Replicated {
+    var result: Replicated = .{};
+    inline for (component_names) |name| {
+        if (@field(replicated, name)) |value| {
+            @field(result, name) = try quantizeValue(@TypeOf(value), @field(encodings, name), value);
+        }
+    }
+    return result;
+}
+
+/// Appends what `new` changes from `base`: per component a bit for whether it
+/// changed, then whether it is present, then per field a bit for whether it
+/// changed and the new value. A component `base` lacks counts from zero.
+/// Both must be `quantized`, so a change smaller than a step sends nothing.
+pub fn writeDelta(new: Replicated, base: Replicated, w: *BitWriter) BitWriter.Error!void {
+    inline for (component_names) |name| {
+        const new_value = @field(new, name);
+        const base_value = @field(base, name);
+        const changed = !std.meta.eql(new_value, base_value);
+        try w.writeBool(changed);
+        if (changed) {
+            try w.writeBool(new_value != null);
+            if (new_value) |value| {
+                const T = @TypeOf(value);
+                try writeValueDelta(T, @field(encodings, name), value, base_value orelse std.mem.zeroes(T), w);
+            }
+        }
+    }
+}
+
+/// Reads what `writeDelta` wrote against the same `base`.
+pub fn readDelta(base: Replicated, r: *BitReader) BitReader.Error!Replicated {
+    var result = base;
+    inline for (component_names) |name| {
+        if (try r.readBool()) {
+            const T = @typeInfo(@FieldType(Replicated, name)).optional.child;
+            @field(result, name) = if (try r.readBool())
+                try readValueDelta(T, @field(encodings, name), @field(base, name) orelse std.mem.zeroes(T), r)
+            else
+                null;
+        }
+    }
+    return result;
+}
+
+fn writeValueDelta(comptime T: type, comptime encoding: Encoding(T), value: T, base: T, w: *BitWriter) BitWriter.Error!void {
+    switch (@typeInfo(T)) {
+        .@"struct" => |info| inline for (info.field_names) |name| {
+            try writeValueDelta(@FieldType(T, name), @field(encoding, name), @field(value, name), @field(base, name), w);
+        },
+        else => {
+            try w.writeBool(value != base);
+            if (value != base) try writeValue(T, encoding, value, w);
+        },
+    }
+}
+
+fn readValueDelta(comptime T: type, comptime encoding: Encoding(T), base: T, r: *BitReader) BitReader.Error!T {
+    switch (@typeInfo(T)) {
+        .@"struct" => |info| {
+            var value: T = undefined;
+            inline for (info.field_names) |name| {
+                @field(value, name) = try readValueDelta(@FieldType(T, name), @field(encoding, name), @field(base, name), r);
+            }
+            return value;
+        },
+        else => return if (try r.readBool()) readValue(T, encoding, r) else base,
+    }
+}
+
+fn quantizeValue(comptime T: type, comptime encoding: Encoding(T), value: T) BitWriter.Error!T {
+    switch (@typeInfo(T)) {
+        .bool, .int => return value,
+        .float => switch (encoding) {
+            .fixed => |fixed| return @as(f32, @floatFromInt(try fixedSteps(value, fixed.step, fixed.bits))) * fixed.step,
+            .range => |range| {
+                comptime std.debug.assert(range.bits <= 32 and range.min < range.max);
+                const steps = try BitWriter.quantizeF32(value, range.min, range.max, range.bits);
+                return BitReader.dequantizeF32(steps, range.min, range.max, range.bits) catch
+                    unreachable; // The range was checked at compile time above.
+            },
+        },
+        .@"struct" => |info| {
+            var result: T = undefined;
+            inline for (info.field_names) |name| {
+                @field(result, name) = try quantizeValue(@FieldType(T, name), @field(encoding, name), @field(value, name));
+            }
+            return result;
+        },
+        else => comptime unreachable,
+    }
+}
+
 fn writeValue(comptime T: type, comptime encoding: Encoding(T), value: T, w: *BitWriter) BitWriter.Error!void {
     switch (@typeInfo(T)) {
         .bool => try w.writeBool(value),
@@ -181,12 +277,16 @@ fn readValue(comptime T: type, comptime encoding: Encoding(T), r: *BitReader) Bi
 }
 
 fn writeFixed(value: f32, comptime step: f32, comptime bits: u8, w: *BitWriter) BitWriter.Error!void {
+    const steps = try fixedSteps(value, step, bits);
+    try w.writeBits(@as(@Int(.unsigned, bits), @bitCast(steps)), bits);
+}
+
+fn fixedSteps(value: f32, comptime step: f32, comptime bits: u8) error{InvalidValue}!@Int(.signed, bits) {
     comptime std.debug.assert(bits >= 2 and bits <= 24); // f32 holds every step exactly
     if (std.math.isNan(value)) return error.InvalidValue;
     const Steps = @Int(.signed, bits);
     const limit: f64 = std.math.maxInt(Steps);
-    const steps: Steps = @intFromFloat(std.math.clamp(@round(@as(f64, value) / step), -limit - 1, limit));
-    try w.writeBits(@as(@Int(.unsigned, bits), @bitCast(steps)), bits);
+    return @intFromFloat(std.math.clamp(@round(@as(f64, value) / step), -limit - 1, limit));
 }
 
 fn readFixed(comptime step: f32, comptime bits: u8, r: *BitReader) BitReader.Error!f32 {
@@ -273,4 +373,56 @@ test "only the components present are sent, and capture and apply copy them" {
     try capture(&ecs, source).apply(&ecs, target);
     try testing.expectEqual(9, ecs.get(target, .player).?.*);
     try testing.expect(!ecs.has(target, .player_state));
+}
+
+fn deltaRoundTrip(new: Replicated, base: Replicated) !struct { Replicated, usize } {
+    var buffer: [128]u8 = undefined;
+    var w: BitWriter = .init(&buffer);
+    try writeDelta(new, base, &w);
+    var r: BitReader = .init(w.written());
+    const back = try readDelta(base, &r);
+    try testing.expect(r.remainingBits() < 8);
+    return .{ back, w.bitsWritten() };
+}
+
+test "a delta sends only the fields that changed and rebuilds the rest from the base" {
+    const base = try quantized(.{ .player = 3, .player_state = .{ .position = .{ .x = 1.5, .y = 2, .z = -7.25 }, .crouch_amount = 0.5 } });
+
+    const same, const same_bits = try deltaRoundTrip(base, base);
+    try testing.expectEqual(base, same);
+    try testing.expectEqual(presence_bits, same_bits);
+
+    var moved = base;
+    moved.player_state.?.position.y = 2.5;
+    const back, const moved_bits = try deltaRoundTrip(moved, base);
+    try testing.expectEqual(moved, back);
+    const leaf_count = 16;
+    try testing.expectEqual(presence_bits + 1 + leaf_count + 23, moved_bits);
+}
+
+test "a delta adds and removes components, counting an added one from zero" {
+    const base: Replicated = .{ .player = 3 };
+    const added = try quantized(.{ .player = 3, .player_state = .{ .on_ground = true, .crouch_amount = 1 } });
+    const with_state, _ = try deltaRoundTrip(added, base);
+    try testing.expectEqual(added, with_state);
+
+    const without_player, _ = try deltaRoundTrip(.{ .player_state = added.player_state }, added);
+    try testing.expectEqual(null, without_player.player);
+    try testing.expectEqual(added.player_state, without_player.player_state);
+
+    const zero_player, _ = try deltaRoundTrip(.{ .player = 0 }, .{});
+    try testing.expectEqual(0, zero_player.player);
+}
+
+test "quantizing is what the wire gives back, and quantizing twice changes nothing" {
+    const raw: Replicated = .{ .player_state = .{
+        .position = .{ .x = 12.3456789, .y = -0.0004, .z = 1e9 },
+        .velocity = .{ .x = -31.123, .y = 0, .z = 7.77 },
+        .landing_slowdown_pending = 0.333,
+        .crouch_amount = 0.7,
+    } };
+    const once = try quantized(raw);
+    try testing.expectEqual(try roundTrip(raw), once);
+    try testing.expectEqual(once, try quantized(once));
+    try testing.expectError(error.InvalidValue, quantized(.{ .player_state = .{ .crouch_amount = std.math.nan(f32) } }));
 }

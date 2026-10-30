@@ -333,7 +333,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: declare which components replicate and how they quantize; encode a **full** snapshot of the world and apply it on the client.
   - Done when: round-trip tests (encode, decode, apply) and the snapshot size is logged.
 
-- [ ] **5.7 Replication: delta snapshots and acks** `PLAN FIRST`
+- [x] **5.7 Replication: delta snapshots and acks** `PLAN FIRST`
   - Files: `src/net/replication/SnapshotHistory.zig`, `DeltaWriter.zig`, `DeltaReader.zig`.
   - Do: server keeps a small history ring; per-client snapshots are **delta-compressed against the last acked snapshot**, falling back to a full snapshot when the baseline is too old.
   - Do: handle a full snapshot too large for one packet (`SnapshotWriter.writeFull` returns `error.Overflow`); 32 moving players take about 830 of the about 1160 unreliable bytes a packet holds.
@@ -348,11 +348,13 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: route datagrams as the test server in `ClientConnection.zig` does: one from a connected address goes to its `ServerConnection` when it `owns` it, the rest to `Listener.receive`, and a connection the listener accepts from a connected address replaces the old one. Encode the `handshake.Welcome` once and give each new connection the bytes.
   - Do: refuse connect requests while the server is full, with a new `handshake.ConnectRefused.Reason` and its message in `ClientConnection.writeCloseMessage`.
   - Do: expose `Connection.Params`, `ClientConnection.Params`, and `Listener.Params` as cvars named per `doc/CVARS.md`.
+  - Do: send snapshots with one `DeltaWriter` per client, all encoding the same `Snapshot.capture` of the tick, in the unreliable part of each client's packet (`Connection.unreliableSizeMax` bytes).
   - Done when: the server runs headless; the build proves it links no SDL or Vulkan; two test clients can connect.
 
 - [ ] **5.9 Client input sending**
   - Files: `src/net/InputSender.zig`, `src/server/InputReceiver.zig`.
   - Do: client sends `InputCommand`s each tick, each packet redundantly carrying the last several; the server queues them per player and applies them on the right tick, handling duplicates, gaps, and too-old commands.
+  - Do: each input packet also carries `DeltaReader.newest_tick`, and the server passes it to that client's `DeltaWriter.acknowledge`.
   - Done when: tests: a lost packet loses no input; duplicates ignored; late commands handled by a documented rule.
 
 - [ ] **5.10 Client prediction and reconciliation** `PLAN FIRST`
@@ -382,6 +384,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 - [ ] **5.14 Interest management**
   - Files: `src/net/Interest.zig`.
   - Do: the server only includes entities in a client's snapshot if they could plausibly be seen (start simple: distance plus a ray-based visibility check). Keep the strategy behind an interface so a better one can replace it.
+  - Do: give each client's `DeltaWriter` the tick's capture filtered to what that client may see; an entity leaving the set goes out as removed.
   - Done when: hidden players are absent from snapshots in the test level; no visible pop-in when stepping out from behind cover (document the margin).
 
 ---

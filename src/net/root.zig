@@ -59,15 +59,21 @@ pub const Replicated = @import("replication/Replicated.zig");
 /// The replicated part of the server's world on one tick.
 pub const Snapshot = @import("replication/Snapshot.zig");
 
-/// Captures the server's world and encodes it as a snapshot.
-pub const SnapshotWriter = @import("replication/SnapshotWriter.zig");
+/// The snapshots of the last ticks, kept as delta baselines.
+pub const SnapshotHistory = @import("replication/SnapshotHistory.zig");
 
-/// Decodes snapshots and mirrors them in the client's world.
-pub const SnapshotReader = @import("replication/SnapshotReader.zig");
+/// Encodes one client's snapshots against the newest one it acknowledged.
+pub const DeltaWriter = @import("replication/DeltaWriter.zig");
+
+/// Decodes delta snapshots on the client.
+pub const DeltaReader = @import("replication/DeltaReader.zig");
+
+/// Mirrors decoded snapshots in the client's world.
+pub const Mirrors = @import("replication/Mirrors.zig");
 
 /// The version of every on-wire format; bump it on any change. The handshake
 /// refuses a mismatch and packet authentication binds it.
-pub const protocol_version: u32 = 1;
+pub const protocol_version: u32 = 2;
 
 test {
     _ = @import("Transport.zig");
@@ -89,6 +95,8 @@ test {
     _ = @import("ClientConnection.zig");
     _ = @import("replication/Replicated.zig");
     _ = @import("replication/Snapshot.zig");
-    _ = @import("replication/SnapshotWriter.zig");
-    _ = @import("replication/SnapshotReader.zig");
+    _ = @import("replication/SnapshotHistory.zig");
+    _ = @import("replication/DeltaWriter.zig");
+    _ = @import("replication/DeltaReader.zig");
+    _ = @import("replication/Mirrors.zig");
 }

@@ -45,9 +45,14 @@ pub fn capture(snapshot: *Snapshot, gpa: std.mem.Allocator, world: *sim.World) s
 
 /// The entry for `entity`, if the snapshot has it.
 pub fn find(snapshot: *const Snapshot, entity: Entity) ?*const Entry {
-    const at = std.sort.binarySearch(Entry, snapshot.entries.items, entity.index, orderByIndex) orelse return null;
-    const entry = &snapshot.entries.items[at];
+    const entry = snapshot.findIndex(entity.index) orelse return null;
     return if (entry.entity.eql(entity)) entry else null;
+}
+
+/// The entry at entity index `index`, whatever its generation.
+pub fn findIndex(snapshot: *const Snapshot, index: u32) ?*const Entry {
+    const at = std.sort.binarySearch(Entry, snapshot.entries.items, index, orderByIndex) orelse return null;
+    return &snapshot.entries.items[at];
 }
 
 fn lessByIndex(_: void, a: Entry, b: Entry) bool {

@@ -36,6 +36,21 @@ pub fn written(w: *const BitWriter) []const u8 {
     return w.buf[0 .. (w.bit_pos + 7) / 8];
 }
 
+/// Drops everything written after bit `bit_pos`, clearing those bits so the
+/// OR-writes that follow land on zeroes. `bit_pos` must not be past the end.
+pub fn rewind(w: *BitWriter, bit_pos: usize) void {
+    std.debug.assert(bit_pos <= w.bit_pos);
+    const first_byte = bit_pos / 8;
+    if (bit_pos % 8 != 0) {
+        const keep: u8 = (@as(u8, 1) << @intCast(bit_pos % 8)) - 1;
+        w.buf[first_byte] &= keep;
+        @memset(w.buf[first_byte + 1 .. (w.bit_pos + 7) / 8], 0);
+    } else {
+        @memset(w.buf[first_byte .. (w.bit_pos + 7) / 8], 0);
+    }
+    w.bit_pos = bit_pos;
+}
+
 /// Writes the low `bits` of `value`. Zero bits is a no-op; more than 64
 /// bits, or a value with set bits outside `bits`, is an error - never a
 /// silent mask.
@@ -249,4 +264,21 @@ test "BitWriter quantization endpoints, clamping, and errors" {
     try std.testing.expectError(error.InvalidValue, BitWriter.quantizeF32(0, std.math.nan(f32), 1, 8));
     try std.testing.expectError(error.InvalidValue, BitWriter.quantizeF32(0, 1, 0, 8));
     try std.testing.expectError(error.InvalidBitCount, BitWriter.quantizeF32(0, 0, 1, 33));
+}
+
+test "BitWriter rewind clears what came after, mid-byte too" {
+    var buf: [4]u8 = undefined;
+    var w = BitWriter.init(&buf);
+    try w.writeBits(0b101, 3);
+    const mark = w.bitsWritten();
+    try w.writeBits(0x1FFFF, 17);
+    w.rewind(mark);
+    try w.writeBits(0b10, 2);
+    try std.testing.expectEqualSlices(u8, &.{0b10101}, w.written());
+    try std.testing.expectEqual(@as(u8, 0), buf[1]);
+    try std.testing.expectEqual(@as(u8, 0), buf[2]);
+
+    w.rewind(0);
+    try std.testing.expectEqual(@as(usize, 0), w.written().len);
+    try std.testing.expectEqual(@as(u8, 0), buf[0]);
 }
