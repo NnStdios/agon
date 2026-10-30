@@ -15,7 +15,8 @@ pub const PlayerInput = @This();
 /// A button a `+name`/`-name` command pair holds; the tag is the name.
 pub const Action = enum { move_forward, move_back, move_left, move_right, jump, crouch, walk };
 
-const descriptions: std.enums.EnumFieldStruct(Action, []const u8, null) = .{
+/// What each action does, in lower case, for help text and menus.
+pub const descriptions: std.enums.EnumFieldStruct(Action, []const u8, null) = .{
     .move_forward = "move forward",
     .move_back = "move back",
     .move_left = "strafe left",

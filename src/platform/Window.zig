@@ -178,6 +178,20 @@ fn enterExclusive(window: *Window) sdl.Error!void {
     try window.enterFullscreen(try sdl.getDesktopDisplayMode(display));
 }
 
+/// The size of the desktop on the window's display, in logical units (as
+/// `windowed_size`), for offering window sizes that fit; null (logged) when
+/// SDL cannot tell.
+pub fn desktopSize(window: *const Window) ?Size {
+    const display = sdl.getDisplayForWindow(window.handle) catch return desktopUnknown();
+    const mode = sdl.getDesktopDisplayMode(display) catch return desktopUnknown();
+    return .{ .width = @intCast(mode.w), .height = @intCast(mode.h) };
+}
+
+fn desktopUnknown() ?Size {
+    log.warn(.platform, "querying the desktop size failed: {s}", .{sdlError()});
+    return null;
+}
+
 /// Creates a Vulkan surface for this window. `instance` is the raw
 /// `VkInstance`, created with `VulkanLibrary.instanceExtensions`; returns
 /// the raw `VkSurfaceKHR`, destroyed with `destroyVulkanSurface`.

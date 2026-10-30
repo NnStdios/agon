@@ -70,13 +70,15 @@ fn track(thickness: f32, width: layout.Size, color: [4]f32) void {
     })({});
 }
 
-/// `value` within the range, moved to the nearest step.
+/// `value` within the range, moved to the nearest step and rounded to the
+/// step's decimals, so `0.1 * 3` gives the double nearest 0.3.
 pub fn snap(value: f64, range: Range) f64 {
     const clamped = std.math.clamp(value, range.min, range.max);
     const step = range.step orelse return clamped;
     if (step <= 0) return clamped;
     const stepped = range.min + @round((clamped - range.min) / step) * step;
-    return std.math.clamp(stepped, range.min, range.max);
+    const scale = std.math.pow(f64, 10, @floatFromInt(decimals(range)));
+    return std.math.clamp(@round(stepped * scale) / scale, range.min, range.max);
 }
 
 /// Where `value` sits along the range, 0 at `min` and 1 at `max`.
@@ -121,6 +123,8 @@ test "values snap to whole steps from min and stay within the range" {
     try testing.expectEqual(10, snap(10.5, range));
     try testing.expectEqual(1, snap(-50, range));
     try testing.expectEqual(4.25, snap(4.25, .{ .min = 0, .max = 5 }));
+    try testing.expectEqual(0.3, snap(0.31, .{ .min = 0, .max = 1, .step = 0.1 }));
+    try testing.expectEqual(0.035, snap(0.0351, .{ .min = 0, .max = 1, .step = 0.001 }));
 }
 
 test "value and position map to each other, clamped at the ends" {

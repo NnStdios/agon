@@ -1,0 +1,276 @@
+//! What each settings tab shows: the cvars in order, under headings, and
+//! the size presets offered for the window and the content resolution.
+//! Plain data and pure functions; `Settings` draws them.
+
+const std = @import("std");
+const sim = @import("sim");
+
+/// The settings screen's tabs, in the order they are shown.
+pub const Tab = enum { video, mouse, controls, movement, other, all };
+
+/// Each tab's title, indexed by `Tab`.
+pub const tab_labels: []const []const u8 = &.{ "Video", "Mouse", "Controls", "Movement", "Other", "All cvars" };
+
+/// A width and height, in the units of the cvars they set.
+pub const Size = struct {
+    width: u32,
+    height: u32,
+};
+
+/// One size a preset drop-down offers.
+pub const Preset = struct {
+    size: Size,
+    label: []const u8,
+};
+
+/// A drop-down that sets a pair of size cvars to one of `presets`.
+pub const SizePresets = struct {
+    title: []const u8,
+    description: []const u8,
+    width_cvar: []const u8,
+    height_cvar: []const u8,
+    presets: []const Preset,
+    /// Label of the entry that sets both cvars to 0, or null when there is none.
+    follow_label: ?[]const u8 = null,
+    /// Leaves out presets larger than the desktop.
+    fit_desktop: bool = false,
+};
+
+/// One line of a tab.
+pub const Item = union(enum) {
+    heading: []const u8,
+    /// A cvar's row, by name.
+    cvar: []const u8,
+    size: SizePresets,
+    /// A toggle that flips the sign of `mouse_pitch_degrees_per_count`.
+    invert_pitch,
+};
+
+fn preset(comptime width: u32, comptime height: u32, comptime aspect: []const u8) Preset {
+    return .{
+        .size = .{ .width = width, .height = height },
+        .label = std.fmt.comptimePrint("{d}x{d} ({s})", .{ width, height, aspect }),
+    };
+}
+
+/// Common desktop window sizes, smallest first.
+const window_presets = [_]Preset{
+    preset(1024, 768, "4:3"),
+    preset(1280, 720, "16:9"),
+    preset(1280, 800, "16:10"),
+    preset(1280, 960, "4:3"),
+    preset(1366, 768, "16:9"),
+    preset(1440, 900, "16:10"),
+    preset(1600, 900, "16:9"),
+    preset(1680, 1050, "16:10"),
+    preset(1920, 1080, "16:9"),
+    preset(1920, 1200, "16:10"),
+    preset(2560, 1440, "16:9"),
+    preset(2560, 1600, "16:10"),
+    preset(3200, 1800, "16:9"),
+    preset(3840, 2160, "16:9"),
+};
+
+/// 16:9 sizes, then the 4:3 ones people stretch to fill a 16:9 screen.
+const content_presets = [_]Preset{
+    preset(1280, 720, "16:9"),
+    preset(1600, 900, "16:9"),
+    preset(1920, 1080, "16:9"),
+    preset(2560, 1440, "16:9"),
+    preset(3840, 2160, "16:9"),
+    preset(640, 480, "4:3"),
+    preset(800, 600, "4:3"),
+    preset(1024, 768, "4:3"),
+    preset(1280, 960, "4:3"),
+    preset(1440, 1080, "4:3"),
+};
+
+/// The window size used while windowed.
+pub const window_size: SizePresets = .{
+    .title = "Window size",
+    .description = "Size of the window while windowed; sizes larger than the desktop are left out",
+    .width_cvar = "window_width",
+    .height_cvar = "window_height",
+    .presets = &window_presets,
+    .fit_desktop = true,
+};
+
+/// The size the game is laid out and drawn in.
+pub const content_resolution: SizePresets = .{
+    .title = "Content resolution",
+    .description = "Size the game is laid out in; 4:3 sizes with the stretch scale mode give stretched play",
+    .width_cvar = "content_width",
+    .height_cvar = "content_height",
+    .presets = &content_presets,
+    .follow_label = "follow the window",
+};
+
+const video = [_]Item{
+    .{ .cvar = "window_mode" },
+    .{ .size = window_size },
+    .{ .size = content_resolution },
+    .{ .cvar = "content_scale_mode" },
+    .{ .cvar = "content_scale_resolution" },
+    .{ .cvar = "content_scale_filter" },
+    .{ .cvar = "render_vsync" },
+};
+
+const mouse = [_]Item{
+    .{ .cvar = "mouse_sensitivity" },
+    .{ .cvar = "mouse_yaw_degrees_per_count" },
+    .{ .cvar = "mouse_pitch_degrees_per_count" },
+    .invert_pitch,
+    .{ .cvar = "mouse_capture" },
+};
+
+fn movementGroup(comptime title: []const u8, comptime fields: []const sim.MovementParams.Field) [fields.len + 1]Item {
+    var group: [fields.len + 1]Item = undefined;
+    group[0] = .{ .heading = title };
+    for (fields, group[1..]) |field, *item| item.* = .{ .cvar = sim.MovementParams.cvar_prefix ++ @tagName(field) };
+    return group;
+}
+
+const movement = movementGroup("Speed", &.{ .ground_speed, .move_speed_max, .velocity_max, .walk_speed_multiplier, .crouch_speed_multiplier }) ++
+    movementGroup("Acceleration and friction", &.{ .ground_acceleration, .air_acceleration, .air_input_speed_max, .ground_friction, .ground_friction_speed_min, .edge_friction_multiplier, .edge_friction_drop_min }) ++
+    movementGroup("Jumping and bunnyhop", &.{ .gravity, .jump_speed, .auto_bunnyhop, .bunnyhop_cap_multiplier, .bunnyhop_cap_kept_multiplier, .jump_early_window_ticks, .jump_off_edge_window_ticks }) ++
+    movementGroup("Landing", &.{ .landing_slowdown_min, .landing_slowdown_max, .landing_slowdown_fall_speed_min, .landing_slowdown_fall_speed_max, .landing_slowdown_recovery_seconds, .landing_grace_ticks }) ++
+    movementGroup("Crouching", &.{ .crouch_down_seconds, .crouch_up_seconds, .crouch_speed_blend, .crouch_tap_height, .crouch_cooldown_ticks, .crouch_soft_landing, .crouch_soft_landing_window_ticks }) ++
+    movementGroup("Player size", &.{ .player_width, .player_height_standing, .player_height_crouched, .eye_height_standing, .eye_height_crouched }) ++
+    movementGroup("Steps and slopes", &.{ .step_height_max, .slope_degrees_max }) ++
+    movementGroup("View", &.{.look_pitch_degrees_max});
+
+const other = [_]Item{
+    .{ .cvar = "sv_tick_rate" },
+    .{ .cvar = "console_log_level" },
+};
+
+/// The lines a tab shows; empty for the tabs `Settings` builds itself
+/// (controls, and every cvar).
+pub fn items(tab: Tab) []const Item {
+    return switch (tab) {
+        .video => &video,
+        .mouse => &mouse,
+        .movement => &movement,
+        .other => &other,
+        .controls, .all => &.{},
+    };
+}
+
+/// Whether `item` shows or sets the cvar `name`.
+pub fn itemCovers(item: Item, name: []const u8) bool {
+    return switch (item) {
+        .heading => false,
+        .cvar => |cvar| std.mem.eql(u8, cvar, name),
+        .size => |presets| std.mem.eql(u8, presets.width_cvar, name) or std.mem.eql(u8, presets.height_cvar, name),
+        .invert_pitch => std.mem.eql(u8, name, "mouse_pitch_degrees_per_count"),
+    };
+}
+
+/// Most entries a size drop-down has: every preset, the follow entry, and a custom one.
+pub const entries_max = @as(usize, @max(window_presets.len, content_presets.len)) + 2;
+
+/// The entries a size drop-down offers now, and which one is selected.
+pub const Entries = struct {
+    /// Entry i's size; null is the follow entry (both cvars 0).
+    sizes: [entries_max]?Size = undefined,
+    labels: [entries_max][]const u8 = undefined,
+    len: usize = 0,
+    selected: usize = 0,
+
+    fn add(offered: *Entries, size: ?Size, text: []const u8) void {
+        offered.sizes[offered.len] = size;
+        offered.labels[offered.len] = text;
+        offered.len += 1;
+    }
+};
+
+/// The follow entry when there is one, then the presets that fit `desktop`
+/// (all of them when it is unknown or fitting is off), then `custom_label`
+/// for `current` when it matches none of them. `current` null means the
+/// cvars are 0 (follow the window).
+pub fn entries(presets: *const SizePresets, desktop: ?Size, current: ?Size, custom_label: []const u8) Entries {
+    var result: Entries = .{};
+    var matched = false;
+    if (presets.follow_label) |follow| {
+        result.add(null, follow);
+        if (current == null) matched = true;
+    }
+    for (presets.presets) |entry| {
+        if (presets.fit_desktop) if (desktop) |limit| {
+            if (entry.size.width > limit.width or entry.size.height > limit.height) continue;
+        };
+        if (current != null and std.meta.eql(current.?, entry.size)) {
+            result.selected = result.len;
+            matched = true;
+        }
+        result.add(entry.size, entry.label);
+    }
+    if (!matched) {
+        result.selected = result.len;
+        result.add(current, custom_label);
+    }
+    return result;
+}
+
+/// A readable label for the cvar `name`, written into `buffer`: `sv_` left
+/// off, underscores as spaces, the first letter capitalised. Cut short when
+/// `buffer` is too small.
+pub fn label(name: []const u8, buffer: []u8) []const u8 {
+    const bare = if (std.mem.startsWith(u8, name, sim.MovementParams.cvar_prefix)) name[sim.MovementParams.cvar_prefix.len..] else name;
+    const len = @min(bare.len, buffer.len);
+    for (bare[0..len], buffer[0..len]) |c, *out| out.* = if (c == '_') ' ' else c;
+    if (len > 0) buffer[0] = std.ascii.toUpper(buffer[0]);
+    return buffer[0..len];
+}
+
+const testing = std.testing;
+
+test "labels drop sv_, space the words, and capitalise the first" {
+    var buffer: [64]u8 = undefined;
+    try testing.expectEqualStrings("Landing slowdown fall speed min", label("sv_landing_slowdown_fall_speed_min", &buffer));
+    try testing.expectEqualStrings("Mouse sensitivity", label("mouse_sensitivity", &buffer));
+    try testing.expectEqualStrings("", label("sv_", &buffer));
+    var small: [5]u8 = undefined;
+    try testing.expectEqualStrings("Windo", label("window_mode", &small));
+}
+
+test "every movement parameter is in exactly one movement group" {
+    inline for (comptime std.enums.values(sim.MovementParams.Field)) |field| {
+        var count: usize = 0;
+        for (items(.movement)) |item| {
+            if (itemCovers(item, sim.MovementParams.cvar_prefix ++ @tagName(field))) count += 1;
+        }
+        testing.expectEqual(1, count) catch |err| {
+            std.debug.print("{t} is in {d} groups\n", .{ field, count });
+            return err;
+        };
+    }
+}
+
+test "window presets leave out sizes larger than the desktop and select the current one" {
+    const desktop: Size = .{ .width = 1920, .height = 1080 };
+    const found = entries(&window_size, desktop, .{ .width = 1600, .height = 900 }, "custom");
+    for (found.sizes[0..found.len]) |size| {
+        try testing.expect(size.?.width <= desktop.width and size.?.height <= desktop.height);
+    }
+    try testing.expectEqualStrings("1920x1080 (16:9)", found.labels[found.len - 1]);
+    try testing.expectEqualStrings("1600x900 (16:9)", found.labels[found.selected]);
+    const unknown_desktop = entries(&window_size, null, .{ .width = 1600, .height = 900 }, "custom");
+    try testing.expectEqual(window_presets.len, unknown_desktop.len);
+}
+
+test "a size that matches no preset is offered as a custom entry and selected" {
+    const found = entries(&window_size, .{ .width = 1920, .height = 1080 }, .{ .width = 1000, .height = 700 }, "custom 1000x700");
+    try testing.expectEqual(found.len - 1, found.selected);
+    try testing.expectEqualStrings("custom 1000x700", found.labels[found.selected]);
+    try testing.expectEqual(Size{ .width = 1000, .height = 700 }, found.sizes[found.selected].?);
+}
+
+test "content presets start with following the window, selected when the cvars are 0" {
+    const following = entries(&content_resolution, null, null, "custom");
+    try testing.expectEqual(content_presets.len + 1, following.len);
+    try testing.expectEqual(0, following.selected);
+    try testing.expectEqual(null, following.sizes[0]);
+    const stretched = entries(&content_resolution, null, .{ .width = 1024, .height = 768 }, "custom");
+    try testing.expectEqualStrings("1024x768 (4:3)", stretched.labels[stretched.selected]);
+}

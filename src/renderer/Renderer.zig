@@ -106,6 +106,13 @@ pub fn setScaling(renderer: *Renderer, settings: scaling.Scaling) void {
     renderer.backend.setScaling(settings);
 }
 
+/// Turns vsync on (presenting waits for the display, no tearing) or off
+/// (the lowest latency the driver offers). A change rebuilds the swapchain
+/// before the next frame, a short GPU wait.
+pub fn setVsync(renderer: *Renderer, vsync: bool) void {
+    renderer.backend.setVsync(vsync);
+}
+
 /// The size draw lists are laid out in, in content pixels: the scaling's
 /// content size, or the window's drawable size when it follows the window.
 pub fn contentSize(renderer: *const Renderer) scaling.Size {

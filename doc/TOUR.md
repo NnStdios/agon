@@ -254,7 +254,8 @@ tick-loop design (the registries are not thread-safe).
   scroll area, and boxes and labels, so the client needs no Clay types);
   `Ui` tracks which one holds the pointer (a drag keeps it until
   release), the focused field, and the open drop-down. Every colour and
-  size is in `ui.Theme`. The `widget_gallery` command shows one of each.
+  size is in `ui.Theme`. Escape opens `PauseMenu`, whose settings screen
+  (`menu/Settings.zig`) draws a row per cvar with `menu/cvar_row.zig`.
   Clay keeps a global current context, which `Ui` sets on every call.
 - **Developer console**: `` ` `` toggles `ui.Console`, a drop-down over the
   top half of the screen. It is the logger's sink from the first line of

@@ -12,7 +12,9 @@ const PlayerInput = @import("PlayerInput.zig");
 const TestLevel = @import("TestLevel.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
-const WidgetGallery = @import("menu/WidgetGallery.zig");
+const PauseMenu = @import("menu/PauseMenu.zig");
+const Settings = @import("menu/Settings.zig");
+const settings_tabs = @import("menu/settings_tabs.zig");
 const console_keys = @import("console_keys.zig");
 
 // The client wires every layer; keep each root in the compilation so a layer
@@ -85,8 +87,8 @@ pub fn main(init: std.process.Init) u8 {
     var bindings = Bindings.init(gpa);
     defer bindings.deinit();
     var player_input: PlayerInput = .{};
-    var gallery: WidgetGallery = .{};
-    registerCommands(&commands, &bindings, &console, &player_input, &gallery) catch |err| {
+    var menu: PauseMenu = .{};
+    registerCommands(&commands, &bindings, &console, &player_input) catch |err| {
         core.log.err(.client, "command registration failed: {}", .{err});
         return 1;
     };
@@ -149,7 +151,9 @@ pub fn main(init: std.process.Init) u8 {
     var player = LocalPlayer.spawn(TestLevel.spawn_position);
     var camera: Camera = .{ .yaw = TestLevel.spawn_yaw };
     var movement = movementFromCvars(&cvars);
-    while (!window.close_requested) {
+    var desktop: ?settings_tabs.Size = null;
+    var quit = false;
+    while (!window.close_requested and !quit) {
         window.pollEvents(&events, gpa) catch {
             core.log.err(.client, "out of memory queueing input events", .{});
             return 1;
@@ -157,16 +161,25 @@ pub fn main(init: std.process.Init) u8 {
         movement = movementFromCvars(&cvars);
         const sensitivity: Camera.Sensitivity = .fromCvars(&cvars);
         for (events.items) |event| {
+            if (!console.is_open and menu.isCapturingKey()) if (Settings.pressedKey(event)) |key| if (key != console_keys.toggle_key) {
+                menu.settings.captureKey(&bindings, key);
+                continue;
+            };
             ui_input.handle(event);
             if (window.relative_mouse) look(&camera, event, sensitivity, &movement);
             const taken = console_keys.route(&console, &commands, event) catch return outOfMemory();
             if (taken) continue;
+            if (!menu.isOpen() and isEscapePress(event)) {
+                menu.open();
+                desktop = desktopSize(&window);
+                continue;
+            }
             // A screen takes presses from binds, but releases still reach them so held keys let go.
-            if (gallery.is_open) ui_input.handleKeyboard(event);
-            if (!gallery.is_open or isKeyRelease(event)) bindings.handle(event, &commands, console.writer());
+            if (menu.isOpen()) ui_input.handleKeyboard(event);
+            if (!menu.isOpen() or isKeyRelease(event)) bindings.handle(event, &commands, console.writer());
         }
         events.clearRetainingCapacity();
-        const wants_cursor = console.is_open or gallery.is_open;
+        const wants_cursor = console.is_open or menu.isOpen();
         if (wants_cursor != text_input) {
             window.setTextInput(wants_cursor);
             text_input = wants_cursor;
@@ -174,6 +187,7 @@ pub fn main(init: std.process.Init) u8 {
         syncRelativeMouse(&window, &cvars, wants_cursor);
         syncWindowMode(&window, &cvars);
         gfx.setScaling(scalingFromCvars(&cvars));
+        gfx.setVsync(boolCvar(&cvars, "render_vsync"));
 
         accumulator.setRate(tickRate(&cvars));
         const elapsed_ns = clock.lap();
@@ -197,7 +211,15 @@ pub fn main(init: std.process.Init) u8 {
         draw_list.drawMesh(level_mesh, .identity) catch return outOfMemory();
         glyphs.beginFrame();
         layout.begin(gfx.contentSize(), ui_input.frame(&window, &gfx, dt));
-        gallery.declare(&layout);
+        const menu_action = menu.declare(&layout, .{
+            .cvars = &cvars,
+            .bindings = &bindings,
+            .commands = &commands,
+            .out = console.writer(),
+            .default_binds = "exec " ++ default_config_path,
+            .desktop = desktop,
+        });
+        if (menu_action == .quit) quit = true;
         console.declare(&layout, bundled_id);
         layout.end(&draw_list, &gfx, &glyphs) catch |err| {
             core.log.err(.client, "drawing the UI failed: {t}", .{err});
@@ -302,6 +324,12 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .max = @backingInt(renderer.scaling.Filter.linear),
         .choices = &.{ "nearest", "linear" },
     });
+    _ = try cvars.register(.{
+        .name = "render_vsync",
+        .description = "Wait for the display before showing each frame: no tearing, more latency; off shows frames as soon as they are drawn",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = true },
+    });
 }
 
 /// The game's scaling, which the `content_*` and `content_scale_*` defaults match.
@@ -317,12 +345,24 @@ const default_window: platform.Window.Config = .{};
 const min_window_size = 320;
 const max_window_size = 16384;
 
-fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings, console: *ui.Console, player_input: *PlayerInput, gallery: *WidgetGallery) core.CommandRegistry.Error!void {
+fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings, console: *ui.Console, player_input: *PlayerInput) core.CommandRegistry.Error!void {
     try commands.registerBuiltins();
     try bindings.registerCommands(commands);
     try console.registerCommands(commands);
     try player_input.registerCommands(commands);
-    try gallery.registerCommands(commands);
+}
+
+fn isEscapePress(event: platform.InputEvent) bool {
+    return switch (event.kind) {
+        .key => |change| change.key == .escape and change.down and !change.repeat,
+        else => false,
+    };
+}
+
+/// The desktop's size for the window size presets, or null when SDL cannot tell.
+fn desktopSize(window: *const platform.Window) ?settings_tabs.Size {
+    const size = window.desktopSize() orelse return null;
+    return .{ .width = size.width, .height = size.height };
 }
 
 fn isKeyRelease(event: platform.InputEvent) bool {
@@ -373,6 +413,11 @@ fn scalingFromCvars(cvars: *const core.CvarRegistry) renderer.scaling.Scaling {
         .resolution = @fromBackingInt(@intCast(intCvar(cvars, "content_scale_resolution"))),
         .filter = @fromBackingInt(@intCast(intCvar(cvars, "content_scale_filter"))),
     };
+}
+
+fn boolCvar(cvars: *const core.CvarRegistry, name: []const u8) bool {
+    const cvar = cvars.get(name) orelse unreachable; // registered by registerCvars
+    return cvar.value.boolean;
 }
 
 fn intCvar(cvars: *const core.CvarRegistry, name: []const u8) i64 {
@@ -433,6 +478,10 @@ test {
     _ = TickAccumulator;
     _ = UiInput;
     _ = console_keys;
+    _ = PauseMenu;
+    _ = Settings;
+    _ = settings_tabs;
+    _ = @import("menu/cvar_row.zig");
 }
 
 test "every client cvar registers, and every number cvar has a range for a slider" {
@@ -446,4 +495,32 @@ test "every client cvar registers, and every number cvar has a range for a slide
         },
         .boolean, .string => {},
     };
+}
+
+test "every cvar the client registers is on a settings tab, and every cvar a tab names is registered" {
+    var cvars = core.CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    try registerCvars(&cvars);
+    for (cvars.list()) |cvar| {
+        if (!onSomeTab(cvar.name)) {
+            std.debug.print("{s} is on no settings tab\n", .{cvar.name});
+            return error.TestUnexpectedResult;
+        }
+    }
+    for (std.enums.values(settings_tabs.Tab)) |tab| for (settings_tabs.items(tab)) |item| switch (item) {
+        .heading => {},
+        .cvar => |name| try std.testing.expect(cvars.get(name) != null),
+        .size => |presets| {
+            try std.testing.expect(cvars.get(presets.width_cvar) != null);
+            try std.testing.expect(cvars.get(presets.height_cvar) != null);
+        },
+        .invert_pitch => try std.testing.expect(cvars.get("mouse_pitch_degrees_per_count") != null),
+    };
+}
+
+fn onSomeTab(name: []const u8) bool {
+    for (std.enums.values(settings_tabs.Tab)) |tab| {
+        for (settings_tabs.items(tab)) |item| if (settings_tabs.itemCovers(item, name)) return true;
+    }
+    return false;
 }

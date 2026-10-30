@@ -1,5 +1,5 @@
-//! The images the window shows: format, size, and image count choice, plus
-//! an image view and a "render finished" semaphore per image.
+//! The images the window shows: format, size, image count, and present mode
+//! choice, plus an image view and a "render finished" semaphore per image.
 
 const std = @import("std");
 const core = @import("core");
@@ -17,6 +17,7 @@ pub const Error = error{ SwapchainCreateFailed, PresentUnsupported } || std.mem.
 
 handle: vk.SwapchainKHR,
 format: vk.Format,
+present_mode: vk.PresentModeKHR,
 extent: vk.Extent2D,
 /// Whether the images accept transfer writes (clears and blits), which the
 /// scaling pass needs; only colour-attachment use is guaranteed.
@@ -30,12 +31,14 @@ render_finished: []vk.Semaphore,
 
 /// Creates a swapchain of `wanted` pixels (the window's drawable size, which
 /// must be nonzero), replacing `old` when not null; the caller destroys `old`.
+/// `vsync` picks the present mode (see `choosePresentMode`).
 pub fn init(
     gpa: std.mem.Allocator,
     context: *const Context,
     surface: vk.SurfaceKHR,
     wanted: vk.Extent2D,
     old: vk.SwapchainKHR,
+    vsync: bool,
 ) Error!Swapchain {
     const vki = context.instance.api();
     const vkd = context.device.api();
@@ -50,6 +53,9 @@ pub fn init(
     const formats = vki.getPhysicalDeviceSurfaceFormatsAllocKHR(gpu.handle, surface, gpa) catch |err| return failed("querying surface formats", err);
     defer gpa.free(formats);
     if (formats.len == 0) return failed("querying surface formats", error.NoFormats);
+    const present_modes = vki.getPhysicalDeviceSurfacePresentModesAllocKHR(gpu.handle, surface, gpa) catch |err| return failed("querying present modes", err);
+    defer gpa.free(present_modes);
+    const present_mode = choosePresentMode(present_modes, vsync);
 
     const surface_format = chooseFormat(formats);
     const extent = chooseExtent(caps, wanted);
@@ -69,8 +75,7 @@ pub fn init(
         .p_queue_family_indices = &families,
         .pre_transform = caps.current_transform,
         .composite_alpha = .{ .opaque_khr = true },
-        // FIFO (vsync) is the one mode every driver must support.
-        .present_mode = .fifo_khr,
+        .present_mode = present_mode,
         .clipped = .true,
         .old_swapchain = old,
     }, null) catch |err| return failed("vkCreateSwapchainKHR", err);
@@ -103,10 +108,11 @@ pub fn init(
         created += 1;
     }
 
-    log.debug(.render, "swapchain {d}x{d}, {d} images, {t}", .{ extent.width, extent.height, images.len, surface_format.format });
+    log.debug(.render, "swapchain {d}x{d}, {d} images, {t}, {t}", .{ extent.width, extent.height, images.len, surface_format.format, present_mode });
     return .{
         .handle = handle,
         .format = surface_format.format,
+        .present_mode = present_mode,
         .extent = extent,
         .transfer_dst = transfer_dst,
         .images = images,
@@ -145,6 +151,16 @@ fn chooseFormat(formats: []const vk.SurfaceFormatKHR) vk.SurfaceFormatKHR {
         if (format.format == .b8g8r8a8_srgb and format.color_space == .srgb_nonlinear_khr) return format;
     }
     return formats[0];
+}
+
+/// FIFO with `vsync`, which every driver must support. Without it, MAILBOX
+/// (no tearing, newest frame shown), else IMMEDIATE (may tear), else FIFO.
+fn choosePresentMode(modes: []const vk.PresentModeKHR, vsync: bool) vk.PresentModeKHR {
+    if (vsync) return .fifo_khr;
+    for ([_]vk.PresentModeKHR{ .mailbox_khr, .immediate_khr }) |wanted| {
+        if (std.mem.indexOfScalar(vk.PresentModeKHR, modes, wanted) != null) return wanted;
+    }
+    return .fifo_khr;
 }
 
 /// The surface's fixed size when it has one; otherwise `wanted`, clamped
@@ -200,6 +216,14 @@ test "chooseImageCount adds one and respects the maximum, where 0 means none" {
     try std.testing.expectEqual(@as(u32, 3), chooseImageCount(caps));
     caps.max_image_count = 2;
     try std.testing.expectEqual(@as(u32, 2), chooseImageCount(caps));
+}
+
+test "choosePresentMode keeps FIFO for vsync and otherwise prefers MAILBOX, then IMMEDIATE" {
+    const all = [_]vk.PresentModeKHR{ .fifo_khr, .immediate_khr, .mailbox_khr };
+    try std.testing.expectEqual(vk.PresentModeKHR.fifo_khr, choosePresentMode(&all, true));
+    try std.testing.expectEqual(vk.PresentModeKHR.mailbox_khr, choosePresentMode(&all, false));
+    try std.testing.expectEqual(vk.PresentModeKHR.immediate_khr, choosePresentMode(all[0..2], false));
+    try std.testing.expectEqual(vk.PresentModeKHR.fifo_khr, choosePresentMode(all[0..1], false));
 }
 
 test "chooseFormat prefers BGRA sRGB and falls back to the first format" {

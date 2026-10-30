@@ -79,8 +79,11 @@ batcher: Batcher2d,
 vertex_buffers: [FrameSync.frames_in_flight]DynamicBuffer = @splat(.init(.{ .vertex_buffer = true })),
 /// Built with the first swapchain, since it needs the swapchain's format.
 quad_pipeline: ?Pipeline = null,
-/// Set when present or acquire reports the swapchain no longer matches.
+/// Set when present or acquire reports the swapchain no longer matches,
+/// or when `vsync` changes.
 stale: bool = false,
+/// Whether presenting waits for the display; see `Swapchain.choosePresentMode`.
+vsync: bool = true,
 /// Set once a draw list used a destroyed texture, so the warning is logged once.
 warned_stale_texture: bool = false,
 /// How content is placed in the window and drawn; see `scaling.Scaling`.
@@ -184,6 +187,14 @@ pub fn destroyMesh(backend: *Backend, mesh: Mesh) void {
 /// Changes how content is placed and drawn; applies from the next frame.
 pub fn setScaling(backend: *Backend, settings: scaling.Scaling) void {
     backend.content_scaling = settings;
+}
+
+/// Turns vsync on or off; the swapchain is rebuilt before the next frame
+/// when it changes.
+pub fn setVsync(backend: *Backend, vsync: bool) void {
+    if (vsync == backend.vsync) return;
+    backend.vsync = vsync;
+    backend.stale = true;
 }
 
 /// The size draw lists are laid out in; see `Renderer.contentSize`.
@@ -402,10 +413,10 @@ fn readySwapchain(backend: *Backend) DrawError!?*Swapchain {
 
 fn rebuildSwapchain(backend: *Backend, extent: vk.Extent2D) DrawError!void {
     const context = backend.context;
-    // Simple and safe: resizes are rare, so a full GPU wait costs nothing that matters.
+    // Simple and safe: resizes and vsync changes are rare, so a full GPU wait costs nothing that matters.
     context.device.api().deviceWaitIdle() catch |err| return gpuFailed("waiting for the GPU before a resize", err);
     const old = if (backend.swapchain) |*swapchain| swapchain.handle else .null;
-    const fresh = try Swapchain.init(backend.gpa, context, backend.surface, extent, old);
+    const fresh = try Swapchain.init(backend.gpa, context, backend.surface, extent, old, backend.vsync);
     if (backend.swapchain) |*swapchain| swapchain.deinit(backend.gpa, context);
     backend.swapchain = fresh;
     backend.stale = false;

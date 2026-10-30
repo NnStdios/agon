@@ -42,6 +42,19 @@ pub fn clear(self: *Bindings, key: Key) void {
     self.lines.set(key, null);
 }
 
+/// Unbinds every key bound to exactly `line`.
+pub fn clearLine(self: *Bindings, line: []const u8) void {
+    for (std.enums.values(Key)) |key| {
+        const bound = self.get(key) orelse continue;
+        if (std.mem.eql(u8, bound, line)) self.clear(key);
+    }
+}
+
+/// Unbinds every key.
+pub fn clearAll(self: *Bindings) void {
+    for (std.enums.values(Key)) |key| self.clear(key);
+}
+
 /// The line bound to `key`, valid until it is rebound or cleared.
 pub fn get(self: *const Bindings, key: Key) ?[]const u8 {
     return self.lines.get(key);
@@ -158,6 +171,22 @@ test "Bindings set replaces and clear frees" {
     try std.testing.expectEqual(@as(?[]const u8, null), bindings.get(.w));
     const too_long: [core.tokenizer.max_line_len + 1]u8 = @splat('x');
     try std.testing.expectError(error.LineTooLong, bindings.set(.a, &too_long));
+}
+
+test "clearLine unbinds only the keys bound to exactly that line" {
+    var bindings = Bindings.init(std.testing.allocator);
+    defer bindings.deinit();
+    try bindings.set(.space, "+jump");
+    try bindings.set(.mwheelup, "+jump");
+    try bindings.set(.j, "+jump; say hi");
+    try bindings.set(.w, "+move_forward");
+    bindings.clearLine("+jump");
+    try std.testing.expectEqual(@as(?[]const u8, null), bindings.get(.space));
+    try std.testing.expectEqual(@as(?[]const u8, null), bindings.get(.mwheelup));
+    try std.testing.expectEqualStrings("+jump; say hi", bindings.get(.j).?);
+    try std.testing.expectEqualStrings("+move_forward", bindings.get(.w).?);
+    bindings.clearAll();
+    try std.testing.expectEqual(@as(?[]const u8, null), bindings.get(.w));
 }
 
 test "bind and unbind console commands edit the table" {
