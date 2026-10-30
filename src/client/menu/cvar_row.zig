@@ -12,15 +12,15 @@ const CvarRegistry = core.CvarRegistry;
 const Ui = ui.Ui;
 const w = ui.widgets;
 
-/// Width of the label column, in pixels.
-const label_width = 250;
+/// Width of the label column, in pixels; longer labels slide while hovered.
+const label_width = 260;
 /// Size of the dot marking a value that differs from its default, in pixels.
 const mark_size = 8;
 /// Longest label `declare` shows.
 const label_len_max = 128;
 
 /// The `Ui.Id` indexes of a row's parts; the name is the row's own.
-pub const Part = enum(u32) { label, control, reset, extra };
+pub const Part = enum(u32) { label, control, reset, extra, note };
 
 /// The id of `part` in the row named `name`.
 pub fn partId(name: []const u8, part: Part) Ui.Id {
@@ -28,7 +28,7 @@ pub fn partId(name: []const u8, part: Part) Ui.Id {
 }
 
 /// Opens a row: a dot when `modified`, then `text` in the label column,
-/// showing `hint` when hovered. The row is named `name`, which must be
+/// sliding to show its end and showing `hint` while hovered. The row is named `name`, which must be
 /// unique on screen and stay valid until `end`. Close it with its
 /// controls: `open(...)({ ... })`.
 pub inline fn open(layout: *Ui, name: []const u8, text: []const u8, hint: []const u8, modified: bool) fn (void) void {
@@ -40,19 +40,24 @@ pub inline fn open(layout: *Ui, name: []const u8, text: []const u8, hint: []cons
         .background = if (modified) theme.accent else .{ 0, 0, 0, 0 },
         .corner_radius = mark_size / 2,
     })({});
+    const label = partId(name, .label).element();
     w.box(.{ .width = .{ .fixed = label_width } })({
-        w.box(.{ .id = partId(name, .label) })({
-            w.label(layout, text, .body);
-        });
+        w.scrollingText(layout, label, text, theme.font_size, theme.text, layout.hovered(label));
     });
     w.tooltip(layout, partId(name, .label), hint);
     return close;
 }
 
+/// Small text that takes the room left in a row, cut where it runs out, so
+/// a long default or range never pushes the reset button out of the panel.
+pub fn note(layout: *Ui, name: []const u8, text: []const u8) void {
+    w.scrollingText(layout, partId(name, .note).element(), text, layout.theme.small_font_size, layout.theme.text_dim, false);
+}
+
 /// A reset button at the end of a row, true when clicked; empty room of
-/// the same size when the row is at its default.
+/// the same size when the row is at its default. Follows a `note` or a
+/// `spacer`, which pushes it to the row's end.
 pub fn resetButton(layout: *Ui, name: []const u8, modified: bool) bool {
-    w.spacer();
     if (modified) return w.button(layout, partId(name, .reset), "Reset");
     w.box(.{ .width = .{ .fixed = layout.theme.button_width_min }, .height = .{ .fixed = layout.theme.control_height } })({});
     return false;
@@ -66,7 +71,7 @@ pub fn declare(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar) void {
     const modified = !Cvar.valuesEqual(cvar.value, cvar.default);
     open(layout, cvar.name, text, hint, modified)({
         control(layout, cvars, cvar);
-        w.label(layout, info(layout, cvar), .dim);
+        note(layout, cvar.name, info(layout, cvar));
         if (resetButton(layout, cvar.name, modified)) apply(cvars.reset(cvar.name), cvar.name);
     });
 }

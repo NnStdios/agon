@@ -165,7 +165,7 @@ fn declareSize(layout: *Ui, context: Context, presets: *const settings_tabs.Size
             cvar_row.apply(context.cvars.set(presets.height_cvar, .{ .integer = size.height }), presets.height_cvar);
         }
         const default_text = if (default) |size| layout.print("default {d}x{d}", .{ size.width, size.height }) else layout.print("default {s}", .{presets.follow_label orelse ""});
-        w.label(layout, default_text, .dim);
+        cvar_row.note(layout, name, default_text);
         if (cvar_row.resetButton(layout, name, modified)) {
             cvar_row.apply(context.cvars.reset(presets.width_cvar), presets.width_cvar);
             cvar_row.apply(context.cvars.reset(presets.height_cvar), presets.height_cvar);
@@ -189,6 +189,7 @@ fn declareInvertPitch(layout: *Ui, cvars: *core.CvarRegistry) void {
         if (w.toggle(layout, cvar_row.partId(name, .control), &inverted)) {
             cvar_row.apply(cvars.set(pitch_name, .{ .floating = -pitch.value.floating }), pitch_name);
         }
+        w.spacer();
         _ = cvar_row.resetButton(layout, name, false);
     });
 }
