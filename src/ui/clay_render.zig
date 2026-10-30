@@ -5,6 +5,7 @@
 const std = @import("std");
 const renderer = @import("renderer");
 const zclay = @import("zclay");
+const ClipStack = @import("ClipStack.zig");
 const GlyphAtlas = @import("font/GlyphAtlas.zig");
 const Shaper = @import("font/Shaper.zig");
 const text = @import("font/text.zig");
@@ -16,6 +17,7 @@ const Rect = DrawList.Rect;
 /// curved by `corner_power` (`DrawList.CornerRadius.power`). An image
 /// element's `image_data` must point to a `renderer.Texture`.
 pub fn draw(commands: []const zclay.RenderCommand, list: *DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas, shaper: *Shaper, corner_power: f32) GlyphAtlas.Error!void {
+    var clips: ClipStack = .{};
     for (commands) |*command| {
         const box = rect(command.bounding_box);
         switch (command.command_type) {
@@ -26,8 +28,8 @@ pub fn draw(commands: []const zclay.RenderCommand, list: *DrawList, gfx: *render
             .border => try drawBorder(list, box, command.render_data.border, corner_power),
             .text => try drawText(list, gfx, atlas, shaper, box, command.render_data.text),
             .image => try drawImage(list, box, command.render_data.image, corner_power),
-            .scissor_start => list.setClip(box),
-            .scissor_end => list.setClip(null),
+            .scissor_start => list.setClip(clips.push(box)),
+            .scissor_end => list.setClip(clips.pop()),
             .none, .custom => {},
         }
     }

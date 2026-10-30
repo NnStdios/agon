@@ -46,6 +46,7 @@ test {
     _ = &clay_render;
     _ = &widgets;
     _ = &Console;
+    _ = @import("ClipStack.zig");
     _ = @import("Completion.zig");
     _ = @import("ConsoleHistory.zig");
     _ = @import("LineEdit.zig");
