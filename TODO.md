@@ -627,6 +627,11 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Do: key events carry no modifier state, so `console_keys.route` tracks Shift from shift/rshift presses and releases (releases still reach binds).
   - Done when: tests for cycling forward, backward, wrapping, and resetting on typing, and for Shift tracking; in the client the box follows typing and Tab/Shift+Tab cycle.
 
+- [ ] **10.10 Settings: display modes from the system**
+  - Files: `src/platform/Window.zig`, `src/client/menu/settings_tabs.zig`.
+  - Do: offer the window sizes from the display's own modes (SDL's fullscreen display modes, plus the desktop size) instead of the fixed list in `settings_tabs.window_size`, which stays as the fallback when the system reports none.
+  - Done when: the Video tab lists the display's sizes, including an ultrawide desktop's own size; the human checks it on their screen.
+
 ---
 
 Container images, module downloading, replays, voice chat, bots, anti-cheat and more are in `ROADMAP.md`.
