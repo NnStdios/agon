@@ -7,3 +7,8 @@ zig-pkg/
 /build-*/
 /docgen_tmp/
 /doc/generated/
+
+# Written by the dedicated server when run from the repo (identity key, its own server.cfg).
+/server_data/
+# Personal console lines the client runs at startup.
+/autoexec.cfg
