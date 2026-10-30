@@ -33,6 +33,8 @@ const shader_names = [_][]const u8{ "quad", "mesh" };
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    // Unoptimized, the UI's C libraries cost most of a debug frame; ReleaseSafe keeps their checks.
+    const ui_libraries_optimize: std.builtin.OptimizeMode = if (optimize == .debug) .safe else optimize;
 
     var layer_mods: [layers.len]*std.Build.Module = undefined;
     for (layers, 0..) |spec, i| {
@@ -77,11 +79,11 @@ pub fn build(b: *std.Build) void {
     renderer_mod.addImport("shaders", addShaders(b, shaderc));
     layerModule(&layers, &layer_mods, "ui").addImport("zclay", b.dependency("zclay", .{
         .target = target,
-        .optimize = optimize,
+        .optimize = ui_libraries_optimize,
     }).module("zclay"));
     const ui_mod = layerModule(&layers, &layer_mods, "ui");
-    ui_mod.addImport("freetype", freetypeModule(b, target, optimize));
-    ui_mod.addImport("harfbuzz", harfbuzzModule(b, target, optimize));
+    ui_mod.addImport("freetype", freetypeModule(b, target, ui_libraries_optimize));
+    ui_mod.addImport("harfbuzz", harfbuzzModule(b, target, ui_libraries_optimize));
     ui_mod.addImport("bundled_font", embedFile(b, bundled_font));
     // Only Linux finds system fonts through fontconfig; `ui` never imports it elsewhere.
     if (target.result.os.tag == .linux) ui_mod.addImport("fontconfig", fontconfigModule(b, target, optimize));
