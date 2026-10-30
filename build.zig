@@ -29,6 +29,14 @@ const layers = [_]LayerSpec{
 /// `@import("shaders").<name>`.
 const shader_names = [_][]const u8{ "quad", "mesh" };
 
+/// Every source model, converted by `assetc` at build time and installed
+/// under `built_data_dir` at the same path with the packed extension.
+const model_sources = [_][]const u8{"assets/dev/test_model.glb"};
+
+/// Built game data, inside the install prefix; the client mounts it over
+/// the game tree, so converted assets sit at their source paths.
+const built_data_dir = "data";
+
 /// Declares the layered module graph, the `client` and `server` executables,
 /// a `run` step for the client, and test binaries per layer and for both apps.
 pub fn build(b: *std.Build) void {
@@ -136,6 +144,47 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(server_tests).step);
     const shaderc_tests = b.addTest(.{ .root_module = shaderc.exe.root_module });
     test_step.dependOn(&shaderc.run(b, shaderc_tests).step);
+
+    const assetc = addAssetCompiler(b);
+    installModels(b, assetc);
+    const assetc_tests = b.addTest(.{ .root_module = assetc.root_module });
+    test_step.dependOn(&b.addRunArtifact(assetc_tests).step);
+}
+
+/// The offline asset compiler (`tools/assetc`), built for the host. It gets
+/// its own host build of `core`; zmesh never reaches the game.
+fn addAssetCompiler(b: *std.Build) *std.Build.Step.Compile {
+    const host = b.graph.host;
+    const core = b.createModule(.{
+        .root_source_file = b.path("src/core/root.zig"),
+        .target = host,
+        .optimize = .safe,
+        .imports = &.{.{ .name = "zmath", .module = b.dependency("zmath", .{}).module("root") }},
+    });
+    const zmesh = b.dependency("zmesh", .{ .target = host, .optimize = .fast });
+    const module = b.createModule(.{
+        .root_source_file = b.path("tools/assetc/main.zig"),
+        .target = host,
+        .optimize = .safe,
+        .imports = &.{
+            .{ .name = "core", .module = core },
+            .{ .name = "zmesh", .module = zmesh.module("root") },
+        },
+    });
+    module.linkLibrary(zmesh.artifact("zmesh"));
+    return b.addExecutable(.{ .name = "assetc", .root_module = module });
+}
+
+/// Converts every model in `model_sources` and installs it under `built_data_dir`.
+fn installModels(b: *std.Build, assetc: *std.Build.Step.Compile) void {
+    for (model_sources) |source| {
+        const packed_path = b.fmt("{s}.agm", .{source[0 .. source.len - std.fs.path.extension(source).len]});
+        const convert = b.addRunArtifact(assetc);
+        convert.addArg("model");
+        convert.addFileArg2(b.path(source), .{});
+        const output = convert.addOutputFileArg2(std.fs.path.basename(packed_path), .{});
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(output, .prefix, b.fmt("{s}/{s}", .{ built_data_dir, packed_path })).step);
+    }
 }
 
 /// The build-time Slang compiler (`tools/shaderc`). It runs on the build

@@ -14,6 +14,7 @@ const ModuleLoader = @import("ModuleLoader.zig");
 const PlayerInput = @import("PlayerInput.zig");
 const StatsOverlay = @import("StatsOverlay.zig");
 const player_model = @import("player_model.zig");
+const model_mesh = @import("model_mesh.zig");
 const TestLevel = sim.TestLevel;
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
@@ -44,6 +45,11 @@ const catch_up_ns_max = std.time.ns_per_s / 16;
 /// The colour the window clears to: the sky behind the 3D scene.
 const clear_color: renderer.DrawList.Color = .{ 0.18, 0.26, 0.4, 1.0 };
 
+/// A model converted by `assetc` at build time, shown in the test level.
+const test_model_path = "/assets/dev/test_model.agm";
+/// Where it stands: 3 m ahead of the spawn, which faces +Z.
+const test_model_position: core.math.Vec3 = .{ .x = 3, .y = 0, .z = -9 };
+
 /// The game's default key bindings, run at startup before the saved settings and `autoexec_path`.
 const default_config_path = "default.cfg";
 
@@ -72,11 +78,14 @@ pub fn main(init: std.process.Init) u8 {
     defer game_dir.close(io);
     var user_data = openUserData(gpa, io);
     defer if (user_data) |*dir| dir.close(io);
+    var built_data = openBuiltData(gpa, io);
+    defer if (built_data) |*dir| dir.close(io);
     var game_source = core.Vfs.DirSource{ .io = io, .dir = game_dir };
+    var built_source: core.Vfs.DirSource = undefined;
     var user_source: core.Vfs.DirSource = undefined;
     var vfs = core.Vfs.init(gpa);
     defer vfs.deinit();
-    mountGameAndUserData(&vfs, &game_source, &user_source, user_data, io) catch |err| {
+    mountGameAndUserData(&vfs, &game_source, &built_source, built_data, &user_source, user_data, io) catch |err| {
         core.log.err(.client, "vfs mount failed: {}", .{err});
         return 1;
     };
@@ -144,6 +153,8 @@ pub fn main(init: std.process.Init) u8 {
     defer gfx.destroyMesh(level_mesh);
     const player_mesh = player_model.createMesh(&gfx) catch return 1;
     defer gfx.destroyMesh(player_mesh);
+    const test_model = model_mesh.load(gpa, &gfx, &vfs, test_model_path) catch null;
+    defer if (test_model) |mesh| gfx.destroyMesh(mesh);
     var ui_input: UiInput = .{};
     var console_exec = core.ConsoleExec{ .vfs = &vfs };
     commands.setExecSource(console_exec.source());
@@ -261,6 +272,7 @@ pub fn main(init: std.process.Init) u8 {
         draw_list.reset(clear_color);
         draw_list.camera = camera.view(eyePosition(&session, step.alpha));
         draw_list.drawMesh(level_mesh, .identity) catch return outOfMemory();
+        if (test_model) |mesh| draw_list.drawMesh(mesh, .fromTranslation(test_model_position)) catch return outOfMemory();
         drawOtherPlayers(&draw_list, &session, player_mesh) catch return outOfMemory();
         glyphs.beginFrame();
         shaper.beginFrame();
@@ -372,10 +384,24 @@ fn createLevelMesh(gpa: std.mem.Allocator, gfx: *renderer.Renderer, level: *cons
     return gfx.createMesh(.{ .vertices = vertices, .indices = level.indices.items, .name = "test level" });
 }
 
-/// Mounts the game tree at "/" and, when there is one, the user data folder
-/// writable at `user_config.mount_point`. `user_source` must outlive `vfs`.
-fn mountGameAndUserData(vfs: *core.Vfs, game_source: *core.Vfs.DirSource, user_source: *core.Vfs.DirSource, user_data: ?std.Io.Dir, io: std.Io) core.Vfs.Error!void {
+/// Mounts the game tree at "/", the built data over it so converted assets
+/// appear beside their sources, and, when there is one, the
+/// user data folder writable at `user_config.mount_point`. `built_source`
+/// and `user_source` must outlive `vfs`.
+fn mountGameAndUserData(
+    vfs: *core.Vfs,
+    game_source: *core.Vfs.DirSource,
+    built_source: *core.Vfs.DirSource,
+    built_data: ?std.Io.Dir,
+    user_source: *core.Vfs.DirSource,
+    user_data: ?std.Io.Dir,
+    io: std.Io,
+) core.Vfs.Error!void {
     try vfs.mount("/", game_source.source());
+    if (built_data) |dir| {
+        built_source.* = .{ .io = io, .dir = dir };
+        try vfs.mount("/", built_source.source());
+    }
     const dir = user_data orelse return;
     user_source.* = .{ .io = io, .dir = dir, .writable = true };
     try vfs.mount(user_config.mount_point, user_source.source());
@@ -608,6 +634,19 @@ fn intCvar(cvars: *const core.CvarRegistry, name: []const u8) i64 {
 
 /// The per-user folder for caches and settings, or null (logged) when the
 /// engine has to run without one.
+/// The assets the build converted (`built_data_dir` in `build.zig`), installed
+/// beside the client's `bin` folder; null when there is none.
+fn openBuiltData(gpa: std.mem.Allocator, io: std.Io) ?std.Io.Dir {
+    const exe_dir = std.process.executableDirPathAlloc(io, gpa) catch return null;
+    defer gpa.free(exe_dir);
+    const path = std.Io.Dir.path.join(gpa, &.{ exe_dir, "..", "data" }) catch return null;
+    defer gpa.free(path);
+    return std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |err| {
+        core.log.warn(.client, "no built data at {s}: {t}", .{ path, err });
+        return null;
+    };
+}
+
 fn openUserData(gpa: std.mem.Allocator, io: std.Io) ?std.Io.Dir {
     const path = platform.paths.userData(gpa) catch return null;
     defer gpa.free(path);
@@ -657,6 +696,7 @@ test {
     _ = LocalServer;
     _ = ModuleLoader;
     _ = player_model;
+    _ = model_mesh;
     _ = PlayerInput;
     _ = StatsOverlay;
     _ = TickAccumulator;

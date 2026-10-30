@@ -40,6 +40,9 @@ pub const Vfs = @import("Vfs.zig");
 /// VFS path rules (normalisation, `..` rejection).
 pub const vfs_path = @import("vfs_path.zig");
 
+/// The packed, versioned model format `assetc` writes and the game loads.
+pub const model_format = @import("model_format.zig");
+
 test {
     _ = &log;
     _ = &math;
@@ -53,6 +56,7 @@ test {
     _ = &ConsoleExec;
     _ = &Vfs;
     _ = &vfs_path;
+    _ = &model_format;
 }
 
 test "zmath compiles on this Zig version" {

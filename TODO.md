@@ -471,7 +471,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 
 ## Phase 7: Assets and world rendering
 
-- [ ] **7.1 glTF import and packed model format**
+- [x] **7.1 glTF import and packed model format**
   - Files: `tools/assetc/gltf_import.zig`, `src/core/model_format.zig`.
   - Do: in `assetc`, parse glTF/GLB with zmesh (its cgltf wrapper), reading meshes, materials, node transforms, custom properties, skins, and animations. Optimise meshes with meshoptimizer via zmesh. Write our own packed, versioned model format. The runtime loads only the packed format and never links glTF parsing. Verify zmesh exposes skins, animations, and custom properties; if something is missing, stop and report (ASK) instead of writing a parser silently.
   - Do: make `modules/content_hash.zig` stream each file into the hash instead of reading it whole through `Vfs.Source.read`, which `Vfs.DirSource.max_read_bytes` (1 MiB) caps, so modules holding packed models and maps still hash.
@@ -480,6 +480,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 - [ ] **7.2 Packed map format and loader**
   - Files: `src/core/map_format.zig`, `src/sim/MapLoader.zig`.
   - Do: a versioned binary map format: render mesh, separate collision mesh, entity list, light data, lightmap references. The loader reads it through the VFS and feeds `CollisionWorld` and the renderer. Add the collision mesh as one `addMesh` call (or a few): `CollisionWorld.castBox` checks the body's mesh shapes one by one, with no bounds tree across them.
+  - Do: mount the built data folder (`zig-out/data`, see `openBuiltData` in `src/client/main.zig`) on the dedicated server too, so it finds converted maps.
   - Do: measure `net.LineOfSight` on a loaded map with 32 players in a release build (in Debug on the test level it costs about 43 ms per tick, almost all in hidden pairs at up to 45 rays each); if it is over about 1 ms per tick, recheck hidden pairs only every few ticks and add that interval to the lookahead, or replace it with precomputed visibility behind `net.Interest`.
   - Done when: round-trip tests (including a bad version number and truncated data); a hand-built map file loads in the playground.
 

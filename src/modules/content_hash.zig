@@ -17,9 +17,9 @@ pub const Error = error{ OutOfMemory, UnreadableFile, PathTooLong };
 
 /// Hashes every file in `source` except the root `module.zon`. Folders are
 /// walked depth first with their entries in byte order; each file adds its
-/// path from the module root, a 0 byte, its length as a little-endian `u64`,
-/// then its bytes, so empty folders add nothing. `id` names the module in
-/// the log.
+/// path from the module root, a 0 byte, then the SHA-256 of its bytes, so
+/// empty folders add nothing. Files are streamed, so any size hashes. `id`
+/// names the module in the log.
 pub fn compute(allocator: std.mem.Allocator, source: Vfs.Source, id: []const u8) Error!Manifest.Hash {
     var sha: Sha256 = .init(.{});
     var path: [vfs_path.max_path_len]u8 = undefined;
@@ -56,15 +56,26 @@ fn hashFolder(
             try hashFolder(allocator, source, id, sha, path, path_len, children);
             continue;
         }
-        const bytes = source.read(source.ctx, entry, allocator) orelse return unreadable(id, entry);
-        defer allocator.free(bytes);
-        var len: [8]u8 = undefined;
-        std.mem.writeInt(u64, &len, bytes.len, .little);
         sha.update(entry);
         sha.update(&.{0});
-        sha.update(&len);
-        sha.update(bytes);
+        sha.update(&try hashFile(allocator, source, id, entry));
     }
+}
+
+fn hashFile(allocator: std.mem.Allocator, source: Vfs.Source, id: []const u8, path: []const u8) Error!Manifest.Hash {
+    const stream = source.stream orelse {
+        const bytes = source.read(source.ctx, path, allocator) orelse return unreadable(id, path);
+        defer allocator.free(bytes);
+        var digest: Manifest.Hash = undefined;
+        Sha256.hash(bytes, &digest, .{});
+        return digest;
+    };
+    var buffer: [4096]u8 = undefined;
+    var hashing: std.Io.Writer.Hashing(Sha256) = .init(&buffer);
+    stream(source.ctx, path, &hashing.writer) catch return unreadable(id, path);
+    // Hashing's drain never fails.
+    hashing.writer.flush() catch unreachable;
+    return hashing.hasher.finalResult();
 }
 
 fn lessThan(_: void, a: []u8, b: []u8) bool {
@@ -142,6 +153,21 @@ test "a changed, renamed, moved, or added file changes the hash" {
             return error.TestExpectedDifferentHash;
         }
     }
+}
+
+test "files over the whole-file read cap still hash" {
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try writeTestModule(tmp.dir, "a");
+    const big = try testing.allocator.alloc(u8, (Vfs.DirSource{ .io = io, .dir = tmp.dir }).max_read_bytes + 1);
+    defer testing.allocator.free(big);
+    @memset(big, 7);
+    try writeTestFile(tmp.dir, "a/maps/big.bin", big);
+    const before = try hashFolderAt(tmp.dir, "a");
+    big[big.len - 1] = 8;
+    try writeTestFile(tmp.dir, "a/maps/big.bin", big);
+
+    try testing.expect(!std.mem.eql(u8, &before, &try hashFolderAt(tmp.dir, "a")));
 }
 
 test "a nested module.zon is hashed like any other file" {

@@ -47,9 +47,19 @@ pub const Source = struct {
     /// Lists one directory's entry names; the caller frees each name and
     /// the slice. Null when the path is not a readable directory.
     list: *const fn (ctx: *anyopaque, path: []const u8, allocator: std.mem.Allocator) ?[][]u8,
+    /// Writes the whole file to `out` with no size cap. Null when the source
+    /// can only `read` whole files; callers then fall back on `read`.
+    stream: ?*const fn (ctx: *anyopaque, path: []const u8, out: *std.Io.Writer) StreamError!void = null,
     /// Replaces the whole file with `content`, creating missing parent
     /// directories; null for a read-only source.
     write: ?*const fn (ctx: *anyopaque, path: []const u8, content: Content) error{WriteFailed}!void = null,
+};
+
+pub const StreamError = error{
+    /// The file is missing or reading it failed.
+    Unreadable,
+    /// `out` failed.
+    WriteFailed,
 };
 
 const Mount = struct {
@@ -247,6 +257,7 @@ pub const DirSource = struct {
             .read = DirSource.read,
             .exists = DirSource.exists,
             .list = DirSource.list,
+            .stream = DirSource.stream,
             .write = if (self.writable) DirSource.write else null,
         };
     }
@@ -285,6 +296,18 @@ pub const DirSource = struct {
     fn read(ctx: *anyopaque, path: []const u8, allocator: std.mem.Allocator) ?[]u8 {
         const self: *DirSource = @ptrCast(@alignCast(ctx));
         return self.dir.readFileAlloc(self.io, path, allocator, .limited(self.max_read_bytes)) catch null;
+    }
+
+    fn stream(ctx: *anyopaque, path: []const u8, out: *std.Io.Writer) StreamError!void {
+        const self: *DirSource = @ptrCast(@alignCast(ctx));
+        const file = self.dir.openFile(self.io, path, .{}) catch return error.Unreadable;
+        defer file.close(self.io);
+        var buffer: [16 * 1024]u8 = undefined;
+        var reader = file.reader(self.io, &buffer);
+        _ = reader.interface.streamRemaining(out) catch |err| return switch (err) {
+            error.ReadFailed => error.Unreadable,
+            error.WriteFailed => error.WriteFailed,
+        };
     }
 
     fn exists(ctx: *anyopaque, path: []const u8) bool {
