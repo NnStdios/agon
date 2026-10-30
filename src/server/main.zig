@@ -29,7 +29,7 @@ const data_mount_point = "/server";
 const config_paths = [_][]const u8{ "server.cfg", "server/server.cfg" };
 /// Where modules are installed, in the game tree and in `data_folder`.
 const modules_folder = "modules";
-/// The map every server runs until real maps load.
+/// The map every server runs until there is a way to pick one.
 const map_name = "test_level";
 
 pub fn main(init: std.process.Init) u8 {
@@ -62,9 +62,12 @@ pub fn main(init: std.process.Init) u8 {
     defer data_dir.close(io);
     var game_source = core.Vfs.DirSource{ .io = io, .dir = game_dir };
     var data_source = core.Vfs.DirSource{ .io = io, .dir = data_dir, .writable = true };
+    var built_data = core.built_data.open(gpa, io);
+    defer if (built_data) |*dir| dir.close(io);
+    var built_source: ?core.Vfs.DirSource = if (built_data) |dir| core.built_data.source(io, dir) else null;
     var vfs = core.Vfs.init(gpa);
     defer vfs.deinit();
-    mount(&vfs, &game_source, &data_source) catch |err| {
+    mount(&vfs, &game_source, if (built_source) |*source| source else null, &data_source) catch |err| {
         core.log.err(.server, "vfs mount failed: {}", .{err});
         return 1;
     };
@@ -117,14 +120,17 @@ fn run(
     defer fake_network.deinit();
     try net.net_cvars.readFakeNetwork(cvars, &fake_network.options);
 
-    var level = try sim.TestLevel.init(gpa);
-    defer level.deinit();
+    var map = sim.Map.load(gpa, vfs, map_name) catch |err| {
+        core.log.err(.server, "cannot load the map {s}: {t}", .{ map_name, err });
+        return 1;
+    };
+    defer map.deinit();
     const tick_rate: u16 = @intCast(cvars.get("sv_tick_rate").?.value.integer);
-    var server = try Server.init(gpa, io, fake_network.transport(), identity, &level.collision, Timestamp.now(io, .awake), .{
+    var server = try Server.init(gpa, io, fake_network.transport(), identity, &map.collision, Timestamp.now(io, .awake), .{
         .tick_rate_hz = tick_rate,
         .players_max = @intCast(cvars.get("sv_players_max").?.value.integer),
         .map_name = map_name,
-        .spawn_position = sim.TestLevel.spawn_position,
+        .spawn_position = map.spawn().position,
         .movement = try sim.MovementParams.fromCvars(cvars),
         .listener = try net.net_cvars.listenerParams(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),
@@ -245,10 +251,12 @@ fn openDataFolder(io: std.Io) !std.Io.Dir {
     };
 }
 
-/// Mounts the game tree read-only at "/" and the data folder writable at
-/// `data_mount_point`. The sources must outlive `vfs`.
-fn mount(vfs: *core.Vfs, game: *core.Vfs.DirSource, data: *core.Vfs.DirSource) core.Vfs.Error!void {
+/// Mounts the game tree read-only at "/", the built data over it so
+/// converted maps appear beside their sources, and the data folder
+/// writable at `data_mount_point`. The sources must outlive `vfs`.
+fn mount(vfs: *core.Vfs, game: *core.Vfs.DirSource, built: ?*core.Vfs.DirSource, data: *core.Vfs.DirSource) core.Vfs.Error!void {
     try vfs.mount("/", game.source());
+    if (built) |source| try vfs.mount("/", source.source());
     try vfs.mount(data_mount_point, data.source());
 }
 

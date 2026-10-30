@@ -85,16 +85,16 @@ fn joinWith(tmp: std.Io.Dir, client_folder: []const u8, vfs: *core.Vfs, close_me
     try net.net_cvars.registerClient(&cvars);
     try modules.ServerScripts.registerCvars(&cvars);
     try cvars.setFromString("sv_modules", "maps");
-    var level = try sim.TestLevel.init(testing.allocator);
-    defer level.deinit();
+    var test_map = try sim.TestLevel.buildMap(testing.allocator);
+    defer test_map.deinit();
     var local: LocalServer = undefined;
-    try local.init(testing.allocator, test_io, &level.collision, .zero, &cvars, &.{.{ .parent = tmp, .sub_path = "server" }});
+    try local.init(testing.allocator, test_io, &test_map, .zero, &cvars, &.{.{ .parent = tmp, .sub_path = "server" }});
     defer local.deinit();
 
     var loader: ModuleLoader = undefined;
     try loader.init(testing.allocator, test_io, &.{.{ .parent = tmp, .sub_path = client_folder }}, vfs);
     defer loader.deinit();
-    var session: net.ServerSession = try .init(testing.allocator, test_io, local.client_end.transport(), local.server_end.address, local.identity(), &level.collision, .zero, .{});
+    var session: net.ServerSession = try .init(testing.allocator, test_io, local.client_end.transport(), local.server_end.address, local.identity(), &test_map.collision, .zero, .{});
     defer session.deinit();
     session.module_check = loader.check();
 

@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const math = @import("math.zig");
+const packed_sections = @import("packed_sections.zig");
 const Vec2 = math.Vec2;
 const Vec3 = math.Vec3;
 const Quat = math.Quat;
@@ -22,15 +23,10 @@ pub const version: u16 = 1;
 pub const extension = ".agm";
 
 /// Marks an optional index (parent, mesh, skin, material) as absent.
-pub const none = std.math.maxInt(u32);
+pub const none = packed_sections.none;
 
 /// A byte range of `Model.strings`.
-pub const Str = extern struct {
-    offset: u32 = 0,
-    len: u32 = 0,
-
-    pub const empty: Str = .{};
-};
+pub const Str = packed_sections.Str;
 
 /// Joint weights are unsigned normalised: 65535 is 1.0, and a vertex's
 /// four weights sum to exactly 65535 when it is skinned.
@@ -163,8 +159,7 @@ pub const Model = struct {
 
     /// Frees every slice; only for models whose slices all came from `allocator`.
     pub fn deinit(model: *Model, allocator: std.mem.Allocator) void {
-        inline for (@typeInfo(Model).@"struct".field_names) |name| allocator.free(@field(model, name));
-        model.* = undefined;
+        Packed.free(allocator, model);
     }
 
     /// The bytes of `str`; `str` must be in range (true of decoded models).
@@ -173,73 +168,26 @@ pub const Model = struct {
     }
 };
 
-pub const DecodeError = error{
-    BadMagic,
-    UnsupportedVersion,
-    /// The data ends early or has bytes past the last section.
-    Truncated,
-    /// An index or range points outside its section, or an enum is unknown.
-    InvalidData,
-    OutOfMemory,
-};
+pub const DecodeError = packed_sections.DecodeError;
 
-const header_size = magic.len + @sizeOf(u16);
-const section_names = @typeInfo(Model).@"struct".field_names;
+const Packed = packed_sections.Format(Model, magic, version);
+const header_size = Packed.header_size;
+const section_names = Packed.section_names;
+const packedSize = packed_sections.packedSize;
+const inRange = packed_sections.inRange;
+const optionalInRange = packed_sections.optionalInRange;
 
 /// Serialises `model`, which must pass `validate`. The caller owns the result.
 pub fn encode(allocator: std.mem.Allocator, model: Model) error{OutOfMemory}![]u8 {
     std.debug.assert(validate(model));
-    var size: usize = header_size + section_names.len * @sizeOf(u32);
-    inline for (section_names) |name| {
-        const Elem = @typeInfo(@TypeOf(@field(model, name))).pointer.child;
-        size += @field(model, name).len * packedSize(Elem);
-    }
-    const bytes = try allocator.alloc(u8, size);
-    var writer: std.Io.Writer = .fixed(bytes);
-    // The buffer is sized exactly above, so no write can fail.
-    writeAll(&writer, model) catch unreachable;
-    std.debug.assert(writer.end == bytes.len);
-    return bytes;
-}
-
-fn writeAll(writer: *std.Io.Writer, model: Model) std.Io.Writer.Error!void {
-    try writer.writeAll(&magic);
-    try writer.writeInt(u16, version, .little);
-    inline for (section_names) |name| {
-        try writer.writeInt(u32, @intCast(@field(model, name).len), .little);
-    }
-    inline for (section_names) |name| {
-        for (@field(model, name)) |elem| try writeValue(writer, elem);
-    }
+    return Packed.encode(allocator, model);
 }
 
 /// Parses and checks a packed model. Every slice of the result is
 /// allocated with `allocator`; free them with `Model.deinit`.
 pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) DecodeError!Model {
-    var reader: std.Io.Reader = .fixed(bytes);
-    const file_magic = reader.takeArray(magic.len) catch return error.Truncated;
-    if (!std.mem.eql(u8, file_magic, &magic)) return error.BadMagic;
-    const file_version = reader.takeInt(u16, .little) catch return error.Truncated;
-    if (file_version != version) return error.UnsupportedVersion;
-
-    var counts: [section_names.len]u32 = undefined;
-    for (&counts) |*count| count.* = reader.takeInt(u32, .little) catch return error.Truncated;
-    var expected_size: u64 = header_size + counts.len * @sizeOf(u32);
-    inline for (section_names, counts) |name, count| {
-        const Elem = @typeInfo(@FieldType(Model, name)).pointer.child;
-        expected_size += @as(u64, count) * packedSize(Elem);
-    }
-    if (expected_size != bytes.len) return error.Truncated;
-
-    var model: Model = .{};
+    var model = try Packed.decode(allocator, bytes);
     errdefer model.deinit(allocator);
-    inline for (section_names, counts) |name, count| {
-        const Elem = @typeInfo(@FieldType(Model, name)).pointer.child;
-        const elems = try allocator.alloc(Elem, count);
-        @field(model, name) = elems;
-        // The size check above guarantees every read succeeds.
-        for (elems) |*elem| elem.* = try readValue(Elem, &reader);
-    }
     if (!validate(model)) return error.InvalidData;
     return model;
 }
@@ -299,65 +247,8 @@ fn skinnedVerticesInRange(model: Model, node: Node) bool {
     return true;
 }
 
-fn inRange(first: u32, count: u32, len: usize) bool {
-    return @as(u64, first) + count <= len;
-}
-
-fn optionalInRange(index: u32, len: usize) bool {
-    return index == none or index < len;
-}
-
 fn strInRange(model: Model, str: Str) bool {
     return inRange(str.offset, str.len, model.strings.len);
-}
-
-/// Bytes `T` takes in the file: its fields back to back, with no padding.
-fn packedSize(comptime T: type) comptime_int {
-    return switch (@typeInfo(T)) {
-        .int, .float => @sizeOf(T),
-        .@"enum" => |info| @sizeOf(info.tag_type),
-        .array => |info| info.len * packedSize(info.child),
-        .@"struct" => |info| {
-            comptime var size = 0;
-            inline for (info.field_types) |Field| size += packedSize(Field);
-            return size;
-        },
-        else => @compileError("no packed form for " ++ @typeName(T)),
-    };
-}
-
-fn writeValue(writer: *std.Io.Writer, value: anytype) std.Io.Writer.Error!void {
-    const T = @TypeOf(value);
-    switch (@typeInfo(T)) {
-        .int => try writer.writeInt(T, value, .little),
-        .float => try writer.writeInt(@Int(.unsigned, @bitSizeOf(T)), @bitCast(value), .little),
-        .@"enum" => |info| try writer.writeInt(info.tag_type, @backingInt(value), .little),
-        .array => for (value) |elem| try writeValue(writer, elem),
-        .@"struct" => |info| inline for (info.field_names) |name| try writeValue(writer, @field(value, name)),
-        else => @compileError("no packed form for " ++ @typeName(T)),
-    }
-}
-
-fn readValue(comptime T: type, reader: *std.Io.Reader) error{InvalidData}!T {
-    switch (@typeInfo(T)) {
-        .int => return reader.takeInt(T, .little) catch unreachable,
-        .float => return @bitCast(reader.takeInt(@Int(.unsigned, @bitSizeOf(T)), .little) catch unreachable),
-        .@"enum" => |info| {
-            const tag = reader.takeInt(info.tag_type, .little) catch unreachable;
-            return std.enums.fromInt(T, tag) orelse error.InvalidData;
-        },
-        .array => |info| {
-            var result: T = undefined;
-            for (&result) |*elem| elem.* = try readValue(info.child, reader);
-            return result;
-        },
-        .@"struct" => |info| {
-            var result: T = undefined;
-            inline for (info.field_names, info.field_types) |name, Field| @field(result, name) = try readValue(Field, reader);
-            return result;
-        },
-        else => @compileError("no packed form for " ++ @typeName(T)),
-    }
 }
 
 const testing = std.testing;

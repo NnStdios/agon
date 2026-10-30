@@ -212,6 +212,14 @@ pub fn registerServer(reg: *CvarRegistry) CvarRegistry.Error!void {
         .max = 10,
         .step = 0.05,
     });
+    _ = try reg.register(.{
+        .name = "sv_interest_hidden_recheck_milliseconds",
+        .description = "How long a player judged out of a client's sight stays unsent before it is judged again, ms; higher saves server time but sends players earlier; read at start-up",
+        .flags = .initOne(.server),
+        .default = .{ .integer = interest.hidden_recheck_milliseconds },
+        .min = 0,
+        .max = 1000,
+    });
 }
 
 /// Reads the cvars `registerShared` made.
@@ -273,6 +281,7 @@ pub fn interestParams(reg: *const CvarRegistry) ReadError!LineOfSight.Params {
     return .{
         .distance_max = @floatCast(try float(reg, "sv_interest_distance_max")),
         .margin = @floatCast(try float(reg, "sv_interest_margin")),
+        .hidden_recheck_milliseconds = @intCast(try integer(reg, "sv_interest_hidden_recheck_milliseconds")),
     };
 }
 

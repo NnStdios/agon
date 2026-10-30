@@ -23,12 +23,14 @@ pub const View = struct {
 };
 
 pub const VTable = struct {
-    /// Appends to `out`, in their order, the entries of `all` that `view`
-    /// may know about, the viewer's own among them.
+    /// Appends to `out`, in their order, the entries of `all` (the
+    /// snapshot of `tick`) that `view` may know about, the viewer's own
+    /// among them.
     select: *const fn (
         ptr: *anyopaque,
         gpa: std.mem.Allocator,
         view: View,
+        tick: u32,
         all: []const Snapshot.Entry,
         out: *std.ArrayList(Snapshot.Entry),
     ) std.mem.Allocator.Error!void,
@@ -39,6 +41,6 @@ pub const VTable = struct {
 pub fn filter(interest: Interest, gpa: std.mem.Allocator, view: View, all: *const Snapshot, out: *Snapshot) std.mem.Allocator.Error!void {
     out.tick = all.tick;
     out.entries.clearRetainingCapacity();
-    try interest.vtable.select(interest.ptr, gpa, view, all.entries.items, &out.entries);
+    try interest.vtable.select(interest.ptr, gpa, view, all.tick, all.entries.items, &out.entries);
     std.debug.assert(all.find(view.entity) == null or out.find(view.entity) != null);
 }

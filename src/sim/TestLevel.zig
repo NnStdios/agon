@@ -3,13 +3,15 @@
 //! wall to hide behind, and a surf ridge with stairs up to its start.
 //! One list of triangles is both drawn (`vertices`, by the client) and
 //! collided with (`collision`), so what the player sees is what they touch.
-//! Shared by the client and the server until real maps load.
+//! `tools/mapgen` writes it as the `test_level` map; tests use it directly.
 
 const std = @import("std");
 const core = @import("core");
 const physics = @import("physics");
 
 const Vec3 = core.math.Vec3;
+const map_format = core.map_format;
+const Map = @import("Map.zig");
 
 /// Owns its triangles and collision world; free with `deinit`. Not thread-safe.
 pub const TestLevel = @This();
@@ -139,6 +141,49 @@ pub fn deinit(level: *TestLevel) void {
     level.collision.deinit();
     level.vertices.deinit(level.gpa);
     level.indices.deinit(level.gpa);
+}
+
+/// The level as a packed map: its triangles as both the render and the
+/// collision mesh, and a spawn at `spawn_position` facing `spawn_yaw`.
+/// Every slice of the result is allocated with `allocator`.
+pub fn toMap(level: *const TestLevel, allocator: std.mem.Allocator) error{OutOfMemory}!map_format.Map {
+    const strings = try allocator.dupe(u8, Map.player_spawn_class);
+    errdefer allocator.free(strings);
+    const vertices = try allocator.alloc(map_format.Vertex, level.vertices.items.len);
+    errdefer allocator.free(vertices);
+    for (level.vertices.items, vertices) |from, *to| {
+        to.* = .{ .position = from.position, .normal = from.normal, .uv = .{ .x = 0, .y = 0 }, .color = from.color };
+    }
+    const indices = try allocator.dupe(u32, level.indices.items);
+    errdefer allocator.free(indices);
+    const surfaces = try allocator.dupe(map_format.Surface, &.{.{ .first_index = 0, .index_count = @intCast(indices.len) }});
+    errdefer allocator.free(surfaces);
+    const collision_vertices = try allocator.alloc(Vec3, vertices.len);
+    errdefer allocator.free(collision_vertices);
+    for (vertices, collision_vertices) |vertex, *position| position.* = vertex.position;
+    const collision_triangles = try allocator.dupe([3]u32, std.mem.bytesAsSlice([3]u32, std.mem.sliceAsBytes(indices)));
+    errdefer allocator.free(collision_triangles);
+    const entities = try allocator.dupe(map_format.Entity, &.{.{
+        .class = .{ .offset = 0, .len = @intCast(strings.len) },
+        .position = spawn_position,
+        .rotation = .fromAxisAngle(v(0, 1, 0), spawn_yaw),
+    }});
+    return .{
+        .strings = strings,
+        .vertices = vertices,
+        .indices = indices,
+        .surfaces = surfaces,
+        .collision_vertices = collision_vertices,
+        .collision_triangles = collision_triangles,
+        .entities = entities,
+    };
+}
+
+/// The level loaded as a `Map`, as the packed file would load; free with `Map.deinit`.
+pub fn buildMap(gpa: std.mem.Allocator) !Map {
+    var level = try TestLevel.init(gpa);
+    defer level.deinit();
+    return Map.fromData(gpa, try level.toMap(gpa));
 }
 
 /// How far along Z the ramp runs to climb `ramp_height`, m.
@@ -317,4 +362,20 @@ test "every triangle's winding agrees with its vertices' normal" {
         const winding = b.position.sub(a.position).cross(c.position.sub(a.position)).normalized();
         try testing.expectApproxEqAbs(@as(f32, 1), winding.dot(a.normal), 1e-4);
     }
+}
+
+test "the level as a packed map loads with the same collision and spawn" {
+    var level = try TestLevel.init(testing.allocator);
+    defer level.deinit();
+    const data = try level.toMap(testing.allocator);
+    try testing.expect(map_format.validate(data));
+    var map = try Map.fromData(testing.allocator, data);
+    defer map.deinit();
+    const ray_start = v(5.5, 20, stairs_start.z + 0.5 * stair_depth);
+    const from_level = level.collision.castRay(ray_start, v(0, -40, 0)).?;
+    const from_map = map.collision.castRay(ray_start, v(0, -40, 0)).?;
+    try testing.expectEqual(from_level.point, from_map.point);
+    const spawn = map.spawn();
+    try testing.expectEqual(spawn_position, spawn.position);
+    try testing.expectApproxEqAbs(spawn_yaw, spawn.yaw, 1e-6);
 }

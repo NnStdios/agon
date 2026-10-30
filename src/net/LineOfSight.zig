@@ -9,12 +9,21 @@ const Snapshot = @import("replication/Snapshot.zig");
 /// near enough and a ray clears the map between them, from anywhere the
 /// viewer could have moved to by the time it draws them, to anywhere on
 /// their box grown by `Params.margin`. Entities with no position are always
-/// sent. Borrows the map; not thread-safe.
+/// sent. A hidden pair is only judged again after
+/// `Params.hidden_recheck_milliseconds`, so every judgement allows for
+/// both players moving that much longer. Borrows the map, owns its
+/// memory of hidden pairs (free with `deinit`); not thread-safe.
 pub const LineOfSight = @This();
 
 /// The map's static geometry; must outlive the strategy.
 collision: Collision,
 params: Params,
+/// Length of one snapshot tick, s.
+tick_seconds: f32,
+/// The tick until which each pair judged hidden stays hidden, exclusive.
+hidden: std.AutoHashMapUnmanaged(Pair, u32) = .empty,
+/// The tick whose expired `hidden` entries were last removed.
+swept_tick: ?u32 = null,
 
 pub const Collision = @FieldType(sim.PlayerMover, "collision");
 
@@ -25,11 +34,21 @@ pub const Params = struct {
     /// every target's box, m: covers blending between ticks, the client's
     /// short extrapolation, and a viewer starting to move from rest.
     margin: f32 = 0.25,
+    /// How long a pair judged hidden stays hidden before it is judged
+    /// again, ms. Hidden pairs cost up to 47 rays each, so this cuts most
+    /// of the cost, at the price of sending players a little earlier.
+    hidden_recheck_milliseconds: u32 = 50,
 };
+
+const Pair = struct { viewer: sim.Entity, target: sim.Entity };
 
 /// How far a viewer point stays off the surface its reach was cut short
 /// by, so rays from it start in front of that surface, m.
 const surface_offset = 0.05;
+
+pub fn deinit(line_of_sight: *LineOfSight, gpa: std.mem.Allocator) void {
+    line_of_sight.hidden.deinit(gpa);
+}
 
 pub fn interest(line_of_sight: *LineOfSight) Interest {
     return .{ .ptr = line_of_sight, .vtable = &.{ .select = select } };
@@ -39,23 +58,53 @@ fn select(
     ptr: *anyopaque,
     gpa: std.mem.Allocator,
     view: Interest.View,
+    tick: u32,
     all: []const Snapshot.Entry,
     out: *std.ArrayList(Snapshot.Entry),
 ) std.mem.Allocator.Error!void {
-    const line_of_sight: *const LineOfSight = @ptrCast(@alignCast(ptr));
+    const line_of_sight: *LineOfSight = @ptrCast(@alignCast(ptr));
+    line_of_sight.sweep(tick);
+    const recheck_seconds = line_of_sight.recheckSeconds();
     const viewer_state = for (all) |entry| {
         if (entry.entity.eql(view.entity)) break entry.components.player_state;
     } else null;
-    const eye = if (viewer_state) |viewer| line_of_sight.reachOf(view.movement, viewer, view.lookahead_seconds) else null;
+    const eye = if (viewer_state) |viewer| line_of_sight.reachOf(view.movement, viewer, view.lookahead_seconds + recheck_seconds) else null;
     for (all) |entry| {
         const keep = keep: {
             if (entry.entity.eql(view.entity)) break :keep true;
             const target = entry.components.player_state orelse break :keep true;
             // A viewer with no body of its own (a spectator) has nowhere to judge from.
-            break :keep line_of_sight.sees(view.movement, eye orelse break :keep true, target);
+            const viewer_eye = eye orelse break :keep true;
+            const pair: Pair = .{ .viewer = view.entity, .target = entry.entity };
+            if (line_of_sight.hidden.get(pair)) |until| if (tick < until) break :keep false;
+            if (line_of_sight.sees(view.movement, viewer_eye, target, recheck_seconds)) break :keep true;
+            try line_of_sight.hidden.put(gpa, pair, tick + line_of_sight.recheckTicks());
+            break :keep false;
         };
         if (keep) try out.append(gpa, entry);
     }
+}
+
+/// Forgets hidden pairs that have expired, once per tick, so pairs of
+/// players who left do not pile up.
+fn sweep(line_of_sight: *LineOfSight, tick: u32) void {
+    if (line_of_sight.swept_tick == tick) return;
+    line_of_sight.swept_tick = tick;
+    var entries = line_of_sight.hidden.iterator();
+    while (entries.next()) |entry| {
+        if (entry.value_ptr.* <= tick) line_of_sight.hidden.removeByPtr(entry.key_ptr);
+    }
+}
+
+/// The recheck interval in whole ticks, at least one.
+fn recheckTicks(line_of_sight: *const LineOfSight) u32 {
+    const seconds: f32 = @as(f32, @floatFromInt(line_of_sight.params.hidden_recheck_milliseconds)) / std.time.ms_per_s;
+    return @max(1, @as(u32, @intFromFloat(@ceil(seconds / line_of_sight.tick_seconds))));
+}
+
+/// The recheck interval rounded up to whole ticks, s.
+fn recheckSeconds(line_of_sight: *const LineOfSight) f32 {
+    return @as(f32, @floatFromInt(line_of_sight.recheckTicks())) * line_of_sight.tick_seconds;
 }
 
 /// Whether a player at `viewer` may see one at `target`, allowing for the
@@ -67,19 +116,19 @@ pub fn canSee(
     lookahead_seconds: f32,
     target: sim.PlayerState,
 ) bool {
-    return line_of_sight.sees(movement, line_of_sight.reachOf(movement, viewer, lookahead_seconds), target);
+    return line_of_sight.sees(movement, line_of_sight.reachOf(movement, viewer, lookahead_seconds), target, 0);
 }
 
 /// Whether a viewer that could get its eye anywhere in `eye` may see a
-/// player at `target`. The cheapest rays go first, since most pairs in
-/// sight need only one.
-fn sees(line_of_sight: *const LineOfSight, movement: *const sim.MovementParams, eye: Reach, target: sim.PlayerState) bool {
+/// player at `target`, or anywhere it could move to in `target_seconds`.
+/// The cheapest rays go first, since most pairs in sight need only one.
+fn sees(line_of_sight: *const LineOfSight, movement: *const sim.MovementParams, eye: Reach, target: sim.PlayerState, target_seconds: f32) bool {
     const box = sim.crouch.box(movement, target.crouch_amount);
     const center = target.position.add(box.center);
     const to_target = center.sub(eye.point);
     if (to_target.length() > line_of_sight.params.distance_max) return false;
 
-    const margin = line_of_sight.params.margin;
+    const margin = line_of_sight.params.margin + travelMax(movement, target, target_seconds);
     const half = box.half_extents.add(.{ .x = margin, .y = margin, .z = margin });
     var target_points: [9]Vec3 = undefined;
     target_points[0] = center;
@@ -141,6 +190,15 @@ fn reachOf(line_of_sight: *const LineOfSight, movement: *const sim.MovementParam
     };
 }
 
+/// How far `player` could get in any direction within `seconds`, m: on its
+/// velocity, plus a start from rest the other way, plus a jump.
+fn travelMax(movement: *const sim.MovementParams, player: sim.PlayerState, seconds: f32) f32 {
+    if (seconds == 0) return 0;
+    const acceleration = movement.ground_acceleration * movement.ground_speed;
+    const rise = @max(movement.jump_speed, player.velocity.y) * seconds;
+    return player.velocity.length() * seconds + startDistance(acceleration, movement.ground_speed, seconds) + rise;
+}
+
 /// How far a player starting from rest gets in `seconds`, accelerating at
 /// `acceleration` (m/s^2) up to `speed_max` (m/s), m.
 fn startDistance(acceleration: f32, speed_max: f32, seconds: f32) f32 {
@@ -167,7 +225,7 @@ fn sideways(direction: Vec3) Vec3 {
 
 const testing = std.testing;
 const TestLevel = sim.TestLevel;
-const tick_seconds = 1.0 / 128.0;
+const test_tick_seconds = 1.0 / 128.0;
 
 fn at(x: f32, z: f32) sim.PlayerState {
     return .{ .position = .{ .x = x, .y = 0, .z = z }, .on_ground = true };
@@ -191,7 +249,7 @@ fn trulyVisible(collision: Collision, movement: *const sim.MovementParams, viewe
 /// `ticks` states of a player starting at rest at (`x`, `z`) and strafing
 /// right (+X) at full speed.
 fn strafeRight(level: *const TestLevel, movement: *const sim.MovementParams, x: f32, z: f32, states: []sim.PlayerState) void {
-    const mover: sim.PlayerMover = .{ .params = movement, .collision = &level.collision, .tick_seconds = tick_seconds };
+    const mover: sim.PlayerMover = .{ .params = movement, .collision = &level.collision, .tick_seconds = test_tick_seconds };
     var state = at(x, z);
     for (0..16) |_| state = mover.step(state, .{});
     for (states) |*out| {
@@ -204,7 +262,8 @@ test "the cover wall hides a player, the open floor does not, nor does anything 
     var level = try TestLevel.init(testing.allocator);
     defer level.deinit();
     const movement: sim.MovementParams = .{};
-    var line_of_sight: LineOfSight = .{ .collision = &level.collision, .params = .{} };
+    var line_of_sight: LineOfSight = .{ .collision = &level.collision, .params = .{}, .tick_seconds = test_tick_seconds };
+    defer line_of_sight.deinit(testing.allocator);
     const viewer = at(TestLevel.spawn_position.x, TestLevel.spawn_position.z);
     try testing.expect(!line_of_sight.canSee(&movement, viewer, 0.1, at(-10, -1.5)));
     try testing.expect(line_of_sight.canSee(&movement, viewer, 0.1, at(3, -2)));
@@ -216,7 +275,8 @@ test "a filtered snapshot keeps the viewer, visible players, and entities with n
     var level = try TestLevel.init(testing.allocator);
     defer level.deinit();
     const movement: sim.MovementParams = .{};
-    var line_of_sight: LineOfSight = .{ .collision = &level.collision, .params = .{} };
+    var line_of_sight: LineOfSight = .{ .collision = &level.collision, .params = .{}, .tick_seconds = test_tick_seconds };
+    defer line_of_sight.deinit(testing.allocator);
     var all: Snapshot = .{ .tick = 40, .entries = .empty };
     defer all.deinit(testing.allocator);
     const states = [_]?sim.PlayerState{ null, at(-10, -1.5), at(3, -12), at(3, -2) };
@@ -236,7 +296,7 @@ test "a viewer strafing out from behind cover is sent the player beyond before i
     var level = try TestLevel.init(testing.allocator);
     defer level.deinit();
     const movement: sim.MovementParams = .{};
-    const line_of_sight: LineOfSight = .{ .collision = &level.collision, .params = .{} };
+    const line_of_sight: LineOfSight = .{ .collision = &level.collision, .params = .{}, .tick_seconds = test_tick_seconds };
     const target = at(-9.5, 0);
     var viewer: [256]sim.PlayerState = undefined;
     strafeRight(&level, &movement, -9.5, -5, &viewer);
@@ -244,7 +304,7 @@ test "a viewer strafing out from behind cover is sent the player beyond before i
     try testing.expect(trulyVisible(&level.collision, &movement, viewer[viewer.len - 1], target));
 
     for ([_]usize{ 6, 13, 26 }) |lookahead_ticks| {
-        const lookahead_seconds: f32 = @as(f32, @floatFromInt(lookahead_ticks)) * tick_seconds;
+        const lookahead_seconds: f32 = @as(f32, @floatFromInt(lookahead_ticks)) * test_tick_seconds;
         try testing.expect(!line_of_sight.canSee(&movement, viewer[0], lookahead_seconds, target));
         for (viewer[lookahead_ticks..], viewer[0 .. viewer.len - lookahead_ticks]) |now, judged| {
             if (!trulyVisible(&level.collision, &movement, now, target)) continue;
@@ -257,7 +317,7 @@ test "a player strafing out from behind cover is sent before any of it shows" {
     var level = try TestLevel.init(testing.allocator);
     defer level.deinit();
     const movement: sim.MovementParams = .{};
-    const line_of_sight: LineOfSight = .{ .collision = &level.collision, .params = .{} };
+    const line_of_sight: LineOfSight = .{ .collision = &level.collision, .params = .{}, .tick_seconds = test_tick_seconds };
     const viewer = at(-9.5, -5);
     var target: [256]sim.PlayerState = undefined;
     strafeRight(&level, &movement, -9.5, 0, &target);
@@ -267,4 +327,77 @@ test "a player strafing out from behind cover is sent before any of it shows" {
         if (!trulyVisible(&level.collision, &movement, viewer, state)) continue;
         try testing.expect(line_of_sight.canSee(&movement, viewer, 0.1, state));
     }
+}
+
+/// Whether `line_of_sight` sends `target` to `viewer` on `tick`, as the server judges each tick.
+fn sentOnTick(line_of_sight: *LineOfSight, movement: *const sim.MovementParams, tick: u32, viewer: sim.PlayerState, lookahead_seconds: f32, target: sim.PlayerState) !bool {
+    var all: Snapshot = .{ .tick = tick, .entries = .empty };
+    defer all.deinit(testing.allocator);
+    const viewer_entity: sim.Entity = .{ .index = 0, .generation = 0 };
+    try all.entries.append(testing.allocator, .{ .entity = viewer_entity, .components = .{ .player_state = viewer } });
+    try all.entries.append(testing.allocator, .{ .entity = .{ .index = 1, .generation = 0 }, .components = .{ .player_state = target } });
+    var out: Snapshot = .empty;
+    defer out.deinit(testing.allocator);
+    const view: Interest.View = .{ .entity = viewer_entity, .lookahead_seconds = lookahead_seconds, .movement = movement };
+    try line_of_sight.interest().filter(testing.allocator, view, &all, &out);
+    return out.entries.items.len == 2;
+}
+
+test "rechecking hidden pairs only now and then still sends a player strafing out from cover before it shows" {
+    var level = try TestLevel.init(testing.allocator);
+    defer level.deinit();
+    const movement: sim.MovementParams = .{};
+    for ([_]u32{ 50, 100 }) |recheck_milliseconds| {
+        var line_of_sight: LineOfSight = .{ .collision = &level.collision, .params = .{ .hidden_recheck_milliseconds = recheck_milliseconds }, .tick_seconds = test_tick_seconds };
+        defer line_of_sight.deinit(testing.allocator);
+        const viewer = at(-9.5, -5);
+        var target: [256]sim.PlayerState = undefined;
+        strafeRight(&level, &movement, -9.5, 0, &target);
+        try testing.expect(!try sentOnTick(&line_of_sight, &movement, 0, viewer, 0.1, target[0]));
+        try testing.expectEqual(1, line_of_sight.hidden.count());
+        var shown = false;
+        for (target, 0..) |state, tick| {
+            const sent = try sentOnTick(&line_of_sight, &movement, @intCast(tick), viewer, 0.1, state);
+            if (trulyVisible(&level.collision, &movement, viewer, state)) {
+                shown = true;
+                try testing.expect(sent);
+            }
+        }
+        try testing.expect(shown);
+    }
+}
+
+test "rechecking hidden pairs only now and then still sends a player to a viewer strafing out from cover" {
+    var level = try TestLevel.init(testing.allocator);
+    defer level.deinit();
+    const movement: sim.MovementParams = .{};
+    var line_of_sight: LineOfSight = .{ .collision = &level.collision, .params = .{ .hidden_recheck_milliseconds = 100 }, .tick_seconds = test_tick_seconds };
+    defer line_of_sight.deinit(testing.allocator);
+    const target = at(-9.5, 0);
+    var viewer: [256]sim.PlayerState = undefined;
+    strafeRight(&level, &movement, -9.5, -5, &viewer);
+    const lookahead_ticks = 13;
+    const lookahead_seconds: f32 = lookahead_ticks * test_tick_seconds;
+    try testing.expect(!try sentOnTick(&line_of_sight, &movement, 0, viewer[0], lookahead_seconds, target));
+    try testing.expectEqual(1, line_of_sight.hidden.count());
+    for (viewer[lookahead_ticks..], viewer[0 .. viewer.len - lookahead_ticks], 0..) |now, judged, tick| {
+        const sent = try sentOnTick(&line_of_sight, &movement, @intCast(tick), judged, lookahead_seconds, target);
+        if (trulyVisible(&level.collision, &movement, now, target)) try testing.expect(sent);
+    }
+}
+
+test "hidden pairs are forgotten once their recheck tick passes" {
+    var level = try TestLevel.init(testing.allocator);
+    defer level.deinit();
+    const movement: sim.MovementParams = .{};
+    var line_of_sight: LineOfSight = .{ .collision = &level.collision, .params = .{ .hidden_recheck_milliseconds = 50 }, .tick_seconds = test_tick_seconds };
+    defer line_of_sight.deinit(testing.allocator);
+    const viewer = at(-9.5, -5);
+    try testing.expect(!try sentOnTick(&line_of_sight, &movement, 0, viewer, 0, at(-10, 0)));
+    try testing.expectEqual(1, line_of_sight.hidden.count());
+    // 50 ms is 6.4 ticks at 128 Hz, so the pair stays hidden through tick 6 and is judged again on tick 7.
+    try testing.expectEqual(7, line_of_sight.recheckTicks());
+    try testing.expect(!try sentOnTick(&line_of_sight, &movement, 6, viewer, 0, at(3, -2)));
+    try testing.expect(try sentOnTick(&line_of_sight, &movement, 7, viewer, 0, at(3, -2)));
+    try testing.expectEqual(0, line_of_sight.hidden.count());
 }

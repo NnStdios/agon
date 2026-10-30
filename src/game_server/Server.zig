@@ -132,7 +132,7 @@ pub fn init(
         .hitboxes = hitboxes,
         .rewound = rewound,
         .collision = collision,
-        .line_of_sight = .{ .collision = collision, .params = config.interest },
+        .line_of_sight = .{ .collision = collision, .params = config.interest, .tick_seconds = 1 / @as(f32, @floatFromInt(config.tick_rate_hz)) },
         .spawn_position = config.spawn_position,
         .clients = clients,
         .inputs = inputs,
@@ -187,6 +187,7 @@ pub fn deinit(server: *Server) void {
     server.gpa.free(server.inputs);
     server.snapshot.deinit(server.gpa);
     server.visible.deinit(server.gpa);
+    server.line_of_sight.deinit(server.gpa);
     server.gpa.free(server.rewound);
     server.hitboxes.deinit();
     server.world.deinit();

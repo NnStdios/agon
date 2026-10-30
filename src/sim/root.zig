@@ -37,12 +37,16 @@ pub const HitboxHistory = @import("HitboxHistory.zig").HitboxHistory;
 /// An instant shot through the map and the players' hitboxes.
 pub const Hitscan = @import("Hitscan.zig").Hitscan;
 
-/// The hard-coded level both the client and the server load until real maps.
+/// A packed map loaded for play, with its collision world.
+pub const Map = @import("Map.zig");
+
+/// The hard-coded level: written as the `test_level` map at build time, and used by headless tests.
 pub const TestLevel = @import("TestLevel.zig");
 
 test {
     _ = @import("World.zig");
     _ = @import("TestLevel.zig");
+    _ = @import("Map.zig");
     _ = @import("InputCommand.zig");
     _ = @import("HitboxHistory.zig");
     _ = @import("Hitscan.zig");

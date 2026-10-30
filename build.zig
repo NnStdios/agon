@@ -145,29 +145,75 @@ pub fn build(b: *std.Build) void {
     const shaderc_tests = b.addTest(.{ .root_module = shaderc.exe.root_module });
     test_step.dependOn(&shaderc.run(b, shaderc_tests).step);
 
-    const assetc = addAssetCompiler(b);
+    addBenchmark(b, target, optimize, &layer_mods);
+
+    const host_layers: HostLayers = .init(b);
+    const assetc = addAssetCompiler(b, host_layers);
     installModels(b, assetc);
+    installTestMap(b, host_layers);
     const assetc_tests = b.addTest(.{ .root_module = assetc.root_module });
     test_step.dependOn(&b.addRunArtifact(assetc_tests).step);
 }
 
-/// The offline asset compiler (`tools/assetc`), built for the host. It gets
-/// its own host build of `core`; zmesh never reaches the game.
-fn addAssetCompiler(b: *std.Build) *std.Build.Step.Compile {
-    const host = b.graph.host;
-    const core = b.createModule(.{
-        .root_source_file = b.path("src/core/root.zig"),
-        .target = host,
-        .optimize = .safe,
-        .imports = &.{.{ .name = "zmath", .module = b.dependency("zmath", .{}).module("root") }},
+/// `zig build bench`: times `net.LineOfSight` with a full server's players.
+/// Meaningful only with `-Doptimize=ReleaseFast`.
+fn addBenchmark(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, layer_mods: []const *std.Build.Module) void {
+    const module = b.createModule(.{
+        .root_source_file = b.path("tools/bench/line_of_sight.zig"),
+        .target = target,
+        .optimize = optimize,
     });
+    for (layers, layer_mods) |spec, mod| {
+        if (spec.shared) module.addImport(spec.name, mod);
+    }
+    const bench = b.addExecutable(.{ .name = "bench_line_of_sight", .root_module = module });
+    b.step("bench", "Time net.LineOfSight with 32 players (use -Doptimize=ReleaseFast)").dependOn(&b.addRunArtifact(bench).step);
+}
+
+/// Host builds of the layers the build-time tools use, so the tools run
+/// on the build machine whatever the game's target.
+const HostLayers = struct {
+    core: *std.Build.Module,
+    sim: *std.Build.Module,
+
+    fn init(b: *std.Build) HostLayers {
+        const host = b.graph.host;
+        const core = b.createModule(.{
+            .root_source_file = b.path("src/core/root.zig"),
+            .target = host,
+            .optimize = .safe,
+            .imports = &.{.{ .name = "zmath", .module = b.dependency("zmath", .{}).module("root") }},
+        });
+        const physics = b.createModule(.{
+            .root_source_file = b.path("src/physics/root.zig"),
+            .target = host,
+            .optimize = .safe,
+            .imports = &.{
+                .{ .name = "core", .module = core },
+                .{ .name = "box3d", .module = b.dependency("zig_box3d", .{ .target = host, .optimize = .safe }).module("box3d") },
+            },
+        });
+        const sim = b.createModule(.{
+            .root_source_file = b.path("src/sim/root.zig"),
+            .target = host,
+            .optimize = .safe,
+            .imports = &.{ .{ .name = "core", .module = core }, .{ .name = "physics", .module = physics } },
+        });
+        return .{ .core = core, .sim = sim };
+    }
+};
+
+/// The offline asset compiler (`tools/assetc`), built for the host on
+/// `host_layers.core`; zmesh never reaches the game.
+fn addAssetCompiler(b: *std.Build, host_layers: HostLayers) *std.Build.Step.Compile {
+    const host = b.graph.host;
     const zmesh = b.dependency("zmesh", .{ .target = host, .optimize = .fast });
     const module = b.createModule(.{
         .root_source_file = b.path("tools/assetc/main.zig"),
         .target = host,
         .optimize = .safe,
         .imports = &.{
-            .{ .name = "core", .module = core },
+            .{ .name = "core", .module = host_layers.core },
             .{ .name = "zmesh", .module = zmesh.module("root") },
         },
     });
@@ -185,6 +231,23 @@ fn installModels(b: *std.Build, assetc: *std.Build.Step.Compile) void {
         const output = convert.addOutputFileArg2(std.fs.path.basename(packed_path), .{});
         b.getInstallStep().dependOn(&b.addInstallFileWithDir(output, .prefix, b.fmt("{s}/{s}", .{ built_data_dir, packed_path })).step);
     }
+}
+
+/// Writes the hand-built test level as a packed map with `tools/mapgen`
+/// and installs it under `built_data_dir`.
+fn installTestMap(b: *std.Build, host_layers: HostLayers) void {
+    const mapgen = b.addExecutable(.{
+        .name = "mapgen",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/mapgen/main.zig"),
+            .target = b.graph.host,
+            .optimize = .safe,
+            .imports = &.{ .{ .name = "core", .module = host_layers.core }, .{ .name = "sim", .module = host_layers.sim } },
+        }),
+    });
+    const generate = b.addRunArtifact(mapgen);
+    const output = generate.addOutputFileArg2("test_level.agmap", .{});
+    b.getInstallStep().dependOn(&b.addInstallFileWithDir(output, .prefix, built_data_dir ++ "/maps/test_level.agmap").step);
 }
 
 /// The build-time Slang compiler (`tools/shaderc`). It runs on the build

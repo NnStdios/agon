@@ -107,6 +107,7 @@ Set them in `server.cfg` (in the game folder or `server_data/`), with
 | `sv_script_instructions_per_tick_max` | 1000000 | Script instructions one module may run per tick before it is stopped with an error; read at start-up |
 | `sv_script_memory_max_megabytes` | 16 | Memory one module's scripts may hold, MiB; read at start-up |
 | `sv_interest_margin` | 0.25 | Slack around what a client could see before other players are sent to it, m: covers blending between ticks, extrapolation, and starting to move from rest. Higher stops pop-in on worse networks but tells cheaters more; read at start-up |
+| `sv_interest_hidden_recheck_milliseconds` | 50 | How long a player judged out of a client's sight stays unsent before it is judged again, ms. Every judgement allows for both players moving that much longer, so higher saves server time (hidden pairs cost up to 47 rays each) but sends players earlier; read at start-up |
 
 ## Network
 

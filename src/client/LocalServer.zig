@@ -31,17 +31,16 @@ server: Server,
 vfs: core.Vfs,
 scripts: modules.ServerScripts,
 
-/// The map singleplayer runs until real maps load.
-const map_name = "test_level";
+/// The map singleplayer runs until there is a way to pick one.
+pub const map_name = "test_level";
 
-/// Starts a one-player server on the level `collision` describes, which
-/// must outlive it, with the tick rate and rules from `cvars` and the
+/// Starts a one-player server on `map`, which must outlive it, with the tick rate and rules from `cvars` and the
 /// modules `sv_modules` names, found in `module_folders`.
 pub fn init(
     local: *LocalServer,
     gpa: std.mem.Allocator,
     io: std.Io,
-    collision: net.ServerSession.Collision,
+    map: *const sim.Map,
     now: Timestamp,
     cvars: *const core.CvarRegistry,
     module_folders: []const modules.ServerScripts.Folder,
@@ -53,11 +52,11 @@ pub fn init(
     local.fake_network = try .init(gpa, local.server_end.transport(), .{ .seed = randomSeed(io) });
     errdefer local.fake_network.deinit();
     try net.net_cvars.readFakeNetwork(cvars, &local.fake_network.options);
-    local.server = try .init(gpa, io, local.fake_network.transport(), .generate(io), collision, now, .{
+    local.server = try .init(gpa, io, local.fake_network.transport(), .generate(io), &map.collision, now, .{
         .tick_rate_hz = @intCast(cvars.get("sv_tick_rate").?.value.integer),
         .players_max = 1,
         .map_name = map_name,
-        .spawn_position = sim.TestLevel.spawn_position,
+        .spawn_position = map.spawn().position,
         .movement = try sim.MovementParams.fromCvars(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),
     });
@@ -113,12 +112,12 @@ test "singleplayer connects over the loopback network, walks, and follows a chan
     try net.net_cvars.registerShared(&cvars);
     try net.net_cvars.registerClient(&cvars);
     try modules.ServerScripts.registerCvars(&cvars);
-    var level = try sim.TestLevel.init(testing.allocator);
-    defer level.deinit();
+    var map = try sim.TestLevel.buildMap(testing.allocator);
+    defer map.deinit();
     var local: LocalServer = undefined;
-    try local.init(testing.allocator, testing.io, &level.collision, .zero, &cvars, &.{});
+    try local.init(testing.allocator, testing.io, &map, .zero, &cvars, &.{});
     defer local.deinit();
-    var session: net.ServerSession = try .init(testing.allocator, testing.io, local.client_end.transport(), local.server_end.address, local.identity(), &level.collision, .zero, .{});
+    var session: net.ServerSession = try .init(testing.allocator, testing.io, local.client_end.transport(), local.server_end.address, local.identity(), &map.collision, .zero, .{});
     defer session.deinit();
 
     const tick_ns = std.time.ns_per_s / 128;

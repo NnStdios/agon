@@ -1,0 +1,133 @@
+const std = @import("std");
+const core = @import("core");
+const physics = @import("physics");
+
+const format = core.map_format;
+const Vec3 = core.math.Vec3;
+
+/// A map loaded for play: its packed data and the collision world built
+/// from its collision mesh. Owns both; free with `deinit`. Not thread-safe.
+pub const Map = @This();
+
+/// The VFS folder maps load from.
+pub const folder = "/maps";
+
+/// Class of the entities players spawn at.
+pub const player_spawn_class = "player_spawn";
+
+/// Where and which way a player spawns.
+pub const Spawn = struct {
+    /// The feet, m.
+    position: Vec3,
+    /// Radians, as `InputCommand` and `PlayerMover` measure it: 0 faces +Z.
+    yaw: f32,
+};
+
+pub const LoadError = error{ OutOfMemory, MissingFile, BadMap, NameTooLong };
+
+gpa: std.mem.Allocator,
+data: format.Map,
+collision: physics.CollisionWorld,
+
+/// Reads and checks `<folder>/<name><extension>` and builds its collision
+/// world. Failures are logged naming the map.
+pub fn load(gpa: std.mem.Allocator, vfs: *core.Vfs, name: []const u8) LoadError!Map {
+    var path_buffer: [core.vfs_path.max_path_len]u8 = undefined;
+    const path = std.fmt.bufPrint(&path_buffer, "{s}/{s}{s}", .{ folder, name, format.extension }) catch return error.NameTooLong;
+    const bytes = vfs.read(path, gpa) orelse {
+        core.log.warn(.sim, "map {s} is missing; was it built?", .{path});
+        return error.MissingFile;
+    };
+    defer gpa.free(bytes);
+    const data = format.decode(gpa, bytes) catch |err| {
+        core.log.warn(.sim, "map {s} is unreadable: {t}", .{ path, err });
+        return if (err == error.OutOfMemory) error.OutOfMemory else error.BadMap;
+    };
+    return fromData(gpa, data) catch |err| {
+        if (err == error.BadMap) core.log.warn(.sim, "map {s} has no usable collision mesh", .{path});
+        return err;
+    };
+}
+
+/// Takes ownership of `data`, whose slices must all come from `gpa`, and
+/// loads its collision mesh; `data` is freed on failure too.
+pub fn fromData(gpa: std.mem.Allocator, data: format.Map) error{ OutOfMemory, BadMap }!Map {
+    var map: Map = .{ .gpa = gpa, .data = data, .collision = .init(gpa) };
+    errdefer map.deinit();
+    // One mesh: `CollisionWorld.castBox` checks each mesh shape in turn, with no bounds tree across them.
+    map.collision.addMesh(data.collision_vertices, data.collision_triangles) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidMesh => return error.BadMap,
+    };
+    return map;
+}
+
+pub fn deinit(map: *Map) void {
+    map.collision.deinit();
+    map.data.deinit(map.gpa);
+    map.* = undefined;
+}
+
+/// The first `player_spawn` entity, or the origin facing +Z when the map has none.
+pub fn spawn(map: *const Map) Spawn {
+    for (map.data.entities) |entity| {
+        if (!std.mem.eql(u8, map.data.string(entity.class), player_spawn_class)) continue;
+        const facing = entity.rotation.rotate(.{ .x = 0, .y = 0, .z = 1 });
+        return .{ .position = entity.position, .yaw = std.math.atan2(facing.x, facing.z) };
+    }
+    return .{ .position = .{ .x = 0, .y = 0, .z = 0 }, .yaw = 0 };
+}
+
+const testing = std.testing;
+
+fn testData(gpa: std.mem.Allocator, rotation: core.math.Quat) !format.Map {
+    const strings = try gpa.dupe(u8, "lamp" ++ player_spawn_class);
+    errdefer gpa.free(strings);
+    const vertices = try gpa.dupe(Vec3, &.{ .{ .x = -4, .y = 0, .z = -4 }, .{ .x = 4, .y = 0, .z = -4 }, .{ .x = 4, .y = 0, .z = 4 }, .{ .x = -4, .y = 0, .z = 4 } });
+    errdefer gpa.free(vertices);
+    const triangles = try gpa.dupe([3]u32, &.{ .{ 0, 2, 1 }, .{ 0, 3, 2 } });
+    errdefer gpa.free(triangles);
+    const entities = try gpa.dupe(format.Entity, &.{
+        .{ .class = .{ .offset = 0, .len = 4 }, .position = .{ .x = 9, .y = 9, .z = 9 } },
+        .{ .class = .{ .offset = 4, .len = player_spawn_class.len }, .position = .{ .x = 1, .y = 0, .z = 2 }, .rotation = rotation },
+    });
+    return .{ .strings = strings, .collision_vertices = vertices, .collision_triangles = triangles, .entities = entities };
+}
+
+test "a loaded map collides with its collision mesh and finds its spawn" {
+    const quarter_turn = core.math.Quat.fromAxisAngle(.{ .x = 0, .y = 1, .z = 0 }, std.math.pi / 2.0);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const bytes = try format.encode(testing.allocator, try testData(arena.allocator(), quarter_turn));
+    defer testing.allocator.free(bytes);
+
+    var vfs: core.Vfs = .init(testing.allocator);
+    defer vfs.deinit();
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "maps");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "maps/floor" ++ format.extension, .data = bytes });
+    var source: core.Vfs.DirSource = .{ .io = testing.io, .dir = tmp.dir };
+    try vfs.mount("/", source.source());
+
+    var map = try load(testing.allocator, &vfs, "floor");
+    defer map.deinit();
+    const hit = map.collision.castRay(.{ .x = 0, .y = 1, .z = 0 }, .{ .x = 0, .y = -2, .z = 0 }) orelse return error.TestExpectedHit;
+    try testing.expectApproxEqAbs(0.5, hit.fraction, 1e-4);
+    const found = map.spawn();
+    try testing.expectEqual(Vec3{ .x = 1, .y = 0, .z = 2 }, found.position);
+    try testing.expectApproxEqAbs(std.math.pi / 2.0, found.yaw, 1e-5);
+}
+
+test "a missing map fails to load" {
+    var vfs: core.Vfs = .init(testing.allocator);
+    defer vfs.deinit();
+    try testing.expectError(error.MissingFile, load(testing.allocator, &vfs, "nowhere"));
+}
+
+test "a map without a collision mesh is refused without leaking" {
+    var data = try testData(testing.allocator, .{ .x = 0, .y = 0, .z = 0, .w = 1 });
+    testing.allocator.free(data.collision_triangles);
+    data.collision_triangles = &.{};
+    try testing.expectError(error.BadMap, fromData(testing.allocator, data));
+}

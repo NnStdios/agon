@@ -477,7 +477,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: make `modules/content_hash.zig` stream each file into the hash instead of reading it whole through `Vfs.Source.read`, which `Vfs.DirSource.max_read_bytes` (1 MiB) caps, so modules holding packed models and maps still hash.
   - Done when: tests round-trip the packed format; a converted model renders in the playground.
 
-- [ ] **7.2 Packed map format and loader**
+- [x] **7.2 Packed map format and loader**
   - Files: `src/core/map_format.zig`, `src/sim/MapLoader.zig`.
   - Do: a versioned binary map format: render mesh, separate collision mesh, entity list, light data, lightmap references. The loader reads it through the VFS and feeds `CollisionWorld` and the renderer. Add the collision mesh as one `addMesh` call (or a few): `CollisionWorld.castBox` checks the body's mesh shapes one by one, with no bounds tree across them.
   - Do: mount the built data folder (`zig-out/data`, see `openBuiltData` in `src/client/main.zig`) on the dedicated server too, so it finds converted maps.
@@ -487,6 +487,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 - [ ] **7.3 assetc: Blender map conversion**
   - Files: `tools/assetc/map_import.zig`, `doc/MAPS.md`.
   - Do: convert a Blender-exported GLB map into the packed map format: render mesh, collision mesh, entities from custom properties. Document the Blender export conventions (naming, custom properties, collision mesh marking) in `doc/MAPS.md`. glTF is right-handed (Y up, asset front +Z); importing into our left-handed world reflects - negate X on positions/normals/translations, quaternions `(x,y,z,w) -> (x,-y,-z,w)`, reverse winding (see `doc/ARCHITECTURE.md`). Verify the Blender exporter's Y-up output and the +Z front convention against the spec here.
+  - Do: install converted maps under `zig-out/data/maps/` the way `installModels` in `build.zig` installs models, and once the Blender test map replaces it, remove `tools/mapgen`, `installTestMap`, and `TestLevel.toMap`/`buildMap` (keep `TestLevel` itself for the headless tests).
   - Done when: a Blender-made test map loads into both renderer and `CollisionWorld`.
 
 - [ ] **7.4 Texture pipeline**
@@ -499,6 +500,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 - [ ] **7.5 World rendering: static pass** `PLAN FIRST`
   - Files: `src/renderer/WorldPass.zig`, `src/renderer/Frustum.zig`.
   - Do: render the static world mesh with textures, frustum culling, and chunking if the map needs it.
+  - Do: draw the map's `map_format` surfaces with their materials, replacing `createMapMesh` in `src/client/main.zig`.
   - Done when: a Blender-made map renders at a stable high frame rate; a test covers frustum culling edge cases.
 
 - [ ] **7.6 World rendering: lightmaps**

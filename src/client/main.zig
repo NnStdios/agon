@@ -15,7 +15,6 @@ const PlayerInput = @import("PlayerInput.zig");
 const StatsOverlay = @import("StatsOverlay.zig");
 const player_model = @import("player_model.zig");
 const model_mesh = @import("model_mesh.zig");
-const TestLevel = sim.TestLevel;
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
 const PauseMenu = @import("menu/PauseMenu.zig");
@@ -78,7 +77,7 @@ pub fn main(init: std.process.Init) u8 {
     defer game_dir.close(io);
     var user_data = openUserData(gpa, io);
     defer if (user_data) |*dir| dir.close(io);
-    var built_data = openBuiltData(gpa, io);
+    var built_data = core.built_data.open(gpa, io);
     defer if (built_data) |*dir| dir.close(io);
     var game_source = core.Vfs.DirSource{ .io = io, .dir = game_dir };
     var built_source: core.Vfs.DirSource = undefined;
@@ -144,13 +143,14 @@ pub fn main(init: std.process.Init) u8 {
     var layout: ui.Ui = undefined;
     layout.init(gpa, &shaper, bundled_id) catch return 1;
     defer layout.deinit();
-    var level = TestLevel.init(gpa) catch |err| {
-        core.log.err(.client, "building the test level failed: {t}", .{err});
+    var map = sim.Map.load(gpa, &vfs, LocalServer.map_name) catch |err| {
+        core.log.err(.client, "loading the map {s} failed: {t}", .{ LocalServer.map_name, err });
         return 1;
     };
-    defer level.deinit();
-    const level_mesh = createLevelMesh(gpa, &gfx, &level) catch return 1;
-    defer gfx.destroyMesh(level_mesh);
+    defer map.deinit();
+    const spawn = map.spawn();
+    const map_mesh = createMapMesh(gpa, &gfx, map.data) catch return 1;
+    defer gfx.destroyMesh(map_mesh);
     const player_mesh = player_model.createMesh(&gfx) catch return 1;
     defer gfx.destroyMesh(player_mesh);
     const test_model = model_mesh.load(gpa, &gfx, &vfs, test_model_path) catch null;
@@ -176,7 +176,7 @@ pub fn main(init: std.process.Init) u8 {
     defer module_folders.deinit(gpa);
     module_folders.append(gpa, .{ .parent = game_dir, .sub_path = modules_folder }) catch return outOfMemory();
     if (user_data) |dir| module_folders.append(gpa, .{ .parent = dir, .sub_path = modules_folder }) catch return outOfMemory();
-    local_server.init(gpa, io, &level.collision, std.Io.Timestamp.now(io, .awake), &cvars, module_folders.items) catch |err| {
+    local_server.init(gpa, io, &map, std.Io.Timestamp.now(io, .awake), &cvars, module_folders.items) catch |err| {
         core.log.err(.client, "starting the local server failed: {t}", .{err});
         return 1;
     };
@@ -192,7 +192,7 @@ pub fn main(init: std.process.Init) u8 {
         client_network.transport(),
         local_server.server_end.address,
         local_server.identity(),
-        &level.collision,
+        &map.collision,
         std.Io.Timestamp.now(io, .awake),
         sessionParams(&cvars),
     ) catch return outOfMemory();
@@ -205,7 +205,7 @@ pub fn main(init: std.process.Init) u8 {
     var stats: StatsOverlay = .{};
     var clock = platform.Clock.init();
     var text_input = false;
-    var camera: Camera = .{ .yaw = TestLevel.spawn_yaw };
+    var camera: Camera = .{ .yaw = spawn.yaw };
     var desktop: ?settings_tabs.Size = null;
     var quit = false;
     while (!window.close_requested and !quit) {
@@ -270,8 +270,8 @@ pub fn main(init: std.process.Init) u8 {
         session.frame(dt);
         console.update(dt) catch return outOfMemory();
         draw_list.reset(clear_color);
-        draw_list.camera = camera.view(eyePosition(&session, step.alpha));
-        draw_list.drawMesh(level_mesh, .identity) catch return outOfMemory();
+        draw_list.camera = camera.view(eyePosition(&session, spawn.position, step.alpha));
+        draw_list.drawMesh(map_mesh, .identity) catch return outOfMemory();
         if (test_model) |mesh| draw_list.drawMesh(mesh, .fromTranslation(test_model_position)) catch return outOfMemory();
         drawOtherPlayers(&draw_list, &session, player_mesh) catch return outOfMemory();
         glyphs.beginFrame();
@@ -291,7 +291,7 @@ pub fn main(init: std.process.Init) u8 {
             .settings_closed => saveSettings(&vfs, &cvars, &bindings),
             .quit => quit = true,
         }
-        if (boolCvar(&cvars, "hud_stats")) stats.declare(&layout, ownPlayer(&session));
+        if (boolCvar(&cvars, "hud_stats")) stats.declare(&layout, ownPlayer(&session, spawn.position));
         console.declare(&layout, bundled_id);
         layout.end(&draw_list, &gfx, &glyphs) catch |err| {
             core.log.err(.client, "drawing the UI failed: {t}", .{err});
@@ -330,16 +330,15 @@ fn reportClose(session: *const net.ServerSession, reported: *bool) void {
 
 /// The client's own player as predicted, or standing at the spawn before
 /// the first snapshot.
-fn ownPlayer(session: *const net.ServerSession) sim.PlayerState {
+fn ownPlayer(session: *const net.ServerSession, spawn_position: core.math.Vec3) sim.PlayerState {
     if (session.prediction) |prediction| return prediction.current;
-    return .{ .position = TestLevel.spawn_position };
+    return .{ .position = spawn_position };
 }
 
 /// The eye `alpha` (0..1) of the way from the previous tick to the latest.
-fn eyePosition(session: *const net.ServerSession, alpha: f32) core.math.Vec3 {
+fn eyePosition(session: *const net.ServerSession, spawn_position: core.math.Vec3, alpha: f32) core.math.Vec3 {
     if (session.prediction) |*prediction| return prediction.eye(&session.movement, alpha);
-    const feet = TestLevel.spawn_position;
-    return feet.add(.{ .x = 0, .y = session.movement.eye_height_standing, .z = 0 });
+    return spawn_position.add(.{ .x = 0, .y = session.movement.eye_height_standing, .z = 0 });
 }
 
 /// Draws every other player where interpolation shows them.
@@ -376,12 +375,12 @@ fn sessionParams(cvars: *const core.CvarRegistry) net.ServerSession.Params {
     };
 }
 
-/// Uploads the level's triangles as one mesh.
-fn createLevelMesh(gpa: std.mem.Allocator, gfx: *renderer.Renderer, level: *const TestLevel) !renderer.Mesh {
-    const vertices = try gpa.alloc(renderer.Mesh.Vertex, level.vertices.items.len);
+/// Uploads the map's render mesh as one mesh coloured by its vertices.
+fn createMapMesh(gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: core.map_format.Map) !renderer.Mesh {
+    const vertices = try gpa.alloc(renderer.Mesh.Vertex, map.vertices.len);
     defer gpa.free(vertices);
-    for (level.vertices.items, vertices) |from, *to| to.* = .{ .position = from.position, .color = from.color, .normal = from.normal };
-    return gfx.createMesh(.{ .vertices = vertices, .indices = level.indices.items, .name = "test level" });
+    for (map.vertices, vertices) |from, *to| to.* = .{ .position = from.position, .color = from.color, .normal = from.normal };
+    return gfx.createMesh(.{ .vertices = vertices, .indices = map.indices, .name = "map" });
 }
 
 /// Mounts the game tree at "/", the built data over it so converted assets
@@ -399,7 +398,7 @@ fn mountGameAndUserData(
 ) core.Vfs.Error!void {
     try vfs.mount("/", game_source.source());
     if (built_data) |dir| {
-        built_source.* = .{ .io = io, .dir = dir };
+        built_source.* = core.built_data.source(io, dir);
         try vfs.mount("/", built_source.source());
     }
     const dir = user_data orelse return;
@@ -634,19 +633,6 @@ fn intCvar(cvars: *const core.CvarRegistry, name: []const u8) i64 {
 
 /// The per-user folder for caches and settings, or null (logged) when the
 /// engine has to run without one.
-/// The assets the build converted (`built_data_dir` in `build.zig`), installed
-/// beside the client's `bin` folder; null when there is none.
-fn openBuiltData(gpa: std.mem.Allocator, io: std.Io) ?std.Io.Dir {
-    const exe_dir = std.process.executableDirPathAlloc(io, gpa) catch return null;
-    defer gpa.free(exe_dir);
-    const path = std.Io.Dir.path.join(gpa, &.{ exe_dir, "..", "data" }) catch return null;
-    defer gpa.free(path);
-    return std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |err| {
-        core.log.warn(.client, "no built data at {s}: {t}", .{ path, err });
-        return null;
-    };
-}
-
 fn openUserData(gpa: std.mem.Allocator, io: std.Io) ?std.Io.Dir {
     const path = platform.paths.userData(gpa) catch return null;
     defer gpa.free(path);
