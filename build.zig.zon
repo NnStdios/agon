@@ -54,6 +54,10 @@
             .url = "git+https://github.com/allyourcodebase/harfbuzz/#05ce8b245b7744da623e5a6fef309c8e9ace09f3",
             .hash = "harfbuzz-14.4.0-Ip1VAiYQAACn-VyaB8b0cfn4QvbblcAz270gTKMGrL1l",
         },
+        .zlua = .{
+            .url = "git+https://github.com/natecraddock/ziglua#bf2fb9abc166864e5ddc77c76bf009471139f6a7",
+            .hash = "zlua-0.1.0-hGRpC7KqBQCJQLGzzzGXersJaMRLXkiuRABoxD5zebHf",
+        },
     },
     .minimum_zig_version = "0.17.0",
     .paths = .{""},
