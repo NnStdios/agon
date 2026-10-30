@@ -10,6 +10,7 @@ const ClipStack = @import("ClipStack.zig");
 const ClippedText = @import("ClippedText.zig");
 const GlyphAtlas = @import("font/GlyphAtlas.zig");
 const Shaper = @import("font/Shaper.zig");
+const TextMeasure = @import("font/TextMeasure.zig");
 const text = @import("font/text.zig");
 
 const DrawList = renderer.DrawList;
@@ -76,13 +77,19 @@ fn drawText(list: *DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas, shaper
 }
 
 /// Draws a `ClippedText` cut to `box` within the current clip, then puts
-/// the current clip back.
+/// the current clip back. Text that fits its box is drawn without a clip
+/// of its own, since each clip change splits the draw list's batches.
 fn drawClippedText(list: *DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas, shaper: *Shaper, clips: *ClipStack, box: Rect, data: zclay.CustomRenderData) GlyphAtlas.Error!void {
     const clipped: *const ClippedText = @ptrCast(@alignCast(data.custom_data orelse return));
+    const style: text.Style = .{ .face = clipped.face, .size = std.math.clamp(clipped.size, 1, text.max_size), .color = clipped.color };
+    const origin: [2]f32 = .{ box.x - clipped.offset, box.y };
+    const measured = (TextMeasure{ .shaper = shaper }).measure(style.face, style.size, clipped.text);
+    if (clipped.offset == 0 and measured.width <= box.width and measured.height <= box.height) {
+        return text.draw(list, gfx, atlas, shaper, style, clipped.text, origin);
+    }
     list.setClip(clips.push(box));
     defer list.setClip(clips.pop());
-    const style: text.Style = .{ .face = clipped.face, .size = std.math.clamp(clipped.size, 1, text.max_size), .color = clipped.color };
-    try text.draw(list, gfx, atlas, shaper, style, clipped.text, .{ box.x - clipped.offset, box.y });
+    try text.draw(list, gfx, atlas, shaper, style, clipped.text, origin);
 }
 
 fn drawImage(list: *DrawList, box: Rect, image: zclay.ImageRenderData, corner_power: f32) std.mem.Allocator.Error!void {
