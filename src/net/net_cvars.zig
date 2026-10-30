@@ -11,6 +11,8 @@ const Connection = @import("Connection.zig");
 const ClientConnection = @import("ClientConnection.zig");
 const Listener = @import("Listener.zig");
 const LossyTransport = @import("LossyTransport.zig");
+const Prediction = @import("Prediction.zig");
+const InputLead = @import("InputLead.zig");
 const ReliableQueue = @import("ReliableQueue.zig");
 const Duration = std.Io.Duration;
 
@@ -103,6 +105,35 @@ pub fn registerClient(reg: *CvarRegistry) CvarRegistry.Error!void {
         .min = 1,
         .max = 60,
     });
+
+    const prediction: Prediction.Params = .{};
+    _ = try reg.register(.{
+        .name = "net_prediction_smoothing_seconds",
+        .description = "Time a correction from the server takes to fade out of your own view; 0 shows it at once",
+        .flags = .initOne(.client),
+        .default = .{ .floating = prediction.smoothing_seconds },
+        .min = 0,
+        .max = 1,
+        .step = 0.01,
+    });
+    _ = try reg.register(.{
+        .name = "net_prediction_snap_distance",
+        .description = "Corrections farther than this are shown at once instead of faded, m",
+        .flags = .initOne(.client),
+        .default = .{ .floating = prediction.snap_distance },
+        .min = 0,
+        .max = 100,
+        .step = 0.1,
+    });
+    const lead: InputLead.Params = .{};
+    _ = try reg.register(.{
+        .name = "net_input_lead_extra_ticks",
+        .description = "Ticks your input is sent ahead beyond the round trip; raise it if your input arrives late",
+        .flags = .initOne(.client),
+        .default = .{ .integer = lead.extra_ticks },
+        .min = 0,
+        .max = 32,
+    });
 }
 
 /// Cvars only the server reads.
@@ -134,6 +165,19 @@ pub fn clientParams(reg: *const CvarRegistry) ReadError!ClientConnection.Params 
         .request_interval = .fromMilliseconds(try integer(reg, "net_connect_request_interval_milliseconds")),
         .connect_timeout = .fromNanoseconds(@intFromFloat(try float(reg, "net_connect_timeout_seconds") * std.time.ns_per_s)),
     };
+}
+
+/// Reads the prediction cvars `registerClient` made.
+pub fn predictionParams(reg: *const CvarRegistry) ReadError!Prediction.Params {
+    return .{
+        .smoothing_seconds = @floatCast(try float(reg, "net_prediction_smoothing_seconds")),
+        .snap_distance = @floatCast(try float(reg, "net_prediction_snap_distance")),
+    };
+}
+
+/// Reads the input lead cvars `registerClient` made.
+pub fn inputLeadParams(reg: *const CvarRegistry) ReadError!InputLead.Params {
+    return .{ .extra_ticks = @intCast(try integer(reg, "net_input_lead_extra_ticks")) };
 }
 
 /// Reads the cvars `registerServer` made.
@@ -179,6 +223,8 @@ test "params read back from freshly registered cvars equal the structs' defaults
     try registerServer(&reg);
     try testing.expectEqual(ClientConnection.Params{}, try clientParams(&reg));
     try testing.expectEqual(Listener.Params{}, try listenerParams(&reg));
+    try testing.expectEqual(Prediction.Params{}, try predictionParams(&reg));
+    try testing.expectEqual(InputLead.Params{}, try inputLeadParams(&reg));
     var options: LossyTransport.Options = .{ .seed = 7 };
     try readFakeNetwork(&reg, &options);
     try testing.expectEqual(LossyTransport.Options{ .seed = 7 }, options);

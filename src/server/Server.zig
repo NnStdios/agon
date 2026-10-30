@@ -32,8 +32,11 @@ inputs: []?sim.InputCommand,
 /// The world after the latest tick, encoded for each client.
 snapshot: net.Snapshot = .empty,
 connection_params: net.Connection.Params,
-/// The encoded `handshake.Welcome` every new connection gets first.
-welcome: []u8,
+/// The map every `handshake.Welcome` names; owned.
+map_name: []u8,
+/// Room to encode each new connection's `handshake.Welcome`, which names
+/// its player; owned.
+welcome_buffer: *[net.handshake.Welcome.size_max]u8,
 buffer: [Transport.max_packet_size]u8 = undefined,
 
 /// Settings fixed for the server's lifetime.
@@ -76,10 +79,11 @@ pub fn init(
     now: Timestamp,
     config: Config,
 ) InitError!Server {
-    var welcome_buffer: [net.handshake.Welcome.size_max]u8 = undefined;
-    const welcome = try (net.handshake.Welcome{ .tick_rate = config.tick_rate_hz, .map_name = config.map_name, .modules = &.{} }).encode(&welcome_buffer);
-    const welcome_copy = try gpa.dupe(u8, welcome);
-    errdefer gpa.free(welcome_copy);
+    const welcome_buffer = try gpa.create([net.handshake.Welcome.size_max]u8);
+    errdefer gpa.destroy(welcome_buffer);
+    _ = try welcomeFor(config.tick_rate_hz, config.map_name, 0).encode(welcome_buffer);
+    const map_name = try gpa.dupe(u8, config.map_name);
+    errdefer gpa.free(map_name);
 
     var world: sim.World = try .init(gpa, .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement });
     errdefer world.deinit();
@@ -100,8 +104,13 @@ pub fn init(
         .clients = clients,
         .inputs = inputs,
         .connection_params = config.connection,
-        .welcome = welcome_copy,
+        .map_name = map_name,
+        .welcome_buffer = welcome_buffer,
     };
+}
+
+fn welcomeFor(tick_rate: u16, map_name: []const u8, id: sim.PlayerId) net.handshake.Welcome {
+    return .{ .tick_rate = tick_rate, .player_id = id, .map_name = map_name, .modules = &.{} };
 }
 
 /// Disconnects nobody; call `disconnectAll` first for a clean shutdown.
@@ -111,7 +120,8 @@ pub fn deinit(server: *Server) void {
     server.gpa.free(server.inputs);
     server.snapshot.deinit(server.gpa);
     server.world.deinit();
-    server.gpa.free(server.welcome);
+    server.gpa.free(server.map_name);
+    server.gpa.destroy(server.welcome_buffer);
 }
 
 pub const StepError = Transport.ReceiveError || std.mem.Allocator.Error;
@@ -187,7 +197,10 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
     const state = server.world.ecs.get(server.world.players[id].?.entity, .player_state).?; // `addPlayer` adds it
     state.position = server.spawn_position;
 
-    var server_connection = net.ServerConnection.init(server.gpa, server.transport, accepted, now, server.welcome, server.connection_params) catch |err| switch (err) {
+    const tick_rate: u16 = @intCast(server.world.tick_rate_hz);
+    const welcome = welcomeFor(tick_rate, server.map_name, id).encode(server.welcome_buffer) catch
+        unreachable; // `init` encoded it with another id, which cannot change the outcome
+    var server_connection = net.ServerConnection.init(server.gpa, server.transport, accepted, now, welcome, server.connection_params) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.MessageTooLarge => unreachable, // `Welcome.size_max` fits a reliable message
     };
@@ -376,6 +389,11 @@ test "two clients connect, receive the welcome, and decode snapshots holding bot
         try testing.expectEqual(2, newest.entries.items.len);
     }
     try testing.expectEqual(2, game.server.playerCount());
+    const ids = [2]sim.PlayerId{ game.clients[0].?.welcome.?.player_id, game.clients[1].?.welcome.?.player_id };
+    try testing.expect(ids[0] != ids[1]);
+    for (ids, game.ends[0..2]) |id, end_point| {
+        try testing.expect(game.server.clients[id].?.server_connection.connection.remote.eql(&end_point.address));
+    }
 }
 
 test "a client past the last slot is refused as full, and gets in once a slot frees up" {

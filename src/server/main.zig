@@ -237,6 +237,7 @@ fn randomSeed(io: std.Io) u64 {
 test {
     _ = Server;
     _ = @import("InputReceiver.zig");
+    _ = @import("prediction_tests.zig");
     _ = ConsoleInput;
     _ = TickClock;
     _ = identity_file;

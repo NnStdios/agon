@@ -152,6 +152,37 @@ pub fn quantized(replicated: Replicated) BitWriter.Error!Replicated {
     return result;
 }
 
+/// Whether two values of a replicated component agree as closely as the
+/// wire can tell: each float within one quantization step, everything else
+/// equal. One step, not half: a client that started from a received value
+/// is up to half a step off the server, and the next value received is too.
+pub fn withinOneStep(comptime component: Ecs.Component, a: Ecs.Value(component), b: Ecs.Value(component)) bool {
+    const name = @tagName(component);
+    if (!@hasField(Encodings, name)) @compileError(name ++ " does not replicate");
+    return valuesWithinOneStep(Ecs.Value(component), @field(encodings, name), a, b);
+}
+
+fn valuesWithinOneStep(comptime T: type, comptime encoding: Encoding(T), a: T, b: T) bool {
+    switch (@typeInfo(T)) {
+        .bool, .int => return a == b,
+        .float => {
+            const step: f32 = switch (encoding) {
+                .fixed => |fixed| fixed.step,
+                .range => |range| (range.max - range.min) / @as(f32, @floatFromInt((@as(u64, 1) << range.bits) - 1)),
+            };
+            // A little over one step, so rounding in the subtraction cannot turn an agreement into a mismatch.
+            return @abs(a - b) <= step * 1.001;
+        },
+        .@"struct" => |info| {
+            inline for (info.field_names) |field| {
+                if (!valuesWithinOneStep(@FieldType(T, field), @field(encoding, field), @field(a, field), @field(b, field))) return false;
+            }
+            return true;
+        },
+        else => comptime unreachable,
+    }
+}
+
 /// Appends what `new` changes from `base`: per component a bit for whether it
 /// changed, then whether it is present, then per field a bit for whether it
 /// changed and the new value. A component `base` lacks counts from zero.
@@ -334,6 +365,28 @@ test "floats come back within half a step, zero and the ends of a share exact, t
     exact.velocity = state.velocity;
     exact.landing_slowdown_pending = state.landing_slowdown_pending;
     try testing.expectEqual(state, exact);
+}
+
+test "states agree within one step of each float and exactly elsewhere" {
+    const a: sim.PlayerState = .{ .position = .{ .x = 1, .y = 2, .z = 3 }, .velocity = .{ .x = -4, .y = 0, .z = 0 }, .crouch_amount = 0.5 };
+    var b = a;
+    b.position.x += 1.0 / 1024.0;
+    b.velocity.x -= 1.0 / 256.0;
+    b.crouch_amount += 1.0 / 1023.0;
+    try testing.expect(withinOneStep(.player_state, a, b));
+
+    var far = b;
+    far.position.z += 1.5 / 1024.0;
+    try testing.expect(!withinOneStep(.player_state, a, far));
+    far = b;
+    far.crouch_amount += 0.5 / 1023.0;
+    try testing.expect(!withinOneStep(.player_state, a, far));
+    far = b;
+    far.jump_buffer.ticks_left = 1;
+    try testing.expect(!withinOneStep(.player_state, a, far));
+    far = b;
+    far.on_ground = true;
+    try testing.expect(!withinOneStep(.player_state, a, far));
 }
 
 test "values past the range clamp to its ends and NaN is refused" {

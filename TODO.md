@@ -358,7 +358,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: fill `Server.inputs` from each client's packets; `Server.receiveAll` drops their unreliable bytes and reliable messages for now.
   - Done when: tests: a lost packet loses no input; duplicates ignored; late commands handled by a documented rule.
 
-- [ ] **5.10 Client prediction and reconciliation** `PLAN FIRST`
+- [x] **5.10 Client prediction and reconciliation** `PLAN FIRST`
   - Files: `src/client/Prediction.zig`.
   - Do: the client predicts the local player with `PlayerMover`; on each server snapshot it compares state at the acked tick and, on mismatch, rewinds and re-simulates unacknowledged inputs. Small corrections are smoothed.
   - Do: push each tick's command into a `net.InputSender` and send its packet, with `DeltaReader.newest_tick`, as the unreliable part of the client's packets; give commands ticks far enough ahead of the server's that they arrive before their tick runs (the server's `InputReceiver` only carries a late command's presses over).
@@ -377,6 +377,8 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: singleplayer starts an in-process server over the loopback transport and connects to it, using the same code path as multiplayer. `LoopbackTransport` is not thread-safe: if the server runs on its own thread, guard its queues with a mutex.
   - Do: the settings screen's Movement tab (4B.4) changes the local server's `sv_` cvars in singleplayer, and shows them read-only while connected to a remote server.
   - Do: register `net.net_cvars.registerShared` and `registerClient` in the client, put them on a settings tab (the client test wants every cvar on one), build `ClientConnection.Params` with `net_cvars.clientParams`, and wrap the client's transport in a `LossyTransport` driven by `net_cvars.readFakeNetwork`, as `src/server/main.zig` does.
+  - Do: drive the client's own player through `net.Prediction` and `net.InputLead` as `TestGame` in `src/server/prediction_tests.zig` does (reconcile each decoded snapshot, `InputLead.step` each tick, push and send the commands), with params from `net_cvars.predictionParams` and `inputLeadParams`; tick at the `Welcome`'s tick rate, draw from `Prediction.eye`, call `Prediction.smooth` each frame, and remove `src/client/LocalPlayer.zig`.
+  - Do: send the server's `MovementParams` to each client (in the `Welcome`, and again whenever an `sv_` movement cvar changes) and predict with them, so prediction follows the server's rules instead of the client's own `sv_` cvars.
   - Done when: singleplayer works with no sockets opened.
 
 - [ ] **5.13 Lag compensation and hitscan**

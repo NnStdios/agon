@@ -270,7 +270,7 @@ const ServerConnection = @import("ServerConnection.zig");
 const atMilliseconds = @import("TestLink.zig").atMilliseconds;
 
 const test_modules = [_]handshake.Welcome.Module{.{ .id = "base", .hash = @splat(0x5A) }};
-const test_welcome: handshake.Welcome = .{ .tick_rate = 128, .map_name = "de_test", .modules = &test_modules };
+const test_welcome: handshake.Welcome = .{ .tick_rate = 128, .player_id = 0, .map_name = "de_test", .modules = &test_modules };
 
 /// A listener and one client slot, as the dedicated server will route them.
 const TestServer = struct {

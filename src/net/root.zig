@@ -71,6 +71,12 @@ pub const DeltaReader = @import("replication/DeltaReader.zig");
 /// The client's recent input commands and the packets that carry them.
 pub const InputSender = @import("InputSender.zig");
 
+/// Predicting the client's own player and correcting it from snapshots.
+pub const Prediction = @import("Prediction.zig");
+
+/// Picks the client's command ticks, about a round trip ahead of the server's.
+pub const InputLead = @import("InputLead.zig");
+
 /// The cvars that tune connections, and the params read from them.
 pub const net_cvars = @import("net_cvars.zig");
 
@@ -79,7 +85,7 @@ pub const Mirrors = @import("replication/Mirrors.zig");
 
 /// The version of every on-wire format; bump it on any change. The handshake
 /// refuses a mismatch and packet authentication binds it.
-pub const protocol_version: u32 = 4;
+pub const protocol_version: u32 = 5;
 
 test {
     _ = @import("Transport.zig");
@@ -107,4 +113,6 @@ test {
     _ = @import("replication/Mirrors.zig");
     _ = @import("net_cvars.zig");
     _ = @import("InputSender.zig");
+    _ = @import("Prediction.zig");
+    _ = @import("InputLead.zig");
 }
