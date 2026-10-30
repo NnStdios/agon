@@ -5,6 +5,8 @@ const std = @import("std");
 const Entity = @import("ecs/Entity.zig").Entity;
 const InputCommand = @import("InputCommand.zig").InputCommand;
 const components = @import("components.zig");
+const Event = @import("events.zig").Event;
+const EventRecord = @import("events.zig").Record;
 const CollisionWorld = @import("physics").CollisionWorld;
 const MovementParams = @import("MovementParams.zig");
 const PlayerMover = @import("movement/PlayerMover.zig");
@@ -49,6 +51,10 @@ tick_rate_hz: u32,
 movement: MovementParams,
 /// One entry per slot, indexed by `PlayerId`; null when the slot is free.
 players: []?Player,
+/// What happened since the last `clearEvents`, oldest first. Its capacity
+/// always covers one `player_left` per player present, so `removePlayer`
+/// cannot fail.
+events: std.ArrayList(EventRecord) = .empty,
 
 /// An empty world with `config.max_players` free slots.
 pub fn init(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!World {
@@ -68,6 +74,12 @@ pub fn init(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!Worl
 pub fn deinit(world: *World) void {
     world.ecs.deinit();
     world.gpa.free(world.players);
+    world.events.deinit(world.gpa);
+}
+
+/// Forgets the events recorded so far; call once they have been handled.
+pub fn clearEvents(world: *World) void {
+    world.events.clearRetainingCapacity();
 }
 
 /// Length of one tick in seconds.
@@ -77,23 +89,40 @@ pub fn tickSeconds(world: *const World) f32 {
 
 /// Takes the lowest free player slot and creates the player's entity, with
 /// its `player_state` at the origin and airborne; move it to a spawn point.
-pub fn addPlayer(world: *World) (Ecs.AddError || error{WorldFull})!PlayerId {
+/// Records `player_joined`.
+pub fn addPlayer(world: *World) (Ecs.AddError || std.mem.Allocator.Error || error{WorldFull})!PlayerId {
     const id: PlayerId = for (world.players, 0..) |player, i| {
         if (player == null) break @intCast(i);
     } else return error.WorldFull;
+    try world.events.ensureTotalCapacity(world.gpa, world.events.items.len + world.playerCount() + 2);
     const entity = try world.ecs.create();
     errdefer world.ecs.destroy(entity);
     try world.ecs.add(entity, .player, id);
     try world.ecs.add(entity, .player_state, .{});
     world.players[id] = .{ .entity = entity };
+    world.record(.{ .player_joined = .{ .player = id, .entity = entity } });
     return id;
 }
 
-/// Frees the slot and destroys its entity; nothing happens for a free slot.
+/// Frees the slot and destroys its entity, recording `player_left`;
+/// nothing happens for a free slot.
 pub fn removePlayer(world: *World, id: PlayerId) void {
     const player = world.players[id] orelse return;
     world.ecs.destroy(player.entity);
     world.players[id] = null;
+    world.record(.{ .player_left = .{ .player = id } });
+}
+
+/// Players in the world now.
+pub fn playerCount(world: *const World) usize {
+    var count: usize = 0;
+    for (world.players) |player| count += @intFromBool(player != null);
+    return count;
+}
+
+/// Appends into the room `addPlayer` reserved.
+fn record(world: *World, event: Event) void {
+    world.events.appendAssumeCapacity(.{ .tick = world.tick_count, .event = event });
 }
 
 /// Advances one fixed step. `inputs[id]` is player `id`'s command for this
@@ -196,4 +225,30 @@ test "each tick moves players by their command and the configured movement" {
     const idle_state = world.ecs.get(world.players[idle].?.entity, .player_state).?;
     try testing.expectEqual(0, idle_state.position.z);
     try testing.expect(idle_state.on_ground);
+}
+
+test "joins and leaves are recorded with their tick until cleared, and leaving never needs memory" {
+    var world = try World.init(testing.allocator, .{ .max_players = 3 });
+    defer world.deinit();
+    var collision: CollisionWorld = .init(testing.allocator);
+    defer collision.deinit();
+    const a = try world.addPlayer();
+    const entity = world.players[a].?.entity;
+    var inputs: [3]?InputCommand = @splat(null);
+    world.tick(&inputs, &collision);
+    const b = try world.addPlayer();
+    _ = try world.addPlayer();
+    world.clearEvents();
+    world.removePlayer(a);
+    world.removePlayer(b);
+    world.removePlayer(b);
+    try testing.expectEqual(2, world.events.items.len);
+    try testing.expectEqual(EventRecord{ .tick = 1, .event = .{ .player_left = .{ .player = a } } }, world.events.items[0]);
+    try testing.expectEqual(b, world.events.items[1].event.player_left.player);
+
+    world.clearEvents();
+    const again = try world.addPlayer();
+    try testing.expectEqual(a, again);
+    try testing.expectEqual(EventRecord{ .tick = 1, .event = .{ .player_joined = .{ .player = a, .entity = world.players[a].?.entity } } }, world.events.items[0]);
+    try testing.expect(!world.players[a].?.entity.eql(entity));
 }

@@ -3,6 +3,7 @@ const core = @import("core");
 const sim = @import("sim");
 const net = @import("net");
 const physics = @import("physics");
+const modules = @import("modules");
 const log = core.log;
 const InputReceiver = @import("InputReceiver.zig");
 const Transport = net.Transport;
@@ -48,6 +49,9 @@ interpolation: net.Interpolation.Bounds,
 /// Room to encode each new connection's `handshake.Welcome`, which names
 /// its player; owned.
 welcome_buffer: *[net.handshake.Welcome.size_max]u8,
+/// The module scripts run after each world tick, given the tick's events;
+/// borrowed, and pointing at `world`. Null runs no scripts.
+scripts: ?*modules.Host = null,
 buffer: [Transport.max_packet_size]u8 = undefined,
 
 /// Settings fixed for the server's lifetime.
@@ -163,7 +167,7 @@ pub fn deinit(server: *Server) void {
 pub const StepError = Transport.ReceiveError || std.mem.Allocator.Error;
 
 /// Runs one tick at `now`: takes in every waiting datagram, advances the
-/// world, sends each client its snapshot, and drops clients whose
+/// world, runs the scripts, sends each client its snapshot, and drops clients whose
 /// connection closed. Fails only when the transport or memory does.
 pub fn step(server: *Server, now: Timestamp) StepError!void {
     try server.receiveAll(now);
@@ -171,6 +175,8 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
         input.* = if (slot.*) |*client| client.inputs.take() else null;
     }
     server.world.tick(server.inputs, server.collision);
+    if (server.scripts) |host| host.tick();
+    server.world.clearEvents();
     try server.snapshot.capture(server.gpa, &server.world);
     server.hitboxes.record(&server.world);
     for (server.clients, 0..) |*slot, id| {

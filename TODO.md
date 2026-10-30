@@ -453,7 +453,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: drop or redirect the base library's `print`, `dofile`, `loadfile`, and `load` that `LuaRuntime.openLibraries` opens.
   - Done when: tests prove a script cannot reach the filesystem or OS, an infinite loop is stopped by the budget, and a memory bomb is stopped.
 
-- [ ] **6.5 Module events and game hooks**
+- [x] **6.5 Module events and game hooks**
   - Files: `src/modules/Events.zig`, `src/sim/events.zig`.
   - Do: the sim emits events (player spawned, damaged, tick, round start, etc.) through the module system; modules register handlers and create entities/components. Scripts run on the server; note which hooks the client may run later but do not build client scripting.
   - Do: have the dedicated server and `LocalServer` scan the game's and the user's module folders with `ModuleManager.scanDirectory`, resolve the modules the server config names, and mount them.
@@ -566,6 +566,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 - [ ] **9.4 Health, damage, respawn module**
   - Files: `modules/health/`.
   - Do: health, damage events, death, and respawn at spawn entities defined by the map.
+  - Do: add the damage and death events other modules subscribe to (a host API way for one module to raise an event others handle), with their arguments in `doc/HOST_API.md`.
   - Done when: a death-and-respawn loop works for multiple players.
 
 - [ ] **9.5 Grenades: throwing and physics**
@@ -582,6 +583,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 - [ ] **9.7 Competitive mode: teams and round state**
   - Files: `modules/competitive/`.
   - Do: teams, spawn selection by team, round state machine (freeze, live, ended), round timer.
+  - Do: raise round start and round end as events other modules can subscribe to, documented in `doc/HOST_API.md`.
   - Done when: a round cycles through its states; state machine tests where it is data-driven.
 
 - [ ] **9.8 Competitive mode: win conditions and scoring**

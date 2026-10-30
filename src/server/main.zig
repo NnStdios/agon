@@ -27,6 +27,8 @@ const data_folder = "server_data";
 const data_mount_point = "/server";
 /// Config files run at start-up when present: the game tree's, then the data folder's.
 const config_paths = [_][]const u8{ "server.cfg", "server/server.cfg" };
+/// Where modules are installed, in the game tree and in `data_folder`.
+const modules_folder = "modules";
 /// The map every server runs until real maps load.
 const map_name = "test_level";
 
@@ -84,7 +86,11 @@ pub fn main(init: std.process.Init) u8 {
     };
     core.log.info(.server, "identity key fingerprint {s}", .{net.key_exchange.fingerprint(identity.public_key)});
 
-    return run(gpa, io, &cvars, &commands, &stdout, identity, &quit_requested) catch |err| {
+    const module_folders = [_]modules.ServerScripts.Folder{
+        .{ .parent = game_dir, .sub_path = modules_folder },
+        .{ .parent = data_dir, .sub_path = modules_folder },
+    };
+    return run(gpa, io, &cvars, &commands, &stdout, identity, &quit_requested, &module_folders, &vfs) catch |err| {
         core.log.err(.server, "server stopped: {t}", .{err});
         return 1;
     };
@@ -98,6 +104,8 @@ fn run(
     stdout: *std.Io.File.Writer,
     identity: net.key_exchange.KeyPair,
     quit_requested: *const bool,
+    module_folders: []const modules.ServerScripts.Folder,
+    vfs: *core.Vfs,
 ) !u8 {
     const port: u16 = @intCast(cvars.get("sv_port").?.value.integer);
     var socket = net.Socket.open(io, .{ .ip6 = .unspecified(port) }) catch |err| {
@@ -125,6 +133,13 @@ fn run(
         .interest = try net.net_cvars.interestParams(cvars),
     });
     defer server.deinit();
+    var scripts: modules.ServerScripts = undefined;
+    scripts.init(gpa, io, module_folders, vfs, &server.world, cvars) catch |err| {
+        core.log.err(.server, "cannot start the modules sv_modules names: {t}", .{err});
+        return 1;
+    };
+    defer scripts.deinit();
+    server.scripts = &scripts.host;
 
     const console = try gpa.create(ConsoleInput);
     console.* = .init(gpa);
@@ -181,7 +196,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try sim.MovementParams.registerCvars(cvars, .{});
     try net.net_cvars.registerShared(cvars);
     try net.net_cvars.registerServer(cvars);
-    try modules.ScriptRuntime.Limits.registerCvars(cvars);
+    try modules.ServerScripts.registerCvars(cvars);
     _ = try cvars.register(.{
         .name = "sv_port",
         .description = "UDP port the server listens on, over IPv4 and IPv6; read at start-up",

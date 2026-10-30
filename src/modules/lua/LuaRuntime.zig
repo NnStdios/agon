@@ -472,6 +472,38 @@ test "timer and event callbacks run on host ticks, and a failing one does not st
     try testing.expectEqual(0, setup.lua_runtime.modules.items[0].lua.getTop());
 }
 
+test "join and leave handlers get the slot and entity once, before the tick handlers" {
+    var setup: TestSetup = undefined;
+    try setup.init(
+        \\order, joined_slot, left_slot = "", -1, -1
+        \\agon.event_subscribe("tick", function() order = order .. "t" end)
+        \\agon.event_subscribe("player_joined", function(slot, entity)
+        \\  order = order .. "j"
+        \\  joined_slot = slot
+        \\  assert(agon.entity_position(entity).y == 0)
+        \\end)
+        \\agon.event_subscribe("player_left", function(slot) order, left_slot = order .. "l", slot end)
+    );
+    defer setup.deinit();
+
+    try setup.load();
+    _ = try setup.world.addPlayer();
+    const second = try setup.world.addPlayer();
+    setup.host.tick();
+    setup.world.clearEvents();
+    setup.world.removePlayer(second);
+    setup.host.tick();
+    setup.world.clearEvents();
+    setup.host.tick();
+    try testing.expectEqualStrings("", ErrorLog.last);
+    try testing.expectEqual(1, try setup.globalInteger("joined_slot"));
+    try testing.expectEqual(1, try setup.globalInteger("left_slot"));
+    const lua = setup.lua_runtime.modules.items[0].lua;
+    _ = lua.getGlobal("order");
+    defer lua.pop(1);
+    try testing.expectEqualStrings("jjtltt", try lua.toString(-1));
+}
+
 test "a script cannot reach the filesystem, the OS, code loading, or another module's files" {
     var setup: TestSetup = undefined;
     try setup.init(

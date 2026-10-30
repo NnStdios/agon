@@ -47,9 +47,17 @@ Positions and velocities are those of the `player_state` component, the only com
 
 | Event | Arguments | When |
 |-------|-----------|------|
+| `player_joined` | `player: integer`, `entity: entity` | A player took slot `player`; `entity` is theirs and already stands at the spawn point. |
+| `player_left` | `player: integer` | The player in slot `player` left; their entity is already destroyed. |
 | `tick` | - | Once per server tick, after the timers due on that tick. |
 
-Handlers run in the order they subscribed. A handler that raises an error is logged and skipped; the other handlers still run.
+Each server tick runs scripts after the world has moved: first the `player_joined` and `player_left` events since the last tick, in the order they happened, then the timers due, then `tick`. What scripts change on a tick goes out in that tick's snapshot, so an entity created in a handler reaches clients at once. Handlers run in the order they subscribed. A handler that raises an error is logged and skipped; the other handlers still run.
+
+Scripts run on the server only. When client scripting comes, the hooks that make sense there are `tick` (prediction-side effects, HUD animation) and `player_joined`/`player_left` (scoreboard, HUD); the rest of the game stays on the server.
+
+## Loading
+
+The server loads the modules its `sv_modules` cvar names (space-separated ids) plus their dependencies, dependencies first. It looks in the game's `modules/` folder, then in its own data folder's `modules/` (`server_data/modules/` for the dedicated server, the user data folder's `modules/` in singleplayer); when both have a module with the same id, the game's wins. A module that is named but missing, needs the wrong engine API, or whose entry script fails stops the server from starting, with the reason in the log.
 
 ## Limits
 

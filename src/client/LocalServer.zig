@@ -8,11 +8,13 @@ const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
 const net = @import("net");
+const modules = @import("modules");
 const Server = @import("game_server").Server;
 const Timestamp = std.Io.Timestamp;
 
-/// Owns the network, the server, and its world. Initialized in place and
-/// must not move, since endpoints point into the network. Main thread only.
+/// Owns the network, the server, its world, and the modules it runs.
+/// Initialized in place and must not move, since endpoints point into the
+/// network and the scripts into the world. Main thread only.
 pub const LocalServer = @This();
 
 network: net.LoopbackTransport,
@@ -24,13 +26,26 @@ client_end: *net.LoopbackTransport.Endpoint,
 /// a client and a dedicated server that set the same values.
 fake_network: net.LossyTransport,
 server: Server,
+/// Only the server's modules, apart from the client's VFS, so what the
+/// server mounts never changes what the client reads.
+vfs: core.Vfs,
+scripts: modules.ServerScripts,
 
 /// The map singleplayer runs until real maps load.
 const map_name = "test_level";
 
 /// Starts a one-player server on the level `collision` describes, which
-/// must outlive it, with the tick rate and rules from `cvars`.
-pub fn init(local: *LocalServer, gpa: std.mem.Allocator, io: std.Io, collision: net.ServerSession.Collision, now: Timestamp, cvars: *const core.CvarRegistry) !void {
+/// must outlive it, with the tick rate and rules from `cvars` and the
+/// modules `sv_modules` names, found in `module_folders`.
+pub fn init(
+    local: *LocalServer,
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    collision: net.ServerSession.Collision,
+    now: Timestamp,
+    cvars: *const core.CvarRegistry,
+    module_folders: []const modules.ServerScripts.Folder,
+) !void {
     local.network = .init(gpa);
     errdefer local.network.deinit();
     local.server_end = try local.network.open();
@@ -46,9 +61,16 @@ pub fn init(local: *LocalServer, gpa: std.mem.Allocator, io: std.Io, collision: 
         .movement = try sim.MovementParams.fromCvars(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),
     });
+    errdefer local.server.deinit();
+    local.vfs = .init(gpa);
+    errdefer local.vfs.deinit();
+    try local.scripts.init(gpa, io, module_folders, &local.vfs, &local.server.world, cvars);
+    local.server.scripts = &local.scripts.host;
 }
 
 pub fn deinit(local: *LocalServer) void {
+    local.scripts.deinit();
+    local.vfs.deinit();
     local.server.deinit();
     local.fake_network.deinit();
     local.network.deinit();
@@ -90,10 +112,11 @@ test "singleplayer connects over the loopback network, walks, and follows a chan
     try sim.MovementParams.registerCvars(&cvars, .{});
     try net.net_cvars.registerShared(&cvars);
     try net.net_cvars.registerClient(&cvars);
+    try modules.ServerScripts.registerCvars(&cvars);
     var level = try sim.TestLevel.init(testing.allocator);
     defer level.deinit();
     var local: LocalServer = undefined;
-    try local.init(testing.allocator, testing.io, &level.collision, .zero, &cvars);
+    try local.init(testing.allocator, testing.io, &level.collision, .zero, &cvars, &.{});
     defer local.deinit();
     var session: net.ServerSession = try .init(testing.allocator, testing.io, local.client_end.transport(), local.server_end.address, local.identity(), &level.collision, .zero, .{});
     defer session.deinit();

@@ -59,6 +59,11 @@ pub const Value = union(enum) {
 pub const Event = enum {
     /// Once per server tick, after the timers due that tick; no arguments.
     tick,
+    /// A player took a slot and stands at the spawn point; arguments: the
+    /// slot (`integer`) and the player's `entity`.
+    player_joined,
+    /// A player left and their entity is destroyed; argument: the slot (`integer`).
+    player_left,
 };
 
 /// Every way a host function can refuse a call; a runtime raises it as a

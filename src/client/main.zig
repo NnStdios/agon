@@ -5,6 +5,7 @@ const platform = @import("platform");
 const renderer = @import("renderer");
 const sim = @import("sim");
 const net = @import("net");
+const modules = @import("modules");
 const ui = @import("ui");
 const Bindings = @import("Bindings.zig");
 const Camera = @import("Camera.zig");
@@ -47,6 +48,9 @@ const default_config_path = "default.cfg";
 
 /// Run at startup when present in the game tree.
 const autoexec_path = "autoexec.cfg";
+
+/// Where modules are installed, in the game tree and in the user data folder.
+const modules_folder = "modules";
 
 pub fn main(init: std.process.Init) u8 {
     const io = init.io;
@@ -156,7 +160,11 @@ pub fn main(init: std.process.Init) u8 {
     var events: std.ArrayList(platform.InputEvent) = .empty;
     defer events.deinit(gpa);
     var local_server: LocalServer = undefined;
-    local_server.init(gpa, io, &level.collision, std.Io.Timestamp.now(io, .awake), &cvars) catch |err| {
+    var module_folders: std.ArrayList(modules.ServerScripts.Folder) = .empty;
+    defer module_folders.deinit(gpa);
+    module_folders.append(gpa, .{ .parent = game_dir, .sub_path = modules_folder }) catch return outOfMemory();
+    if (user_data) |dir| module_folders.append(gpa, .{ .parent = dir, .sub_path = modules_folder }) catch return outOfMemory();
+    local_server.init(gpa, io, &level.collision, std.Io.Timestamp.now(io, .awake), &cvars, module_folders.items) catch |err| {
         core.log.err(.client, "starting the local server failed: {t}", .{err});
         return 1;
     };
@@ -451,6 +459,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try net.net_cvars.registerClient(cvars);
     try Camera.registerCvars(cvars);
     try StatsOverlay.registerCvars(cvars);
+    try modules.ServerScripts.registerCvars(cvars);
     _ = try cvars.register(.{
         .name = "mouse_capture",
         .description = "Hide the cursor and turn the view with raw mouse motion while the console is closed",

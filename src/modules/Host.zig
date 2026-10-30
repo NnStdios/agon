@@ -11,6 +11,7 @@ const Vec3 = core.math.Vec3;
 const Manifest = @import("Manifest.zig");
 const ScriptRuntime = @import("ScriptRuntime.zig");
 const host_api = @import("host_api.zig");
+const sim_events = @import("sim_events.zig");
 const Callback = host_api.Callback;
 const Caller = host_api.Caller;
 const Event = host_api.Event;
@@ -141,12 +142,15 @@ pub fn createEntity(host: *Host, caller: Caller) error{OutOfMemory}!sim.Entity {
     return entity;
 }
 
-/// Runs one tick of scripts: refills the runtimes' budgets, fires the timers
-/// due, then the `tick` handlers. Call once per world tick. A failing
-/// callback is reported by its runtime and does not stop the others.
+/// Runs one tick of scripts: refills the runtimes' budgets, hands the
+/// handlers the events the world recorded, fires the timers due, then the
+/// `tick` handlers. Call once after each world tick, then clear the world's
+/// events. A failing callback is reported by its runtime and does not stop
+/// the others.
 pub fn tick(host: *Host) void {
     host.ticks += 1;
     for (host.runtimes.items) |runtime| runtime.beginTick();
+    for (host.world.events.items) |record| sim_events.dispatch(host, record.event);
     while (host.timers.items.len > 0 and host.timers.items[0].fire_tick <= host.ticks) {
         const timer = host.timers.orderedRemove(0);
         host.recordOf(timer.caller).timers -= 1;

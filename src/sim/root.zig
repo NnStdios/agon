@@ -13,6 +13,9 @@ pub const World = @import("World.zig").World;
 /// One player's input for one tick, with its wire form.
 pub const InputCommand = @import("InputCommand.zig").InputCommand;
 
+/// What happened in the world, as plain data stamped with its tick.
+pub const events = @import("events.zig");
+
 /// Index of a player slot in the `World`.
 pub const PlayerId = @import("components.zig").PlayerId;
 
