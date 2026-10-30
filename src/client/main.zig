@@ -16,6 +16,7 @@ const PauseMenu = @import("menu/PauseMenu.zig");
 const Settings = @import("menu/Settings.zig");
 const settings_tabs = @import("menu/settings_tabs.zig");
 const console_keys = @import("console_keys.zig");
+const user_config = @import("user_config.zig");
 
 // The client wires every layer; keep each root in the compilation so a layer
 // is never silently pruned (which would also drop its link requirements).
@@ -37,7 +38,7 @@ const max_catch_up_ticks = 8;
 /// The colour the window clears to: the sky behind the 3D scene.
 const clear_color: renderer.DrawList.Color = .{ 0.18, 0.26, 0.4, 1.0 };
 
-/// The game's default key bindings, run at startup before `autoexec_path`.
+/// The game's default key bindings, run at startup before the saved settings and `autoexec_path`.
 const default_config_path = "default.cfg";
 
 /// Run at startup when present in the game tree.
@@ -54,13 +55,29 @@ pub fn main(init: std.process.Init) u8 {
     defer console.deinit();
     core.log.info(.client, "agon client starting", .{});
 
-    // Window and first frame come before anything else, so the window shows early.
-    var window = platform.Window.init(.{}) catch return 1;
-    defer window.deinit();
-    const window_created = std.Io.Timestamp.now(io, .awake);
-
+    // The game tree is the working directory for now, as on the server.
+    var game_dir = std.Io.Dir.cwd().openDir(io, ".", .{ .iterate = true }) catch |err| {
+        core.log.err(.client, "cannot open game directory: {}", .{err});
+        return 1;
+    };
+    defer game_dir.close(io);
     var user_data = openUserData(gpa, io);
     defer if (user_data) |*dir| dir.close(io);
+    var game_source = core.Vfs.DirSource{ .io = io, .dir = game_dir };
+    var user_source: core.Vfs.DirSource = undefined;
+    var vfs = core.Vfs.init(gpa);
+    defer vfs.deinit();
+    mountGameAndUserData(&vfs, &game_source, &user_source, user_data, io) catch |err| {
+        core.log.err(.client, "vfs mount failed: {}", .{err});
+        return 1;
+    };
+    const saved_config = user_config.read(&vfs, gpa);
+    defer if (saved_config) |text| gpa.free(text);
+
+    // Window and first frame come before anything slow, so the window shows early.
+    var window = platform.Window.init(savedWindowConfig(gpa, saved_config)) catch return 1;
+    defer window.deinit();
+    const window_created = std.Io.Timestamp.now(io, .awake);
 
     var vulkan_library = platform.VulkanLibrary.init() catch return 1;
     defer vulkan_library.deinit();
@@ -94,19 +111,6 @@ pub fn main(init: std.process.Init) u8 {
     };
     commands.verifyNoShadows() catch return 1;
 
-    // The game tree is the working directory for now, as on the server.
-    var game_dir = std.Io.Dir.cwd().openDir(io, ".", .{ .iterate = true }) catch |err| {
-        core.log.err(.client, "cannot open game directory: {}", .{err});
-        return 1;
-    };
-    defer game_dir.close(io);
-    var dir_source = core.Vfs.DirSource{ .io = io, .dir = game_dir };
-    var vfs = core.Vfs.init(gpa);
-    defer vfs.deinit();
-    vfs.mount("/", dir_source.source()) catch |err| {
-        core.log.err(.client, "vfs mount failed: {}", .{err});
-        return 1;
-    };
     var font = ui.FontFace.init(ui.bundled_font, "bundled") catch return 1;
     defer font.deinit();
     var system_face: ?ui.FontFace = null;
@@ -138,6 +142,7 @@ pub fn main(init: std.process.Init) u8 {
     console.mirror = &stdout.interface;
 
     commands.execute("exec " ++ default_config_path, console.writer());
+    if (saved_config != null) commands.execute("exec " ++ user_config.exec_path, console.writer());
     if (vfs.exists("/" ++ autoexec_path)) commands.execute("exec " ++ autoexec_path, console.writer());
 
     logStartup(start, window_created, first_frame, std.Io.Timestamp.now(io, .awake));
@@ -220,7 +225,11 @@ pub fn main(init: std.process.Init) u8 {
             .default_binds = "exec " ++ default_config_path,
             .desktop = desktop,
         });
-        if (menu_action == .quit) quit = true;
+        switch (menu_action) {
+            .none => {},
+            .settings_closed => saveSettings(&vfs, &cvars, &bindings),
+            .quit => quit = true,
+        }
         console.declare(&layout, bundled_id);
         layout.end(&draw_list, &gfx, &glyphs) catch |err| {
             core.log.err(.client, "drawing the UI failed: {t}", .{err});
@@ -232,7 +241,47 @@ pub fn main(init: std.process.Init) u8 {
         if (!drawn) platform.Clock.sleep(accumulator.nsUntilNextTick());
     }
     core.log.info(.client, "window closed, shutting down", .{});
+    saveSettings(&vfs, &cvars, &bindings);
     return 0;
+}
+
+/// Mounts the game tree at "/" and, when there is one, the user data folder
+/// writable at `user_config.mount_point`. `user_source` must outlive `vfs`.
+fn mountGameAndUserData(vfs: *core.Vfs, game_source: *core.Vfs.DirSource, user_source: *core.Vfs.DirSource, user_data: ?std.Io.Dir, io: std.Io) core.Vfs.Error!void {
+    try vfs.mount("/", game_source.source());
+    const dir = user_data orelse return;
+    user_source.* = .{ .io = io, .dir = dir, .writable = true };
+    try vfs.mount(user_config.mount_point, user_source.source());
+}
+
+/// Saves the settings to the user data folder; a failure is logged and the old file kept.
+fn saveSettings(vfs: *core.Vfs, cvars: *const core.CvarRegistry, bindings: *const Bindings) void {
+    user_config.save(vfs, cvars, bindings) catch |err| {
+        core.log.warn(.client, "saving settings failed: {t}", .{err});
+        return;
+    };
+    core.log.debug(.client, "settings saved", .{});
+}
+
+/// The window mode and size saved in `saved_config`, so the window opens in
+/// them instead of first showing a default windowed frame. Defaults when
+/// nothing is saved; a bad saved value keeps that cvar's default.
+fn savedWindowConfig(gpa: std.mem.Allocator, saved_config: ?[]const u8) platform.Window.Config {
+    const text = saved_config orelse return .{};
+    var cvars = core.CvarRegistry.init(gpa);
+    defer cvars.deinit();
+    var commands = core.CommandRegistry.init(gpa, &cvars);
+    defer commands.deinit();
+    registerWindowCvars(&cvars) catch return .{};
+    // Only the window cvars exist here, so every other line fails quietly.
+    var discard: std.Io.Writer.Discarding = .init(&.{});
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| commands.execute(line, &discard.writer);
+    return .{
+        .mode = @fromBackingInt(@intCast(intCvar(&cvars, "window_mode"))), // range-checked by the cvar
+        .width = @intCast(intCvar(&cvars, "window_width")),
+        .height = @intCast(intCvar(&cvars, "window_height")),
+    };
 }
 
 fn outOfMemory() u8 {
@@ -254,16 +303,8 @@ fn addSystemFont(slot: *?ui.FontFace, fonts: *ui.FontSet, found: ui.SystemFonts.
     return id;
 }
 
-fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
-    try core.CvarRegistry.registerEngineCvars(cvars);
-    try ui.Console.registerCvars(cvars);
-    try sim.MovementParams.registerCvars(cvars, .{});
-    try Camera.registerCvars(cvars);
-    _ = try cvars.register(.{
-        .name = "mouse_capture",
-        .description = "Hide the cursor and turn the view with raw mouse motion while the console is closed",
-        .default = .{ .boolean = true },
-    });
+/// The cvars the window opens with, also read from the saved settings before the window exists.
+fn registerWindowCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     _ = try cvars.register(.{
         .name = "window_mode",
         .description = "Window mode: 0 windowed, 1 borderless fullscreen, 2 exclusive fullscreen",
@@ -286,6 +327,19 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .min = min_window_size,
         .max = max_window_size,
     });
+}
+
+fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
+    try core.CvarRegistry.registerEngineCvars(cvars);
+    try ui.Console.registerCvars(cvars);
+    try sim.MovementParams.registerCvars(cvars, .{});
+    try Camera.registerCvars(cvars);
+    _ = try cvars.register(.{
+        .name = "mouse_capture",
+        .description = "Hide the cursor and turn the view with raw mouse motion while the console is closed",
+        .default = .{ .boolean = true },
+    });
+    try registerWindowCvars(cvars);
     const content = default_scaling.content_size;
     _ = try cvars.register(.{
         .name = "content_width",
@@ -431,7 +485,7 @@ fn intCvar(cvars: *const core.CvarRegistry, name: []const u8) i64 {
 fn openUserData(gpa: std.mem.Allocator, io: std.Io) ?std.Io.Dir {
     const path = platform.paths.userData(gpa) catch return null;
     defer gpa.free(path);
-    return std.Io.Dir.cwd().openDir(io, path, .{}) catch |err| {
+    return std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |err| {
         core.log.warn(.client, "cannot open user data folder {s}: {t}", .{ path, err });
         return null;
     };
@@ -483,6 +537,23 @@ test {
     _ = Settings;
     _ = settings_tabs;
     _ = @import("menu/cvar_row.zig");
+    _ = user_config;
+}
+
+test "the window opens in the saved mode and size, and keeps defaults for bad or missing values" {
+    const gpa = std.testing.allocator;
+    try std.testing.expectEqual(platform.Window.Config{}, savedWindowConfig(gpa, null));
+    const saved =
+        \\# comment
+        \\window_mode 1
+        \\window_width 1600  # trailing comment
+        \\window_height 99999
+        \\bind w "+move_forward"
+    ;
+    const config = savedWindowConfig(gpa, saved);
+    try std.testing.expectEqual(platform.Window.Mode.borderless, config.mode);
+    try std.testing.expectEqual(@as(u32, 1600), config.width);
+    try std.testing.expectEqual(default_window.height, config.height);
 }
 
 test "every client cvar registers, and every number cvar has a range for a slider" {

@@ -100,9 +100,9 @@ String round-trips are exact - including values containing newlines (they
 are escaped, so a crafted `motd` value can't inject extra entries) and
 tricky float bit patterns (`1e300`, denormals, `-0.0`).
 
-Note: this is **string-level only** right now - nothing reads or writes
-the config from disk. The VFS below is the intended source; wiring it up
-(and a VFS write path, which does not exist yet) is noted on step 5.8.
+`saveChanged` writes only the cvars that differ from their default, which
+is what the client's saved settings use (below); the server does not load
+or save configs from disk yet (noted on step 5.8).
 
 ### Virtual filesystem - `src/core/Vfs.zig` + `src/core/vfs_path.zig`
 
@@ -113,9 +113,15 @@ game replaces exactly the files it carries and nothing else. `exists`
 checks every covering mount; `list` returns the sorted, deduplicated
 union across them.
 
-- Mounts go through a `Source` vtable (`read`/`exists`/`list`). Only
-  `DirSource` (a real directory tree) exists today; zip/pack mounts will
-  implement the same interface, and callers won't change.
+- Mounts go through a `Source` vtable (`read`/`exists`/`list`, and an
+  optional `write`). Only `DirSource` (a real directory tree) exists
+  today; zip/pack mounts will implement the same interface, and callers
+  won't change.
+- `write` goes to the newest covering mount that accepts writes. A
+  `DirSource` is read-only unless made `writable`; the client makes only
+  the user data folder writable, mounted at `/user`. Writes stream into a
+  temporary file that is renamed over the old one, so a failed or
+  interrupted save never leaves half a file.
 - `vfs_path.zig` owns the path rules once: `/`-separated, normalised
   (`//` and `.` collapse, `..` cancels but never climbs past the root),
   and `\`, `:`, NUL rejected outright - so Windows separators and drive
@@ -201,9 +207,9 @@ tick-loop design (the registries are not thread-safe).
 
 ## What deliberately does not work yet
 
-- **No config disk I/O**: the VFS exists but nothing loads or saves
-  configs through it yet, and `Vfs` has no write path - both noted on
-  step 5.8.
+- **No server config disk I/O**: the client saves its settings to
+  `config.cfg` in the user data folder, but the server neither loads nor
+  saves a config yet (noted on step 5.8).
 - **No pack/zip mounts**: directory mounts only; the `Source` interface
   is the seam they will slot into.
 - **No real-environment cvar overrides**: `applyEnvMap` exists and is

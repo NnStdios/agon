@@ -60,10 +60,23 @@ pub fn get(self: *const Bindings, key: Key) ?[]const u8 {
     return self.lines.get(key);
 }
 
-/// Registers `bind` and `unbind`; `self` must outlive `commands`.
+/// Registers `bind`, `unbind`, and `unbind_all`; `self` must outlive `commands`.
 pub fn registerCommands(self: *Bindings, commands: *CommandRegistry) CommandRegistry.Error!void {
     try commands.register(.{ .name = "bind", .description = "bind a key to a command, or show it: bind <key> [command]", .handler = cmdBind, .ctx = self });
     try commands.register(.{ .name = "unbind", .description = "remove a key's binding: unbind <key>", .handler = cmdUnbind, .ctx = self });
+    try commands.register(.{ .name = "unbind_all", .description = "remove every key's binding", .handler = cmdUnbindAll, .ctx = self });
+}
+
+/// Writes console lines that rebuild exactly this table when run:
+/// `unbind_all`, then a `bind` line per bound key.
+pub fn save(self: *const Bindings, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    try w.writeAll("unbind_all\n");
+    for (std.enums.values(Key)) |key| {
+        const line = self.get(key) orelse continue;
+        try w.print("bind {t} ", .{key});
+        try core.config_file.writeValue(w, .{ .string = line });
+        try w.writeByte('\n');
+    }
 }
 
 /// Runs the lines bound to the keys in `event`. A key going down runs its
@@ -125,6 +138,12 @@ fn cmdUnbind(_: *CommandRegistry, ctx: ?*anyopaque, args: []const []const u8, ou
     if (args.len != 1) return out.writeAll("usage: unbind <key>\n");
     const key = Key.parse(args[0]) orelse return out.print("unbind: unknown key {s}\n", .{args[0]});
     self.clear(key);
+}
+
+fn cmdUnbindAll(_: *CommandRegistry, ctx: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) CommandRegistry.RunError!void {
+    const self: *Bindings = @ptrCast(@alignCast(ctx.?));
+    if (args.len != 0) return out.writeAll("usage: unbind_all\n");
+    self.clearAll();
 }
 
 /// Counts runs of `+go`, `-go`, and `fire` for the tests below.
@@ -255,4 +274,37 @@ test "Bindings fire once per wheel notch" {
     bindings.handle(.{ .time_ns = 0, .kind = .{ .wheel = .{ .x = 0, .y = -2 } } }, &commands, &discard.writer);
     bindings.handle(.{ .time_ns = 0, .kind = .{ .wheel = .{ .x = 4, .y = 0 } } }, &commands, &discard.writer);
     try std.testing.expectEqual(Probe{ .pressed = 2, .released = 2, .fired = 3 }, probe);
+}
+
+test "saved binds rebuild the same table over different binds, quotes and all" {
+    const gpa = std.testing.allocator;
+    var cvars = core.CvarRegistry.init(gpa);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(gpa, &cvars);
+    defer commands.deinit();
+    var saved = Bindings.init(gpa);
+    defer saved.deinit();
+    try saved.set(.w, "+move_forward");
+    try saved.set(.mouse1, "say \"hi\\ there\"  # not a comment");
+    var text = std.Io.Writer.Allocating.init(gpa);
+    defer text.deinit();
+    try saved.save(&text.writer);
+
+    var loaded = Bindings.init(gpa);
+    defer loaded.deinit();
+    try loaded.registerCommands(&commands);
+    try loaded.set(.s, "+move_back");
+    var output = std.Io.Writer.Allocating.init(gpa);
+    defer output.deinit();
+    var lines = std.mem.splitScalar(u8, text.written(), '\n');
+    while (lines.next()) |line| commands.execute(line, &output.writer);
+
+    try std.testing.expectEqualStrings("", output.written());
+    for (std.enums.values(Key)) |key| {
+        const want = saved.get(key) orelse {
+            try std.testing.expectEqual(@as(?[]const u8, null), loaded.get(key));
+            continue;
+        };
+        try std.testing.expectEqualStrings(want, loaded.get(key).?);
+    }
 }

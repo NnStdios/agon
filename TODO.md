@@ -279,7 +279,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: remove `src/client/menu/WidgetGallery.zig` and its `widget_gallery` command (and its row in `doc/CVARS.md`) once the settings screen uses every widget; screens open the cursor and take key presses from binds as the gallery does in `main.zig`.
   - Done when: every client and movement cvar and every bind can be changed from the menu and applies at once; the human goes through each tab.
 
-- [ ] **4B.5 Saving settings**
+- [x] **4B.5 Saving settings**
   - Files: `src/core/Vfs.zig` (or a writable user-data mount), `src/core/config_file.zig`, `src/client/Bindings.zig`, `src/client/main.zig`.
   - Do: a VFS write path for the user-data directory, writing to a temporary file and renaming it over the old one so a crash never leaves half a config.
   - Do: save the cvars that differ from their defaults, and every bind, to `config.cfg` in the user-data directory when the settings screen closes and on quit; load it after `default.cfg` at startup. Cvars left at their default are not saved, so a new default reaches players.

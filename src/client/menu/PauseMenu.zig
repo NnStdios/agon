@@ -14,8 +14,9 @@ pub const PauseMenu = @This();
 /// Which screen shows.
 pub const Screen = enum { closed, pause, settings };
 
-/// What the caller should do after `declare`.
-pub const Action = enum { none, quit };
+/// What the caller should do after `declare`: `settings_closed` is the
+/// moment to save settings.
+pub const Action = enum { none, settings_closed, quit };
 
 /// Darkens the game behind the menu.
 const backdrop: [4]f32 = .{ 0, 0, 0, 0.45 };
@@ -56,6 +57,13 @@ pub fn isCapturingKey(menu: *const PauseMenu) bool {
 /// a level when no field is being edited (a field takes Escape itself).
 /// Call between `ui.begin` and `ui.end`.
 pub fn declare(menu: *PauseMenu, layout: *Ui, context: Settings.Context) Action {
+    const was_settings = menu.screen == .settings;
+    const action = menu.declareScreen(layout, context);
+    if (action == .none and was_settings and menu.screen != .settings) return .settings_closed;
+    return action;
+}
+
+fn declareScreen(menu: *PauseMenu, layout: *Ui, context: Settings.Context) Action {
     if (menu.screen == .closed) return .none;
     if (std.mem.indexOfScalar(Ui.Key, layout.input.keys, .escape) != null) {
         if (layout.popup != null) {

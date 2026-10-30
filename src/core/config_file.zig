@@ -54,21 +54,32 @@ pub fn loadFromString(reg: *CvarRegistry, text: []const u8) usize {
 /// bytes, including non-ASCII, become spaces - lossy, but a comment never
 /// breaks the line structure).
 pub fn save(reg: *CvarRegistry, w: *std.Io.Writer) std.Io.Writer.Error!void {
-    var it = reg.cvars.iterator();
-    while (it.next()) |entry| {
-        const cvar = entry.value_ptr.*;
+    for (reg.list()) |cvar| {
         if (cvar.flags.contains(.readonly)) continue;
-        try w.writeAll(cvar.name);
-        try w.writeByte(' ');
-        try writeValue(w, cvar.value);
-        if (cvar.description.len > 0) {
-            try w.writeAll("  # ");
-            for (cvar.description) |c| {
-                try w.writeByte(if (std.ascii.isPrint(c)) c else ' ');
-            }
-        }
-        try w.writeByte('\n');
+        try writeEntry(w, cvar);
     }
+}
+
+/// `save`, but only the cvars whose value differs from their default, in
+/// registration order, so a changed default still reaches a saved config.
+pub fn saveChanged(reg: *const CvarRegistry, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    for (reg.list()) |cvar| {
+        if (cvar.flags.contains(.readonly) or Cvar.valuesEqual(cvar.value, cvar.default)) continue;
+        try writeEntry(w, cvar);
+    }
+}
+
+fn writeEntry(w: *std.Io.Writer, cvar: *const Cvar) std.Io.Writer.Error!void {
+    try w.writeAll(cvar.name);
+    try w.writeByte(' ');
+    try writeValue(w, cvar.value);
+    if (cvar.description.len > 0) {
+        try w.writeAll("  # ");
+        for (cvar.description) |c| {
+            try w.writeByte(if (std.ascii.isPrint(c)) c else ' ');
+        }
+    }
+    try w.writeByte('\n');
 }
 
 /// Writes `value` exactly as a config line would (`true`, `64`, `0.5`,
@@ -272,6 +283,21 @@ test "config_file save format is stable" {
     const text = try saveToString(&reg, std.testing.allocator);
     defer std.testing.allocator.free(text);
     try std.testing.expectEqualStrings("b true\ns \"a\\\"b\\\\c\"\n", text);
+}
+
+test "config_file saveChanged writes only cvars off their default, in registration order" {
+    var reg = CvarRegistry.init(std.testing.allocator);
+    defer reg.deinit();
+    try registerFixture(&reg);
+    try reg.set("sv_lan", .{ .boolean = true });
+    try reg.set("sv_tick_rate", .{ .integer = 64 });
+    try reg.set("cl_fov", .{ .floating = 100 });
+    try reg.set("cl_fov", .{ .floating = 90 });
+
+    var allocating = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer allocating.deinit();
+    try saveChanged(&reg, &allocating.writer);
+    try std.testing.expectEqualStrings("sv_tick_rate 64\nsv_lan true\n", allocating.written());
 }
 
 fn registerFixture(reg: *CvarRegistry) !void {

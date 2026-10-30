@@ -3,9 +3,11 @@
 //! older mounts, so a mod mounted over the base game replaces only the
 //! files it carries. Directory mounts read a real tree today
 //! (`DirSource`); zip/pack mounts reuse the same `Source` interface
-//! later, so callers never change.
+//! later, so callers never change. Writes go to the newest covering mount
+//! that accepts them, such as the user data folder.
 
 const std = @import("std");
+const log = @import("log.zig");
 const vfs_path = @import("vfs_path.zig");
 
 pub const Vfs = @This();
@@ -13,6 +15,21 @@ pub const Vfs = @This();
 pub const Error = error{
     InvalidMountPoint,
     OutOfMemory,
+};
+
+/// Failure modes of `write`. `WriteFailed` covers the file system and a
+/// failing `Content`; the old file is kept either way.
+pub const WriteError = error{
+    InvalidPath,
+    NotWritable,
+    WriteFailed,
+};
+
+/// Produces a file's bytes for `write`. Returning an error abandons the
+/// write and keeps the old file.
+pub const Content = struct {
+    ctx: *const anyopaque,
+    write: *const fn (ctx: *const anyopaque, w: *std.Io.Writer) std.Io.Writer.Error!void,
 };
 
 /// One mount's backend. `path` is the mount-relative remainder:
@@ -27,6 +44,9 @@ pub const Source = struct {
     /// Lists one directory's entry names; the caller frees each name and
     /// the slice. Null when the path is not a readable directory.
     list: *const fn (ctx: *anyopaque, path: []const u8, allocator: std.mem.Allocator) ?[][]u8,
+    /// Replaces the whole file with `content`, creating missing parent
+    /// directories; null for a read-only source.
+    write: ?*const fn (ctx: *anyopaque, path: []const u8, content: Content) error{WriteFailed}!void = null,
 };
 
 const Mount = struct {
@@ -158,6 +178,25 @@ pub fn list(vfs: *Vfs, path: []const u8, allocator: std.mem.Allocator) ?[][]u8 {
     };
 }
 
+/// Replaces the file at absolute `path` with `content` through the newest
+/// covering mount that accepts writes; older writable mounts are not tried
+/// when it fails. The file is swapped in whole, so a failed or interrupted
+/// write never leaves part of one.
+pub fn write(vfs: *Vfs, path: []const u8, content: Content) WriteError!void {
+    var buf: [vfs_path.max_path_len]u8 = undefined;
+    const normalized = normalizedAbsolute(path, &buf) orelse return error.InvalidPath;
+    var i = vfs.mounts.items.len;
+    while (i > 0) {
+        i -= 1;
+        const m = vfs.mounts.items[i];
+        const rest = remainderUnder(m.point, normalized) orelse continue;
+        const writeFn = m.source.write orelse continue;
+        if (rest.len == 0) return error.InvalidPath;
+        return writeFn(m.source.ctx, rest, content);
+    }
+    return error.NotWritable;
+}
+
 fn nameLessThan(_: void, a: []u8, b: []u8) bool {
     return std.mem.order(u8, a, b) == .lt;
 }
@@ -196,9 +235,42 @@ pub const DirSource = struct {
     dir: std.Io.Dir,
     /// Reads larger than this report as unreadable.
     max_read_bytes: usize = 1 << 20,
+    /// Whether `Vfs.write` may change files here; keep the game tree read-only.
+    writable: bool = false,
 
     pub fn source(self: *DirSource) Source {
-        return .{ .ctx = self, .read = DirSource.read, .exists = DirSource.exists, .list = DirSource.list };
+        return .{
+            .ctx = self,
+            .read = DirSource.read,
+            .exists = DirSource.exists,
+            .list = DirSource.list,
+            .write = if (self.writable) DirSource.write else null,
+        };
+    }
+
+    /// Writes to a temporary file in the target's folder and renames it over
+    /// the target, so the old file stays until the new one is complete.
+    fn write(ctx: *anyopaque, path: []const u8, content: Content) error{WriteFailed}!void {
+        const self: *DirSource = @ptrCast(@alignCast(ctx));
+        var file = self.dir.createFileAtomic(self.io, path, .{ .make_path = true, .replace = true }) catch |err| {
+            log.warn(.core, "cannot create {s}: {t}", .{ path, err });
+            return error.WriteFailed;
+        };
+        defer file.deinit(self.io);
+        var buffer: [4096]u8 = undefined;
+        var writer = file.file.writer(self.io, &buffer);
+        content.write(content.ctx, &writer.interface) catch {
+            if (writer.err) |err| log.warn(.core, "cannot write {s}: {t}", .{ path, err });
+            return error.WriteFailed;
+        };
+        writer.interface.flush() catch {
+            if (writer.err) |err| log.warn(.core, "cannot write {s}: {t}", .{ path, err });
+            return error.WriteFailed;
+        };
+        file.replace(self.io) catch |err| {
+            log.warn(.core, "cannot replace {s}: {t}", .{ path, err });
+            return error.WriteFailed;
+        };
     }
 
     fn read(ctx: *anyopaque, path: []const u8, allocator: std.mem.Allocator) ?[]u8 {
@@ -518,4 +590,84 @@ test "Vfs DirSource reads, stats, and lists a real tree" {
     try std.testing.expectEqual(@as(usize, 2), listing.len);
     try std.testing.expectEqualStrings("a.cfg", listing[0]);
     try std.testing.expectEqualStrings("sub", listing[1]);
+}
+
+/// `Content` from a fixed string, or one that fails after writing part of it.
+const TestContent = struct {
+    text: []const u8,
+    fail: bool = false,
+
+    fn content(self: *const TestContent) Content {
+        return .{ .ctx = self, .write = TestContent.write };
+    }
+
+    fn write(ctx: *const anyopaque, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        const self: *const TestContent = @ptrCast(@alignCast(ctx));
+        try w.writeAll(self.text);
+        if (self.fail) return error.WriteFailed;
+    }
+};
+
+test "Vfs writes through the newest writable mount, creating folders, and reads it back" {
+    const io = std.testing.io;
+    var game_tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer game_tmp.cleanup();
+    var user_tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer user_tmp.cleanup();
+
+    var game = DirSource{ .io = io, .dir = game_tmp.dir };
+    var user = DirSource{ .io = io, .dir = user_tmp.dir, .writable = true };
+    var vfs = Vfs.init(std.testing.allocator);
+    defer vfs.deinit();
+    try vfs.mount("/", game.source());
+    try vfs.mount("/user", user.source());
+
+    const first: TestContent = .{ .text = "first" };
+    try vfs.write("/user/sub/config.cfg", first.content());
+    const second: TestContent = .{ .text = "second" };
+    try vfs.write("/user/sub/config.cfg", second.content());
+
+    const data = vfs.read("/user/sub/config.cfg", std.testing.allocator) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(data);
+    try std.testing.expectEqualStrings("second", data);
+}
+
+test "Vfs refuses writes to read-only mounts, mount points, and bad paths" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var game = DirSource{ .io = io, .dir = tmp.dir };
+    var user = DirSource{ .io = io, .dir = tmp.dir, .writable = true };
+    var vfs = Vfs.init(std.testing.allocator);
+    defer vfs.deinit();
+    try vfs.mount("/", game.source());
+    try vfs.mount("/user", user.source());
+
+    const text: TestContent = .{ .text = "x" };
+    try std.testing.expectError(error.NotWritable, vfs.write("/a.cfg", text.content()));
+    try std.testing.expectError(error.InvalidPath, vfs.write("/user", text.content()));
+    try std.testing.expectError(error.InvalidPath, vfs.write("user/a.cfg", text.content()));
+    try std.testing.expectError(error.InvalidPath, vfs.write("/user/../../a.cfg", text.content()));
+    try std.testing.expect(!vfs.exists("/a.cfg"));
+}
+
+test "Vfs keeps the old file and leaves no temporary file when a write fails partway" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.cfg", .data = "old" });
+    var user = DirSource{ .io = io, .dir = tmp.dir, .writable = true };
+    var vfs = Vfs.init(std.testing.allocator);
+    defer vfs.deinit();
+    try vfs.mount("/user", user.source());
+
+    const broken: TestContent = .{ .text = "half of the new file", .fail = true };
+    try std.testing.expectError(error.WriteFailed, vfs.write("/user/config.cfg", broken.content()));
+
+    const data = vfs.read("/user/config.cfg", std.testing.allocator) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(data);
+    try std.testing.expectEqualStrings("old", data);
+    const listing = vfs.list("/user", std.testing.allocator) orelse return error.TestUnexpectedResult;
+    defer freeListing(std.testing.allocator, listing);
+    try std.testing.expectEqual(@as(usize, 1), listing.len);
 }

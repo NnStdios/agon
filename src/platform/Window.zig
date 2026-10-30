@@ -37,6 +37,9 @@ pub const Mode = enum(u8) {
 /// Creation settings; sizes are logical units, scaled by the compositor.
 pub const Config = struct {
     title: [:0]const u8 = "Agon",
+    /// Applied before the first frame, so a fullscreen window never shows windowed first.
+    mode: Mode = .windowed,
+    /// Size when windowed.
     width: u32 = 1280,
     height: u32 = 720,
 };
@@ -90,6 +93,7 @@ pub fn init(config: Config) Error!Window {
         .windowed_size = .{ .width = config.width, .height = config.height },
         .exclusive_supported = !isWayland(),
     };
+    if (config.mode != .windowed) window.setMode(config.mode, window.windowed_size);
     window.refreshSize();
     window.refreshPixelSize();
     window.refreshDisplayScale();
