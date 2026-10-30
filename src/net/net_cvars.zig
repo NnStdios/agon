@@ -16,6 +16,7 @@ const InputLead = @import("InputLead.zig");
 const Interpolation = @import("Interpolation.zig");
 const ReliableQueue = @import("ReliableQueue.zig");
 const HitboxHistory = @import("sim").HitboxHistory;
+const LineOfSight = @import("LineOfSight.zig");
 const Duration = std.Io.Duration;
 
 /// Error from reading params: `UnknownName` when their cvars are not registered.
@@ -192,6 +193,25 @@ pub fn registerServer(reg: *CvarRegistry) CvarRegistry.Error!void {
         .min = 0,
         .max = HitboxHistory.rewind_max_milliseconds_limit,
     });
+    const interest: LineOfSight.Params = .{};
+    _ = try reg.register(.{
+        .name = "sv_interest_distance_max",
+        .description = "Players further away than this are not sent to a client, m; read at start-up",
+        .flags = .initOne(.server),
+        .default = .{ .floating = interest.distance_max },
+        .min = 0,
+        .max = 10_000,
+        .step = 10,
+    });
+    _ = try reg.register(.{
+        .name = "sv_interest_margin",
+        .description = "Slack around what a client could see before other players are sent to it, m; higher stops pop-in on worse networks but tells cheaters more; read at start-up",
+        .flags = .initOne(.server),
+        .default = .{ .floating = interest.margin },
+        .min = 0,
+        .max = 10,
+        .step = 0.05,
+    });
 }
 
 /// Reads the cvars `registerShared` made.
@@ -245,6 +265,14 @@ pub fn interpolationBounds(reg: *const CvarRegistry) ReadError!Interpolation.Bou
 /// Reads the lag compensation window `registerServer` made, ms.
 pub fn lagCompensationMaxMilliseconds(reg: *const CvarRegistry) ReadError!u16 {
     return @intCast(try integer(reg, "sv_lag_compensation_max_milliseconds"));
+}
+
+/// Reads the interest cvars `registerServer` made.
+pub fn interestParams(reg: *const CvarRegistry) ReadError!LineOfSight.Params {
+    return .{
+        .distance_max = @floatCast(try float(reg, "sv_interest_distance_max")),
+        .margin = @floatCast(try float(reg, "sv_interest_margin")),
+    };
 }
 
 /// Reads the cvars `registerServer` made.

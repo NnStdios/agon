@@ -92,6 +92,12 @@ pub const ServerSession = @import("ServerSession.zig");
 /// The cvars that tune connections, and the params read from them.
 pub const net_cvars = @import("net_cvars.zig");
 
+/// Which entities a client may know about, behind an interface.
+pub const Interest = @import("Interest.zig");
+
+/// The first `Interest` strategy: distance plus rays through the map.
+pub const LineOfSight = @import("LineOfSight.zig");
+
 /// Mirrors decoded snapshots in the client's world.
 pub const Mirrors = @import("replication/Mirrors.zig");
 
@@ -125,6 +131,8 @@ test {
     _ = @import("replication/DeltaWriter.zig");
     _ = @import("replication/DeltaReader.zig");
     _ = @import("replication/Mirrors.zig");
+    _ = @import("Interest.zig");
+    _ = @import("LineOfSight.zig");
     _ = @import("net_cvars.zig");
     _ = @import("InputSender.zig");
     _ = @import("Prediction.zig");

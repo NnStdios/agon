@@ -29,8 +29,12 @@ clients: []?Client,
 /// Every slot's command for the tick being run, from its client's
 /// `InputReceiver`; null when none arrived in time.
 inputs: []?sim.InputCommand,
-/// The world after the latest tick, encoded for each client.
+/// The world after the latest tick, filtered and encoded for each client.
 snapshot: net.Snapshot = .empty,
+/// Room for `snapshot` filtered to what one client may see.
+visible: net.Snapshot = .empty,
+/// Decides what each client may see.
+line_of_sight: net.LineOfSight,
 /// Every player's hitbox over the last ticks, so shots are judged against
 /// the world as the shooter saw it.
 hitboxes: sim.HitboxHistory,
@@ -59,6 +63,7 @@ pub const Config = struct {
     /// Furthest back a shot is judged, ms, at most
     /// `sim.HitboxHistory.rewind_max_milliseconds_limit`.
     lag_compensation_max_milliseconds: u16 = sim.HitboxHistory.rewind_max_milliseconds_default,
+    interest: net.LineOfSight.Params = .{},
 };
 
 /// A connected client and the player it controls.
@@ -119,6 +124,7 @@ pub fn init(
         .hitboxes = hitboxes,
         .rewound = rewound,
         .collision = collision,
+        .line_of_sight = .{ .collision = collision, .params = config.interest },
         .spawn_position = config.spawn_position,
         .clients = clients,
         .inputs = inputs,
@@ -145,6 +151,7 @@ pub fn deinit(server: *Server) void {
     server.gpa.free(server.clients);
     server.gpa.free(server.inputs);
     server.snapshot.deinit(server.gpa);
+    server.visible.deinit(server.gpa);
     server.gpa.free(server.rewound);
     server.hitboxes.deinit();
     server.world.deinit();
@@ -167,7 +174,7 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
     server.hitboxes.record(&server.world);
     for (server.clients, 0..) |*slot, id| {
         const client = &(slot.* orelse continue);
-        server.sendSnapshot(client, now) catch |err| {
+        server.sendSnapshot(client, @intCast(id), now) catch |err| {
             log.warn(.server, "dropping player {d}: sending failed: {t}", .{ id, err });
             client.connection().closed = .malformed;
         };
@@ -199,8 +206,7 @@ pub fn setMovement(server: *Server, movement: sim.MovementParams) error{OutOfMem
 /// compensation window. The shooter's own hitbox is passed through.
 pub fn hitscan(server: *Server, shooter: sim.PlayerId, origin: core.math.Vec3, translation: core.math.Vec3) ?sim.Hitscan.Hit {
     const command = server.world.players[shooter].?.input;
-    const delay_max_seconds = @as(f32, @floatFromInt(server.interpolation.delay_max_milliseconds)) / std.time.ms_per_s;
-    server.hitboxes.rewind(server.hitboxes.viewTick(command, delay_max_seconds), server.rewound);
+    server.hitboxes.rewind(server.hitboxes.viewTick(command, server.delayMaxSeconds()), server.rewound);
     const shot: sim.Hitscan = .{ .origin = origin, .translation = translation, .shooter = shooter };
     return shot.cast(server.collision, server.rewound);
 }
@@ -286,11 +292,27 @@ fn receiveFrom(client: *Client, id: sim.PlayerId, now: Timestamp, datagram: []co
     client.inputs.receive(packet.commands);
 }
 
-fn sendSnapshot(server: *Server, client: *Client, now: Timestamp) (net.DeltaWriter.Error || net.Connection.SendError)!void {
+fn delayMaxSeconds(server: *const Server) f32 {
+    return @as(f32, @floatFromInt(server.interpolation.delay_max_milliseconds)) / std.time.ms_per_s;
+}
+
+/// Player `id` as `Interest` judges what it sees on the newest tick. Its
+/// lookahead is the gap between its latest command's tick and the time it
+/// drew other players then, within the lag compensation window.
+fn viewOf(server: *const Server, id: sim.PlayerId) net.Interest.View {
+    const player = server.world.players[id].?;
+    const newest: f64 = @floatFromInt(server.hitboxes.newest_tick.?); // `step` records before sending
+    const behind_ticks = newest - server.hitboxes.viewTick(player.input, server.delayMaxSeconds());
+    const tick_rate: f64 = @floatFromInt(server.world.tick_rate_hz);
+    return .{ .entity = player.entity, .lookahead_seconds = @floatCast(behind_ticks / tick_rate), .movement = &server.world.movement };
+}
+
+fn sendSnapshot(server: *Server, client: *Client, id: sim.PlayerId, now: Timestamp) (net.DeltaWriter.Error || net.Connection.SendError)!void {
     const connection = client.connection();
     if (connection.closed != null) return;
+    try server.line_of_sight.interest().filter(server.gpa, server.viewOf(id), &server.snapshot, &server.visible);
     var bytes: [net.Channel.max_payload_size]u8 = undefined;
-    const encoded = try client.deltas.write(&server.snapshot, bytes[0..connection.unreliableSizeMax()]);
+    const encoded = try client.deltas.write(&server.visible, bytes[0..connection.unreliableSizeMax()]);
     try connection.send(now, encoded);
     try connection.update(now);
 }
@@ -408,6 +430,7 @@ const TestGame = struct {
                 if (client.phase == .connected) {
                     var command = game.input;
                     command.tick = game.server.world.tick_count + input_lead_ticks;
+                    command.view_snapshot_tick = reader.newest_tick orelse 0;
                     sender.push(command);
                     const connection = &client.connection.?;
                     var bytes: [net.Channel.max_payload_size]u8 = undefined;
@@ -503,4 +526,37 @@ test "input through loss, duplication, and jitter reaches every tick, and snapsh
     try testing.expectEqual(127, player.input.forward);
     try testing.expect(player.input.buttons.walk);
     try testing.expect(game.server.clients[0].?.deltas.acked_tick != null);
+}
+
+/// Puts player `id` on the floor at (`x`, `z`), at rest.
+fn placePlayer(server: *Server, id: sim.PlayerId, x: f32, z: f32) void {
+    const state = server.world.ecs.get(server.world.players[id].?.entity, .player_state).?;
+    state.* = .{ .position = .{ .x = x, .y = 0, .z = z } };
+}
+
+/// How many entities the newest snapshot client `index` decoded holds.
+fn entitiesSeen(game: *const TestGame, index: usize) usize {
+    const reader = game.readers[index];
+    return reader.history.get(reader.newest_tick.?).?.entries.items.len;
+}
+
+test "a player behind the cover wall is left out of the other's snapshots until stepping into the open" {
+    var game: TestGame = undefined;
+    try game.init(2);
+    defer game.deinit();
+    game.connect(0);
+    game.connect(1);
+    try game.run(200);
+    const ids = [2]sim.PlayerId{ game.clients[0].?.welcome.?.player_id, game.clients[1].?.welcome.?.player_id };
+
+    placePlayer(&game.server, ids[0], sim.TestLevel.spawn_position.x, sim.TestLevel.spawn_position.z);
+    placePlayer(&game.server, ids[1], -10, -1.5);
+    try game.run(200);
+    try testing.expectEqual(1, entitiesSeen(&game, 0));
+    try testing.expectEqual(1, entitiesSeen(&game, 1));
+
+    placePlayer(&game.server, ids[1], 3, -2);
+    try game.run(50);
+    try testing.expectEqual(2, entitiesSeen(&game, 0));
+    try testing.expectEqual(2, entitiesSeen(&game, 1));
 }

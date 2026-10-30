@@ -388,7 +388,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: the shooter's view time is its `net.Interpolation.view_tick` when the shot's command was built; send it with the command, and let the server clamp it to the delay bounds it sent in the `Welcome` (`sv_interpolation_delay_max_milliseconds`).
   - Done when: tests show a shot at a moving target hits where the shooter saw it under simulated latency, and the clamp works.
 
-- [ ] **5.14 Interest management**
+- [x] **5.14 Interest management**
   - Files: `src/net/Interest.zig`.
   - Do: the server only includes entities in a client's snapshot if they could plausibly be seen (start simple: distance plus a ray-based visibility check). Keep the strategy behind an interface so a better one can replace it.
   - Do: give each client's `DeltaWriter` the tick's capture filtered to what that client may see; an entity leaving the set goes out as removed.
@@ -450,6 +450,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 - [ ] **7.2 Packed map format and loader**
   - Files: `src/core/map_format.zig`, `src/sim/MapLoader.zig`.
   - Do: a versioned binary map format: render mesh, separate collision mesh, entity list, light data, lightmap references. The loader reads it through the VFS and feeds `CollisionWorld` and the renderer. Add the collision mesh as one `addMesh` call (or a few): `CollisionWorld.castBox` checks the body's mesh shapes one by one, with no bounds tree across them.
+  - Do: measure `net.LineOfSight` on a loaded map with 32 players in a release build (in Debug on the test level it costs about 43 ms per tick, almost all in hidden pairs at up to 45 rays each); if it is over about 1 ms per tick, recheck hidden pairs only every few ticks and add that interval to the lookahead, or replace it with precomputed visibility behind `net.Interest`.
   - Done when: round-trip tests (including a bad version number and truncated data); a hand-built map file loads in the playground.
 
 - [ ] **7.3 assetc: Blender map conversion**
