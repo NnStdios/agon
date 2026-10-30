@@ -52,9 +52,8 @@ pub fn draw(ui: *Ui, element: zclay.ElementId, shown: []const u8, width: f32, in
         .background_color = if (ui.hovered(element) and !focused) theme.control_hovered else theme.control,
         .corner_radius = .all(theme.control_radius),
         .border = .{ .color = if (focused) theme.focus else .{ 0, 0, 0, 0 }, .width = .outside(theme.border_width) },
-        .clip = .{ .horizontal = true },
     })({
-        layout.coloredText(ui, text, theme.font_size, if (invalid) theme.text_invalid else theme.text);
+        layout.clippedText(ui, Ui.childId(element, "text", 0), text, theme.font_size, if (invalid) theme.text_invalid else theme.text, 0);
         if (focused) drawCaret(ui);
     });
 }

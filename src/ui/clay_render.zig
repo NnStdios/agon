@@ -1,11 +1,13 @@
 //! Turns Clay's render commands into draw-list quads, with rectangles,
 //! borders, and images rounded by their `corner_radius` and the UI's
-//! corner power. Custom elements draw nothing.
+//! corner power. Custom elements are `ClippedText`. Culls what its clips or
+//! the screen hide, since Clay's own culling is off (see `Ui.init`).
 
 const std = @import("std");
 const renderer = @import("renderer");
 const zclay = @import("zclay");
 const ClipStack = @import("ClipStack.zig");
+const ClippedText = @import("ClippedText.zig");
 const GlyphAtlas = @import("font/GlyphAtlas.zig");
 const Shaper = @import("font/Shaper.zig");
 const text = @import("font/text.zig");
@@ -14,12 +16,15 @@ const DrawList = renderer.DrawList;
 const Rect = DrawList.Rect;
 
 /// Adds `commands`, already in drawing order, to `list`, every corner
-/// curved by `corner_power` (`DrawList.CornerRadius.power`). An image
-/// element's `image_data` must point to a `renderer.Texture`.
-pub fn draw(commands: []const zclay.RenderCommand, list: *DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas, shaper: *Shaper, corner_power: f32) GlyphAtlas.Error!void {
+/// curved by `corner_power` (`DrawList.CornerRadius.power`), leaving out
+/// what lies outside its clip or `area` (the layout's own rectangle). An
+/// image element's `image_data` must point to a `renderer.Texture`.
+pub fn draw(commands: []const zclay.RenderCommand, area: Rect, list: *DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas, shaper: *Shaper, corner_power: f32) GlyphAtlas.Error!void {
     var clips: ClipStack = .{};
     for (commands) |*command| {
         const box = rect(command.bounding_box);
+        const is_clip = command.command_type == .scissor_start or command.command_type == .scissor_end;
+        if (!is_clip and !clips.shows(area, box)) continue;
         switch (command.command_type) {
             .rectangle => {
                 const data = command.render_data.rectangle;
@@ -30,7 +35,8 @@ pub fn draw(commands: []const zclay.RenderCommand, list: *DrawList, gfx: *render
             .image => try drawImage(list, box, command.render_data.image, corner_power),
             .scissor_start => list.setClip(clips.push(box)),
             .scissor_end => list.setClip(clips.pop()),
-            .none, .custom => {},
+            .custom => try drawClippedText(list, gfx, atlas, shaper, &clips, box, command.render_data.custom),
+            .none => {},
         }
     }
 }
@@ -67,6 +73,16 @@ fn drawText(list: *DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas, shaper
         .color = data.text_color,
     };
     try text.draw(list, gfx, atlas, shaper, style, utf8, .{ box.x, box.y });
+}
+
+/// Draws a `ClippedText` cut to `box` within the current clip, then puts
+/// the current clip back.
+fn drawClippedText(list: *DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas, shaper: *Shaper, clips: *ClipStack, box: Rect, data: zclay.CustomRenderData) GlyphAtlas.Error!void {
+    const clipped: *const ClippedText = @ptrCast(@alignCast(data.custom_data orelse return));
+    list.setClip(clips.push(box));
+    defer list.setClip(clips.pop());
+    const style: text.Style = .{ .face = clipped.face, .size = std.math.clamp(clipped.size, 1, text.max_size), .color = clipped.color };
+    try text.draw(list, gfx, atlas, shaper, style, clipped.text, .{ box.x - clipped.offset, box.y });
 }
 
 fn drawImage(list: *DrawList, box: Rect, image: zclay.ImageRenderData, corner_power: f32) std.mem.Allocator.Error!void {

@@ -18,6 +18,7 @@ const GlyphAtlas = @import("font/GlyphAtlas.zig");
 const Shaper = @import("font/Shaper.zig");
 const TextMeasure = @import("font/TextMeasure.zig");
 const LineEdit = @import("LineEdit.zig");
+const ClippedText = @import("ClippedText.zig");
 const Theme = @import("Theme.zig");
 const clay_render = @import("clay_render.zig");
 
@@ -70,6 +71,8 @@ pub fn childId(parent: zclay.ElementId, name: []const u8, index: u32) zclay.Elem
 
 /// Bytes of text widgets can format per frame (`print`).
 const frame_text_size = 16 * 1024;
+/// Clipped texts widgets can show per frame (`clippedText`).
+const clipped_texts_max = 512;
 
 /// Where the pointer is put when there is none, so nothing is hovered.
 const no_pointer: zclay.Vector2 = .{ .x = -1e9, .y = -1e9 };
@@ -116,6 +119,8 @@ text_scroll_seconds: f32 = 0,
 text_scroll_seen: bool = false,
 frame_text: [frame_text_size]u8 = undefined,
 frame_text_used: usize = 0,
+clipped_texts: [clipped_texts_max]ClippedText = undefined,
+clipped_texts_used: usize = 0,
 
 /// A layout instance that measures and draws text through `shaper`, which
 /// must outlive it, with widget text in `face`.
@@ -129,6 +134,9 @@ pub fn init(ui: *Ui, gpa: std.mem.Allocator, shaper: *Shaper, face: FontSet.Face
         .face = face,
     };
     zclay.setMeasureTextFunction(*Ui, ui, measureText);
+    // Clay culls a clip's start off screen but never its end, which unbalances
+    // nested clips; `clay_render` culls instead.
+    zclay.setCullingEnabled(false);
 }
 
 /// Frees Clay's memory, and stops Clay pointing at it if it is current.
@@ -170,6 +178,7 @@ pub fn begin(ui: *Ui, size: renderer.scaling.Size, input: Input) void {
     if (ui.text_scroll_seen) ui.text_scroll_seconds += input.dt else ui.text_scroll_target = null;
     ui.text_scroll_seen = false;
     ui.frame_text_used = 0;
+    ui.clipped_texts_used = 0;
     zclay.setLayoutDimensions(.{ .w = @floatFromInt(size.width), .h = @floatFromInt(size.height) });
     const pointer: zclay.Vector2 = if (input.pointer) |p| .{ .x = p[0], .y = p[1] } else no_pointer;
     zclay.setPointerState(pointer, input.pointer_down and input.pointer != null);
@@ -181,7 +190,8 @@ pub fn begin(ui: *Ui, size: renderer.scaling.Size, input: Input) void {
 /// Finishes the frame's layout and adds it to `list`. Strings given to
 /// text elements must stay valid until this returns.
 pub fn end(ui: *Ui, list: *renderer.DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas) GlyphAtlas.Error!void {
-    try clay_render.draw(ui.endLayout(), list, gfx, atlas, ui.measure.shaper, ui.theme.corner_power);
+    const area: renderer.DrawList.Rect = .{ .x = 0, .y = 0, .width = @floatFromInt(ui.size.width), .height = @floatFromInt(ui.size.height) };
+    try clay_render.draw(ui.endLayout(), area, list, gfx, atlas, ui.measure.shaper, ui.theme.corner_power);
 }
 
 /// Finishes the frame's layout and applies what this frame's presses
@@ -268,6 +278,16 @@ pub fn print(ui: *Ui, comptime format: []const u8, args: anytype) []const u8 {
     const printed = std.fmt.bufPrint(ui.frame_text[ui.frame_text_used..], format, args) catch return "...";
     ui.frame_text_used += printed.len;
     return printed;
+}
+
+/// A copy of `text` in memory that lasts until the next `begin`, for a
+/// Clay custom element to point at; null when the frame's room is used up.
+pub fn clippedText(ui: *Ui, text: ClippedText) ?*const ClippedText {
+    if (ui.clipped_texts_used == clipped_texts_max) return null;
+    const slot = &ui.clipped_texts[ui.clipped_texts_used];
+    slot.* = text;
+    ui.clipped_texts_used += 1;
+    return slot;
 }
 
 fn measureText(utf8: []const u8, config: *zclay.TextElementConfig, ui: *Ui) zclay.Dimensions {

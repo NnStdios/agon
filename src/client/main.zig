@@ -524,3 +524,69 @@ fn onSomeTab(name: []const u8) bool {
     }
     return false;
 }
+
+/// Counts the UI layer's warnings, for the settings layout test.
+const UiWarnings = struct {
+    var count: usize = 0;
+
+    fn write(_: *anyopaque, level: core.log.Level, scope: core.log.Scope, _: u64, _: []const u8) void {
+        if (scope == .ui and @backingInt(level) >= @backingInt(core.log.Level.warn)) count += 1;
+    }
+};
+
+test "every settings tab lays out without Clay errors and with balanced clips while scrolled and clicked" {
+    var context: u8 = 0;
+    const sink: core.log.Sink = .{ .ctx = &context, .write = UiWarnings.write };
+    core.log.setSink(&sink);
+    defer core.log.setSink(null);
+    UiWarnings.count = 0;
+
+    const gpa = std.testing.allocator;
+    var cvars = core.CvarRegistry.init(gpa);
+    defer cvars.deinit();
+    try registerCvars(&cvars);
+    var commands = core.CommandRegistry.init(gpa, &cvars);
+    defer commands.deinit();
+    var bindings = Bindings.init(gpa);
+    defer bindings.deinit();
+    var face = try ui.FontFace.init(ui.bundled_font, "bundled");
+    defer face.deinit();
+    var fonts = ui.FontSet.init(gpa);
+    defer fonts.deinit();
+    const face_id = try fonts.add(&face);
+    var shaper = try ui.Shaper.init(gpa, &fonts);
+    defer shaper.deinit();
+    var layout: ui.Ui = undefined;
+    try layout.init(gpa, &shaper, face_id);
+    defer layout.deinit();
+
+    var menu: PauseMenu = .{ .screen = .settings };
+    var discard: std.Io.Writer.Discarding = .init(&.{});
+    var prng = std.Random.DefaultPrng.init(1);
+    const random = prng.random();
+    const size: renderer.scaling.Size = .{ .width = 1280, .height = 720 };
+    for (0..settings_tabs.tab_labels.len) |tab| {
+        menu.settings.tab = tab;
+        var down = false;
+        for (0..300) |frame| {
+            menu.screen = .settings;
+            menu.settings.capturing = null;
+            const pointer: [2]f32 = .{ random.float(f32) * size.width, random.float(f32) * size.height };
+            if (random.uintLessThan(u32, 4) == 0) down = !down;
+            const wheel: f32 = if (frame < 40) -1 else @floatFromInt(random.intRangeAtMost(i32, -2, 2));
+            layout.begin(size, .{ .pointer = pointer, .pointer_down = down, .wheel = .{ 0, wheel }, .dt = 1.0 / 60.0 });
+            _ = menu.declare(&layout, .{ .cvars = &cvars, .bindings = &bindings, .commands = &commands, .out = &discard.writer, .default_binds = "", .desktop = null });
+            var depth: i32 = 0;
+            for (layout.endLayout()) |command| switch (command.command_type) {
+                .scissor_start => depth += 1,
+                .scissor_end => {
+                    depth -= 1;
+                    try std.testing.expect(depth >= 0);
+                },
+                else => {},
+            };
+            try std.testing.expectEqual(0, depth);
+        }
+    }
+    try std.testing.expectEqual(0, UiWarnings.count);
+}
