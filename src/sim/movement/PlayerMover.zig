@@ -17,6 +17,7 @@ const jump = @import("jump.zig");
 const PlayerState = @import("PlayerState.zig").PlayerState;
 const slide = @import("slide.zig");
 const step_up = @import("step.zig");
+const TickLimit = @import("TickLimit.zig");
 
 /// The rules and world a tick of movement runs against. Cheap to build per
 /// tick; holds no state between ticks, so the same `PlayerState` and
@@ -185,6 +186,13 @@ fn tookOff(before: PlayerState, after: PlayerState) bool {
     return before.on_ground and !after.on_ground and after.velocity.y > 0;
 }
 
+/// Longest a test waits (s) for a player to land, stop, or walk somewhere.
+const wait_seconds_max = 30;
+
+fn waitLimit(mover: PlayerMover) TickLimit {
+    return .init(wait_seconds_max, mover.tick_seconds);
+}
+
 fn run(mover: PlayerMover, start: PlayerState, cmd: InputCommand, ticks: usize) PlayerState {
     var state = start;
     for (0..ticks) |_| state = mover.step(state, cmd);
@@ -267,7 +275,9 @@ test "friction brings a running player to a full stop without reversing" {
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
     var state: PlayerState = .{ .position = v(0, 0, -40), .velocity = v(0, 0, default_params.ground_speed), .on_ground = true };
     var ticks_to_stop: usize = 0;
+    var wait = waitLimit(mover);
     while (state.velocity.z > 0) : (ticks_to_stop += 1) {
+        try wait.spend();
         const previous = state.velocity.z;
         state = mover.step(state, .{});
         try testing.expect(state.velocity.z < previous);
@@ -298,7 +308,9 @@ test "a jump peaks at jump_speed^2 / (2 * gravity) and is not snapped back to th
     try testing.expect(state.position.y > 0);
 
     var peak: f32 = 0;
+    var wait = waitLimit(mover);
     while (!state.on_ground) {
+        try wait.spend();
         state = mover.step(state, .{});
         peak = @max(peak, state.position.y);
     }
@@ -320,7 +332,8 @@ test "jumping on the landing tick skips friction and the landing slowdown, and j
     var state = mover.step(.{ .position = v(0, 0, -40), .velocity = v(0, 0, ground_speed), .on_ground = true }, jump_press);
     const take_off_speed = default_params.jump_speed - default_params.gravity * seconds_per_tick;
     try testing.expectApproxEqAbs(take_off_speed, state.velocity.y, 1e-4);
-    while (!state.on_ground) state = mover.step(state, .{});
+    var wait = waitLimit(mover);
+    while (!state.on_ground) : (try wait.spend()) state = mover.step(state, .{});
     try testing.expectApproxEqAbs(ground_speed, state.velocity.z, 1e-4);
     const expected_slowdown = jump.landingSlowdown(&default_params, default_params.jump_speed);
     try testing.expectApproxEqAbs(expected_slowdown, state.landing_slowdown_pending, 0.005);
@@ -333,9 +346,10 @@ test "jumping on the landing tick skips friction and the landing slowdown, and j
     try testing.expectEqual(0, again.landing_slowdown_pending);
 }
 
-fn slowdownAfterDrop(mover: PlayerMover, height: f32) f32 {
+fn slowdownAfterDrop(mover: PlayerMover, height: f32) TickLimit.Error!f32 {
     var state: PlayerState = .{ .position = v(0, height, 0) };
-    while (!state.on_ground) state = mover.step(state, .{});
+    var wait = waitLimit(mover);
+    while (!state.on_ground) : (try wait.spend()) state = mover.step(state, .{});
     return state.landing_slowdown_pending;
 }
 
@@ -343,12 +357,12 @@ test "the landing slowdown grows with the drop and is capped" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
-    try testing.expectEqual(0, slowdownAfterDrop(mover, 0.2));
-    const short = slowdownAfterDrop(mover, 0.8);
-    const medium = slowdownAfterDrop(mover, 1.1);
+    try testing.expectEqual(0, try slowdownAfterDrop(mover, 0.2));
+    const short = try slowdownAfterDrop(mover, 0.8);
+    const medium = try slowdownAfterDrop(mover, 1.1);
     try testing.expect(short > 0 and short < medium);
     try testing.expect(medium < default_params.landing_slowdown_max);
-    try testing.expectEqual(default_params.landing_slowdown_max, slowdownAfterDrop(mover, 10));
+    try testing.expectEqual(default_params.landing_slowdown_max, try slowdownAfterDrop(mover, 10));
 }
 
 test "staying on the ground after landing cuts horizontal speed once the grace ticks pass" {
@@ -356,7 +370,8 @@ test "staying on the ground after landing cuts horizontal speed once the grace t
     defer world.deinit();
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
     var state: PlayerState = .{ .position = v(0, 3, -40), .velocity = v(0, 0, 5) };
-    while (!state.on_ground) state = mover.step(state, .{});
+    var wait = waitLimit(mover);
+    while (!state.on_ground) : (try wait.spend()) state = mover.step(state, .{});
     const slowdown = state.landing_slowdown_pending;
     try testing.expect(slowdown > default_params.landing_slowdown_min);
     for (0..MovementParams.windowTicks(default_params.landing_grace_seconds, seconds_per_tick) - 1) |_| {
@@ -406,10 +421,14 @@ fn jumpsAfterPressAt(mover: PlayerMover, press_tick: usize) bool {
     return false;
 }
 
-fn landingTick(mover: PlayerMover) usize {
+fn landingTick(mover: PlayerMover) TickLimit.Error!usize {
     var state: PlayerState = .{ .position = v(0, 1, 0) };
     var i: usize = 0;
-    while (!state.on_ground) : (i += 1) state = mover.step(state, .{});
+    var wait = waitLimit(mover);
+    while (!state.on_ground) : (i += 1) {
+        try wait.spend();
+        state = mover.step(state, .{});
+    }
     return i - 1;
 }
 
@@ -420,7 +439,7 @@ test "a buffered jump fires on landing only within the buffer window" {
         var params = default_params;
         params.jump_early_window_seconds = @as(f32, @floatFromInt(window)) * seconds_per_tick;
         const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
-        const first_ground_tick = landingTick(mover) + 1;
+        const first_ground_tick = (try landingTick(mover)) + 1;
         try testing.expect(jumpsAfterPressAt(mover, first_ground_tick - window));
         try testing.expect(!jumpsAfterPressAt(mover, first_ground_tick - window - 1));
     }
@@ -428,9 +447,10 @@ test "a buffered jump fires on landing only within the buffer window" {
 
 /// Drops a player moving at 6 m/s from 1 m, waits `late_ticks` ground ticks
 /// after landing, then jumps and returns the horizontal speed it took off with.
-fn takeOffSpeedJumpingLate(mover: PlayerMover, late_ticks: usize) f32 {
+fn takeOffSpeedJumpingLate(mover: PlayerMover, late_ticks: usize) TickLimit.Error!f32 {
     var state: PlayerState = .{ .position = v(0, 1, -40), .velocity = v(0, 0, 6) };
-    while (!state.on_ground) state = mover.step(state, .{});
+    var wait = waitLimit(mover);
+    while (!state.on_ground) : (try wait.spend()) state = mover.step(state, .{});
     for (0..late_ticks) |_| state = mover.step(state, .{});
     const jumped = mover.step(state, jump_press);
     std.debug.assert(tookOff(state, jumped));
@@ -444,17 +464,18 @@ test "a jump within landing_grace_seconds keeps full speed and one tick later do
         var params = default_params;
         params.landing_grace_seconds = @as(f32, @floatFromInt(late + 1)) * seconds_per_tick;
         const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
-        try testing.expectApproxEqAbs(6, takeOffSpeedJumpingLate(mover, late), 1e-4);
-        try testing.expect(takeOffSpeedJumpingLate(mover, late + 1) < 6 * (1 - params.landing_slowdown_min));
+        try testing.expectApproxEqAbs(6, try takeOffSpeedJumpingLate(mover, late), 1e-4);
+        try testing.expect(try takeOffSpeedJumpingLate(mover, late + 1) < 6 * (1 - params.landing_slowdown_min));
     }
 }
 
 /// Runs a player off the floor's +Z edge, waits `delay` airborne ticks,
 /// then presses jump; reports whether the jump fired.
-fn jumpsAfterWalkingOff(mover: PlayerMover, delay: usize) bool {
+fn jumpsAfterWalkingOff(mover: PlayerMover, delay: usize) TickLimit.Error!bool {
     const run_forward: InputCommand = .{ .forward = 127 };
     var state: PlayerState = .{ .position = v(0, 0, 48), .velocity = v(0, 0, mover.params.ground_speed), .on_ground = true };
-    while (state.on_ground) state = mover.step(state, run_forward);
+    var wait = waitLimit(mover);
+    while (state.on_ground) : (try wait.spend()) state = mover.step(state, run_forward);
     for (0..delay) |_| state = mover.step(state, run_forward);
     var cmd = jump_press;
     cmd.forward = 127;
@@ -466,14 +487,14 @@ test "a jump fires within jump_off_edge_window_seconds after walking off an edge
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
     const without: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
-    try testing.expect(!jumpsAfterWalkingOff(without, 0));
+    try testing.expect(!try jumpsAfterWalkingOff(without, 0));
 
     var params = default_params;
     params.jump_off_edge_window_seconds = 3 * seconds_per_tick;
     const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
-    try testing.expect(jumpsAfterWalkingOff(mover, 0));
-    try testing.expect(jumpsAfterWalkingOff(mover, 2));
-    try testing.expect(!jumpsAfterWalkingOff(mover, 3));
+    try testing.expect(try jumpsAfterWalkingOff(mover, 0));
+    try testing.expect(try jumpsAfterWalkingOff(mover, 2));
+    try testing.expect(!try jumpsAfterWalkingOff(mover, 3));
 }
 
 test "the off-edge jump window does not give a second jump in the air" {
@@ -532,7 +553,9 @@ test "jumping while crouched takes off at full jump speed and stays crouched" {
 
     var state = jumped;
     var peak: f32 = 0;
+    var wait = waitLimit(mover);
     while (!state.on_ground) {
+        try wait.spend();
         state = mover.step(state, crouch_held);
         peak = @max(peak, state.position.y);
     }
@@ -552,7 +575,9 @@ test "a crouch tap pops the player up and its landing costs no speed" {
     state = mover.step(state, .{});
     try testing.expect(!state.on_ground);
     var peak: f32 = 0;
+    var wait = waitLimit(mover);
     while (!state.on_ground) {
+        try wait.spend();
         peak = @max(peak, state.position.y);
         state = mover.step(state, .{});
     }
@@ -587,20 +612,28 @@ const soft_landing_drop_height = 2;
 
 /// Drops a crouched player from `soft_landing_drop_height` holding crouch,
 /// releases it on tick `release_tick`, and returns the landing slowdown.
-fn slowdownReleasingCrouchAt(mover: PlayerMover, release_tick: usize) f32 {
+fn slowdownReleasingCrouchAt(mover: PlayerMover, release_tick: usize) TickLimit.Error!f32 {
     var state: PlayerState = .{ .position = v(0, soft_landing_drop_height, 0), .crouch_amount = 1, .crouch_held = true };
     var i: usize = 0;
-    while (!state.on_ground) : (i += 1) state = mover.step(state, .{ .buttons = .{ .crouch = i < release_tick } });
+    var wait = waitLimit(mover);
+    while (!state.on_ground) : (i += 1) {
+        try wait.spend();
+        state = mover.step(state, .{ .buttons = .{ .crouch = i < release_tick } });
+    }
     return state.landing_slowdown_pending;
 }
 
 /// The tick a standing player lands on when falling along the same path
 /// as the crouched one in `slowdownReleasingCrouchAt`.
-fn standingLandingTick(mover: PlayerMover) usize {
+fn standingLandingTick(mover: PlayerMover) TickLimit.Error!usize {
     const shift = (mover.params.player_height_standing - mover.params.player_height_crouched) / 2;
     var state: PlayerState = .{ .position = v(0, soft_landing_drop_height - shift, 0) };
     var i: usize = 0;
-    while (!state.on_ground) : (i += 1) state = mover.step(state, .{});
+    var wait = waitLimit(mover);
+    while (!state.on_ground) : (i += 1) {
+        try wait.spend();
+        state = mover.step(state, .{});
+    }
     return i - 1;
 }
 
@@ -611,16 +644,16 @@ test "standing up within the soft landing window lands with no slowdown, and ear
         var params = default_params;
         params.crouch_soft_landing_window_seconds = @as(f32, @floatFromInt(window + 1)) * seconds_per_tick;
         const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
-        const landing = standingLandingTick(mover);
-        try testing.expectEqual(0, slowdownReleasingCrouchAt(mover, landing));
-        try testing.expectEqual(0, slowdownReleasingCrouchAt(mover, landing - window));
-        try testing.expect(slowdownReleasingCrouchAt(mover, landing - window - 1) > 0);
-        try testing.expect(slowdownReleasingCrouchAt(mover, landing + 4) > 0);
+        const landing = try standingLandingTick(mover);
+        try testing.expectEqual(0, try slowdownReleasingCrouchAt(mover, landing));
+        try testing.expectEqual(0, try slowdownReleasingCrouchAt(mover, landing - window));
+        try testing.expect(try slowdownReleasingCrouchAt(mover, landing - window - 1) > 0);
+        try testing.expect(try slowdownReleasingCrouchAt(mover, landing + 4) > 0);
     }
     var disabled = default_params;
     disabled.crouch_soft_landing = false;
     const mover: PlayerMover = .{ .params = &disabled, .collision = &world, .tick_seconds = seconds_per_tick };
-    try testing.expect(slowdownReleasingCrouchAt(mover, standingLandingTick(mover)) > 0);
+    try testing.expect(try slowdownReleasingCrouchAt(mover, try standingLandingTick(mover)) > 0);
 }
 
 const forward_run: InputCommand = .{ .forward = 127 };
@@ -681,7 +714,9 @@ test "running down CS 18 u stairs stays on the ground at full speed" {
     const top = geometry.stairs_z + 4 * geometry.stair_depth;
     var state: PlayerState = .{ .position = v(0, 4 * rise, top + 0.5), .velocity = v(0, 0, -default_params.ground_speed), .on_ground = true };
     const cmd: InputCommand = .{ .forward = 127, .yaw = 2 * quarter_turn };
+    var wait = waitLimit(mover);
     while (state.position.z > geometry.stairs_z - 1) {
+        try wait.spend();
         state = mover.step(state, cmd);
         try testing.expect(state.on_ground);
         try testing.expectApproxEqAbs(default_params.ground_speed, horizontalSpeed(state), 1e-3);
@@ -694,18 +729,20 @@ test "walking off a ledge taller than step_height_max falls straight off its edg
     defer world.deinit();
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
     var state: PlayerState = .{ .position = v(0, 0, -1), .velocity = v(0, 0, default_params.ground_speed), .on_ground = true };
-    while (state.on_ground) state = mover.step(state, forward_run);
+    var wait = waitLimit(mover);
+    while (state.on_ground) : (try wait.spend()) state = mover.step(state, forward_run);
     try testing.expectApproxEqAbs(0, state.position.y, 0.006);
     try testing.expect(state.position.z > default_params.player_width / 2);
 }
 
 /// The landing slowdown of a player falling at 8 m/s down and forward from
 /// just above the floor of `ledge`, starting `past_edge` m beyond its edge.
-fn slowdownFallingPastLedge(mover: PlayerMover, past_edge: f32) struct { airborne_after_edge: bool, slowdown: f32 } {
+fn slowdownFallingPastLedge(mover: PlayerMover, past_edge: f32) TickLimit.Error!struct { airborne_after_edge: bool, slowdown: f32 } {
     var state: PlayerState = .{ .position = v(0, 0.03, past_edge), .velocity = v(0, -8, 8) };
     state = mover.step(state, .{});
     const airborne = !state.on_ground;
-    while (!state.on_ground) state = mover.step(state, .{});
+    var wait = waitLimit(mover);
+    while (!state.on_ground) : (try wait.spend()) state = mover.step(state, .{});
     return .{ .airborne_after_edge = airborne, .slowdown = state.landing_slowdown_pending };
 }
 
@@ -722,8 +759,8 @@ test "landing on a ledge's lip at speed is an edgebug: the fall stops without la
     try testing.expectEqual(8, state.velocity.z);
     try testing.expect(state.position.z > half_width);
 
-    const edgebug = slowdownFallingPastLedge(mover, half_width - 0.05);
-    const straight = slowdownFallingPastLedge(mover, half_width + 0.05);
+    const edgebug = try slowdownFallingPastLedge(mover, half_width - 0.05);
+    const straight = try slowdownFallingPastLedge(mover, half_width + 0.05);
     try testing.expect(edgebug.airborne_after_edge and straight.airborne_after_edge);
     try testing.expect(edgebug.slowdown < straight.slowdown - 0.05);
 }
@@ -743,7 +780,9 @@ test "walking down CS 18 u stairs crouched keeps crouch speed" {
         .crouch_held = true,
     };
     const cmd: InputCommand = .{ .forward = 127, .yaw = 2 * quarter_turn, .buttons = .{ .crouch = true } };
+    var wait = waitLimit(mover);
     while (state.position.z > geometry.stairs_z - 1) {
+        try wait.spend();
         state = mover.step(state, cmd);
         // Leaving each of these steep steps, the box still stands on its lip over a two-step drop: one tick of edge friction, as in CS.
         try testing.expect(horizontalSpeed(state) > 0.97 * crouch_speed);

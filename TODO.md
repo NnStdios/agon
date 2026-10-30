@@ -403,7 +403,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - ASK: where a CS 1.6 mechanic is tick-dependent by design (GoldSrc's per-frame air acceleration cap gives more strafe gain at higher frame rates), ask the human whether to normalise it or keep the CS behaviour.
   - Done when: tests show the measured values within a stated tolerance across the three rates, the human can move normally at 1000 Hz, and anything that cannot be made rate-independent is explained in the report.
 
-- [ ] **5.16 Release builds work**
+- [x] **5.16 Release builds work**
   - Problem: under `-Doptimize=ReleaseFast`, 10 `CollisionWorld` tests fail (ramps, surfing a 60 deg ramp, landing on a ledge's edge, ramp and wall corners) and one test binary then spins forever; Debug passes.
   - Do: make `zig build`, `zig build test`, and the client and server run correctly in every mode (Debug, ReleaseSafe, ReleaseFast, ReleaseSmall); find why physics differs (C flags such as fast-math on Box3D, float behaviour, or undefined behaviour Debug hides) and fix the cause, not the tests.
   - Do: make a test that can loop forever on bad physics give up after a bounded number of ticks, so a failure fails instead of hanging.
