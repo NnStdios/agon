@@ -21,7 +21,7 @@ Any function may return nil where its description says so. Calling a function wi
 
 ## Lua
 
-Lua modules are Lua 5.5. The functions below are in the global table `agon`, so `log_info` is `agon.log_info("hello")`. An `entity` is an integer (compare with `==`, use as a table key, never do arithmetic on it), a `vec3` is a table `{ x = 1, y = 2, z = 3 }`, and a `callback` is a Lua function. Arguments are not converted: a string `"3"` is not a number, and an `integer` parameter takes a whole number only. A script error is reported as `agon.<function>: <reason>`, with the script line when called from Lua code, and can be caught with `pcall`. Only text scripts load, never precompiled Lua bytecode.
+Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` libraries; nothing that reaches files, the OS, or loads code (`io`, `os`, `package`, `debug`, `load`, `dofile`, `loadfile`) is there, and neither is `print` (use `agon.log_info`). `require("a.b")` runs the module's own file `a/b.lua` once and returns what it returned (`true` for nothing); names are letters, digits, and `_` in dot-separated parts, so a module can never load another module's files. The functions below are in the global table `agon`, so `log_info` is `agon.log_info("hello")`. An `entity` is an integer (compare with `==`, use as a table key, never do arithmetic on it), a `vec3` is a table `{ x = 1, y = 2, z = 3 }`, and a `callback` is a Lua function. Arguments are not converted: a string `"3"` is not a number, and an `integer` parameter takes a whole number only. A script error is reported as `agon.<function>: <reason>`, with the script line when called from Lua code, and can be caught with `pcall`. Only text scripts load, never precompiled Lua bytecode.
 
 ## Functions
 
@@ -53,4 +53,11 @@ Handlers run in the order they subscribed. A handler that raises an error is log
 
 ## Limits
 
-Each runtime enforces `ScriptRuntime.Limits` on every module: an instruction budget per tick, refilled at the start of each tick (default 1,000,000), and a memory cap (default 16 MiB). A module that runs out of either gets a script error in the callback that hit the limit.
+Each runtime enforces `ScriptRuntime.Limits` on every module, set by server cvars read at start-up:
+
+- `sv_script_instructions_per_tick_max` (default 1,000,000): instructions one module may run in one tick, across all its callbacks, refilled at the start of each tick. The callback that runs out gets a script error, and so does any of the module's code that runs later in the same tick, so `pcall` cannot keep an endless loop going.
+- `sv_script_memory_max_megabytes` (default 16): memory one module's scripts may hold. An allocation past it is Lua's ordinary memory error, which `pcall` can catch; uncaught, it is reported as the memory limit.
+
+Time spent inside Lua's own C functions (a slow `string.find` pattern on a long string, say) does not count against the instruction budget.
+
+What a module makes through the host API (entities, timers, event handlers) is not limited, but the server counts it per module (`Host.usage`), so it can tell which module uses what.

@@ -26,4 +26,6 @@ test {
     _ = &Host;
     _ = &LuaRuntime;
     _ = @import("lua/bindings.zig");
+    _ = @import("lua/libraries.zig");
+    _ = @import("lua/Sandbox.zig");
 }

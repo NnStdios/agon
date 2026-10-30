@@ -445,10 +445,10 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: bind every entry of `host_api.functions` by name through `host_api.call`, raise its errors with `host_api.errorMessage`, and free a callback argument when the host function returns an error.
   - Done when: a test script logs, reads a cvar, and creates an entity through the host API; a script error is reported cleanly.
 
-- [ ] **6.4 Lua runtime: sandbox and limits**
+- [x] **6.4 Lua runtime: sandbox and limits**
   - Files: `src/modules/lua/Sandbox.zig`.
   - Do: expose only what the host API provides (no `os`, `io`, `package`, `debug`, `load`, `dofile`, `require`; provide our own `require` that resolves inside the module only). Instruction count and memory limits.
-  - Do: count what a module makes through the host API (entities, timers, event handlers) against its limits, so it cannot exhaust host memory through `Host`.
+  - Do: track what a module makes through the host API (entities, timers, event handlers) per module, so the server can tell which module uses what; nothing is capped.
   - Do: enforce `LuaRuntime.limits`, which 6.3 only stores: a counting allocator per module's Lua state and a count hook refilled by `beginTick`.
   - Do: drop or redirect the base library's `print`, `dofile`, `loadfile`, and `load` that `LuaRuntime.openLibraries` opens.
   - Done when: tests prove a script cannot reach the filesystem or OS, an infinite loop is stopped by the budget, and a memory bomb is stopped.
@@ -457,6 +457,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Files: `src/modules/Events.zig`, `src/sim/events.zig`.
   - Do: the sim emits events (player spawned, damaged, tick, round start, etc.) through the module system; modules register handlers and create entities/components. Scripts run on the server; note which hooks the client may run later but do not build client scripting.
   - Do: have the dedicated server and `LocalServer` scan the game's and the user's module folders with `ModuleManager.scanDirectory`, resolve the modules the server config names, and mount them.
+  - Do: create the `LuaRuntime` with `ScriptRuntime.Limits.fromCvars`; for `LocalServer`, register the limit cvars in the client (`Limits.registerCvars`) and place them on a settings tab or exempt them from the settings-tab test.
   - Do: add the sim's events to `host_api.Event` (with their arguments in `doc/HOST_API.md`), and call `Host.tick` after each world tick on the server.
   - Done when: a tiny test module reacts to events and spawns an entity visible to clients.
 

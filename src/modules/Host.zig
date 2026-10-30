@@ -16,8 +16,43 @@ const Caller = host_api.Caller;
 const Event = host_api.Event;
 
 /// Borrows the world and cvars, which must outlive it; owns the handler and
-/// timer lists. Not thread-safe: use it from the server's tick thread.
+/// timer lists and each module's record. Not thread-safe: use it from the
+/// server's tick thread.
 const Host = @This();
+
+/// What a module made through the host API and still holds, so a server
+/// can tell which module uses what.
+pub const Usage = struct {
+    entities: usize,
+    timers: usize,
+    event_handlers: usize,
+};
+
+/// What one module made, counted as it happens.
+const ModuleRecord = struct {
+    id: []const u8,
+    /// Every entity the module created; some may have been destroyed since,
+    /// by anyone, and are dropped by `pruneEntities`.
+    entities: std.ArrayList(sim.Entity) = .empty,
+    /// `entities.items.len` after the last prune; pruning again only once
+    /// the list has doubled keeps it amortized O(1) per entity.
+    entities_pruned_len: usize = 0,
+    timers: usize = 0,
+    event_handlers: usize = 0,
+
+    const entities_prune_len_min = 64;
+
+    fn pruneEntities(record: *ModuleRecord, world: *const sim.World) void {
+        var kept: usize = 0;
+        for (record.entities.items) |entity| {
+            if (!world.ecs.isAlive(entity)) continue;
+            record.entities.items[kept] = entity;
+            kept += 1;
+        }
+        record.entities.shrinkRetainingCapacity(kept);
+        record.entities_pruned_len = kept;
+    }
+};
 
 const Subscription = struct {
     caller: Caller,
@@ -38,6 +73,8 @@ world: *sim.World,
 cvars: *const CvarRegistry,
 /// Every runtime a module was loaded with, each once.
 runtimes: std.ArrayList(ScriptRuntime) = .empty,
+/// One per module loaded.
+modules: std.ArrayList(ModuleRecord) = .empty,
 subscriptions: std.ArrayList(Subscription) = .empty,
 /// Ordered by `fire_tick`, then by start order.
 timers: std.ArrayList(Timer) = .empty,
@@ -54,6 +91,8 @@ pub fn init(gpa: std.mem.Allocator, world: *sim.World, cvars: *const CvarRegistr
 /// runtimes free those when they are destroyed, after the host.
 pub fn deinit(host: *Host) void {
     host.runtimes.deinit(host.gpa);
+    for (host.modules.items) |*record| record.entities.deinit(host.gpa);
+    host.modules.deinit(host.gpa);
     host.subscriptions.deinit(host.gpa);
     host.timers.deinit(host.gpa);
 }
@@ -63,7 +102,43 @@ pub fn loadModule(host: *Host, runtime: ScriptRuntime, manifest: *const Manifest
     for (host.runtimes.items) |known| {
         if (known.eql(runtime)) break;
     } else try host.runtimes.append(host.gpa, runtime);
+    if (host.findRecord(manifest.id) == null) try host.modules.append(host.gpa, .{ .id = manifest.id });
     try runtime.load(host, manifest);
+}
+
+/// What the module `id` made and still holds; null if no module of that id
+/// was loaded.
+pub fn usage(host: *Host, id: []const u8) ?Usage {
+    const record = host.findRecord(id) orelse return null;
+    record.pruneEntities(host.world);
+    return .{
+        .entities = record.entities.items.len,
+        .timers = record.timers,
+        .event_handlers = record.event_handlers,
+    };
+}
+
+fn findRecord(host: *Host, id: []const u8) ?*ModuleRecord {
+    for (host.modules.items) |*record| {
+        if (std.mem.eql(u8, record.id, id)) return record;
+    }
+    return null;
+}
+
+fn recordOf(host: *Host, caller: Caller) *ModuleRecord {
+    return host.findRecord(caller.module_id) orelse unreachable; // callers are modules `loadModule` recorded
+}
+
+/// A new entity with no components, counted against the caller's module.
+pub fn createEntity(host: *Host, caller: Caller) error{OutOfMemory}!sim.Entity {
+    const record = host.recordOf(caller);
+    if (record.entities.items.len >= @max(ModuleRecord.entities_prune_len_min, 2 * record.entities_pruned_len)) {
+        record.pruneEntities(host.world);
+    }
+    try record.entities.ensureUnusedCapacity(host.gpa, 1);
+    const entity = try host.world.ecs.create();
+    record.entities.appendAssumeCapacity(entity);
+    return entity;
 }
 
 /// Runs one tick of scripts: refills the runtimes' budgets, fires the timers
@@ -74,6 +149,7 @@ pub fn tick(host: *Host) void {
     for (host.runtimes.items) |runtime| runtime.beginTick();
     while (host.timers.items.len > 0 and host.timers.items[0].fire_tick <= host.ticks) {
         const timer = host.timers.orderedRemove(0);
+        host.recordOf(timer.caller).timers -= 1;
         runCallback(timer.caller, timer.callback, &.{});
         timer.caller.runtime.release(timer.callback);
     }
@@ -99,6 +175,7 @@ fn runCallback(caller: Caller, callback: Callback, args: []const host_api.Value)
 /// Registers `callback` as a handler of `event`; see `event_subscribe`.
 pub fn subscribe(host: *Host, caller: Caller, event: Event, callback: Callback) error{OutOfMemory}!void {
     try host.subscriptions.append(host.gpa, .{ .caller = caller, .event = event, .callback = callback });
+    host.recordOf(caller).event_handlers += 1;
 }
 
 /// Schedules `callback` for the first tick at least `delay_seconds` from
@@ -117,6 +194,7 @@ pub fn startTimer(host: *Host, caller: Caller, delay_seconds: f64, callback: Cal
         if (other.fire_tick > timer.fire_tick) break i;
     } else host.timers.items.len;
     try host.timers.insert(host.gpa, index, timer);
+    host.recordOf(caller).timers += 1;
     host.next_timer_id += 1;
     return timer.id;
 }
@@ -127,6 +205,7 @@ pub fn cancelTimer(host: *Host, caller: Caller, id: i64) void {
     for (host.timers.items, 0..) |timer, i| {
         if (timer.id == id and std.mem.eql(u8, timer.caller.module_id, caller.module_id)) {
             _ = host.timers.orderedRemove(i);
+            host.recordOf(caller).timers -= 1;
             timer.caller.runtime.release(timer.callback);
             return;
         }
@@ -449,4 +528,77 @@ test "tick handlers run every tick, a failing one does not stop the rest, and ne
     for (0..4) |_| setup.host.tick();
     try testing.expectEqual(5, script.ticks);
     try testing.expectEqual(4, script.late_ticks);
+}
+
+test "usage traces what each module made and still holds" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    var maker_manifest = try TestSetup.manifest("maker");
+    defer maker_manifest.deinit();
+    var other_manifest = try TestSetup.manifest("other");
+    defer other_manifest.deinit();
+
+    const scripts = struct {
+        var by_engine: sim.Entity = undefined;
+
+        fn maker(fake: *FakeRuntime) !void {
+            _ = try fake.invoke("entity_create", &.{});
+            const destroyed = (try fake.invoke("entity_create", &.{})).?;
+            _ = try fake.invoke("entity_destroy", &.{destroyed});
+            by_engine = (try fake.invoke("entity_create", &.{})).?.entity;
+            _ = try fake.invoke("timer_start", &.{ .{ .number = 0 }, try fake.callback(ignore) });
+            const cancelled = (try fake.invoke("timer_start", &.{ .{ .number = 1 }, try fake.callback(ignore) })).?;
+            _ = try fake.invoke("timer_cancel", &.{cancelled});
+            _ = try fake.invoke("timer_start", &.{ .{ .number = 1 }, try fake.callback(ignore) });
+            _ = try fake.invoke("event_subscribe", &.{ .{ .string = "tick" }, try fake.callback(ignore) });
+        }
+
+        fn other(fake: *FakeRuntime) !void {
+            _ = try fake.invoke("entity_create", &.{});
+        }
+
+        fn ignore(fake: *FakeRuntime, args: []const host_api.Value) !void {
+            _ = fake;
+            _ = args;
+        }
+    };
+    var fake: FakeRuntime = .{ .scripts = &.{
+        .{ .module_id = "maker", .entry = scripts.maker },
+        .{ .module_id = "other", .entry = scripts.other },
+    } };
+    defer fake.deinit();
+
+    try setup.host.loadModule(fake.runtime(), &maker_manifest);
+    try setup.host.loadModule(fake.runtime(), &other_manifest);
+    setup.world.ecs.destroy(scripts.by_engine);
+    try testing.expectEqual(Usage{ .entities = 1, .timers = 2, .event_handlers = 1 }, setup.host.usage("maker").?);
+    try testing.expectEqual(Usage{ .entities = 1, .timers = 0, .event_handlers = 0 }, setup.host.usage("other").?);
+    try testing.expectEqual(null, setup.host.usage("absent"));
+
+    setup.host.tick();
+    try testing.expectEqual(1, setup.host.usage("maker").?.timers);
+}
+
+test "a module that keeps creating and destroying entities does not grow its record" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    var manifest = try TestSetup.manifest("churn");
+    defer manifest.deinit();
+
+    const script = struct {
+        fn entry(fake: *FakeRuntime) !void {
+            for (0..10_000) |_| {
+                const entity = (try fake.invoke("entity_create", &.{})).?;
+                _ = try fake.invoke("entity_destroy", &.{entity});
+            }
+        }
+    };
+    var fake: FakeRuntime = .{ .scripts = &.{.{ .module_id = "churn", .entry = script.entry }} };
+    defer fake.deinit();
+
+    try setup.host.loadModule(fake.runtime(), &manifest);
+    try testing.expect(setup.host.modules.items[0].entities.items.len <= ModuleRecord.entities_prune_len_min);
+    try testing.expectEqual(0, setup.host.usage("churn").?.entities);
 }

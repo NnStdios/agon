@@ -14,6 +14,8 @@ const Host = @import("../Host.zig");
 const host_api = @import("../host_api.zig");
 const Callback = host_api.Callback;
 const bindings = @import("bindings.zig");
+const libraries = @import("libraries.zig");
+const Sandbox = @import("Sandbox.zig");
 
 /// Owns every module's Lua state and the callbacks it handed to the host;
 /// borrows the VFS, which must outlive it. Destroy it after the `Host`.
@@ -30,11 +32,14 @@ modules: std.ArrayList(*Module) = .empty,
 callbacks: std.ArrayList(CallbackSlot) = .empty,
 free_callbacks: std.ArrayList(Callback) = .empty,
 
-/// One loaded module: its Lua state and what its host API calls act on.
+/// One loaded module: its Lua state, the limits it runs under, and what
+/// its host API calls act on.
 pub const Module = struct {
     runtime: *LuaRuntime,
     host: *Host,
     manifest: *const Manifest,
+    /// Allocates for `lua`; must not move, so modules are heap-allocated.
+    sandbox: Sandbox,
     lua: *Lua,
 
     /// The module a Lua state belongs to, from the state's extra space.
@@ -62,6 +67,7 @@ pub const Module = struct {
     /// A script error is logged with the module id.
     fn protectedCall(module: *Module, arg_count: i32) error{ScriptFailed}!void {
         const lua = module.lua;
+        module.sandbox.clearMemoryLimitHit();
         const function_index = lua.getTop() - arg_count;
         lua.pushFunction(zlua.wrap(addTraceback));
         lua.insert(function_index);
@@ -75,7 +81,12 @@ pub const Module = struct {
     /// Logs the error message on top of the stack and pops it.
     fn reportError(module: *Module, err: anyerror) void {
         const lua = module.lua;
-        const message = if (lua.typeOf(-1) == .string) lua.toString(-1) catch unreachable else @errorName(err);
+        const message = if (err == error.OutOfMemory and module.sandbox.memory_limit_hit)
+            Sandbox.memory_limit_message
+        else if (lua.typeOf(-1) == .string)
+            lua.toString(-1) catch unreachable
+        else
+            @errorName(err);
         log.err(.modules, "{s}: {s}", .{ module.manifest.id, message });
         lua.pop(1);
     }
@@ -158,7 +169,7 @@ fn load(ptr: *anyopaque, host: *Host, manifest: *const Manifest) ScriptRuntime.L
 
     const module = try lua_runtime.addModule(host, manifest);
     const lua = module.lua;
-    lua.pushFunction(zlua.wrap(openLibraries));
+    lua.pushFunction(zlua.wrap(libraries.open));
     try module.protectedCall(0);
 
     var chunk_name_buf: [core.vfs_path.max_path_len + 2]u8 = undefined;
@@ -176,23 +187,20 @@ fn addModule(lua_runtime: *LuaRuntime, host: *Host, manifest: *const Manifest) e
     try lua_runtime.modules.ensureUnusedCapacity(lua_runtime.gpa, 1);
     const module = try lua_runtime.gpa.create(Module);
     errdefer lua_runtime.gpa.destroy(module);
-    const lua = try Lua.init(lua_runtime.gpa);
-    module.* = .{ .runtime = lua_runtime, .host = host, .manifest = manifest, .lua = lua };
+    module.* = .{
+        .runtime = lua_runtime,
+        .host = host,
+        .manifest = manifest,
+        .sandbox = .init(lua_runtime.gpa, lua_runtime.limits),
+        .lua = undefined,
+    };
+    const lua = try Lua.init(module.sandbox.allocator());
+    module.lua = lua;
     const slot: **Module = @ptrCast(@alignCast(lua.getExtraSpace().ptr));
     slot.* = module;
+    module.sandbox.refillInstructions(lua);
     lua_runtime.modules.appendAssumeCapacity(module);
     return module;
-}
-
-/// Opens the standard libraries scripts use and binds the host API; run in
-/// protected mode, since either may raise a memory error.
-fn openLibraries(lua: *Lua) i32 {
-    lua.openBase();
-    lua.openString();
-    lua.openTable();
-    lua.openMath();
-    bindings.open(lua);
-    return 0;
 }
 
 fn call(ptr: *anyopaque, callback: Callback, args: []const host_api.Value) ScriptRuntime.CallError!void {
@@ -224,7 +232,8 @@ fn release(ptr: *anyopaque, callback: Callback) void {
 }
 
 fn beginTick(ptr: *anyopaque) void {
-    _ = ptr;
+    const lua_runtime: *LuaRuntime = @ptrCast(@alignCast(ptr));
+    for (lua_runtime.modules.items) |module| module.sandbox.refillInstructions(module.lua);
 }
 
 fn addTraceback(lua: *Lua) i32 {
@@ -236,23 +245,34 @@ fn addTraceback(lua: *Lua) i32 {
 const testing = std.testing;
 const sim = @import("sim");
 
-/// A VFS source holding one module's entry script, `main.lua`.
+/// A VFS source holding one module's files: its entry script `main.lua`,
+/// and any others.
 const ScriptSource = struct {
     script: []const u8,
+    others: []const File = &.{},
+
+    const File = struct { path: []const u8, text: []const u8 };
 
     fn source(self: *ScriptSource) Vfs.Source {
         return .{ .ctx = self, .read = read, .exists = exists, .list = list };
     }
 
+    fn find(self: *const ScriptSource, path: []const u8) ?[]const u8 {
+        if (std.mem.eql(u8, path, "main.lua")) return self.script;
+        for (self.others) |file| {
+            if (std.mem.eql(u8, path, file.path)) return file.text;
+        }
+        return null;
+    }
+
     fn read(ctx: *anyopaque, path: []const u8, allocator: std.mem.Allocator) ?[]u8 {
         const self: *ScriptSource = @ptrCast(@alignCast(ctx));
-        if (!std.mem.eql(u8, path, "main.lua")) return null;
-        return allocator.dupe(u8, self.script) catch null;
+        return allocator.dupe(u8, self.find(path) orelse return null) catch null;
     }
 
     fn exists(ctx: *anyopaque, path: []const u8) bool {
-        _ = ctx;
-        return std.mem.eql(u8, path, "main.lua");
+        const self: *ScriptSource = @ptrCast(@alignCast(ctx));
+        return self.find(path) != null;
     }
 
     fn list(ctx: *anyopaque, path: []const u8, allocator: std.mem.Allocator) ?[][]u8 {
@@ -286,22 +306,33 @@ const TestSetup = struct {
     lua_runtime: LuaRuntime,
     sink: log.Sink,
 
+    const Options = struct {
+        others: []const ScriptSource.File = &.{},
+        limits: ScriptRuntime.Limits = .{},
+    };
+
     /// Mounts `script` as the entry of a module with id `scripted`.
     fn init(setup: *TestSetup, script: []const u8) !void {
+        try setup.initWith(script, .{});
+    }
+
+    /// Mounts `script` as the entry of a module with id `scripted`, beside
+    /// `options.others`, run under `options.limits`.
+    fn initWith(setup: *TestSetup, script: []const u8, options: Options) !void {
         setup.world = try .init(testing.allocator, .{ .tick_rate_hz = 64, .max_players = 2 });
         errdefer setup.world.deinit();
         setup.cvars = .init(testing.allocator);
         errdefer setup.cvars.deinit();
         try setup.cvars.registerEngineCvars();
         setup.host = .init(testing.allocator, &setup.world, &setup.cvars);
-        setup.script = .{ .script = script };
+        setup.script = .{ .script = script, .others = options.others };
         setup.vfs = .init(testing.allocator);
         errdefer setup.vfs.deinit();
         try setup.vfs.mount("/modules/scripted", setup.script.source());
         setup.manifest = try Manifest.parse(testing.allocator,
             \\.{ .manifest_version = 1, .id = "scripted", .version = "1.0.0", .engine_api_version = 1, .entry = "main.lua" }
         , "test");
-        setup.lua_runtime = .init(testing.allocator, &setup.vfs, .{});
+        setup.lua_runtime = .init(testing.allocator, &setup.vfs, options.limits);
         setup.sink = .{ .ctx = setup, .write = ErrorLog.write };
         ErrorLog.last = "";
         log.setSink(&setup.sink);
@@ -439,4 +470,111 @@ test "timer and event callbacks run on host ticks, and a failing one does not st
     try testing.expectEqual(2, setup.liveCallbacks());
     try testing.expect(std.mem.startsWith(u8, ErrorLog.last, "scripted: scripted/main.lua:3: broken handler"));
     try testing.expectEqual(0, setup.lua_runtime.modules.items[0].lua.getTop());
+}
+
+test "a script cannot reach the filesystem, the OS, code loading, or another module's files" {
+    var setup: TestSetup = undefined;
+    try setup.init(
+        \\for _, name in ipairs({ "io", "os", "package", "debug", "load", "dofile", "loadfile", "print", "loadstring", "module" }) do
+        \\  assert(_G[name] == nil, name)
+        \\end
+        \\for _, name in ipairs({ "../other/secret", "/etc/passwd", "other/secret", "..other.secret", "", 3 }) do
+        \\  assert(not pcall(require, name), name)
+        \\end
+        \\local ok, message = pcall(function() return require("other.secret") end)
+        \\assert(not ok and message == "scripted/main.lua:7: require 'other.secret': this module has no such file", message)
+        \\assert(other_secret == nil)
+    );
+    defer setup.deinit();
+    var other: ScriptSource = .{ .script = "", .others = &.{.{ .path = "secret.lua", .text = "other_secret = true" }} };
+    try setup.vfs.mount("/modules/other", other.source());
+
+    try setup.load();
+    try testing.expectEqualStrings("", ErrorLog.last);
+}
+
+test "require runs one of the module's files once and returns what it returned" {
+    var setup: TestSetup = undefined;
+    try setup.initWith(
+        \\local util = require("util")
+        \\assert(util.double(2) == 4)
+        \\assert(require("util") == util and util_runs == 1)
+        \\assert(require("lib.deep") == "lib.deep")
+        \\assert(require("nothing") == true)
+        \\local ok, message = pcall(require, "broken")
+        \\assert(not ok and message:find("scripted/broken.lua:1:", 1, true) == 1, message)
+    , .{ .others = &.{
+        .{ .path = "util.lua", .text = "util_runs = (util_runs or 0) + 1 return { double = function(x) return x * 2 end }" },
+        .{ .path = "lib/deep.lua", .text = "return ..." },
+        .{ .path = "nothing.lua", .text = "" },
+        .{ .path = "broken.lua", .text = "local = 1" },
+    } });
+    defer setup.deinit();
+
+    try setup.load();
+    try testing.expectEqualStrings("", ErrorLog.last);
+}
+
+test "an endless entry script is stopped by the instruction budget, even when it catches the error" {
+    for ([_][]const u8{
+        "while true do end",
+        "while true do pcall(function() while true do end end) end",
+    }) |script| {
+        var setup: TestSetup = undefined;
+        try setup.initWith(script, .{ .limits = .{ .instructions_per_tick = 10_000 } });
+        defer setup.deinit();
+
+        try testing.expectError(error.ScriptFailed, setup.load());
+        try testing.expect(std.mem.startsWith(u8, ErrorLog.last, "scripted: scripted/main.lua:1: " ++ Sandbox.instructions_spent_message));
+    }
+}
+
+test "a handler that spends the budget is stopped, and runs again with a full budget next tick" {
+    var setup: TestSetup = undefined;
+    try setup.initWith(
+        \\runs = 0
+        \\agon.event_subscribe("tick", function()
+        \\  runs = runs + 1
+        \\  if runs == 1 then while true do end end
+        \\end)
+    , .{ .limits = .{ .instructions_per_tick = 10_000 } });
+    defer setup.deinit();
+
+    try setup.load();
+    setup.host.tick();
+    try testing.expect(std.mem.indexOf(u8, ErrorLog.last, Sandbox.instructions_spent_message) != null);
+    ErrorLog.last = "";
+    setup.host.tick();
+    try testing.expectEqual(2, try setup.globalInteger("runs"));
+    try testing.expectEqualStrings("", ErrorLog.last);
+}
+
+test "a module's handlers share one budget per tick" {
+    var setup: TestSetup = undefined;
+    try setup.initWith(
+        \\first, second = 0, 0
+        \\agon.event_subscribe("tick", function() for _ = 1, 600 do end first = first + 1 end)
+        \\agon.event_subscribe("tick", function() for _ = 1, 600 do end second = second + 1 end)
+    , .{ .limits = .{ .instructions_per_tick = 1000 } });
+    defer setup.deinit();
+
+    try setup.load();
+    setup.host.tick();
+    setup.host.tick();
+    try testing.expectEqual(2, try setup.globalInteger("first"));
+    try testing.expectEqual(0, try setup.globalInteger("second"));
+}
+
+test "a memory bomb is stopped by the memory limit and reported as such" {
+    var setup: TestSetup = undefined;
+    const limits: ScriptRuntime.Limits = .{ .memory_bytes = 1024 * 1024 };
+    try setup.initWith(
+        \\local s = "x"
+        \\while true do s = s .. s end
+    , .{ .limits = limits });
+    defer setup.deinit();
+
+    try testing.expectError(error.ScriptFailed, setup.load());
+    try testing.expectEqualStrings("scripted: " ++ Sandbox.memory_limit_message, ErrorLog.last);
+    try testing.expect(setup.lua_runtime.modules.items[0].sandbox.memory_used <= limits.memory_bytes);
 }

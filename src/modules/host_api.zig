@@ -266,9 +266,8 @@ fn cvarGet(host: *Host, caller: Caller, args: []const Value) Error!?Value {
 }
 
 fn entityCreate(host: *Host, caller: Caller, args: []const Value) Error!?Value {
-    _ = caller;
     _ = args;
-    return .{ .entity = try host.world.ecs.create() };
+    return .{ .entity = try host.createEntity(caller) };
 }
 
 fn entityDestroy(host: *Host, caller: Caller, args: []const Value) Error!?Value {

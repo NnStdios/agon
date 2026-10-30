@@ -3,6 +3,7 @@ const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
 const net = @import("net");
+const modules = @import("modules");
 const Server = @import("game_server").Server;
 const ConsoleInput = @import("ConsoleInput.zig");
 const TickClock = @import("TickClock.zig");
@@ -180,6 +181,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try sim.MovementParams.registerCvars(cvars, .{});
     try net.net_cvars.registerShared(cvars);
     try net.net_cvars.registerServer(cvars);
+    try modules.ScriptRuntime.Limits.registerCvars(cvars);
     _ = try cvars.register(.{
         .name = "sv_port",
         .description = "UDP port the server listens on, over IPv4 and IPv6; read at start-up",
@@ -254,4 +256,5 @@ test "every server cvar registers, and the params read back from them" {
     _ = try net.net_cvars.interpolationBounds(&cvars);
     _ = try net.net_cvars.lagCompensationMaxMilliseconds(&cvars);
     _ = try net.net_cvars.interestParams(&cvars);
+    _ = try modules.ScriptRuntime.Limits.fromCvars(&cvars);
 }
