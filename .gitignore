@@ -12,3 +12,5 @@ zig-pkg/
 /server_data/
 # Personal console lines the client runs at startup.
 /autoexec.cfg
+# Blender backups
+*.blend1
