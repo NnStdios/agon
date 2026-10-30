@@ -6,10 +6,10 @@ const std = @import("std");
 const sim = @import("sim");
 
 /// The settings screen's tabs, in the order they are shown.
-pub const Tab = enum { video, mouse, controls, movement, other, all };
+pub const Tab = enum { video, mouse, controls, movement, network, other, all };
 
 /// Each tab's title, indexed by `Tab`.
-pub const tab_labels: []const []const u8 = &.{ "Video", "Mouse", "Controls", "Movement", "Other", "All cvars" };
+pub const tab_labels: []const []const u8 = &.{ "Video", "Mouse", "Controls", "Movement", "Network", "Other", "All cvars" };
 
 /// A width and height, in the units of the cvars they set.
 pub const Size = struct {
@@ -139,6 +139,26 @@ const movement = movementGroup("Speed", &.{ .ground_speed, .move_speed_max, .vel
     movementGroup("Steps and slopes", &.{ .step_height_max, .slope_degrees_max }) ++
     movementGroup("View", &.{.look_pitch_degrees_max});
 
+const network = [_]Item{
+    .{ .heading = "Smoothing" },
+    .{ .cvar = "net_interpolation_delay_min_milliseconds" },
+    .{ .cvar = "net_interpolation_jitter_multiplier" },
+    .{ .cvar = "net_prediction_smoothing_seconds" },
+    .{ .cvar = "net_prediction_snap_distance" },
+    .{ .cvar = "net_input_lead_extra_ticks" },
+    .{ .heading = "Connection" },
+    .{ .cvar = "net_timeout_seconds" },
+    .{ .cvar = "net_send_interval_max_milliseconds" },
+    .{ .cvar = "net_disconnect_copies" },
+    .{ .cvar = "net_connect_request_interval_milliseconds" },
+    .{ .cvar = "net_connect_timeout_seconds" },
+    .{ .heading = "Fake network (needs sv_cheats)" },
+    .{ .cvar = "net_fake_loss" },
+    .{ .cvar = "net_fake_duplicate" },
+    .{ .cvar = "net_fake_latency_milliseconds" },
+    .{ .cvar = "net_fake_jitter_milliseconds" },
+};
+
 const other = [_]Item{
     .{ .cvar = "sv_tick_rate" },
     .{ .cvar = "sv_cheats" },
@@ -153,6 +173,7 @@ pub fn items(tab: Tab) []const Item {
         .video => &video,
         .mouse => &mouse,
         .movement => &movement,
+        .network => &network,
         .other => &other,
         .controls, .all => &.{},
     };

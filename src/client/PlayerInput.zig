@@ -62,14 +62,14 @@ pub fn registerCommands(input: *PlayerInput, commands: *CommandRegistry) Command
     }
 }
 
-/// The command for tick `tick`, facing `yaw` and `pitch` (radians), from
-/// the buttons held now and the presses since the previous call, which it clears.
-pub fn takeCommand(input: *PlayerInput, tick: u32, yaw: f32, pitch: f32) InputCommand {
+/// The command facing `yaw` and `pitch` (radians), from the buttons held
+/// now and the presses since the previous call, which it clears. Its tick
+/// is left 0 for the sender to fill in.
+pub fn takeCommand(input: *PlayerInput, yaw: f32, pitch: f32) InputCommand {
     defer for (&input.buttons.values) |*button| {
         button.presses = 0;
     };
     return .{
-        .tick = tick,
         .forward = InputCommand.axisFromFloat(input.axis(.move_forward, .move_back)),
         .side = InputCommand.axisFromFloat(input.axis(.move_right, .move_left)),
         .yaw = InputCommand.yawFromRadians(yaw),
@@ -128,11 +128,11 @@ test "opposite movement buttons cancel and one alone gives a full axis" {
     defer setup.deinit();
     setup.run("+move_forward");
     setup.run("+move_left");
-    var cmd = setup.input.takeCommand(0, 0, 0);
+    var cmd = setup.input.takeCommand(0, 0);
     try testing.expectEqual(127, cmd.forward);
     try testing.expectEqual(-127, cmd.side);
     setup.run("+move_back");
-    cmd = setup.input.takeCommand(1, 0, 0);
+    cmd = setup.input.takeCommand(0, 0);
     try testing.expectEqual(0, cmd.forward);
 }
 
@@ -143,12 +143,12 @@ test "a button stays held until every key holding it is released" {
     setup.run("+crouch");
     setup.run("+crouch");
     setup.run("-crouch");
-    try testing.expect(setup.input.takeCommand(0, 0, 0).buttons.crouch);
+    try testing.expect(setup.input.takeCommand(0, 0).buttons.crouch);
     setup.run("-crouch");
     setup.run("-crouch");
-    try testing.expect(!setup.input.takeCommand(1, 0, 0).buttons.crouch);
+    try testing.expect(!setup.input.takeCommand(0, 0).buttons.crouch);
     setup.run("+crouch");
-    try testing.expect(setup.input.takeCommand(2, 0, 0).buttons.crouch);
+    try testing.expect(setup.input.takeCommand(0, 0).buttons.crouch);
 }
 
 test "presses count once per command, saturate at 15, and survive a release before the tick" {
@@ -157,26 +157,25 @@ test "presses count once per command, saturate at 15, and survive a release befo
     defer setup.deinit();
     setup.run("+jump");
     setup.run("-jump");
-    var cmd = setup.input.takeCommand(0, 0, 0);
+    var cmd = setup.input.takeCommand(0, 0);
     try testing.expectEqual(1, cmd.presses.jump);
     try testing.expect(!cmd.buttons.jump);
-    try testing.expectEqual(0, setup.input.takeCommand(1, 0, 0).presses.jump);
+    try testing.expectEqual(0, setup.input.takeCommand(0, 0).presses.jump);
     for (0..20) |_| {
         setup.run("+crouch");
         setup.run("-crouch");
     }
-    cmd = setup.input.takeCommand(2, 0, 0);
+    cmd = setup.input.takeCommand(0, 0);
     try testing.expectEqual(15, cmd.presses.crouch);
     try testing.expectEqual(0, cmd.presses.jump);
 }
 
-test "commands carry the tick, walk, and quantized view angles" {
+test "commands carry walk and quantized view angles" {
     var setup: TestSetup = undefined;
     try setup.init();
     defer setup.deinit();
     setup.run("+walk");
-    const cmd = setup.input.takeCommand(42, std.math.pi / 2.0, -0.25);
-    try testing.expectEqual(42, cmd.tick);
+    const cmd = setup.input.takeCommand(std.math.pi / 2.0, -0.25);
     try testing.expect(cmd.buttons.walk);
     try testing.expectEqual(InputCommand.yawFromRadians(std.math.pi / 2.0), cmd.yaw);
     try testing.expectEqual(InputCommand.pitchFromRadians(-0.25), cmd.pitch);

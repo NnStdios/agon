@@ -4,6 +4,7 @@
 const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
+const sim = @import("sim");
 const ui = @import("ui");
 const Bindings = @import("../Bindings.zig");
 const PlayerInput = @import("../PlayerInput.zig");
@@ -30,7 +31,13 @@ pub const Context = struct {
     default_binds: []const u8,
     /// The desktop's size in logical units, for the window size presets; null when unknown.
     desktop: ?settings_tabs.Size,
+    /// The movement rules of the remote server this client plays on, which
+    /// the Movement tab then shows read-only; null when the `sv_` cvars
+    /// set this game's own rules, as in singleplayer.
+    server_movement: ?*const sim.MovementParams,
 };
+
+const server_rule_reason = "Set by the server you are playing on";
 
 const tab_count = std.enums.values(Tab).len;
 const search_len_max = 64;
@@ -118,7 +125,8 @@ pub fn declare(settings: *Settings, layout: *Ui, context: Context) bool {
         });
         w.box(.{ .direction = .row, .width = .grow })({
             w.spacer();
-            if (w.button(layout, .{ .name = "settings_reset_all" }, "Reset all")) settings.resetTab(context, tab);
+            const fixed = tab == .movement and context.server_movement != null;
+            if (!fixed and w.button(layout, .{ .name = "settings_reset_all" }, "Reset all")) settings.resetTab(context, tab);
         });
     });
     return back;
@@ -138,10 +146,36 @@ fn declareTab(settings: *Settings, layout: *Ui, context: Context, tab: Tab) void
         .all => for (context.cvars.list()) |cvar| {
             if (settings.matchesSearch(cvar) and !skipHidden(list, scroll, cvar.name)) cvar_row.declare(layout, context.cvars, cvar);
         },
-        else => for (settings_tabs.items(tab)) |item| {
-            if (rowName(item)) |name| if (skipHidden(list, scroll, name)) continue;
-            declareItem(layout, context, item);
+        .movement => if (context.server_movement) |movement| {
+            w.label(layout, server_rule_reason ++ "; they change only on that server.", .dim);
+            for (settings_tabs.items(tab)) |item| {
+                if (rowName(item)) |name| if (skipHidden(list, scroll, name)) continue;
+                declareServerRule(layout, context.cvars, item, movement);
+            }
+        } else declareItems(layout, context, tab, list, scroll),
+        else => declareItems(layout, context, tab, list, scroll),
+    }
+}
+
+fn declareItems(layout: *Ui, context: Context, tab: Tab, list: Ui.Id, scroll: *const ui.SmoothScroll) void {
+    for (settings_tabs.items(tab)) |item| {
+        if (rowName(item)) |name| if (skipHidden(list, scroll, name)) continue;
+        declareItem(layout, context, item);
+    }
+}
+
+/// A Movement tab row showing the server's value of its `sv_` cvar.
+fn declareServerRule(layout: *Ui, cvars: *const core.CvarRegistry, item: settings_tabs.Item, movement: *const sim.MovementParams) void {
+    switch (item) {
+        .heading => |title| w.box(.{ .padding = layout.theme.gap })({
+            w.label(layout, title, .title);
+        }),
+        .cvar => |name| {
+            const cvar = cvars.get(name) orelse return;
+            const value = movement.get(name[sim.MovementParams.cvar_prefix.len..]) orelse return;
+            cvar_row.declareFixed(layout, cvar, value, server_rule_reason);
         },
+        .size, .invert_pitch => unreachable, // the Movement tab lists only headings and cvars
     }
 }
 

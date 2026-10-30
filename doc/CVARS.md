@@ -34,8 +34,9 @@ CS cvars onto these.
 
 ## Server movement (`sv_`)
 
-Defined in `src/sim/MovementParams.zig`. Replicated: the client predicts with
-the server's values.
+Defined in `src/sim/MovementParams.zig`. Replicated: the server sends its
+values in the welcome and again on every change, and the client predicts
+with them, never its own.
 
 | Cvar | Default | Meaning |
 |---|---|---|
@@ -122,6 +123,7 @@ connection keeps the values it started with.
 Fake network, for testing netcode by hand (cheats: need `sv_cheats 1`).
 Each applies to this side's own outgoing packets, like CS 1.6's
 `net_fakelag` and `net_fakeloss`; set them on both sides for both ways.
+In singleplayer both sides read the same cvars, so they apply both ways.
 
 | Cvar | Default | Meaning |
 |---|---|---|

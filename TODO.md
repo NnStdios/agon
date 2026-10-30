@@ -372,7 +372,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: adapt the interpolation delay from `Channel.rtt.variation` (the measured jitter) and snapshot loss, as low as the network allows.
   - Done when: tests for interpolation at, between, and beyond snapshot times; two clients see each other moving smoothly.
 
-- [ ] **5.12 Singleplayer through the server path**
+- [x] **5.12 Singleplayer through the server path**
   - Files: `src/client/LocalServer.zig`.
   - Do: singleplayer starts an in-process server over the loopback transport and connects to it, using the same code path as multiplayer. `LoopbackTransport` is not thread-safe: if the server runs on its own thread, guard its queues with a mutex.
   - Do: the settings screen's Movement tab (4B.4) changes the local server's `sv_` cvars in singleplayer, and shows them read-only while connected to a remote server.
@@ -596,6 +596,7 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Do: connect by address, start singleplayer, settings (4B.4), quit, built from the 4B.2 widgets.
   - Do: remember each server's identity key in a `known_servers` file (address to key) the first time it is joined, and pass it to `ClientConnection` on later connects. When the key changed, show a warning with both fingerprints: someone may be intercepting the connection, or the operator reinstalled the server. Offer cancel (the default) and connect anyway, which saves the new key.
   - Do: apply Clay's `letter_spacing` and `line_height` in `TextMeasure.measure` and `text.draw` if the menu sets them; both ignore them.
+  - Do: for a remote server, run the same `net.ServerSession` over a `Socket` wrapped in the `net_fake_` `LossyTransport`, without stepping a `LocalServer`, and pass the session's `movement` as `Settings.Context.server_movement` so the Movement tab shows the server's rules read-only.
   - Done when: a match can be started without the console.
 
 - [ ] **10.4 Settings: audio**

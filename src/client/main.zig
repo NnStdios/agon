@@ -4,12 +4,14 @@ const core = @import("core");
 const platform = @import("platform");
 const renderer = @import("renderer");
 const sim = @import("sim");
+const net = @import("net");
 const ui = @import("ui");
 const Bindings = @import("Bindings.zig");
 const Camera = @import("Camera.zig");
-const LocalPlayer = @import("LocalPlayer.zig");
+const LocalServer = @import("LocalServer.zig");
 const PlayerInput = @import("PlayerInput.zig");
 const StatsOverlay = @import("StatsOverlay.zig");
+const player_model = @import("player_model.zig");
 const TestLevel = sim.TestLevel;
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
@@ -135,6 +137,8 @@ pub fn main(init: std.process.Init) u8 {
     defer level.deinit();
     const level_mesh = createLevelMesh(gpa, &gfx, &level) catch return 1;
     defer gfx.destroyMesh(level_mesh);
+    const player_mesh = player_model.createMesh(&gfx) catch return 1;
+    defer gfx.destroyMesh(player_mesh);
     var ui_input: UiInput = .{};
     var console_exec = core.ConsoleExec{ .vfs = &vfs };
     commands.setExecSource(console_exec.source());
@@ -151,14 +155,33 @@ pub fn main(init: std.process.Init) u8 {
 
     var events: std.ArrayList(platform.InputEvent) = .empty;
     defer events.deinit(gpa);
-    var accumulator = TickAccumulator.init(tickRate(&cvars), max_catch_up_ticks);
+    var local_server: LocalServer = undefined;
+    local_server.init(gpa, io, &level.collision, std.Io.Timestamp.now(io, .awake), &cvars) catch |err| {
+        core.log.err(.client, "starting the local server failed: {t}", .{err});
+        return 1;
+    };
+    defer local_server.deinit();
+    var client_network = net.LossyTransport.init(gpa, local_server.client_end.transport(), .{ .seed = LocalServer.randomSeed(io) }) catch return outOfMemory();
+    defer client_network.deinit();
+    var session = net.ServerSession.init(
+        gpa,
+        io,
+        client_network.transport(),
+        local_server.server_end.address,
+        local_server.identity(),
+        &level.collision,
+        std.Io.Timestamp.now(io, .awake),
+        sessionParams(&cvars),
+    ) catch return outOfMemory();
+    defer session.deinit();
+    var close_reported = false;
+
+    var accumulator = TickAccumulator.init(tickRate(&session, &local_server), max_catch_up_ticks);
     var rate_log = TickRateLog{};
     var stats: StatsOverlay = .{};
     var clock = platform.Clock.init();
     var text_input = false;
-    var player = LocalPlayer.spawn(TestLevel.spawn_position);
     var camera: Camera = .{ .yaw = TestLevel.spawn_yaw };
-    var movement = movementFromCvars(&cvars);
     var desktop: ?settings_tabs.Size = null;
     var quit = false;
     while (!window.close_requested and !quit) {
@@ -166,7 +189,6 @@ pub fn main(init: std.process.Init) u8 {
             core.log.err(.client, "out of memory queueing input events", .{});
             return 1;
         };
-        movement = movementFromCvars(&cvars);
         const sensitivity: Camera.Sensitivity = .fromCvars(&cvars);
         for (events.items) |event| {
             if (!console.is_open and menu.isCapturingKey()) if (Settings.pressedKey(event)) |key| if (key != console_keys.toggle_key) {
@@ -174,7 +196,7 @@ pub fn main(init: std.process.Init) u8 {
                 continue;
             };
             ui_input.handle(event);
-            if (window.relative_mouse) look(&camera, event, sensitivity, &movement);
+            if (window.relative_mouse) look(&camera, event, sensitivity, &session.movement);
             const taken = console_keys.route(&console, &commands, event) catch return outOfMemory();
             if (taken) continue;
             if (!menu.isOpen() and isEscapePress(event)) {
@@ -197,15 +219,22 @@ pub fn main(init: std.process.Init) u8 {
         gfx.setScaling(scalingFromCvars(&cvars));
         gfx.setVsync(boolCvar(&cvars, "render_vsync"));
 
-        accumulator.setRate(tickRate(&cvars));
+        applyCvars(&cvars, &local_server, &client_network, &session) catch return outOfMemory();
+        accumulator.setRate(tickRate(&session, &local_server));
         const elapsed_ns = clock.lap();
         const step = accumulator.advance(elapsed_ns);
         if (step.dropped > 0) core.log.warn(.client, "fell behind, dropped {d} ticks", .{step.dropped});
-        const mover: sim.PlayerMover = .{ .params = &movement, .collision = &level.collision, .tick_seconds = 1 / @as(f32, @floatFromInt(accumulator.rate_hz)) };
         for (0..step.ticks) |_| {
-            player.tick(mover, player_input.takeCommand(player.next_tick, camera.yaw, camera.pitch));
+            const now = std.Io.Timestamp.now(io, .awake);
+            local_server.step(now) catch |err| {
+                core.log.err(.client, "the local server stopped: {t}", .{err});
+                return 1;
+            };
+            client_network.update(now);
+            runClientTick(&session, now, player_input.takeCommand(camera.yaw, camera.pitch)) catch return outOfMemory();
             rate_log.ticks += 1;
         }
+        reportClose(&session, &close_reported);
         rate_log.frame(elapsed_ns);
         stats.record(elapsed_ns, step.ticks);
         if (system_fonts.poll()) |found| {
@@ -214,10 +243,12 @@ pub fn main(init: std.process.Init) u8 {
             layout.fontsChanged();
         }
         const dt = @as(f32, @floatFromInt(elapsed_ns)) / std.time.ns_per_s;
+        session.frame(dt);
         console.update(dt) catch return outOfMemory();
         draw_list.reset(clear_color);
-        draw_list.camera = camera.view(player.eye(&movement, step.alpha));
+        draw_list.camera = camera.view(eyePosition(&session, step.alpha));
         draw_list.drawMesh(level_mesh, .identity) catch return outOfMemory();
+        drawOtherPlayers(&draw_list, &session, player_mesh) catch return outOfMemory();
         glyphs.beginFrame();
         shaper.beginFrame();
         layout.begin(gfx.contentSize(), ui_input.frame(&window, &gfx, dt));
@@ -228,13 +259,14 @@ pub fn main(init: std.process.Init) u8 {
             .out = console.writer(),
             .default_binds = "exec " ++ default_config_path,
             .desktop = desktop,
+            .server_movement = null,
         });
         switch (menu_action) {
             .none => {},
             .settings_closed => saveSettings(&vfs, &cvars, &bindings),
             .quit => quit = true,
         }
-        if (boolCvar(&cvars, "hud_stats")) stats.declare(&layout, player.current);
+        if (boolCvar(&cvars, "hud_stats")) stats.declare(&layout, ownPlayer(&session));
         console.declare(&layout, bundled_id);
         layout.end(&draw_list, &gfx, &glyphs) catch |err| {
             core.log.err(.client, "drawing the UI failed: {t}", .{err});
@@ -248,6 +280,75 @@ pub fn main(init: std.process.Init) u8 {
     core.log.info(.client, "window closed, shutting down", .{});
     saveSettings(&vfs, &cvars, &bindings);
     return 0;
+}
+
+/// Receives what the server sent, then runs one client tick with `command`.
+/// Network errors are logged: the connection times out if they persist.
+fn runClientTick(session: *net.ServerSession, now: std.Io.Timestamp, command: sim.InputCommand) std.mem.Allocator.Error!void {
+    if (session.connection.phase == .closed) return;
+    session.receive(now) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => core.log.warn(.client, "receiving from the server failed: {t}", .{err}),
+    };
+    session.tick(now, command) catch |err| core.log.warn(.client, "sending to the server failed: {t}", .{err});
+}
+
+/// Logs why the connection closed, once.
+fn reportClose(session: *const net.ServerSession, reported: *bool) void {
+    if (session.connection.phase != .closed or reported.*) return;
+    reported.* = true;
+    var buffer: [256]u8 = undefined;
+    var message: std.Io.Writer = .fixed(&buffer);
+    session.connection.writeCloseMessage(&message) catch {};
+    core.log.err(.client, "left the server: {s}", .{message.buffered()});
+}
+
+/// The client's own player as predicted, or standing at the spawn before
+/// the first snapshot.
+fn ownPlayer(session: *const net.ServerSession) sim.PlayerState {
+    if (session.prediction) |prediction| return prediction.current;
+    return .{ .position = TestLevel.spawn_position };
+}
+
+/// The eye `alpha` (0..1) of the way from the previous tick to the latest.
+fn eyePosition(session: *const net.ServerSession, alpha: f32) core.math.Vec3 {
+    if (session.prediction) |*prediction| return prediction.eye(&session.movement, alpha);
+    const feet = TestLevel.spawn_position;
+    return feet.add(.{ .x = 0, .y = session.movement.eye_height_standing, .z = 0 });
+}
+
+/// Draws every other player where interpolation shows them.
+fn drawOtherPlayers(list: *renderer.DrawList, session: *const net.ServerSession, mesh: renderer.Mesh) std.mem.Allocator.Error!void {
+    const interpolation = if (session.interpolation) |*interpolation| interpolation else return;
+    const own = session.playerId() orelse return;
+    for (interpolation.entities()) |entry| {
+        const id = entry.components.player orelse continue;
+        if (id == own) continue;
+        const state = (interpolation.sample(entry.entity) orelse continue).player_state orelse continue;
+        try list.drawMesh(mesh, player_model.transform(&session.movement, state));
+    }
+}
+
+/// Puts changed cvars into effect on the local server, the fake network,
+/// and the session.
+fn applyCvars(cvars: *const core.CvarRegistry, local_server: *LocalServer, client_network: *net.LossyTransport, session: *net.ServerSession) std.mem.Allocator.Error!void {
+    local_server.applyCvars(cvars) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => unreachable, // registered by registerCvars, with matching ranges
+    };
+    net.net_cvars.readFakeNetwork(cvars, &client_network.options) catch unreachable; // registered by registerCvars
+    session.setParams(sessionParams(cvars));
+}
+
+/// The client's network params from its `net_` cvars.
+fn sessionParams(cvars: *const core.CvarRegistry) net.ServerSession.Params {
+    // Every one is registered by registerCvars.
+    return .{
+        .connection = net.net_cvars.clientParams(cvars) catch unreachable,
+        .prediction = net.net_cvars.predictionParams(cvars) catch unreachable,
+        .input_lead = net.net_cvars.inputLeadParams(cvars) catch unreachable,
+        .interpolation = net.net_cvars.interpolationParams(cvars) catch unreachable,
+    };
 }
 
 /// Uploads the level's triangles as one mesh.
@@ -346,6 +447,8 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try core.CvarRegistry.registerEngineCvars(cvars);
     try ui.Console.registerCvars(cvars);
     try sim.MovementParams.registerCvars(cvars, .{});
+    try net.net_cvars.registerShared(cvars);
+    try net.net_cvars.registerClient(cvars);
     try Camera.registerCvars(cvars);
     try StatsOverlay.registerCvars(cvars);
     _ = try cvars.register(.{
@@ -449,11 +552,6 @@ fn look(camera: *Camera, event: platform.InputEvent, sensitivity: Camera.Sensiti
     }
 }
 
-/// The movement rules the `sv_` cvars set.
-fn movementFromCvars(cvars: *const core.CvarRegistry) sim.MovementParams {
-    return sim.MovementParams.fromCvars(cvars) catch unreachable; // registered by registerCvars, with matching ranges
-}
-
 /// Mouselook unless the console or a screen is open, so the cursor is free to use them.
 fn syncRelativeMouse(window: *platform.Window, cvars: *const core.CvarRegistry, cursor_wanted: bool) void {
     const wanted = (cvars.get("mouse_capture") orelse return).value.boolean and !cursor_wanted;
@@ -533,15 +631,17 @@ const TickRateLog = struct {
     }
 };
 
-fn tickRate(cvars: *const core.CvarRegistry) u32 {
-    const cvar = cvars.get("sv_tick_rate") orelse unreachable; // registered by registerEngineCvars
-    return @intCast(cvar.value.integer);
+/// The server's tick rate once it welcomed the client, the local server's until then.
+fn tickRate(session: *const net.ServerSession, local_server: *const LocalServer) u32 {
+    if (session.connection.welcome) |welcome| return welcome.tick_rate;
+    return local_server.server.world.tick_rate_hz;
 }
 
 test {
     _ = Bindings;
     _ = Camera;
-    _ = LocalPlayer;
+    _ = LocalServer;
+    _ = player_model;
     _ = PlayerInput;
     _ = StatsOverlay;
     _ = TickAccumulator;
@@ -620,7 +720,7 @@ const UiWarnings = struct {
     }
 };
 
-test "every settings tab lays out without Clay errors and with balanced clips while scrolled and clicked" {
+test "every settings tab lays out without Clay errors and with balanced clips while scrolled and clicked, with local and remote rules" {
     var context: u8 = 0;
     const sink: core.log.Sink = .{ .ctx = &context, .write = UiWarnings.write };
     core.log.setSink(&sink);
@@ -651,7 +751,8 @@ test "every settings tab lays out without Clay errors and with balanced clips wh
     var prng = std.Random.DefaultPrng.init(1);
     const random = prng.random();
     const size: renderer.scaling.Size = .{ .width = 1280, .height = 720 };
-    for (0..settings_tabs.tab_labels.len) |tab| {
+    const remote_movement: sim.MovementParams = .{ .gravity = 9, .auto_bunnyhop = true };
+    for ([_]?*const sim.MovementParams{ null, &remote_movement }) |server_movement| for (0..settings_tabs.tab_labels.len) |tab| {
         menu.settings.tab = tab;
         var down = false;
         for (0..300) |frame| {
@@ -661,7 +762,15 @@ test "every settings tab lays out without Clay errors and with balanced clips wh
             if (random.uintLessThan(u32, 4) == 0) down = !down;
             const wheel: f32 = if (frame < 40) -1 else @floatFromInt(random.intRangeAtMost(i32, -2, 2));
             layout.begin(size, .{ .pointer = pointer, .pointer_down = down, .wheel = .{ 0, wheel }, .dt = 1.0 / 60.0 });
-            _ = menu.declare(&layout, .{ .cvars = &cvars, .bindings = &bindings, .commands = &commands, .out = &discard.writer, .default_binds = "", .desktop = null });
+            _ = menu.declare(&layout, .{
+                .cvars = &cvars,
+                .bindings = &bindings,
+                .commands = &commands,
+                .out = &discard.writer,
+                .default_binds = "",
+                .desktop = null,
+                .server_movement = server_movement,
+            });
             var depth: i32 = 0;
             for (layout.endLayout()) |command| switch (command.command_type) {
                 .scissor_start => depth += 1,
@@ -673,6 +782,6 @@ test "every settings tab lays out without Clay errors and with balanced clips wh
             };
             try std.testing.expectEqual(0, depth);
         }
-    }
+    };
     try std.testing.expectEqual(0, UiWarnings.count);
 }

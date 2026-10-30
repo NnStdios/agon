@@ -76,6 +76,19 @@ pub fn declare(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar) void {
     });
 }
 
+/// Declares `cvar`'s row showing `value` instead of its own, read-only:
+/// for a value someone else sets, such as a remote server's rules.
+pub fn declareFixed(layout: *Ui, cvar: *const Cvar, value: Cvar.Value, reason: []const u8) void {
+    var buffer: [label_len_max]u8 = undefined;
+    const text = layout.print("{s}", .{settings_tabs.label(cvar.name, &buffer)});
+    const hint = layout.print("{s}\n{s}", .{ cvar.description, reason });
+    open(layout, cvar.name, text, hint, !Cvar.valuesEqual(value, cvar.default))({
+        w.label(layout, valueText(layout, cvar, value), .body);
+        note(layout, cvar.name, info(layout, cvar));
+        _ = resetButton(layout, cvar.name, false);
+    });
+}
+
 /// Logs a failed set; the menu only offers values the cvar accepts, so a
 /// failure is a bug worth seeing, not a user error.
 pub fn apply(result: CvarRegistry.Error!void, name: []const u8) void {

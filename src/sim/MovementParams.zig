@@ -208,6 +208,14 @@ pub fn set(params: *MovementParams, name: []const u8, value: Cvar.Value) SetErro
     return error.UnknownName;
 }
 
+/// The parameter named `name` (no prefix) as a cvar value, or null when there is none.
+pub fn get(params: MovementParams, name: []const u8) ?Cvar.Value {
+    inline for (field_names) |field_name| {
+        if (std.mem.eql(u8, name, field_name)) return toValue(@field(params, field_name));
+    }
+    return null;
+}
+
 /// Registers one `sv_` cvar per parameter with `base` as its default, so
 /// module overrides become defaults the server config can still override.
 pub fn registerCvars(reg: *CvarRegistry, base: MovementParams) CvarRegistry.Error!void {
@@ -328,6 +336,16 @@ test "set applies a module table and rejects bad entries without changing anythi
     try testing.expectError(error.OutOfRange, params.set("landing_grace_ticks", .{ .floating = 1.5 }));
     try testing.expectError(error.TypeMismatch, params.set("landing_grace_ticks", .{ .boolean = true }));
     try testing.expectEqual(before, params);
+}
+
+test "get reads back what set wrote, and knows no unprefixed or unknown names" {
+    var params: MovementParams = .{};
+    try params.set("gravity", .{ .floating = 9.5 });
+    try params.set("landing_grace_ticks", .{ .integer = 5 });
+    try testing.expectEqual(Cvar.Value{ .floating = 9.5 }, params.get("gravity").?);
+    try testing.expectEqual(Cvar.Value{ .integer = 5 }, params.get("landing_grace_ticks").?);
+    try testing.expectEqual(Cvar.Value{ .boolean = false }, params.get("auto_bunnyhop").?);
+    try testing.expectEqual(null, params.get("sv_gravity"));
 }
 
 test "cvars default to the base values and override them" {

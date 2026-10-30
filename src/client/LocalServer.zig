@@ -1,0 +1,130 @@
+//! Singleplayer's server: the same `game_server.Server` a dedicated server
+//! runs, in this process, reached over a loopback network instead of
+//! sockets. The client's loop steps it on the main thread, one call per
+//! tick before the client's own, as Source and Unreal run a listen server:
+//! nothing is shared across threads, so nothing needs a lock.
+
+const std = @import("std");
+const core = @import("core");
+const sim = @import("sim");
+const net = @import("net");
+const Server = @import("game_server").Server;
+const Timestamp = std.Io.Timestamp;
+
+/// Owns the network, the server, and its world. Initialized in place and
+/// must not move, since endpoints point into the network. Main thread only.
+pub const LocalServer = @This();
+
+network: net.LoopbackTransport,
+server_end: *net.LoopbackTransport.Endpoint,
+/// The client's address; the client sends and receives through it.
+client_end: *net.LoopbackTransport.Endpoint,
+/// The `net_fake_` cvars applied to the server's outgoing packets; the
+/// client wraps its own end the same way, so they apply both ways, as with
+/// a client and a dedicated server that set the same values.
+fake_network: net.LossyTransport,
+server: Server,
+
+/// The map singleplayer runs until real maps load.
+const map_name = "test_level";
+
+/// Starts a one-player server on the level `collision` describes, which
+/// must outlive it, with the tick rate and rules from `cvars`.
+pub fn init(local: *LocalServer, gpa: std.mem.Allocator, io: std.Io, collision: net.ServerSession.Collision, now: Timestamp, cvars: *const core.CvarRegistry) !void {
+    local.network = .init(gpa);
+    errdefer local.network.deinit();
+    local.server_end = try local.network.open();
+    local.client_end = try local.network.open();
+    local.fake_network = try .init(gpa, local.server_end.transport(), .{ .seed = randomSeed(io) });
+    errdefer local.fake_network.deinit();
+    try net.net_cvars.readFakeNetwork(cvars, &local.fake_network.options);
+    local.server = try .init(gpa, io, local.fake_network.transport(), .generate(io), collision, now, .{
+        .tick_rate_hz = @intCast(cvars.get("sv_tick_rate").?.value.integer),
+        .players_max = 1,
+        .map_name = map_name,
+        .spawn_position = sim.TestLevel.spawn_position,
+        .movement = try sim.MovementParams.fromCvars(cvars),
+        .connection = try net.net_cvars.connectionParams(cvars),
+    });
+}
+
+pub fn deinit(local: *LocalServer) void {
+    local.server.deinit();
+    local.fake_network.deinit();
+    local.network.deinit();
+}
+
+/// The key the client should expect the server to answer with.
+pub fn identity(local: *const LocalServer) net.key_exchange.PublicKey {
+    return local.server.listener.identity.public_key;
+}
+
+/// Runs one server tick at `now`.
+pub fn step(local: *LocalServer, now: Timestamp) Server.StepError!void {
+    try local.server.step(now);
+    local.fake_network.update(now);
+}
+
+/// Puts changed cvars into effect: the movement rules (sent on to the
+/// client), the fake network, and connection params for the next connection.
+/// The tick rate applies when the next local server starts.
+pub fn applyCvars(local: *LocalServer, cvars: *const core.CvarRegistry) !void {
+    try local.server.setMovement(try sim.MovementParams.fromCvars(cvars));
+    try net.net_cvars.readFakeNetwork(cvars, &local.fake_network.options);
+    local.server.connection_params = try net.net_cvars.connectionParams(cvars);
+}
+
+/// A seed for the fake networks' randomness.
+pub fn randomSeed(io: std.Io) u64 {
+    var bytes: [8]u8 = undefined;
+    io.random(&bytes);
+    return std.mem.readInt(u64, &bytes, .little);
+}
+
+const testing = std.testing;
+
+test "singleplayer connects over the loopback network, walks, and follows a changed sv_ cvar" {
+    var cvars = core.CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try cvars.registerEngineCvars();
+    try sim.MovementParams.registerCvars(&cvars, .{});
+    try net.net_cvars.registerShared(&cvars);
+    try net.net_cvars.registerClient(&cvars);
+    var level = try sim.TestLevel.init(testing.allocator);
+    defer level.deinit();
+    var local: LocalServer = undefined;
+    try local.init(testing.allocator, testing.io, &level.collision, .zero, &cvars);
+    defer local.deinit();
+    var session: net.ServerSession = try .init(testing.allocator, testing.io, local.client_end.transport(), local.server_end.address, local.identity(), &level.collision, .zero, .{});
+    defer session.deinit();
+
+    const tick_ns = std.time.ns_per_s / 128;
+    var now_ns: i64 = 0;
+    const forward: sim.InputCommand = .{ .forward = 127, .yaw = sim.InputCommand.yawFromRadians(sim.TestLevel.spawn_yaw) };
+    for (0..256) |_| {
+        const now: Timestamp = .{ .nanoseconds = now_ns };
+        try local.step(now);
+        try session.receive(now);
+        try session.tick(now, forward);
+        now_ns += tick_ns;
+    }
+    try testing.expectEqual(.connected, session.connection.phase);
+    const predicted = session.prediction.?.current.position;
+    try testing.expect(predicted.z > sim.TestLevel.spawn_position.z + 3);
+    const id = session.playerId().?;
+    const on_server = local.server.world.ecs.get(local.server.world.players[id].?.entity, .player_state).?.position;
+    // The client runs a few commands ahead of the server.
+    try testing.expectApproxEqAbs(predicted.z, on_server.z, 0.5);
+    try testing.expectEqual(0, session.prediction.?.corrections);
+
+    try cvars.setFromString("sv_gravity", "12");
+    try local.applyCvars(&cvars);
+    for (0..16) |_| {
+        const now: Timestamp = .{ .nanoseconds = now_ns };
+        try local.step(now);
+        try session.receive(now);
+        try session.tick(now, .{});
+        now_ns += tick_ns;
+    }
+    try testing.expectEqual(12, session.movement.gravity);
+}
