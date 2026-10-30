@@ -105,8 +105,12 @@ pub fn nextMessage(connection: *Connection) ?[]const u8 {
 /// token rides along.
 pub fn unreliableSizeMax(connection: *const Connection) usize {
     const token_size: usize = if (connection.token != null) handshake.token_overhead else 0;
-    return Channel.max_payload_size - token_size - empty_block_size;
+    return unreliable_size_max - token_size;
 }
+
+/// Largest `unreliable` that `send` takes once the peer has answered and the
+/// token no longer rides along, bytes.
+pub const unreliable_size_max = Channel.max_payload_size - empty_block_size;
 
 const empty_block_size = 1;
 

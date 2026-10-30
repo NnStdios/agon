@@ -416,7 +416,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: make the `src/game_server` test fixtures (`TestGame`, `interpolation_tests.zig`, `lag_compensation_tests.zig`) take the tick rate, size their arrays and input patterns in time, and run the prediction, interpolation, and lag compensation tests at 128 and 1000 Hz.
   - Done when: those tests pass at both rates with a 100 ms round trip and 5% loss, and a remote client at 1000 Hz keeps delta snapshots and needs no corrections.
 
-- [ ] **5.18 Compressed input commands**
+- [x] **5.18 Compressed input commands**
   - Files: `src/net/InputSender.zig`, `src/sim/InputCommand.zig`.
   - Problem: each packet carries its commands whole, 20 bytes each, though neighbouring commands are nearly the same (the next tick, the same buttons and snapshot tick, a small turn). At 128 Hz that is 160 bytes per packet; at 1000 Hz the redundancy is capped at 32 commands (32 ms instead of 62.5 ms) because more would not fit a packet.
   - Do: write the oldest command in a packet whole and each later one against the one before it in the same packet: its tick as a gap, then a bit per field for whether it changed, then the changed values. Only commands in the same packet are referenced, so a lost packet breaks nothing and no ack is waited on. Bump the version the network protocol carries.

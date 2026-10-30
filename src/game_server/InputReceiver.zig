@@ -107,7 +107,7 @@ const TestLink = struct {
     sender: net.InputSender,
     receiver: InputReceiver,
     commands: [net.InputSender.commands_max]InputCommand = undefined,
-    buffer: [1024]u8 = undefined,
+    buffer: [net.InputSender.packet_bytes_max]u8 = undefined,
 
     /// At 128 Hz, each packet carrying `commands_per_packet` commands.
     fn init(commands_per_packet: u8) !TestLink {
@@ -120,7 +120,7 @@ const TestLink = struct {
     }
 
     fn packet(link: *TestLink) []const u8 {
-        return link.sender.write(null, &link.buffer) catch unreachable; // the buffer fits `commands_max`
+        return link.sender.write(null, &link.buffer) catch unreachable; // the buffer fits any packet
     }
 
     fn deliver(link: *TestLink, bytes: []const u8) !void {

@@ -37,10 +37,14 @@ pub const InputCommand = extern struct {
 
     /// Bumped whenever the wire layout changes; the network protocol
     /// version includes it, so it is not sent per command.
-    pub const wire_version: u16 = 2;
+    pub const wire_version: u16 = 3;
 
     /// Size of the wire form.
     pub const wire_bits = 32 + 3 * 8 + 16 + 16 + 16 + 8 + 32 + 16;
+
+    /// The most bits `writeDelta` writes, when every field changes.
+    pub const delta_bits_max = 3 * (1 + 8) + 2 * changeBitsMax(u16) + (1 + button_bits) +
+        (1 + @bitSizeOf(Presses)) + changeBitsMax(u32) + changeBitsMax(u16);
 
     /// One `view_delay` step, s: 1/8 ms, so the delay reaches +/-4 s.
     pub const view_delay_step_seconds: f32 = 1.0 / 8000.0;
@@ -66,6 +70,10 @@ pub const InputCommand = extern struct {
 
     /// `read` failures: running out of input, or a field outside its range.
     pub const ReadError = BitReader.Error || error{InvalidCommand};
+
+    /// The bits of `Buttons` that are not reserved.
+    const button_bits = @bitSizeOf(Buttons) - @bitSizeOf(@FieldType(Buttons, "reserved"));
+    const ButtonBits = @Int(.unsigned, button_bits);
 
     /// Movement axis value for `value` in -1..1 (clamped).
     pub fn axisFromFloat(value: f32) i8 {
@@ -145,6 +153,55 @@ pub const InputCommand = extern struct {
         return cmd;
     }
 
+    /// Appends `cmd` as changes from `previous`, without its tick, which the
+    /// caller sends: a bit per field for whether it changed, then the new
+    /// values. At most `delta_bits_max`; on error nothing is written.
+    /// `cmd` must be valid.
+    pub fn writeDelta(cmd: InputCommand, previous: InputCommand, w: *BitWriter) BitWriter.Error!void {
+        std.debug.assert(cmd.isValid());
+        const start = w.bitsWritten();
+        errdefer w.rewind(start);
+        try writeRaw(w, previous.forward, cmd.forward);
+        try writeRaw(w, previous.side, cmd.side);
+        try writeRaw(w, previous.up, cmd.up);
+        try writeChange(u16, w, previous.yaw, cmd.yaw);
+        try writeChange(u16, w, @bitCast(previous.pitch), @bitCast(cmd.pitch));
+        try writeRaw(w, previous.usedButtons(), cmd.usedButtons());
+        try writeRaw(w, @as(u8, @bitCast(previous.presses)), @as(u8, @bitCast(cmd.presses)));
+        try writeChange(u32, w, previous.viewLag(), cmd.viewLag());
+        try writeChange(u16, w, @bitCast(previous.view_delay), @bitCast(cmd.view_delay));
+    }
+
+    /// Reads one command written by `writeDelta` against the same `previous`,
+    /// for `tick`. On error the reader is left where it started.
+    pub fn readDelta(r: *BitReader, previous: InputCommand, tick: u32) ReadError!InputCommand {
+        const start = r.bit_pos;
+        errdefer r.bit_pos = start;
+        const forward = try readRaw(r, previous.forward);
+        const side = try readRaw(r, previous.side);
+        const up = try readRaw(r, previous.up);
+        const yaw = try readChange(u16, r, previous.yaw);
+        const pitch = try readChange(u16, r, @bitCast(previous.pitch));
+        const buttons = try readRaw(r, previous.usedButtons());
+        const presses = try readRaw(r, @as(u8, @bitCast(previous.presses)));
+        const view_lag = try readChange(u32, r, previous.viewLag());
+        const view_delay = try readChange(u16, r, @bitCast(previous.view_delay));
+        const cmd: InputCommand = .{
+            .tick = tick,
+            .forward = forward,
+            .side = side,
+            .up = up,
+            .yaw = yaw,
+            .pitch = @bitCast(pitch),
+            .buttons = @bitCast(@as(u16, buttons)),
+            .presses = @bitCast(presses),
+            .view_snapshot_tick = tick -% view_lag,
+            .view_delay = @bitCast(view_delay),
+        };
+        if (!cmd.isValid()) return error.InvalidCommand;
+        return cmd;
+    }
+
     /// False when an axis is -128 or a reserved button bit is set.
     pub fn isValid(cmd: InputCommand) bool {
         const min = std.math.minInt(i8);
@@ -154,6 +211,70 @@ pub const InputCommand = extern struct {
     const axis_max: f32 = std.math.maxInt(i8);
     const units_per_turn: f32 = 65536;
     const radians_per_unit: f32 = std.math.tau / units_per_turn;
+
+    /// Ticks from the shown snapshot to the command, which stays the same
+    /// from tick to tick while snapshots arrive steadily.
+    fn viewLag(cmd: InputCommand) u32 {
+        return cmd.tick -% cmd.view_snapshot_tick;
+    }
+
+    fn usedButtons(cmd: InputCommand) ButtonBits {
+        return @truncate(@as(u16, @bitCast(cmd.buttons)));
+    }
+
+    /// Widths, bits, a changed value's difference may be sent in; one too
+    /// large for all of them is sent at full width.
+    const change_widths = [_]u8{ 3, 6, 10 };
+    const change_width_bits = 2;
+
+    fn changeBitsMax(comptime T: type) comptime_int {
+        return 1 + change_width_bits + @bitSizeOf(T);
+    }
+
+    /// A changed bit, then, if `value` differs, the narrowest width that
+    /// holds the wrapping difference and the difference.
+    fn writeChange(comptime T: type, w: *BitWriter, previous: T, value: T) BitWriter.Error!void {
+        try w.writeBool(value != previous);
+        if (value == previous) return;
+        const difference = value -% previous;
+        const signed: @Int(.signed, @bitSizeOf(T)) = @bitCast(difference);
+        inline for (change_widths, 0..) |width, class| {
+            if (std.math.cast(@Int(.signed, width), signed)) |small| {
+                try w.writeBits(class, change_width_bits);
+                try w.writeBits(@as(@Int(.unsigned, width), @bitCast(small)), width);
+                return;
+            }
+        }
+        try w.writeBits(change_widths.len, change_width_bits);
+        try w.writeBits(difference, @bitSizeOf(T));
+    }
+
+    fn readChange(comptime T: type, r: *BitReader, previous: T) BitReader.Error!T {
+        if (!try r.readBool()) return previous;
+        const class = try r.readBits(change_width_bits);
+        inline for (change_widths, 0..) |width, i| {
+            if (class == i) {
+                const bits: @Int(.unsigned, width) = @intCast(try r.readBits(width));
+                const small: @Int(.signed, width) = @bitCast(bits);
+                const signed: @Int(.signed, @bitSizeOf(T)) = small;
+                return previous +% @as(T, @bitCast(signed));
+            }
+        }
+        return previous +% @as(T, @intCast(try r.readBits(@bitSizeOf(T))));
+    }
+
+    /// A changed bit, then, if `value` differs, all of its bits.
+    fn writeRaw(w: *BitWriter, previous: anytype, value: @TypeOf(previous)) BitWriter.Error!void {
+        const Bits = @Int(.unsigned, @bitSizeOf(@TypeOf(previous)));
+        try w.writeBool(value != previous);
+        if (value != previous) try w.writeBits(@as(Bits, @bitCast(value)), @bitSizeOf(Bits));
+    }
+
+    fn readRaw(r: *BitReader, previous: anytype) BitReader.Error!@TypeOf(previous) {
+        const Bits = @Int(.unsigned, @bitSizeOf(@TypeOf(previous)));
+        if (!try r.readBool()) return previous;
+        return @bitCast(@as(Bits, @intCast(try r.readBits(@bitSizeOf(Bits)))));
+    }
 
     fn angleUnits(radians: f32) i16 {
         const turns = core.math.angles.wrapRadians(radians) / std.math.tau;
@@ -165,6 +286,7 @@ pub const InputCommand = extern struct {
 
 comptime {
     std.debug.assert(InputCommand.wire_bits == 20 * 8);
+    std.debug.assert(InputCommand.delta_bits_max == 136);
 }
 
 fn roundTrip(cmd: InputCommand) !InputCommand {
@@ -259,4 +381,88 @@ test "angles and axes quantize to the nearest step and wrap" {
     try testing.expectEqual(std.math.maxInt(i16), InputCommand.viewDelayFromSeconds(10));
     try testing.expectEqual(std.math.minInt(i16), InputCommand.viewDelayFromSeconds(-10));
     try testing.expectApproxEqAbs(0.1, InputCommand.viewDelayToSeconds(800), 1e-6);
+}
+
+fn deltaRoundTrip(cmd: InputCommand, previous: InputCommand) !usize {
+    var buf: [InputCommand.delta_bits_max / 8 + 1]u8 = undefined;
+    var w = BitWriter.init(&buf);
+    try cmd.writeDelta(previous, &w);
+    var r = BitReader.init(w.written());
+    try testing.expectEqual(cmd, try InputCommand.readDelta(&r, previous, cmd.tick));
+    try testing.expect(r.remainingBits() < 8);
+    return w.bitsWritten();
+}
+
+/// A command with every field as far as it goes from `.{}`.
+const far: InputCommand = .{
+    .tick = 1,
+    .forward = -127,
+    .side = 127,
+    .up = -1,
+    .yaw = 1 << 15,
+    .pitch = std.math.minInt(i16),
+    .buttons = .{ .attack = true, .jump = true, .reload = true },
+    .presses = .{ .jump = 15, .crouch = 15 },
+    .view_snapshot_tick = 1 + (1 << 31),
+    .view_delay = std.math.minInt(i16),
+};
+
+test "an unchanged command costs a bit per field" {
+    const cmd: InputCommand = .{ .tick = 9, .forward = 5, .yaw = 300, .view_snapshot_tick = 4, .view_delay = 20 };
+    var next = cmd;
+    next.tick = 10;
+    next.view_snapshot_tick = 5;
+    try testing.expectEqual(9, try deltaRoundTrip(next, cmd));
+}
+
+test "deltas round-trip bit-identically, every field changing as far as it can" {
+    try testing.expectEqual(InputCommand.delta_bits_max, try deltaRoundTrip(far, .{}));
+    var back = InputCommand{ .tick = 2 };
+    try testing.expectEqual(InputCommand.delta_bits_max, try deltaRoundTrip(back, far));
+    back.view_snapshot_tick = 3;
+    _ = try deltaRoundTrip(back, far);
+}
+
+test "a changed value takes the narrowest width that holds its difference, wrapping" {
+    const base: InputCommand = .{ .tick = 100, .yaw = 65530, .pitch = -3, .view_snapshot_tick = 90, .view_delay = 0 };
+    const unchanged_rest = 8;
+    for ([_]i32{ 3, -4, 4, -32, 31, 32, 511, -512, 512, -32768 }, [_]u8{ 3, 3, 6, 6, 6, 10, 10, 10, 16, 16 }) |difference, width| {
+        var cmd = base;
+        cmd.yaw = base.yaw +% @as(u16, @bitCast(@as(i16, @intCast(difference))));
+        try testing.expectEqual(unchanged_rest + 1 + 2 + width, try deltaRoundTrip(cmd, base));
+    }
+    var late = base;
+    late.view_snapshot_tick = 0;
+    late.view_delay = std.math.maxInt(i16);
+    late.pitch = 3;
+    try testing.expectEqual(6 + (3 + 10) + (3 + 6) + (3 + 16), try deltaRoundTrip(late, base));
+}
+
+test "a truncated delta fails and leaves the reader where it was" {
+    var buf: [InputCommand.delta_bits_max / 8 + 1]u8 = undefined;
+    var w = BitWriter.init(&buf);
+    try far.writeDelta(.{}, &w);
+    var r = BitReader.init(w.written()[0 .. w.written().len - 1]);
+    try testing.expectError(error.EndOfStream, InputCommand.readDelta(&r, .{}, far.tick));
+    try testing.expectEqual(0, r.bit_pos);
+}
+
+test "a full writer takes no delta" {
+    var buf: [InputCommand.delta_bits_max / 8 - 1]u8 = undefined;
+    var w = BitWriter.init(&buf);
+    try w.writeBits(1, 1);
+    try testing.expectError(error.Overflow, far.writeDelta(.{}, &w));
+    try testing.expectEqual(1, w.bitsWritten());
+    try testing.expectEqual(1, buf[0]);
+}
+
+test "a delta to an out-of-range axis is rejected" {
+    var buf: [4]u8 = @splat(0);
+    var w = BitWriter.init(&buf);
+    try w.writeBool(true);
+    try w.writeBits(0x80, 8);
+    try w.writeBits(0, 8);
+    var r = BitReader.init(w.written());
+    try testing.expectError(error.InvalidCommand, InputCommand.readDelta(&r, .{}, 1));
+    try testing.expectEqual(0, r.bit_pos);
 }

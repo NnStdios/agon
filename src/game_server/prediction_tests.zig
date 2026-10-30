@@ -2,6 +2,7 @@
 //! at 128 and 1000 Hz.
 
 const std = @import("std");
+const net = @import("net");
 const TestGame = @import("TestGame.zig");
 const testing = std.testing;
 
@@ -15,6 +16,9 @@ fn respondsAtOnce(tick_rate: u16) !void {
     const prediction = client.prediction();
     try testing.expect(prediction.current.on_ground);
     try testing.expectEqual(0, prediction.current.velocity.z);
+    const redundancy: net.InputSender.Params = .{};
+    const redundancy_ticks = redundancy.redundancy_seconds * @as(f32, @floatFromInt(tick_rate));
+    try testing.expectEqual(@ceil(redundancy_ticks), @as(f32, @floatFromInt(client.session.stream.?.sender.commands_per_packet)));
 
     client.input = .{ .forward = 127 };
     try game.runTicks(1);
