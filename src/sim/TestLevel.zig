@@ -1,5 +1,6 @@
 //! A hard-coded level for trying out movement: a walled floor, boxes of
-//! several heights, CS-sized stairs, and a CS-steep ramp up to platforms.
+//! several heights, CS-sized stairs, a CS-steep ramp up to platforms, a
+//! wall to hide behind, and a surf ridge with stairs up to its start.
 //! One list of triangles is both drawn (`vertices`, by the client) and
 //! collided with (`collision`), so what the player sees is what they touch.
 //! Shared by the client and the server until real maps load.
@@ -38,9 +39,9 @@ const wall_thickness = 0.5;
 pub const stair_rise = 0.4572;
 const stair_depth = 0.4;
 const stair_count = 4;
-/// X span and starting Z of the stairs, m.
-const stairs_x: [2]f32 = .{ 4, 7 };
-const stairs_z: f32 = 4;
+/// Where the stairs start, at their low end's min corner, m.
+const stairs_start = v(4, 0, 4);
+const stairs_width: f32 = 3;
 
 /// Slope of the ramp: CS's steepest walkable, as on its maps.
 pub const ramp_degrees = 45.57;
@@ -52,12 +53,31 @@ const ramp_z: f32 = 4;
 /// How far past the top of the stairs and ramp their platforms run, m.
 const platform_depth: f32 = 3;
 
+/// Slope of the surf ridge's sides: too steep to stand on, so a player
+/// in the air slides along them.
+pub const surf_degrees = 60;
+/// Height of the surf ridge's peak, m: below the start platform, so a
+/// player drops onto its side.
+pub const surf_height: f32 = 3;
+/// X of the surf ridge's peak, and the Z span it runs along, m.
+pub const surf_peak_x: f32 = 12;
+const surf_z: [2]f32 = .{ -12, 10 };
+/// The stairs up to the surf start platform climb along +X from here, m.
+const surf_stairs_start = v(surf_platform_x[0] - surf_stair_count * stair_depth, 0, -half_size);
+const surf_stairs_width: f32 = 2;
+const surf_stair_count = 8;
+/// X span of the platform the surf ridge starts from, m; it runs from the
+/// back wall to the ridge.
+const surf_platform_x: [2]f32 = .{ 9.5, 14.5 };
+
 const floor_color = rgb(0x8a8a88);
 const wall_color = rgb(0xb8b2a6);
 const crate_color = rgb(0xc08040);
 const step_color = rgb(0x6f8fa8);
 const ramp_color = rgb(0x7fa070);
 const pillar_color = rgb(0xa86060);
+const cover_color = rgb(0x9a8f7c);
+const surf_color = rgb(0x6c84b8);
 
 /// Where the player starts, feet on the floor, m: off the pillar's line,
 /// facing the stairs, boxes, and ramp.
@@ -77,10 +97,16 @@ const boxes = [_]Box{
     .{ .min = v(1.5, 0, 3), .max = v(2.5, 0.9, 4), .color = crate_color },
     .{ .min = v(-0.8, 0, 8), .max = v(0.8, 1.6, 9.6), .color = crate_color },
     .{ .min = v(-0.5, 0, -6), .max = v(0.5, wall_height, -5), .color = pillar_color },
+    .{ .min = v(-13, 0, -3), .max = v(-6, 3, -2.5), .color = cover_color },
     .{
-        .min = v(stairs_x[0], 0, stairs_z + stair_count * stair_depth),
-        .max = v(stairs_x[1], stair_count * stair_rise, stairs_z + stair_count * stair_depth + platform_depth),
+        .min = v(stairs_start.x, 0, stairs_start.z + stair_count * stair_depth),
+        .max = v(stairs_start.x + stairs_width, stair_count * stair_rise, stairs_start.z + stair_count * stair_depth + platform_depth),
         .color = step_color,
+    },
+    .{
+        .min = v(surf_platform_x[0], 0, -half_size),
+        .max = v(surf_platform_x[1], surf_stair_count * stair_rise, surf_z[0]),
+        .color = surf_color,
     },
     .{
         .min = v(ramp_x[0], 0, ramp_z + rampRun()),
@@ -100,12 +126,10 @@ pub fn init(gpa: std.mem.Allocator) !TestLevel {
     var level: TestLevel = .{ .gpa = gpa, .collision = .init(gpa) };
     errdefer level.deinit();
     for (boxes) |box| try level.addBox(box.min, box.max, box.color);
-    for (0..stair_count) |i| {
-        const k: f32 = @floatFromInt(i);
-        const z = stairs_z + k * stair_depth;
-        try level.addBox(v(stairs_x[0], 0, z), v(stairs_x[1], (k + 1) * stair_rise, z + stair_depth), step_color);
-    }
+    try level.addStairs(stairs_start, .plus_z, stairs_width, stair_count, step_color);
+    try level.addStairs(surf_stairs_start, .plus_x, surf_stairs_width, surf_stair_count, surf_color);
     try level.addRamp();
+    try level.addSurfRidge();
     try level.loadCollision();
     return level;
 }
@@ -120,6 +144,30 @@ pub fn deinit(level: *TestLevel) void {
 /// How far along Z the ramp runs to climb `ramp_height`, m.
 fn rampRun() f32 {
     return ramp_height / @tan(std.math.degreesToRadians(ramp_degrees));
+}
+
+/// The direction a flight of stairs climbs.
+const Climb = enum { plus_x, plus_z };
+
+/// `count` CS-sized steps `width` wide, from `start` (the low end's min
+/// corner, on the floor) climbing along `climb`.
+fn addStairs(level: *TestLevel, start: Vec3, climb: Climb, width: f32, count: u32, color: [4]u8) !void {
+    for (0..count) |i| {
+        const k: f32 = @floatFromInt(i);
+        const top = (k + 1) * stair_rise;
+        switch (climb) {
+            .plus_x => try level.addBox(
+                v(start.x + k * stair_depth, 0, start.z),
+                v(start.x + (k + 1) * stair_depth, top, start.z + width),
+                color,
+            ),
+            .plus_z => try level.addBox(
+                v(start.x, 0, start.z + k * stair_depth),
+                v(start.x + width, top, start.z + (k + 1) * stair_depth),
+                color,
+            ),
+        }
+    }
 }
 
 fn addBox(level: *TestLevel, min: Vec3, max: Vec3, color: [4]u8) !void {
@@ -146,6 +194,28 @@ fn addRamp(level: *TestLevel) !void {
     try level.addFace(&.{ v(x[1], 0, z0), v(x[1], 0, z1), v(x[1], h, z1) }, v(1, 0, 0), ramp_color);
     try level.addFace(&.{ v(x[0], 0, z1), v(x[1], 0, z1), v(x[1], h, z1), v(x[0], h, z1) }, v(0, 0, 1), ramp_color);
     try level.addFace(&.{ v(x[0], 0, z0), v(x[1], 0, z0), v(x[1], 0, z1), v(x[0], 0, z1) }, v(0, -1, 0), ramp_color);
+}
+
+/// Half the width of the surf ridge's base, m.
+fn surfHalfWidth() f32 {
+    return surf_height / @tan(std.math.degreesToRadians(@as(f32, surf_degrees)));
+}
+
+/// A prism along Z with a peak at `surf_peak_x` and both sides at
+/// `surf_degrees`.
+fn addSurfRidge(level: *TestLevel) !void {
+    const left = surf_peak_x - surfHalfWidth();
+    const right = surf_peak_x + surfHalfWidth();
+    const z = surf_z;
+    const h = surf_height;
+    const slope = std.math.degreesToRadians(@as(f32, surf_degrees));
+    const left_normal = v(-@sin(slope), @cos(slope), 0);
+    const right_normal = v(@sin(slope), @cos(slope), 0);
+    try level.addFace(&.{ v(left, 0, z[0]), v(surf_peak_x, h, z[0]), v(surf_peak_x, h, z[1]), v(left, 0, z[1]) }, left_normal, surf_color);
+    try level.addFace(&.{ v(right, 0, z[0]), v(surf_peak_x, h, z[0]), v(surf_peak_x, h, z[1]), v(right, 0, z[1]) }, right_normal, surf_color);
+    try level.addFace(&.{ v(left, 0, z[0]), v(surf_peak_x, h, z[0]), v(right, 0, z[0]) }, v(0, 0, -1), surf_color);
+    try level.addFace(&.{ v(left, 0, z[1]), v(surf_peak_x, h, z[1]), v(right, 0, z[1]) }, v(0, 0, 1), surf_color);
+    try level.addFace(&.{ v(left, 0, z[0]), v(right, 0, z[0]), v(right, 0, z[1]), v(left, 0, z[1]) }, v(0, -1, 0), surf_color);
 }
 
 /// Adds the flat convex polygon `corners` (in order around it) facing
@@ -198,17 +268,35 @@ test "rays land on the tops of the floor, boxes, stairs, ramp, and platforms" {
     try testing.expectApproxEqAbs(0, groundHeight(&level, 10, -10).?, 1e-4);
     for (0..stair_count) |i| {
         const k: f32 = @floatFromInt(i);
-        const z = stairs_z + (k + 0.5) * stair_depth;
+        const z = stairs_start.z + (k + 0.5) * stair_depth;
         try testing.expectApproxEqAbs((k + 1) * stair_rise, groundHeight(&level, 5.5, z).?, 1e-4);
+    }
+    for (0..surf_stair_count) |i| {
+        const k: f32 = @floatFromInt(i);
+        const x = surf_stairs_start.x + (k + 0.5) * stair_depth;
+        try testing.expectApproxEqAbs((k + 1) * stair_rise, groundHeight(&level, x, -15).?, 1e-4);
     }
     const halfway = groundHeight(&level, -5.5, ramp_z + rampRun() / 2).?;
     try testing.expectApproxEqAbs(ramp_height / 2, halfway, 1e-3);
 }
 
+test "the surf ridge is its height halfway up each side, too steep to stand on" {
+    var level = try TestLevel.init(testing.allocator);
+    defer level.deinit();
+    for ([_]f32{ -1, 1 }) |side| {
+        const x = surf_peak_x + side * surfHalfWidth() / 2;
+        const hit = level.collision.castRay(v(x, 20, 0), v(0, -40, 0)).?;
+        try testing.expectApproxEqAbs(surf_height / 2, hit.point.y, 1e-3);
+        try testing.expectApproxEqAbs(@cos(std.math.degreesToRadians(@as(f32, surf_degrees))), hit.normal.y, 1e-3);
+        try testing.expect(hit.normal.x * side > 0);
+    }
+    try testing.expect(surf_height < surf_stair_count * stair_rise);
+}
+
 test "rays from inside the level hit the walls and ramp from the front, with outward normals" {
     var level = try TestLevel.init(testing.allocator);
     defer level.deinit();
-    const wall = level.collision.castRay(v(0, 1, 0), v(40, 0, 0)).?;
+    const wall = level.collision.castRay(v(0, 1, 13), v(40, 0, 0)).?;
     try testing.expectApproxEqAbs(half_size, wall.point.x, 1e-4);
     try testing.expectApproxEqAbs(@as(f32, -1), wall.normal.x, 1e-4);
 
