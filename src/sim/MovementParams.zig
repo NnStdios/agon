@@ -220,7 +220,7 @@ pub fn registerCvars(reg: *CvarRegistry, base: MovementParams) CvarRegistry.Erro
             .default = toValue(@field(base, name)),
             .min = range.min,
             .max = range.max,
-            .step = if (@field(info, name).step) |step| widen(step) else null,
+            .step = if (@field(info, name).step) |step| Cvar.widen(step) else null,
         });
     }
 }
@@ -244,7 +244,7 @@ const Range = struct { min: ?f64, max: ?f64 };
 fn cvarRange(comptime T: type, field_info: Info) Range {
     return switch (@typeInfo(T)) {
         .bool => .{ .min = null, .max = null },
-        .float => .{ .min = widen(field_info.min), .max = if (field_info.max) |m| widen(m) else null },
+        .float => .{ .min = Cvar.widen(field_info.min), .max = if (field_info.max) |m| Cvar.widen(m) else null },
         .int => .{
             .min = @max(field_info.min, std.math.minInt(T)),
             .max = if (field_info.max) |m| @min(m, std.math.maxInt(T)) else std.math.maxInt(T),
@@ -287,18 +287,10 @@ fn coerce(comptime T: type, value: Cvar.Value, field_info: Info) SetError!T {
 fn toValue(x: anytype) Cvar.Value {
     return switch (@typeInfo(@TypeOf(x))) {
         .bool => .{ .boolean = x },
-        .float => .{ .floating = widen(x) },
+        .float => .{ .floating = Cvar.widen(x) },
         .int => .{ .integer = x },
         else => @compileError("unsupported parameter type " ++ @typeName(@TypeOf(x))),
     };
-}
-
-/// The f64 nearest the shortest decimal that reads back as `x`, so cvars
-/// show `6.4` instead of the f32's exact `6.400000095367432`.
-fn widen(x: f32) f64 {
-    var buf: [32]u8 = undefined;
-    const text = std.fmt.bufPrint(&buf, "{d}", .{x}) catch unreachable; // an f32 prints in under 32 bytes
-    return std.fmt.parseFloat(f64, text) catch unreachable; // `{d}` output always parses
 }
 
 test "defaults lie within their own ranges" {

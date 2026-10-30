@@ -116,6 +116,14 @@ pub fn parseValue(ty: Type, text: []const u8) ?Value {
     }
 }
 
+/// The f64 nearest the shortest decimal that reads back as `x`, so cvars
+/// set from f32 values show `6.4` instead of the f32's exact `6.400000095367432`.
+pub fn widen(x: f32) f64 {
+    var buf: [32]u8 = undefined;
+    const text = std.fmt.bufPrint(&buf, "{d}", .{x}) catch unreachable; // an f32 prints in under 32 bytes
+    return std.fmt.parseFloat(f64, text) catch unreachable; // `{d}` output always parses
+}
+
 /// The accepted bool spellings, case-insensitive: `1/on/yes/true` and
 /// `0/off/no/false`.
 pub fn parseBool(text: []const u8) ?bool {
@@ -149,6 +157,12 @@ test "Cvar parseValue accepts documented spellings and rejects the rest" {
     try std.testing.expect(Cvar.parseValue(.floating, "inf") == null);
     try std.testing.expect(Cvar.parseValue(.floating, "-inf") == null);
     try std.testing.expectEqual(@as(?bool, true), ((Cvar.parseValue(.boolean, "1") orelse unreachable).boolean));
+}
+
+test "widen keeps an f32's short decimal" {
+    try std.testing.expectEqual(0.022, widen(0.022));
+    try std.testing.expectEqual(6.4, widen(6.4));
+    try std.testing.expectEqual(-2.5, widen(-2.5));
 }
 
 test "Cvar valuesEqual compares strings by content" {
