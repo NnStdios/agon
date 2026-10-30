@@ -10,3 +10,25 @@ Bugs found in dependencies, to report to their projects. Tick an item once it is
 
 - [ ] With culling on, an off-screen clip element skips its `scissor_start` but still emits its `scissor_end`, so nested clips come out unbalanced. Workaround: `Ui.init` turns Clay's culling off and `clay_render` culls against its own clip stack.
 - [ ] Room for scroll containers is hard-coded to 10 (`Clay__InitializePersistentMemory`), whatever the configured element count, so an 11th clip element a frame logs `internal_error: Clay attempted to make an out of bounds array access` and clipping breaks. Workaround: Clay clips only for scroll areas; text cut at its box edge is a `ui.ClippedText` custom element.
+
+## Zig (ziglang/zig)
+
+- [ ] Zig 0.17.0's LLVM backend miscompiles some C calls on x86_64 System V (Linux; every release mode, and Debug with `-fllvm`; Zig's own Debug backend is right). A struct argument passed in memory loses its `byval` attribute, so it goes as a bare pointer in a register and the callee reads garbage. The `noundef` attributes land one parameter late, so the attribute indexes look shifted by the 12-byte vector structs that each lower to two LLVM parameters (`<2 x float>, float`). Windows x64 and AArch64 lower the same call correctly. Hit with Box3D's `b3Body_CastShape`: its query filter and body transform arrive as garbage and casts miss, breaking every box move in release builds. Workaround: `src/physics/body_cast.zig` redeclares the function with each vector as its two registers; remove it once Zig is fixed. Minimal repro (with `<stdint.h>` and `<stdio.h>`; prints `cat=1 mask=2` in Debug and garbage with `-O ReleaseSafe`; removing any one parameter hides it):
+  ```c
+  typedef struct { int32_t a; uint16_t b, c; } Id;
+  typedef struct { float x, y, z; } V3;
+  typedef struct { uint64_t cat, mask, id; const char *name; } Filter;
+  typedef struct { uint64_t a, b, c; } Big;
+  Big probe(Id id, V3 o, const void *p, V3 t, Filter f) { printf("cat=%llx mask=%llx\n", (unsigned long long)f.cat, (unsigned long long)f.mask); return (Big){0}; }
+  ```
+  ```zig
+  const Id = extern struct { a: i32, b: u16, c: u16 };
+  const V3 = extern struct { x: f32, y: f32, z: f32 };
+  const Filter = extern struct { cat: u64, mask: u64, id: u64, name: ?[*:0]const u8 };
+  const Big = extern struct { a: u64, b: u64, c: u64 };
+  extern fn probe(id: Id, o: V3, p: ?*const anyopaque, t: V3, f: Filter) Big;
+  pub fn main() void {
+      _ = probe(.{ .a = 1, .b = 1, .c = 1 }, .{ .x = 0, .y = 3, .z = 0 }, null, .{ .x = 0, .y = 3, .z = 0 }, .{ .cat = 1, .mask = 2, .id = 3, .name = null });
+  }
+  ```
+  Zig's IR declares `probe(ptr sret(...), i64, <2 x float>, float, ptr readonly align 1, <2 x float> noundef, float noundef, ptr)`; clang's has `ptr noundef readonly byval(%struct.Filter) align 8` last.

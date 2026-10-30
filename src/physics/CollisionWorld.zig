@@ -12,6 +12,7 @@ const std = @import("std");
 const b3 = @import("box3d");
 const Vec3 = @import("core").math.Vec3;
 const convert = @import("convert.zig");
+const body_cast = @import("body_cast.zig");
 
 /// Owns one Box3D world holding static triangle meshes; free with `deinit`.
 /// Units are metres, Y is up. Counts against Box3D's limit of 128 worlds
@@ -182,7 +183,7 @@ pub fn castBox(world: *const CollisionWorld, box: Box, origin: Vec3, translation
     var points: BoxPoints = undefined;
     const proxy = points.proxy(box);
     // Box3D only offers encroaching casts, the ones that let a resting box slide, per body.
-    const result = world.body.castShape(convert.toPos(origin), &proxy, convert.toB3(translation.scale(stretch)), b3.defaultQueryFilter(), 1, true, .identity);
+    const result = body_cast.castShape(world.body, convert.toPos(origin), &proxy, convert.toB3(translation.scale(stretch)), b3.defaultQueryFilter(), 1, true, .identity);
     if (!result.hit) return null;
     const fraction = result.fraction * stretch;
     if (fraction >= 1) return null;
