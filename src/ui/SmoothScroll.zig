@@ -18,6 +18,8 @@ target: f32 = 0,
 /// Where the content is drawn this frame.
 position: f32 = 0,
 rate: f32 = default_rate,
+/// How far the content moved this frame, in whole pixels; `widgets.scrollArea` sets it.
+moved: f32 = 0,
 
 /// Moves the target by `delta`, kept within 0..`limit`.
 pub fn scrollBy(scroll: *SmoothScroll, delta: f32, limit: f32) void {

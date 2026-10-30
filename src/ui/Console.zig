@@ -312,7 +312,8 @@ fn declareLines(console: *const Console, font: u16) void {
         .clip = .{
             .horizontal = true,
             .vertical = true,
-            .child_offset = .{ .x = 0, .y = if (pinned) 0 else console.scroll.position - limit },
+            // Whole pixels, so the lines do not shimmer as they ease.
+            .child_offset = .{ .x = 0, .y = if (pinned) 0 else @round(console.scroll.position - limit) },
         },
     })({
         for (0..console.scrollback.count) |i| {

@@ -113,7 +113,7 @@ pub fn declare(settings: *Settings, layout: *Ui, context: Context) bool {
         if (w.tabs(layout, .{ .name = "settings_tabs" }, &settings.tab, settings_tabs.tab_labels)) settings.capturing = null;
         const tab: Tab = @fromBackingInt(@intCast(settings.tab));
         if (tab == .all) settings.declareSearch(layout);
-        w.scrollArea(layout, .{ .name = "settings_list", .index = @intCast(settings.tab) }, &settings.scrolls[settings.tab], .{ .width = .grow, .height = .grow, .gap = theme.gap })({
+        w.scrollArea(layout, listId(tab), &settings.scrolls[settings.tab], .{ .width = .grow, .height = .grow, .gap = theme.gap })({
             settings.declareTab(layout, context, tab);
         });
         w.box(.{ .direction = .row, .width = .grow })({
@@ -124,14 +124,44 @@ pub fn declare(settings: *Settings, layout: *Ui, context: Context) bool {
     return back;
 }
 
+fn listId(tab: Tab) Ui.Id {
+    return .{ .name = "settings_list", .index = @backingInt(tab) };
+}
+
 fn declareTab(settings: *Settings, layout: *Ui, context: Context, tab: Tab) void {
+    const list = listId(tab);
+    const scroll = &settings.scrolls[@backingInt(tab)];
     switch (tab) {
-        .controls => for (std.enums.values(PlayerInput.Action)) |action| settings.declareAction(layout, context.bindings, action),
-        .all => for (context.cvars.list()) |cvar| {
-            if (settings.matchesSearch(cvar)) cvar_row.declare(layout, context.cvars, cvar);
+        .controls => for (std.enums.values(PlayerInput.Action)) |action| {
+            if (!skipHidden(list, scroll, action_lines[@backingInt(action)])) settings.declareAction(layout, context.bindings, action);
         },
-        else => for (settings_tabs.items(tab)) |item| declareItem(layout, context, item),
+        .all => for (context.cvars.list()) |cvar| {
+            if (settings.matchesSearch(cvar) and !skipHidden(list, scroll, cvar.name)) cvar_row.declare(layout, context.cvars, cvar);
+        },
+        else => for (settings_tabs.items(tab)) |item| {
+            if (rowName(item)) |name| if (skipHidden(list, scroll, name)) continue;
+            declareItem(layout, context, item);
+        },
     }
+}
+
+/// Declares the row `name` as an empty box of its height when it lies
+/// outside what `list` shows; true when it did, so the caller skips the row.
+fn skipHidden(list: Ui.Id, scroll: *const ui.SmoothScroll, name: []const u8) bool {
+    const row = cvar_row.partId(name, .row);
+    const height = w.hiddenHeight(list, scroll, row) orelse return false;
+    w.box(.{ .id = row, .width = .grow, .height = .{ .fixed = height } })({});
+    return true;
+}
+
+/// The name `item`'s row is declared under; null for headings, which are never skipped.
+fn rowName(item: settings_tabs.Item) ?[]const u8 {
+    return switch (item) {
+        .heading => null,
+        .cvar => |name| name,
+        .size => |*presets| presets.width_cvar,
+        .invert_pitch => invert_pitch_name,
+    };
 }
 
 fn declareItem(layout: *Ui, context: Context, item: settings_tabs.Item) void {
@@ -179,11 +209,13 @@ fn sizeOf(width: core.Cvar.Value, height: core.Cvar.Value) ?settings_tabs.Size {
     return .{ .width = @intCast(width.integer), .height = @intCast(height.integer) };
 }
 
+const invert_pitch_name = "mouse_invert_pitch";
+
 /// A toggle for a negative `mouse_pitch_degrees_per_count`.
 fn declareInvertPitch(layout: *Ui, cvars: *core.CvarRegistry) void {
     const pitch_name = "mouse_pitch_degrees_per_count";
     const pitch = cvars.get(pitch_name) orelse return;
-    const name = "mouse_invert_pitch";
+    const name = invert_pitch_name;
     cvar_row.open(layout, name, "Invert pitch", "Moving the mouse up looks down\nConsole: a negative " ++ pitch_name, false)({
         var inverted = pitch.value.floating < 0;
         if (w.toggle(layout, cvar_row.partId(name, .control), &inverted)) {

@@ -45,6 +45,7 @@ pub const tabs = @import("widgets/tabs.zig").tabs;
 pub const tooltip = @import("widgets/tooltip.zig").tooltip;
 /// A box that scrolls its children with the wheel, eased.
 pub const scrollArea = @import("widgets/scroll_area.zig").scrollArea;
+pub const hiddenHeight = @import("widgets/scroll_area.zig").hiddenHeight;
 
 test {
     _ = @import("widgets/layout.zig");

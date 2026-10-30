@@ -20,7 +20,7 @@ const mark_size = 8;
 const label_len_max = 128;
 
 /// The `Ui.Id` indexes of a row's parts; the name is the row's own.
-pub const Part = enum(u32) { label, control, reset, extra, note };
+pub const Part = enum(u32) { label, control, reset, extra, note, row };
 
 /// The id of `part` in the row named `name`.
 pub fn partId(name: []const u8, part: Part) Ui.Id {
@@ -33,7 +33,7 @@ pub fn partId(name: []const u8, part: Part) Ui.Id {
 /// controls: `open(...)({ ... })`.
 pub inline fn open(layout: *Ui, name: []const u8, text: []const u8, hint: []const u8, modified: bool) fn (void) void {
     const theme = &layout.theme;
-    const close = w.box(.{ .direction = .row, .width = .grow, .gap = theme.gap, .align_y = .center });
+    const close = w.box(.{ .id = partId(name, .row), .direction = .row, .width = .grow, .gap = theme.gap, .align_y = .center });
     w.box(.{
         .width = .{ .fixed = mark_size },
         .height = .{ .fixed = mark_size },
