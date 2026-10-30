@@ -33,6 +33,7 @@ pub const RunError = error{
     Unknown,
     CvarUsage,
     ReadOnly,
+    CheatsOff,
     OutOfRange,
     InvalidValue,
     InvalidName,
@@ -198,6 +199,7 @@ fn cvarLine(self: *CommandRegistry, name: []const u8, args: []const []const u8, 
     if (args.len != 1) return error.CvarUsage;
     self.cvars.setFromString(name, args[0]) catch |err| switch (err) {
         error.ReadOnly => return error.ReadOnly,
+        error.CheatsOff => return error.CheatsOff,
         error.OutOfRange => return error.OutOfRange,
         error.InvalidValue => return error.InvalidValue,
         error.UnknownName => return error.Unknown,
@@ -234,6 +236,7 @@ fn writeError(self: *CommandRegistry, err: RunError, name: []const u8, location:
         error.Unknown => try out.print("error: unknown command or cvar: {s}\n", .{name}),
         error.CvarUsage => try out.print("error: {s}: expected one value (quote values with spaces)\n", .{name}),
         error.ReadOnly => try out.print("error: {s} is readonly\n", .{name}),
+        error.CheatsOff => try out.print("error: {s} is a cheat; set sv_cheats 1 first\n", .{name}),
         error.OutOfRange => {
             try out.print("error: {s} out of range [", .{name});
             if (self.cvars.get(name)) |cvar| {

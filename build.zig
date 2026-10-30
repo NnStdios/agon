@@ -29,7 +29,7 @@ const layers = [_]LayerSpec{
 const shader_names = [_][]const u8{ "quad", "mesh" };
 
 /// Declares the layered module graph, the `client` and `server` executables,
-/// a `run` step for the client, and test binaries per layer and for the client.
+/// a `run` step for the client, and test binaries per layer and for both apps.
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -126,6 +126,8 @@ pub fn build(b: *std.Build) void {
     }
     const client_tests = b.addTest(.{ .root_module = client_mod });
     test_step.dependOn(&b.addRunArtifact(client_tests).step);
+    const server_tests = b.addTest(.{ .root_module = server_mod });
+    test_step.dependOn(&b.addRunArtifact(server_tests).step);
     const shaderc_tests = b.addTest(.{ .root_module = shaderc.exe.root_module });
     test_step.dependOn(&shaderc.run(b, shaderc_tests).step);
 }

@@ -17,6 +17,8 @@ pub const Error = error{
     OutOfMemory,
     OutOfRange,
     ReadOnly,
+    /// A `cheat` cvar was set away from its default while `sv_cheats` is off.
+    CheatsOff,
     UnknownName,
 };
 
@@ -67,9 +69,9 @@ pub fn addCallback(reg: *CvarRegistry, name: []const u8, callback: Cvar.Callback
     try cvar.callbacks.append(reg.arena.allocator(), callback);
 }
 
-/// Registers the engine's own cvars (`sv_tick_rate`, ...). Call once at
-/// startup; the definitions live here so the server and its tests cannot
-/// drift apart.
+/// Registers the engine's own cvars (`sv_tick_rate`, `sv_cheats`, ...).
+/// Call once at startup; the definitions live here so the server and its
+/// tests cannot drift apart.
 pub fn registerEngineCvars(reg: *CvarRegistry) Error!void {
     _ = try reg.register(.{
         .name = "sv_tick_rate",
@@ -79,6 +81,22 @@ pub fn registerEngineCvars(reg: *CvarRegistry) Error!void {
         .min = 1,
         .max = 1000,
     });
+    _ = try reg.register(.{
+        .name = cheats_name,
+        .description = "Allow cheat cvars, such as the fake network ones, to leave their defaults",
+        .flags = Cvar.Flags.initMany(&.{ .server, .replicated }),
+        .default = .{ .boolean = false },
+    });
+}
+
+/// The cvar that unlocks every `cheat` cvar.
+pub const cheats_name = "sv_cheats";
+
+/// Whether `cheat` cvars may leave their defaults: `sv_cheats` is
+/// registered and on.
+pub fn cheatsAllowed(reg: *const CvarRegistry) bool {
+    const cheats = reg.get(cheats_name) orelse return false;
+    return cheats.value == .boolean and cheats.value.boolean;
 }
 
 /// Registers a cvar; duplicate or invalid names (empty, or outside
@@ -170,6 +188,9 @@ pub fn applyEnvMap(reg: *CvarRegistry, env: anytype) usize {
 fn setCvar(reg: *CvarRegistry, cvar: *Cvar, new: Cvar.Value) Error!void {
     if (std.meta.activeTag(new) != cvar.type) return error.InvalidValue;
     if (cvar.flags.contains(.readonly)) return error.ReadOnly;
+    if (cvar.flags.contains(.cheat) and !reg.cheatsAllowed() and !Cvar.valuesEqual(new, cvar.default)) {
+        return error.CheatsOff;
+    }
 
     switch (new) {
         .floating => |v| {
@@ -190,6 +211,13 @@ fn setCvar(reg: *CvarRegistry, cvar: *Cvar, new: Cvar.Value) Error!void {
     const old = cvar.value;
     cvar.value = try dupeValue(reg.arena.allocator(), new);
     cvar.notify(old);
+    if (std.mem.eql(u8, cvar.name, cheats_name) and !reg.cheatsAllowed()) try reg.resetCheats();
+}
+
+fn resetCheats(reg: *CvarRegistry) Error!void {
+    for (reg.cvars.values()) |cvar| {
+        if (cvar.flags.contains(.cheat)) try reg.reset(cvar.name);
+    }
 }
 
 fn validateSpec(spec: *const Spec) Error!void {
@@ -527,4 +555,21 @@ test "CvarRegistry lists cvars in registration order" {
     const cvars = reg.list();
     try std.testing.expectEqual(names.len, cvars.len);
     for (names, cvars) |name, cvar| try std.testing.expectEqualStrings(name, cvar.name);
+}
+
+test "cheat cvars stay at their defaults until sv_cheats is on, and go back when it is turned off" {
+    var reg = CvarRegistry.init(std.testing.allocator);
+    defer reg.deinit();
+    try reg.registerEngineCvars();
+    _ = try reg.register(.{ .name = "fake_loss", .flags = .initOne(.cheat), .default = .{ .floating = 0 }, .min = 0, .max = 1 });
+
+    try std.testing.expectError(error.CheatsOff, reg.setFromString("fake_loss", "0.5"));
+    try reg.set("fake_loss", .{ .floating = 0 });
+    try reg.setFromString(cheats_name, "1");
+    try reg.setFromString("fake_loss", "0.5");
+    try std.testing.expectEqual(0.5, reg.get("fake_loss").?.value.floating);
+
+    try reg.setFromString(cheats_name, "0");
+    try std.testing.expectEqual(0, reg.get("fake_loss").?.value.floating);
+    try std.testing.expectError(error.CheatsOff, reg.setFromString("fake_loss", "0.5"));
 }

@@ -12,9 +12,11 @@ A name should tell a player what it does without looking it up.
 - **Order:** `<prefix>_<mechanic>_<quantity>_<qualifier>_<unit>`, broad to
   narrow, so related names sort together and tab-complete as a group:
   `sv_air_acceleration`, `sv_crouch_down_seconds`, `sv_landing_slowdown_max`.
-- **Prefix:** `sv_` for server-owned values every client must match
-  (movement, tick rate); the rest are named after what they belong to
-  (`mouse_`, `window_`, `content_`, `render_`, `console_`, `hud_`). Commands have no prefix.
+- **Prefix:** `sv_` for values the server owns, which connected clients
+  follow and never set themselves (movement, tick rate, port, player
+  slots); `net_` for connection settings each side has its own copy of;
+  the rest are named after what they belong to (`mouse_`, `window_`,
+  `content_`, `render_`, `console_`, `hud_`). Commands have no prefix.
 - **Full words:** `acceleration`, not `accel`; `crouch`, not `ducktap`. The
   common short words `min`, `max`, and `sv` are fine.
 - **Limits go last:** `move_speed_max`, `slope_degrees_max`, `edge_friction_drop_min`.
@@ -82,7 +84,44 @@ the server's values.
 
 | Cvar | Default | Meaning |
 |---|---|---|
-| `sv_tick_rate` | 128 | Simulation ticks per second, 1 to 1000 |
+| `sv_tick_rate` | 128 | Simulation ticks per second, 1 to 1000; the dedicated server reads it at start-up |
+| `sv_cheats` | off | Allow cheat cvars to leave their defaults; turning it off puts them back |
+
+## Dedicated server
+
+Registered by `src/server/main.zig` and `net.net_cvars.registerServer`.
+Set them in `server.cfg` (in the game folder or `server_data/`), with
+`AGON_<NAME>` environment variables, or on the console.
+
+| Cvar | Default | Meaning |
+|---|---|---|
+| `sv_port` | 27015 | UDP port the server listens on, over IPv4 and IPv6; read at start-up |
+| `sv_players_max` | 32 | Player slots, 1 to 255; read at start-up. A full server refuses connects |
+| `sv_connect_requests_per_second_max` | 128 | Most connect requests answered per second from everyone; each costs two X25519 operations |
+
+## Network
+
+Defined in `src/net/net_cvars.zig`. Each side has its own copy; a
+connection keeps the values it started with.
+
+| Cvar | Default | Meaning |
+|---|---|---|
+| `net_timeout_seconds` | 10 | Silence from the other side before a connection times out |
+| `net_send_interval_max_milliseconds` | 15 | Longest gap between sent packets; an empty one keeps acks fresh while idle. At most 20, the reliable resend floor |
+| `net_disconnect_copies` | 4 | Copies of a disconnect sent, since any may be lost |
+| `net_connect_request_interval_milliseconds` | 100 | Client: wait between connect requests until the server answers |
+| `net_connect_timeout_seconds` | 5 | Client: longest wait for a server to let this client in |
+
+Fake network, for testing netcode by hand (cheats: need `sv_cheats 1`).
+Each applies to this side's own outgoing packets, like CS 1.6's
+`net_fakelag` and `net_fakeloss`; set them on both sides for both ways.
+
+| Cvar | Default | Meaning |
+|---|---|---|
+| `net_fake_loss` | 0 | Share of outgoing packets dropped (0.05 = 5%) |
+| `net_fake_duplicate` | 0 | Share of outgoing packets sent twice |
+| `net_fake_latency_milliseconds` | 0 | Delay added to every outgoing packet |
+| `net_fake_jitter_milliseconds` | 0 | Most random extra delay per packet; reorders them |
 
 ## Client
 
@@ -116,6 +155,7 @@ the server's values.
 | `unbind <key>` | Remove a key's binding |
 | `unbind_all` | Remove every key's binding; the saved `config.cfg` starts with it |
 | `clear` | Empty the console's scrollback |
+| `quit` | Dedicated server: disconnect every player and stop |
 | `+move_forward` `+move_back` | Move forward or back while held |
 | `+move_left` `+move_right` | Strafe while held |
 | `+jump` | Jump; a mouse-wheel bind gives one press per notch |

@@ -67,6 +67,8 @@ pub const CloseReason = enum {
     connect_timed_out,
     /// The server runs another protocol version, `server_version`.
     version_mismatch,
+    /// Every player slot on the server is taken.
+    server_full,
     /// The server refused for a reason this version does not know.
     refused,
     /// The server's identity key is `server_identity`, not `expected_identity`.
@@ -192,6 +194,7 @@ fn takeRefusal(client: *ClientConnection, refused: handshake.ConnectRefused) voi
             client.server_version = refused.server_version;
             client.close(.version_mismatch);
         },
+        .server_full => client.close(.server_full),
         _ => client.close(.refused),
     }
 }
@@ -244,6 +247,7 @@ pub fn writeCloseMessage(client: *const ClientConnection, writer: *std.Io.Writer
             "The server runs protocol version {d} and this game runs {d}; update the older one.",
             .{ client.server_version.?, client.version },
         ),
+        .server_full => try writer.writeAll("The server is full."),
         .refused => try writer.writeAll("The server refused the connection."),
         .identity_mismatch => try writer.print(
             "The server's identity key is {s}, not the expected {s}: someone may be intercepting the connection, or the server was reinstalled.",

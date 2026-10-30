@@ -141,6 +141,7 @@ const movement = movementGroup("Speed", &.{ .ground_speed, .move_speed_max, .vel
 
 const other = [_]Item{
     .{ .cvar = "sv_tick_rate" },
+    .{ .cvar = "sv_cheats" },
     .{ .cvar = "console_log_level" },
     .{ .cvar = "hud_stats" },
 };

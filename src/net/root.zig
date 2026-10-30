@@ -68,12 +68,15 @@ pub const DeltaWriter = @import("replication/DeltaWriter.zig");
 /// Decodes delta snapshots on the client.
 pub const DeltaReader = @import("replication/DeltaReader.zig");
 
+/// The cvars that tune connections, and the params read from them.
+pub const net_cvars = @import("net_cvars.zig");
+
 /// Mirrors decoded snapshots in the client's world.
 pub const Mirrors = @import("replication/Mirrors.zig");
 
 /// The version of every on-wire format; bump it on any change. The handshake
 /// refuses a mismatch and packet authentication binds it.
-pub const protocol_version: u32 = 2;
+pub const protocol_version: u32 = 3;
 
 test {
     _ = @import("Transport.zig");
@@ -99,4 +102,5 @@ test {
     _ = @import("replication/DeltaWriter.zig");
     _ = @import("replication/DeltaReader.zig");
     _ = @import("replication/Mirrors.zig");
+    _ = @import("net_cvars.zig");
 }

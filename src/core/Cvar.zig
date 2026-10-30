@@ -31,6 +31,10 @@ pub const Flag = enum {
     /// Refuses runtime changes with `error.ReadOnly`; registration is the
     /// only way to give a readonly cvar its value.
     readonly,
+    /// A testing aid that would be an unfair advantage: refuses values other
+    /// than its default with `error.CheatsOff` while `sv_cheats` is off, and
+    /// goes back to its default when `sv_cheats` is turned off.
+    cheat,
 };
 
 /// A set of `Flag`s.

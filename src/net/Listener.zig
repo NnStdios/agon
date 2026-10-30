@@ -10,10 +10,11 @@ const handshake = @import("handshake.zig");
 const Timestamp = std.Io.Timestamp;
 
 /// The server's front door. Answers connect requests with a sealed token, or
-/// refuses ones from another protocol version, keeping no state for either.
-/// Accepts a connection when its token comes back unused from the address
-/// it was issued to. Answers at most `Params.connect_requests_per_second_max`
-/// requests. Allocates nothing. Not thread-safe.
+/// refuses ones from another protocol version or while `full`, keeping no
+/// state for any. Accepts a connection when its token comes back unused from
+/// the address it was issued to. Answers at most
+/// `Params.connect_requests_per_second_max` requests. Allocates nothing. Not
+/// thread-safe.
 pub const Listener = @This();
 
 transport: Transport,
@@ -21,6 +22,9 @@ identity: key_exchange.KeyPair,
 token_key: ConnectToken.Key,
 used_tokens: UsedTokens = .empty,
 params: Params,
+/// Set while every player slot is taken: requests are refused, and tokens
+/// issued before are ignored, so their clients time out.
+full: bool = false,
 /// Time the rate cap has banked for answers, at most one second; each answer
 /// spends one second divided by the rate.
 answer_budget_ns: i96,
@@ -67,17 +71,10 @@ pub fn receive(listener: *Listener, io: std.Io, now: Timestamp, datagram: Transp
 
 fn answer(listener: *Listener, io: std.Io, now: Timestamp, from: Address, bytes: []const u8) Transport.SendError!void {
     const request = handshake.ConnectRequest.read(bytes) orelse return;
-    if (request.version != net.protocol_version) {
-        if (bytes.len < handshake.ConnectRefused.size or !listener.spendAnswer(now)) return;
-        var refused: [handshake.ConnectRefused.size]u8 = undefined;
-        handshake.ConnectRefused.write(.{
-            .client_public_key = request.client_public_key,
-            .reason = .version_mismatch,
-            .server_version = net.protocol_version,
-        }, &refused);
-        return send(listener.transport, from, &refused);
-    }
-    if (bytes.len < handshake.ConnectRequest.size or !listener.spendAnswer(now)) return;
+    if (request.version != net.protocol_version) return listener.refuse(now, from, bytes, request, .version_mismatch);
+    if (bytes.len < handshake.ConnectRequest.size) return;
+    if (listener.full) return listener.refuse(now, from, bytes, request, .server_full);
+    if (!listener.spendAnswer(now)) return;
 
     var server_reply = key_exchange.reply(io, listener.identity, request.client_public_key) catch |err| switch (err) {
         error.WeakPublicKey => return,
@@ -91,6 +88,24 @@ fn answer(listener: *Listener, io: std.Io, now: Timestamp, from: Address, bytes:
         .token = ConnectToken.issue(now, server_reply.keys).seal(io, listener.token_key, from),
     }, &reply);
     return send(listener.transport, from, &reply);
+}
+
+fn refuse(
+    listener: *Listener,
+    now: Timestamp,
+    from: Address,
+    bytes: []const u8,
+    request: handshake.ConnectRequest,
+    reason: handshake.ConnectRefused.Reason,
+) Transport.SendError!void {
+    if (bytes.len < handshake.ConnectRefused.size or !listener.spendAnswer(now)) return;
+    var refused: [handshake.ConnectRefused.size]u8 = undefined;
+    handshake.ConnectRefused.write(.{
+        .client_public_key = request.client_public_key,
+        .reason = reason,
+        .server_version = net.protocol_version,
+    }, &refused);
+    return send(listener.transport, from, &refused);
 }
 
 fn send(transport: Transport, to: Address, bytes: []const u8) Transport.SendError!void {
@@ -114,7 +129,7 @@ fn spendAnswer(listener: *Listener, now: Timestamp) bool {
 }
 
 fn accept(listener: *Listener, now: Timestamp, datagram: Transport.Datagram) ?Accepted {
-    if (datagram.data.len < 1 + handshake.token_overhead) return null;
+    if (listener.full or datagram.data.len < 1 + handshake.token_overhead) return null;
     const sealed = datagram.data[1..][0..ConnectToken.sealed_size];
     const token = ConnectToken.open(sealed, listener.token_key, datagram.from, now) catch return null;
     const token_id = ConnectToken.id(sealed);
@@ -227,4 +242,24 @@ test "a token comes back as one accepted connection, only from its address and o
     try testing.expect(accepted.address.eql(&front.client_end.address));
     try testing.expectEqual(ConnectToken.id(&reply.token), accepted.token_id);
     try testing.expectEqual(null, try front.request(atMilliseconds(2), &first_packet));
+}
+
+test "while full, requests are refused as full and tokens issued before are ignored" {
+    var front: TestFront = undefined;
+    try front.init(.{});
+    defer front.deinit();
+    _ = try front.request(.zero, &testRequest(net.protocol_version));
+    const reply = handshake.ConnectReply.read((try front.client_end.transport().receive(&front.buffer)).?.data).?;
+
+    front.listener.full = true;
+    _ = try front.request(.zero, &testRequest(net.protocol_version));
+    const refused = handshake.ConnectRefused.read((try front.client_end.transport().receive(&front.buffer)).?.data).?;
+    try testing.expectEqual(.server_full, refused.reason);
+
+    var first_packet: [1 + handshake.token_overhead + 8]u8 = @splat(0);
+    first_packet[0] = @backingInt(handshake.Kind.sealed_with_token);
+    first_packet[1..][0..handshake.token_overhead].* = reply.token;
+    try testing.expectEqual(null, try front.request(atMilliseconds(1), &first_packet));
+    front.listener.full = false;
+    try testing.expect(try front.request(atMilliseconds(2), &first_packet) != null);
 }

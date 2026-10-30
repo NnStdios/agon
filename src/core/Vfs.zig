@@ -30,6 +30,9 @@ pub const WriteError = error{
 pub const Content = struct {
     ctx: *const anyopaque,
     write: *const fn (ctx: *const anyopaque, w: *std.Io.Writer) std.Io.Writer.Error!void,
+    /// Make the file readable and writable by its owner only, for secrets.
+    /// POSIX only; on Windows the file keeps the folder's permissions.
+    owner_only: bool = false,
 };
 
 /// One mount's backend. `path` is the mount-relative remainder:
@@ -252,7 +255,8 @@ pub const DirSource = struct {
     /// the target, so the old file stays until the new one is complete.
     fn write(ctx: *anyopaque, path: []const u8, content: Content) error{WriteFailed}!void {
         const self: *DirSource = @ptrCast(@alignCast(ctx));
-        var file = self.dir.createFileAtomic(self.io, path, .{ .make_path = true, .replace = true }) catch |err| {
+        const permissions: std.Io.File.Permissions = if (content.owner_only) ownerOnly() else .default_file;
+        var file = self.dir.createFileAtomic(self.io, path, .{ .permissions = permissions, .make_path = true, .replace = true }) catch |err| {
             log.warn(.core, "cannot create {s}: {t}", .{ path, err });
             return error.WriteFailed;
         };
@@ -271,6 +275,11 @@ pub const DirSource = struct {
             log.warn(.core, "cannot replace {s}: {t}", .{ path, err });
             return error.WriteFailed;
         };
+    }
+
+    fn ownerOnly() std.Io.File.Permissions {
+        const Permissions = std.Io.File.Permissions;
+        return if (@hasDecl(Permissions, "fromMode")) .fromMode(0o600) else .default_file;
     }
 
     fn read(ctx: *anyopaque, path: []const u8, allocator: std.mem.Allocator) ?[]u8 {
@@ -630,6 +639,26 @@ test "Vfs writes through the newest writable mount, creating folders, and reads 
     const data = vfs.read("/user/sub/config.cfg", std.testing.allocator) orelse return error.TestUnexpectedResult;
     defer std.testing.allocator.free(data);
     try std.testing.expectEqualStrings("second", data);
+}
+
+test "an owner-only write leaves a file only its owner can read, even over a readable one" {
+    const Permissions = std.Io.File.Permissions;
+    if (!@hasDecl(Permissions, "fromMode")) return error.SkipZigTest;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var user = DirSource{ .io = io, .dir = tmp.dir, .writable = true };
+    var vfs = Vfs.init(std.testing.allocator);
+    defer vfs.deinit();
+    try vfs.mount("/", user.source());
+
+    const text: TestContent = .{ .text = "secret" };
+    try vfs.write("/key", text.content());
+    var private = text.content();
+    private.owner_only = true;
+    try vfs.write("/key", private);
+    const stat = try tmp.dir.statFile(io, "key", .{});
+    try std.testing.expectEqual(0, stat.permissions.toMode() & 0o077);
 }
 
 test "Vfs refuses writes to read-only mounts, mount points, and bad paths" {

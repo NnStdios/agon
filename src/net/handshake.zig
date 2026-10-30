@@ -127,6 +127,8 @@ pub const ConnectRefused = struct {
     pub const Reason = enum(u8) {
         /// The client's protocol version is not `server_version`.
         version_mismatch = 1,
+        /// Every player slot is taken.
+        server_full = 2,
         _,
     };
 

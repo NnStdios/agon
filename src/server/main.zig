@@ -1,6 +1,13 @@
 /// Dedicated server entry point: shared layers only, never client-only modules.
 const std = @import("std");
 const core = @import("core");
+const sim = @import("sim");
+const net = @import("net");
+const Server = @import("Server.zig");
+const ConsoleInput = @import("ConsoleInput.zig");
+const TickClock = @import("TickClock.zig");
+const identity_file = @import("identity_file.zig");
+const Timestamp = std.Io.Timestamp;
 
 // Shared layers only: the dedicated server must fail to build if it ever
 // references platform, renderer, ui, or audio.
@@ -12,31 +19,30 @@ comptime {
     _ = @import("modules");
 }
 
-/// Runs one console line and flushes; over-long lines are logged and
-/// skipped.
-fn runConsoleLine(commands: *core.CommandRegistry, stdout: *std.Io.File.Writer, line: []const u8, overflow: bool) void {
-    if (overflow) {
-        core.log.err(.server, "console line exceeded {d} bytes, skipped", .{core.tokenizer.max_line_len});
-        return;
-    }
-    commands.execute(line, &stdout.interface);
-    stdout.flush() catch {};
-}
+/// The folder, under the working directory, the server writes its files to.
+const data_folder = "server_data";
+/// Where `data_folder` is mounted in the VFS.
+const data_mount_point = "/server";
+/// Config files run at start-up when present: the game tree's, then the data folder's.
+const config_paths = [_][]const u8{ "server.cfg", "server/server.cfg" };
+/// The map every server runs until real maps load.
+const map_name = "test_level";
 
 pub fn main(init: std.process.Init) u8 {
     const io = init.io;
+    const gpa = std.heap.smp_allocator;
     core.log.init(io);
 
-    var registry = core.CvarRegistry.init(std.heap.smp_allocator);
-    defer registry.deinit();
-    core.CvarRegistry.registerEngineCvars(&registry) catch |err| {
+    var cvars = core.CvarRegistry.init(gpa);
+    defer cvars.deinit();
+    registerCvars(&cvars) catch |err| {
         core.log.err(.server, "cvar registration failed: {}", .{err});
         return 1;
     };
-
-    var commands = core.CommandRegistry.init(std.heap.smp_allocator, &registry);
+    var commands = core.CommandRegistry.init(gpa, &cvars);
     defer commands.deinit();
-    commands.registerBuiltins() catch |err| {
+    var quit_requested = false;
+    registerCommands(&commands, &quit_requested) catch |err| {
         core.log.err(.server, "command registration failed: {}", .{err});
         return 1;
     };
@@ -48,11 +54,13 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer game_dir.close(io);
-
-    var dir_source = core.Vfs.DirSource{ .io = io, .dir = game_dir };
-    var vfs = core.Vfs.init(std.heap.smp_allocator);
+    var data_dir = openDataFolder(io) catch return 1;
+    defer data_dir.close(io);
+    var game_source = core.Vfs.DirSource{ .io = io, .dir = game_dir };
+    var data_source = core.Vfs.DirSource{ .io = io, .dir = data_dir, .writable = true };
+    var vfs = core.Vfs.init(gpa);
     defer vfs.deinit();
-    vfs.mount("/", dir_source.source()) catch |err| {
+    mount(&vfs, &game_source, &data_source) catch |err| {
         core.log.err(.server, "vfs mount failed: {}", .{err});
         return 1;
     };
@@ -60,48 +68,184 @@ pub fn main(init: std.process.Init) u8 {
     commands.setExecSource(console_exec.source());
     commands.verifyNoShadows() catch return 1;
 
-    var in_buf: [4096]u8 = undefined;
-    var stdin = std.Io.File.stdin().reader(io, &in_buf);
-    var out_buf: [4096]u8 = undefined;
-    var stdout = std.Io.File.stdout().writer(io, &out_buf);
+    var out_buffer: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(io, &out_buffer);
+    inline for (config_paths) |path| {
+        if (vfs.exists("/" ++ path)) runLine(&commands, &stdout, "exec " ++ path);
+    }
+    const env_count = cvars.applyEnvMap(init.environ_map);
+    if (env_count > 0) core.log.info(.server, "{d} cvars set from AGON_ environment variables", .{env_count});
 
-    const sv_tick_rate = registry.get("sv_tick_rate") orelse {
-        core.log.err(.server, "sv_tick_rate missing after registration", .{});
+    const identity = identity_file.loadOrCreate(&vfs, io, gpa) catch |err| {
+        core.log.err(.server, "cannot load or save the identity key: {t}", .{err});
         return 1;
     };
-    core.log.info(.server, "agon dedicated server starting (tick rate {d})", .{sv_tick_rate.value.integer});
-    core.log.info(.server, "console ready: help, cvar_list, exec <file>; EOF shuts down", .{});
+    core.log.info(.server, "identity key fingerprint {s}", .{net.key_exchange.fingerprint(identity.public_key)});
 
-    // Simple blocking loop; 5.8 moves the console off the tick loop.
-    var line: [core.tokenizer.max_line_len]u8 = undefined;
-    var len: usize = 0;
-    var overflow = false;
-    read: while (true) {
-        const byte = stdin.interface.takeByte() catch |err| switch (err) {
-            error.EndOfStream => break :read,
-            error.ReadFailed => {
-                core.log.err(.server, "stdin failed: {}", .{err});
-                return 1;
-            },
-        };
-        if (byte == '\n') {
-            runConsoleLine(&commands, &stdout, line[0..len], overflow);
-            len = 0;
-            overflow = false;
-            continue;
+    return run(gpa, io, &cvars, &commands, &stdout, identity, &quit_requested) catch |err| {
+        core.log.err(.server, "server stopped: {t}", .{err});
+        return 1;
+    };
+}
+
+fn run(
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    cvars: *core.CvarRegistry,
+    commands: *core.CommandRegistry,
+    stdout: *std.Io.File.Writer,
+    identity: net.key_exchange.KeyPair,
+    quit_requested: *const bool,
+) !u8 {
+    const port: u16 = @intCast(cvars.get("sv_port").?.value.integer);
+    var socket = net.Socket.open(io, .{ .ip6 = .unspecified(port) }) catch |err| {
+        core.log.err(.server, "cannot open UDP port {d}: {t}", .{ port, err });
+        return 1;
+    };
+    defer socket.close();
+    var fake_network: net.LossyTransport = try .init(gpa, socket.transport(), .{ .seed = randomSeed(io) });
+    defer fake_network.deinit();
+    try net.net_cvars.readFakeNetwork(cvars, &fake_network.options);
+
+    var level = try sim.TestLevel.init(gpa);
+    defer level.deinit();
+    const tick_rate: u16 = @intCast(cvars.get("sv_tick_rate").?.value.integer);
+    var server = try Server.init(gpa, io, fake_network.transport(), identity, &level.collision, Timestamp.now(io, .awake), .{
+        .tick_rate_hz = tick_rate,
+        .players_max = @intCast(cvars.get("sv_players_max").?.value.integer),
+        .map_name = map_name,
+        .spawn_position = sim.TestLevel.spawn_position,
+        .movement = try sim.MovementParams.fromCvars(cvars),
+        .listener = try net.net_cvars.listenerParams(cvars),
+        .connection = try net.net_cvars.connectionParams(cvars),
+    });
+    defer server.deinit();
+
+    const console = try gpa.create(ConsoleInput);
+    console.* = .init(gpa);
+    try console.start(io);
+
+    core.log.info(.server, "listening on UDP port {d}, {d} ticks per second, up to {d} players", .{ port, tick_rate, server.clients.len });
+    core.log.info(.server, "console ready: help, cvar_list, exec <file>, quit", .{});
+
+    var clock: TickClock = .init(Timestamp.now(io, .awake), tick_rate);
+    while (!quit_requested.*) {
+        try clock.wait(io);
+        const due = clock.takeDue(Timestamp.now(io, .awake));
+        if (due.skipped > 0) core.log.warn(.server, "fell behind, skipped {d} ticks", .{due.skipped});
+        for (0..due.count) |_| {
+            const now = Timestamp.now(io, .awake);
+            try server.step(now);
+            fake_network.update(now);
         }
-        if (!overflow) {
-            if (len == line.len) {
-                overflow = true;
-            } else {
-                line[len] = byte;
-                len += 1;
-            }
-        }
+        if (runConsoleLines(console, io, commands, stdout)) try applyCvars(cvars, &server, &fake_network);
     }
-    // A final line without a trailing newline still runs.
-    if (len > 0) runConsoleLine(&commands, &stdout, line[0..len], overflow);
 
-    core.log.info(.server, "console closed, shutting down", .{});
+    core.log.info(.server, "shutting down", .{});
+    const now = Timestamp.now(io, .awake);
+    server.disconnectAll(now);
+    fake_network.update(now.addDuration(.fromSeconds(60)));
     return 0;
+}
+
+/// Runs the console lines typed since the last call; true when any ran.
+fn runConsoleLines(console: *ConsoleInput, io: std.Io, commands: *core.CommandRegistry, stdout: *std.Io.File.Writer) bool {
+    var taken = console.takeLines(io);
+    defer ConsoleInput.freeLines(console.gpa, &taken.lines);
+    for (taken.lines.items) |line| runLine(commands, stdout, line);
+    return taken.lines.items.len > 0;
+}
+
+fn runLine(commands: *core.CommandRegistry, stdout: *std.Io.File.Writer, line: []const u8) void {
+    commands.execute(line, &stdout.interface);
+    stdout.interface.flush() catch {};
+}
+
+/// Puts cvar changes that apply while running into effect. The tick rate,
+/// port, and player count apply on the next start; connection params on
+/// the next connection.
+fn applyCvars(cvars: *const core.CvarRegistry, server: *Server, fake_network: *net.LossyTransport) !void {
+    server.world.movement = try sim.MovementParams.fromCvars(cvars);
+    server.listener.params = try net.net_cvars.listenerParams(cvars);
+    server.connection_params = try net.net_cvars.connectionParams(cvars);
+    try net.net_cvars.readFakeNetwork(cvars, &fake_network.options);
+}
+
+fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
+    try cvars.registerEngineCvars();
+    try sim.MovementParams.registerCvars(cvars, .{});
+    try net.net_cvars.registerShared(cvars);
+    try net.net_cvars.registerServer(cvars);
+    _ = try cvars.register(.{
+        .name = "sv_port",
+        .description = "UDP port the server listens on, over IPv4 and IPv6; read at start-up",
+        .flags = .initOne(.server),
+        .default = .{ .integer = 27015 },
+        .min = 1,
+        .max = std.math.maxInt(u16),
+    });
+    _ = try cvars.register(.{
+        .name = "sv_players_max",
+        .description = "Player slots; read at start-up",
+        .flags = .initOne(.server),
+        .default = .{ .integer = 32 },
+        .min = 1,
+        .max = 255,
+    });
+}
+
+fn registerCommands(commands: *core.CommandRegistry, quit_requested: *bool) core.CommandRegistry.Error!void {
+    try commands.registerBuiltins();
+    try commands.register(.{
+        .name = "quit",
+        .description = "Disconnect every player and stop the server",
+        .handler = cmdQuit,
+        .ctx = quit_requested,
+    });
+}
+
+fn cmdQuit(_: *core.CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _: *std.Io.Writer) core.CommandRegistry.RunError!void {
+    const quit_requested: *bool = @ptrCast(ctx.?);
+    quit_requested.* = true;
+}
+
+fn openDataFolder(io: std.Io) !std.Io.Dir {
+    const cwd = std.Io.Dir.cwd();
+    cwd.createDirPath(io, data_folder) catch |err| {
+        core.log.err(.server, "cannot create the {s} folder: {t}", .{ data_folder, err });
+        return err;
+    };
+    return cwd.openDir(io, data_folder, .{ .iterate = true }) catch |err| {
+        core.log.err(.server, "cannot open the {s} folder: {t}", .{ data_folder, err });
+        return err;
+    };
+}
+
+/// Mounts the game tree read-only at "/" and the data folder writable at
+/// `data_mount_point`. The sources must outlive `vfs`.
+fn mount(vfs: *core.Vfs, game: *core.Vfs.DirSource, data: *core.Vfs.DirSource) core.Vfs.Error!void {
+    try vfs.mount("/", game.source());
+    try vfs.mount(data_mount_point, data.source());
+}
+
+fn randomSeed(io: std.Io) u64 {
+    var bytes: [8]u8 = undefined;
+    io.random(&bytes);
+    return std.mem.readInt(u64, &bytes, .little);
+}
+
+test {
+    _ = Server;
+    _ = ConsoleInput;
+    _ = TickClock;
+    _ = identity_file;
+}
+
+test "every server cvar registers, and the params read back from them" {
+    var cvars = core.CvarRegistry.init(std.testing.allocator);
+    defer cvars.deinit();
+    try registerCvars(&cvars);
+    _ = try sim.MovementParams.fromCvars(&cvars);
+    _ = try net.net_cvars.listenerParams(&cvars);
+    _ = try net.net_cvars.connectionParams(&cvars);
 }

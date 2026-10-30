@@ -340,7 +340,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: log full snapshots only when the delta baseline is lost, so `SnapshotWriter.writeFull`'s debug line does not repeat every tick.
   - Done when: tests with lost snapshots, acks arriving late, acks from the past, baseline eviction, and entity create/destroy in deltas.
 
-- [ ] **5.8 Dedicated server executable**
+- [x] **5.8 Dedicated server executable**
   - Files: `src/server/main.zig`, `src/server/Server.zig`.
   - Do: load config and cvars, run the tick loop at `sv_tick_rate` with a precise sleep/spin strategy, accept connections, run the sim, send snapshots, stdin console. The 1.4 stdin console loop blocks on reads - move it onto a thread that only pushes complete lines into a queue the tick thread drains and executes (`CvarRegistry`, `CommandRegistry`, and cvar callbacks are not thread-safe, so the console thread must not run commands itself). When the server first reads real environment variables, verify `std.process.Environ.Map.get` matches `CvarRegistry.applyEnvMap`'s lookup against the 0.17 source. Persist configs through the VFS write path from 4B.5. No platform, renderer, or audio links.
   - Do: expose `LossyTransport` as server and client cheat-protected dev cvars (fake loss, latency, jitter, duplication, like CS 1.6 `net_fakelag` and `net_fakeloss`), named per `doc/CVARS.md`, so netcode feel can be tested by hand.
@@ -355,6 +355,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Files: `src/net/InputSender.zig`, `src/server/InputReceiver.zig`.
   - Do: client sends `InputCommand`s each tick, each packet redundantly carrying the last several; the server queues them per player and applies them on the right tick, handling duplicates, gaps, and too-old commands.
   - Do: each input packet also carries `DeltaReader.newest_tick`, and the server passes it to that client's `DeltaWriter.acknowledge`.
+  - Do: fill `Server.inputs` from each client's packets; `Server.receiveAll` drops their unreliable bytes and reliable messages for now.
   - Done when: tests: a lost packet loses no input; duplicates ignored; late commands handled by a documented rule.
 
 - [ ] **5.10 Client prediction and reconciliation** `PLAN FIRST`
@@ -374,6 +375,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Files: `src/client/LocalServer.zig`.
   - Do: singleplayer starts an in-process server over the loopback transport and connects to it, using the same code path as multiplayer. `LoopbackTransport` is not thread-safe: if the server runs on its own thread, guard its queues with a mutex.
   - Do: the settings screen's Movement tab (4B.4) changes the local server's `sv_` cvars in singleplayer, and shows them read-only while connected to a remote server.
+  - Do: register `net.net_cvars.registerShared` and `registerClient` in the client, put them on a settings tab (the client test wants every cvar on one), build `ClientConnection.Params` with `net_cvars.clientParams`, and wrap the client's transport in a `LossyTransport` driven by `net_cvars.readFakeNetwork`, as `src/server/main.zig` does.
   - Done when: singleplayer works with no sockets opened.
 
 - [ ] **5.13 Lag compensation and hitscan**
