@@ -50,8 +50,11 @@ interpolation: net.Interpolation.Bounds,
 /// its player; owned.
 welcome_buffer: *[net.handshake.Welcome.size_max]u8,
 /// The module scripts run after each world tick, given the tick's events;
-/// borrowed, and pointing at `world`. Null runs no scripts.
+/// borrowed, and pointing at `world`. Null runs no scripts; set by `useScripts`.
 scripts: ?*modules.Host = null,
+/// The modules every `handshake.Welcome` requires, in load order; owned,
+/// ids included.
+required_modules: []net.handshake.Welcome.Module = &.{},
 buffer: [Transport.max_packet_size]u8 = undefined,
 
 /// Settings fixed for the server's lifetime.
@@ -102,7 +105,7 @@ pub fn init(
 ) InitError!Server {
     const welcome_buffer = try gpa.create([net.handshake.Welcome.size_max]u8);
     errdefer gpa.destroy(welcome_buffer);
-    _ = try welcomeFor(config.tick_rate_hz, config.map_name, config.interpolation, config.movement, 0).encode(welcome_buffer);
+    _ = try welcomeFor(config.tick_rate_hz, config.map_name, &.{}, config.interpolation, config.movement, 0).encode(welcome_buffer);
     const map_name = try gpa.dupe(u8, config.map_name);
     errdefer gpa.free(map_name);
 
@@ -143,11 +146,38 @@ pub fn init(
 fn welcomeFor(
     tick_rate: u16,
     map_name: []const u8,
+    required_modules: []const net.handshake.Welcome.Module,
     interpolation: net.Interpolation.Bounds,
     movement: sim.MovementParams,
     id: sim.PlayerId,
 ) net.handshake.Welcome {
-    return .{ .tick_rate = tick_rate, .player_id = id, .map_name = map_name, .modules = &.{}, .interpolation = interpolation, .movement = movement };
+    return .{ .tick_rate = tick_rate, .player_id = id, .map_name = map_name, .modules = required_modules, .interpolation = interpolation, .movement = movement };
+}
+
+/// Runs `scripts` after each world tick from now on, and requires clients
+/// who connect from now on to have its modules. `scripts` must act on
+/// `world` and outlive the server.
+pub fn useScripts(server: *Server, scripts: *modules.ServerScripts) InitError!void {
+    const required = try server.gpa.alloc(net.handshake.Welcome.Module, scripts.required.len);
+    var duped: usize = 0;
+    errdefer {
+        for (required[0..duped]) |module| server.gpa.free(module.id);
+        server.gpa.free(required);
+    }
+    for (scripts.required, required) |module, *copy| {
+        copy.* = .{ .id = try server.gpa.dupe(u8, module.id), .hash = module.hash };
+        duped += 1;
+    }
+    const tick_rate: u16 = @intCast(server.world.tick_rate_hz);
+    _ = try welcomeFor(tick_rate, server.map_name, required, server.interpolation, server.world.movement, 0).encode(server.welcome_buffer);
+    server.freeRequiredModules();
+    server.required_modules = required;
+    server.scripts = &scripts.host;
+}
+
+fn freeRequiredModules(server: *Server) void {
+    for (server.required_modules) |module| server.gpa.free(module.id);
+    server.gpa.free(server.required_modules);
 }
 
 /// Disconnects nobody; call `disconnectAll` first for a clean shutdown.
@@ -161,6 +191,7 @@ pub fn deinit(server: *Server) void {
     server.hitboxes.deinit();
     server.world.deinit();
     server.gpa.free(server.map_name);
+    server.freeRequiredModules();
     server.gpa.destroy(server.welcome_buffer);
 }
 
@@ -269,8 +300,8 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
     state.position = server.spawn_position;
 
     const tick_rate: u16 = @intCast(server.world.tick_rate_hz);
-    const welcome = welcomeFor(tick_rate, server.map_name, server.interpolation, server.world.movement, id).encode(server.welcome_buffer) catch
-        unreachable; // `init` encoded it with another id, which cannot change the outcome
+    const welcome = welcomeFor(tick_rate, server.map_name, server.required_modules, server.interpolation, server.world.movement, id).encode(server.welcome_buffer) catch
+        unreachable; // `init` or `useScripts` encoded it with another id, which cannot change the outcome
     var server_connection = net.ServerConnection.init(server.gpa, server.transport, accepted, now, welcome, server.connection_params) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.MessageTooLarge => unreachable, // `Welcome.size_max` fits a reliable message

@@ -139,7 +139,10 @@ fn run(
         return 1;
     };
     defer scripts.deinit();
-    server.scripts = &scripts.host;
+    server.useScripts(&scripts) catch |err| {
+        core.log.err(.server, "cannot require the modules sv_modules names from clients: {t}", .{err});
+        return 1;
+    };
 
     const console = try gpa.create(ConsoleInput);
     console.* = .init(gpa);

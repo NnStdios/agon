@@ -8,6 +8,7 @@ const core = @import("core");
 const log = core.log;
 const Vfs = core.Vfs;
 const Manifest = @import("Manifest.zig");
+const content_hash = @import("content_hash.zig");
 
 const ModuleManager = @This();
 
@@ -30,6 +31,20 @@ pub const private_mount_root = "/modules";
 pub const Module = struct {
     manifest: Manifest,
     source: Vfs.Source,
+
+    pub const HashError = content_hash.Error || error{ContentHashMismatch};
+
+    /// Hashes the module's files (see `content_hash.compute`); a module
+    /// whose manifest names another `content_hash` is refused, logged.
+    pub fn contentHash(module: *const Module, allocator: std.mem.Allocator) HashError!Manifest.Hash {
+        const hash = try content_hash.compute(allocator, module.source, module.manifest.id);
+        const expected = module.manifest.content_hash orelse return hash;
+        if (!std.mem.eql(u8, &hash, &expected)) {
+            log.warn(.modules, "module '{s}': its files hash to {s}, not the {s} its manifest names", .{ module.manifest.id, &std.fmt.bytesToHex(hash, .lower), &std.fmt.bytesToHex(expected, .lower) });
+            return error.ContentHashMismatch;
+        }
+        return hash;
+    }
 };
 
 /// Failure modes of `resolve`; each is logged naming the modules involved.
@@ -425,4 +440,32 @@ test "scanned modules mount in load order, overriding earlier ones and keeping t
     const base_shot = vfs.read("/modules/base/sounds/shot.wav", allocator).?;
     defer allocator.free(base_shot);
     try std.testing.expectEqualStrings("base shot", base_shot);
+}
+
+test "a module whose files do not match its manifest's content_hash is refused" {
+    const io = std.testing.io;
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try writeTestFile(io, tmp.dir, "probe/module.zon", ".{ .manifest_version = 1, .id = \"probe\", .version = \"1.0.0\", .engine_api_version = 1 }");
+    try writeTestFile(io, tmp.dir, "probe/main.lua", "x");
+    var probe: ModuleManager = .init(allocator);
+    defer probe.deinit();
+    try probe.scanDirectory(io, tmp.dir, ".");
+    const hash = try probe.find("probe").?.contentHash(allocator);
+
+    for ([_][]const u8{ "pinned", "tampered" }) |id| {
+        var path_buf: [64]u8 = undefined;
+        var buf: [256]u8 = undefined;
+        const manifest = try std.fmt.bufPrint(&buf, ".{{ .manifest_version = 1, .id = \"{s}\", .version = \"1.0.0\", .engine_api_version = 1, .content_hash = \"{s}\" }}", .{ id, &std.fmt.bytesToHex(hash, .lower) });
+        try writeTestFile(io, tmp.dir, try std.fmt.bufPrint(&path_buf, "{s}/module.zon", .{id}), manifest);
+    }
+    try writeTestFile(io, tmp.dir, "pinned/main.lua", "x");
+    try writeTestFile(io, tmp.dir, "tampered/main.lua", "y");
+    var manager: ModuleManager = .init(allocator);
+    defer manager.deinit();
+    try manager.scanDirectory(io, tmp.dir, ".");
+
+    try std.testing.expectEqual(hash, try manager.find("pinned").?.contentHash(allocator));
+    try std.testing.expectError(error.ContentHashMismatch, manager.find("tampered").?.contentHash(allocator));
 }

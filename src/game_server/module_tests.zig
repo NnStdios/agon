@@ -41,7 +41,7 @@ test "a module reacts to a player joining by spawning an entity the client recei
     var scripts: modules.ServerScripts = undefined;
     try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars);
     defer scripts.deinit();
-    game.server.scripts = &scripts.host;
+    try game.server.useScripts(&scripts);
 
     try game.runTicks(128);
     const client = &game.clients[0];

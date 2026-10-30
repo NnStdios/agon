@@ -8,6 +8,7 @@ const sim = @import("sim");
 const log = core.log;
 const CvarRegistry = core.CvarRegistry;
 const ModuleManager = @import("ModuleManager.zig");
+const Manifest = @import("Manifest.zig");
 const ScriptRuntime = @import("ScriptRuntime.zig");
 const Host = @import("Host.zig");
 const LuaRuntime = @import("lua/LuaRuntime.zig");
@@ -22,6 +23,15 @@ manager: ModuleManager,
 lua_runtime: LuaRuntime,
 /// What the scripts act on; call `host.tick` after each world tick.
 host: Host,
+/// The modules every client must have to join, in load order; owned.
+required: []RequiredModule = &.{},
+
+/// A loaded module, as a client must have it.
+pub const RequiredModule = struct {
+    /// Borrowed from the module's manifest.
+    id: []const u8,
+    hash: Manifest.Hash,
+};
 
 /// A folder whose subfolders are modules: `sub_path` inside `parent`.
 pub const Folder = struct {
@@ -29,7 +39,7 @@ pub const Folder = struct {
     sub_path: []const u8,
 };
 
-pub const InitError = ModuleManager.ResolveError || core.Vfs.Error || ScriptRuntime.LoadError || error{UnknownName};
+pub const InitError = ModuleManager.ResolveError || ModuleManager.Module.HashError || core.Vfs.Error || ScriptRuntime.LoadError || error{UnknownName};
 
 /// Registers `sv_modules` and the `ScriptRuntime.Limits` cvars.
 pub fn registerCvars(cvars: *CvarRegistry) CvarRegistry.Error!void {
@@ -43,9 +53,9 @@ pub fn registerCvars(cvars: *CvarRegistry) CvarRegistry.Error!void {
 }
 
 /// Scans `folders` in order (on a duplicate id the first folder wins),
-/// mounts the modules `sv_modules` names and their dependencies into `vfs`,
-/// and runs each one's entry script. Fails, having logged why, when a named
-/// module is missing or unusable or a script fails to load.
+/// hashes the modules `sv_modules` names and their dependencies, mounts them
+/// into `vfs`, and runs each one's entry script. Fails, having logged why,
+/// when a named module is missing or unusable or a script fails to load.
 pub fn init(
     scripts: *ServerScripts,
     gpa: std.mem.Allocator,
@@ -68,6 +78,10 @@ pub fn init(
     defer requested.deinit(gpa);
     const order = try scripts.manager.resolve(gpa, requested.items);
     defer gpa.free(order);
+    scripts.required = try gpa.alloc(RequiredModule, order.len);
+    for (order, scripts.required) |module, *required| {
+        required.* = .{ .id = module.manifest.id, .hash = try module.contentHash(gpa) };
+    }
     try ModuleManager.mount(vfs, order);
     for (order) |module| {
         scripts.host.loadModule(scripts.lua_runtime.runtime(), &module.manifest) catch |err| {
@@ -82,6 +96,7 @@ pub fn init(
 pub fn deinit(scripts: *ServerScripts) void {
     scripts.host.deinit();
     scripts.lua_runtime.deinit();
+    scripts.gpa.free(scripts.required);
     scripts.manager.deinit();
 }
 

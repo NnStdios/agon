@@ -10,6 +10,7 @@ const ui = @import("ui");
 const Bindings = @import("Bindings.zig");
 const Camera = @import("Camera.zig");
 const LocalServer = @import("LocalServer.zig");
+const ModuleLoader = @import("ModuleLoader.zig");
 const PlayerInput = @import("PlayerInput.zig");
 const StatsOverlay = @import("StatsOverlay.zig");
 const player_model = @import("player_model.zig");
@@ -169,6 +170,9 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer local_server.deinit();
+    var module_loader: ModuleLoader = undefined;
+    module_loader.init(gpa, io, module_folders.items, &vfs) catch return outOfMemory();
+    defer module_loader.deinit();
     var client_network = net.LossyTransport.init(gpa, local_server.client_end.transport(), .{ .seed = LocalServer.randomSeed(io) }) catch return outOfMemory();
     defer client_network.deinit();
     var session = net.ServerSession.init(
@@ -182,6 +186,7 @@ pub fn main(init: std.process.Init) u8 {
         sessionParams(&cvars),
     ) catch return outOfMemory();
     defer session.deinit();
+    session.module_check = module_loader.check();
     var close_reported = false;
 
     var accumulator = TickAccumulator.init(tickRate(&session, &local_server), catch_up_ns_max);
@@ -650,6 +655,7 @@ test {
     _ = Bindings;
     _ = Camera;
     _ = LocalServer;
+    _ = ModuleLoader;
     _ = player_model;
     _ = PlayerInput;
     _ = StatsOverlay;

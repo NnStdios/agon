@@ -25,6 +25,7 @@ pub const LuaRuntime = @import("lua/LuaRuntime.zig");
 test {
     _ = &Manifest;
     _ = &ModuleManager;
+    _ = @import("content_hash.zig");
     _ = &host_api;
     _ = &Host;
     _ = @import("sim_events.zig");

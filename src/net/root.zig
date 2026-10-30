@@ -44,6 +44,9 @@ pub const handshake = @import("handshake.zig");
 /// `sim.MovementParams` on the wire, checked against their ranges when read.
 pub const movement_wire = @import("movement_wire.zig");
 
+/// Checking at connect that the client has the server's modules.
+pub const module_sync = @import("module_sync.zig");
+
 /// The reliable messages a server sends after the welcome.
 pub const server_message = @import("server_message.zig");
 
@@ -119,6 +122,7 @@ test {
     _ = @import("ConnectToken.zig");
     _ = @import("UsedTokens.zig");
     _ = @import("handshake.zig");
+    _ = @import("module_sync.zig");
     _ = @import("movement_wire.zig");
     _ = @import("server_message.zig");
     _ = @import("Connection.zig");

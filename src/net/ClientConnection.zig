@@ -5,6 +5,7 @@ const Address = Transport.Address;
 const Connection = @import("Connection.zig");
 const key_exchange = @import("key_exchange.zig");
 const handshake = @import("handshake.zig");
+const module_sync = @import("module_sync.zig");
 const PublicKey = key_exchange.PublicKey;
 const Timestamp = std.Io.Timestamp;
 const Duration = std.Io.Duration;
@@ -34,6 +35,8 @@ version: u32 = net.protocol_version,
 phase: Phase = .requesting,
 /// Null once `closed`.
 close_reason: ?CloseReason = null,
+/// Set when closed for `module_mismatch`; its id lives in `welcome_arena`.
+module_problem: ?module_sync.Problem = null,
 started_at: Timestamp,
 last_request_at: ?Timestamp = null,
 /// Created once the server answers.
@@ -75,6 +78,8 @@ pub const CloseReason = enum {
     identity_mismatch,
     /// The server's welcome did not decode.
     malformed_welcome,
+    /// This client cannot load the server's modules; `module_problem` says which.
+    module_mismatch,
     timed_out,
     disconnected_by_peer,
     disconnected,
@@ -238,6 +243,15 @@ pub fn disconnect(client: *ClientConnection, now: Timestamp) Transport.SendError
     if (client.connection) |*connection| try connection.disconnect(now);
 }
 
+/// Leaves the server, telling it, because this client cannot load the
+/// module `problem` names, whose id must point into `welcome`.
+pub fn refuseModules(client: *ClientConnection, now: Timestamp, problem: module_sync.Problem) Transport.SendError!void {
+    if (client.phase == .closed) return;
+    client.close(.module_mismatch);
+    client.module_problem = problem;
+    if (client.connection) |*connection| try connection.disconnect(now);
+}
+
 /// Writes one sentence for the player saying why the connection closed.
 pub fn writeCloseMessage(client: *const ClientConnection, writer: *std.Io.Writer) std.Io.Writer.Error!void {
     const reason = client.close_reason orelse return writer.writeAll("The connection is open.");
@@ -254,6 +268,7 @@ pub fn writeCloseMessage(client: *const ClientConnection, writer: *std.Io.Writer
             .{ key_exchange.fingerprint(client.server_identity.?), key_exchange.fingerprint(client.expected_identity.?) },
         ),
         .malformed_welcome => try writer.writeAll("The server sent a welcome this game cannot read."),
+        .module_mismatch => try client.module_problem.?.write(writer),
         .timed_out => try writer.writeAll("The connection to the server timed out."),
         .disconnected_by_peer => try writer.writeAll("The server closed the connection."),
         .disconnected => try writer.writeAll("Disconnected."),

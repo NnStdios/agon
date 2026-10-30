@@ -12,6 +12,7 @@ const Prediction = @import("Prediction.zig");
 const Interpolation = @import("Interpolation.zig");
 const Channel = @import("Channel.zig");
 const server_message = @import("server_message.zig");
+const module_sync = @import("module_sync.zig");
 const key_exchange = @import("key_exchange.zig");
 const BitWriter = @import("core").BitWriter;
 const Timestamp = std.Io.Timestamp;
@@ -47,6 +48,10 @@ interpolation: ?Interpolation = null,
 /// The server's movement rules, from the welcome and later messages; the
 /// client's own `sv_` cvars never apply to a server's game.
 movement: sim.MovementParams = .{},
+/// Checks and loads the modules the server's welcome names before the game
+/// starts; the session leaves when one is missing or differs. Null joins
+/// without checking.
+module_check: ?module_sync.Check = null,
 buffer: [Transport.max_packet_size]u8 = undefined,
 
 /// Snapshots in and commands out, sized in ticks of the server's rate.
@@ -103,10 +108,11 @@ pub fn setParams(session: *ServerSession, params: Params) void {
     if (session.interpolation) |*interpolation| interpolation.params = params.interpolation;
 }
 
-pub const ReceiveError = Transport.ReceiveError || std.mem.Allocator.Error;
+pub const ReceiveError = Transport.ReceiveError || Transport.SendError || std.mem.Allocator.Error;
 
 /// Takes in every waiting datagram: snapshots, the welcome, and the
-/// server's messages. A server that breaks the protocol is dropped, with
+/// server's messages. A server that breaks the protocol is dropped, and one
+/// whose modules `module_check` refuses is left, with
 /// `connection.close_reason` saying so.
 pub fn receive(session: *ServerSession, now: Timestamp) ReceiveError!void {
     while (try session.transport.receive(&session.buffer)) |datagram| {
@@ -114,6 +120,9 @@ pub fn receive(session: *ServerSession, now: Timestamp) ReceiveError!void {
         if (session.connection.phase != .connected) continue;
         if (session.stream == null) {
             const welcome = session.connection.welcome.?;
+            if (session.module_check) |check| {
+                if (try check.check(check.ctx, welcome.modules)) |problem| return session.connection.refuseModules(now, problem);
+            }
             session.stream = try .init(session.gpa, session.params, welcome.tick_rate);
             session.movement = welcome.movement;
         }

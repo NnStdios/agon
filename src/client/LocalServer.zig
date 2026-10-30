@@ -65,7 +65,7 @@ pub fn init(
     local.vfs = .init(gpa);
     errdefer local.vfs.deinit();
     try local.scripts.init(gpa, io, module_folders, &local.vfs, &local.server.world, cvars);
-    local.server.scripts = &local.scripts.host;
+    try local.server.useScripts(&local.scripts);
 }
 
 pub fn deinit(local: *LocalServer) void {

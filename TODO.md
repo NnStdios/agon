@@ -461,7 +461,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: add the sim's events to `host_api.Event` (with their arguments in `doc/HOST_API.md`), and call `Host.tick` after each world tick on the server.
   - Done when: a tiny test module reacts to events and spawns an entity visible to clients.
 
-- [ ] **6.6 Module verification at connect**
+- [x] **6.6 Module verification at connect**
   - Files: `src/net/module_sync.zig`, `src/client/ModuleLoader.zig`.
   - Do: the client verifies it has the same modules and hashes the server requires, then loads them.
   - Do: define and compute a module's content hash (SHA-256 over its files); `Manifest.content_hash` is only parsed so far, never checked against the files. Downloading is ROADMAP; for now fail with a clear, readable error.
@@ -474,6 +474,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 - [ ] **7.1 glTF import and packed model format**
   - Files: `tools/assetc/gltf_import.zig`, `src/core/model_format.zig`.
   - Do: in `assetc`, parse glTF/GLB with zmesh (its cgltf wrapper), reading meshes, materials, node transforms, custom properties, skins, and animations. Optimise meshes with meshoptimizer via zmesh. Write our own packed, versioned model format. The runtime loads only the packed format and never links glTF parsing. Verify zmesh exposes skins, animations, and custom properties; if something is missing, stop and report (ASK) instead of writing a parser silently.
+  - Do: make `modules/content_hash.zig` stream each file into the hash instead of reading it whole through `Vfs.Source.read`, which `Vfs.DirSource.max_read_bytes` (1 MiB) caps, so modules holding packed models and maps still hash.
   - Done when: tests round-trip the packed format; a converted model renders in the playground.
 
 - [ ] **7.2 Packed map format and loader**
