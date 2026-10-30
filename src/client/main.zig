@@ -36,8 +36,8 @@ comptime {
     _ = @import("audio");
 }
 
-/// Most ticks simulated per frame before the loop drops time instead.
-const max_catch_up_ticks = 8;
+/// Most time simulated per frame before the loop drops time instead, ns: 8 ticks at 128 Hz.
+const catch_up_ns_max = std.time.ns_per_s / 16;
 
 /// The colour the window clears to: the sky behind the 3D scene.
 const clear_color: renderer.DrawList.Color = .{ 0.18, 0.26, 0.4, 1.0 };
@@ -176,7 +176,7 @@ pub fn main(init: std.process.Init) u8 {
     defer session.deinit();
     var close_reported = false;
 
-    var accumulator = TickAccumulator.init(tickRate(&session, &local_server), max_catch_up_ticks);
+    var accumulator = TickAccumulator.init(tickRate(&session, &local_server), catch_up_ns_max);
     var rate_log = TickRateLog{};
     var stats: StatsOverlay = .{};
     var clock = platform.Clock.init();
