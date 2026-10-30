@@ -76,7 +76,7 @@ Agon's cvars are the `MovementParams` fields with an `sv_` prefix (see
 | `sv_maxvelocity` | `sv_velocity_max` | * 0.0254 | 2000 -> 50.8 |
 | `sv_stopspeed` | `sv_ground_friction_speed_min` | * 0.0254 | 75 -> 1.905 |
 | `sv_accelerate` | `sv_ground_acceleration` | unchanged | 5 |
-| `sv_airaccelerate` | `sv_air_acceleration` | unchanged | 10 |
+| `sv_airaccelerate` | `sv_air_acceleration` | unchanged (Agon strafes as CS does at 1000 fps, at any tick rate) | 10 |
 | `sv_friction` | `sv_ground_friction` | unchanged | 4 |
 | `edgefriction` | `sv_edge_friction_multiplier` | unchanged | 2 |
 | edge friction drop (fixed 34 u) | `sv_edge_friction_drop_min` | * 0.0254 | 34 -> 0.864 |
@@ -88,7 +88,7 @@ Agon's cvars are the `MovementParams` fields with an `sv_` prefix (see
 | duck time (fixed 0.4 s) | `sv_crouch_down_seconds` | unchanged | 0.4 |
 | unduck time (instant) | `sv_crouch_up_seconds` | - | 0 |
 | ducktap pop-up (fixed 18 u) | `sv_crouch_tap_height` | * 0.0254 | 18 -> 0.457 |
-| crouchbug / jumpbug (an engine quirk) | `sv_crouch_soft_landing`, `sv_crouch_soft_landing_window_ticks` | - | on, - |
+| crouchbug / jumpbug (an engine quirk) | `sv_crouch_soft_landing`, `sv_crouch_soft_landing_window_seconds` | - | on, - |
 
 Values marked "fixed" are hard-coded in CS (servers change them only
 through plugins); in Agon they are ordinary cvars. Agon's own defaults are

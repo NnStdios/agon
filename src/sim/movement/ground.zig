@@ -13,13 +13,23 @@ pub const probe_distance = 0.05;
 
 /// `velocity` after `seconds` of ground friction, `scale` times as strong
 /// as `ground_friction`. Speeds under `ground_friction_speed_min` lose speed as if moving at
-/// `ground_friction_speed_min`, so the player stops in a few ticks instead of creeping.
-/// Never reverses the velocity.
+/// `ground_friction_speed_min`, so the player stops quickly instead of creeping.
+/// Never reverses the velocity. Exact for any `seconds`, so the slowdown is
+/// the same at every tick rate.
 pub fn applyFriction(velocity: Vec3, params: *const MovementParams, scale: f32, seconds: f32) Vec3 {
     const speed = velocity.length();
     if (speed == 0) return velocity;
-    const control = @max(speed, params.ground_friction_speed_min);
-    const new_speed = @max(speed - control * params.ground_friction * scale * seconds, 0);
+    const rate = params.ground_friction * scale;
+    const speed_min = params.ground_friction_speed_min;
+    var left = seconds;
+    var new_speed = speed;
+    if (new_speed > speed_min and rate > 0) {
+        const seconds_to_min = @log(new_speed / speed_min) / rate;
+        if (left <= seconds_to_min) return velocity.scale(@exp(-rate * left));
+        new_speed = speed_min;
+        left -= seconds_to_min;
+    }
+    new_speed = @max(new_speed - speed_min * rate * left, 0);
     return velocity.scale(new_speed / speed);
 }
 
@@ -104,7 +114,7 @@ fn dropOnto(world: *const CollisionWorld, above: Vec3) Vec3 {
 
 test "friction removes speed in proportion above stop speed and at stop speed below it" {
     const fast = applyFriction(v(0, 0, 6), &default_params, 1, tick_seconds);
-    try testing.expectApproxEqAbs(6 * (1 - default_params.ground_friction * tick_seconds), fast.z, 1e-6);
+    try testing.expectApproxEqAbs(6 * @exp(-default_params.ground_friction * tick_seconds), fast.z, 1e-6);
 
     const slow = applyFriction(v(1, 0, 0), &default_params, 1, tick_seconds);
     try testing.expectApproxEqAbs(1 - default_params.ground_friction_speed_min * default_params.ground_friction * tick_seconds, slow.x, 1e-6);
@@ -112,6 +122,19 @@ test "friction removes speed in proportion above stop speed and at stop speed be
     const creeping = applyFriction(v(0.03, 0, -0.04), &default_params, 1, tick_seconds);
     try testing.expectEqual(Vec3.zero, creeping);
     try testing.expectEqual(Vec3.zero, applyFriction(.zero, &default_params, 1, tick_seconds));
+}
+
+test "friction over one long step matches many short ones, across the stop speed" {
+    const start = v(0, 0, 6);
+    const long = applyFriction(start, &default_params, 1, 0.3);
+    var short = start;
+    for (0..300) |_| short = applyFriction(short, &default_params, 1, 0.001);
+    try testing.expect(long.z < default_params.ground_friction_speed_min);
+    try testing.expectApproxEqAbs(long.z, short.z, 1e-4);
+
+    var frictionless = default_params;
+    frictionless.ground_friction = 0;
+    try testing.expectEqual(start, applyFriction(start, &frictionless, 1, 0.3));
 }
 
 test "acceleration stops at the wish speed and keeps speed already past it" {

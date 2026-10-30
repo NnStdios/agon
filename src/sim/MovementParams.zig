@@ -30,6 +30,7 @@ crouch_speed_multiplier: f32 = 0.333,
 /// Ground acceleration, in wish speeds per second (the speed the keys ask for).
 ground_acceleration: f32 = 5,
 /// Air acceleration, in wish speeds per second (the speed the keys ask for).
+/// Strafing gains the same at any tick rate, as CS does at 1000 fps.
 air_acceleration: f32 = 10,
 /// In the air, the movement keys push the player up to this speed along the
 /// pressed direction, m/s. Above it only turning sideways adds speed, which
@@ -57,7 +58,7 @@ bunnyhop_cap_multiplier: f32 = 0,
 bunnyhop_cap_kept_multiplier: f32 = 0.65,
 /// Share of speed lost (0.25 = 25%) on landing at `landing_slowdown_fall_speed_min`;
 /// faster landings lose more, up to `landing_slowdown_max`. Slower ones lose
-/// nothing. Taken off horizontal speed once `landing_grace_ticks` have
+/// nothing. Taken off horizontal speed once `landing_grace_seconds` have
 /// passed, then off ground speed while it fades. A jump or crouch tap
 /// before then skips it.
 landing_slowdown_min: f32 = 0.25,
@@ -73,18 +74,17 @@ landing_slowdown_fall_speed_max: f32 = 15,
 /// How long `landing_slowdown_max` takes to fade, s; smaller slowdowns fade
 /// sooner at the same rate.
 landing_slowdown_recovery_seconds: f32 = 1.3,
-/// Ticks after the landing tick in which friction and the landing slowdown
-/// wait, so a jump or crouch tap this late keeps full speed. Counted in
-/// ticks, so the window stays the same number of ticks at any tick rate.
-landing_grace_ticks: u16 = 2,
+/// How long after landing a jump or crouch tap still keeps full speed, s;
+/// friction and the landing slowdown wait until then. The landing tick
+/// always counts: 3 ticks at 128 Hz.
+landing_grace_seconds: f32 = 0.024,
 /// Holding jump jumps again on the landing tick.
 auto_bunnyhop: bool = false,
-/// Ticks a jump press made in the air still fires on landing; 0 fires only
-/// a press on the landing tick itself. Counted in ticks, so the window
-/// stays the same number of ticks at any tick rate.
-jump_early_window_ticks: u16 = 0,
-/// Ticks after walking off an edge that a jump still fires (coyote time).
-jump_off_edge_window_ticks: u16 = 0,
+/// How long before landing a jump press still fires on landing, s; 0 fires
+/// only presses from the landing on.
+jump_early_window_seconds: f32 = 0,
+/// How long after walking off an edge a jump still fires (coyote time), s.
+jump_off_edge_window_seconds: f32 = 0,
 
 /// Time from standing to fully crouched, s; the box, eyes, and (with
 /// `crouch_speed_blend`) speed follow it. 0 crouches at once.
@@ -97,14 +97,15 @@ crouch_speed_blend: bool = true,
 /// Releasing crouch on the ground before fully crouched pops the player up this
 /// far (a crouch tap), m; 0 disables it. Chained crouch taps are ground strafing.
 crouch_tap_height: f32 = 0.45,
-/// Ticks after a crouch starts in which a new crouch press is ignored.
-crouch_cooldown_ticks: u16 = 0,
+/// How long after a crouch starts a new crouch press is ignored, s.
+crouch_cooldown_seconds: f32 = 0,
 /// Standing up in the air just before landing lands as if at zero falling
 /// speed: no landing slowdown and no fall damage.
 crouch_soft_landing: bool = true,
-/// Ticks before the landing tick that standing up in the air still counts
-/// as a soft landing; 0 counts only standing up on the landing tick itself.
-crouch_soft_landing_window_ticks: u16 = 0,
+/// How long before landing standing up in the air still counts as a soft
+/// landing, s. The landing tick always counts, so under a tick counts only
+/// standing up on it: the default is one tick at 128 Hz.
+crouch_soft_landing_window_seconds: f32 = 0.008,
 /// Width and depth of the collision box, m. The player is an axis-aligned
 /// box, as in CS: it does not turn with the view.
 player_width: f32 = 0.8,
@@ -127,17 +128,19 @@ slope_degrees_max: f32 = 45.6,
 look_pitch_degrees_max: f32 = 89,
 
 /// Console text and valid range for one parameter. Bounds apply to number
-/// parameters; an integer's type also bounds it.
+/// parameters.
 pub const Info = struct {
     description: []const u8,
     min: f32 = 0,
     max: ?f32 = null,
-    /// What a menu's slider moves in; integers move in whole ticks.
+    /// What a menu's slider moves in.
     step: ?f32 = null,
 };
 
-/// Upper bound of the tick-count parameters: one second at the default 128 Hz.
-const ticks_max = 128;
+/// Upper bound of the timing window parameters, s.
+const window_seconds_max = 1;
+/// Slider step of the timing window parameters: a tick at 1000 Hz, s.
+const window_seconds_step = 0.001;
 
 /// Names one parameter.
 pub const Field = std.meta.FieldEnum(MovementParams);
@@ -165,17 +168,17 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .landing_slowdown_fall_speed_min = .{ .description = "Falling speed below which landing costs nothing (m/s)", .max = 100, .step = 0.5 },
     .landing_slowdown_fall_speed_max = .{ .description = "Falling speed that gives the max landing slowdown (m/s)", .max = 100, .step = 0.5 },
     .landing_slowdown_recovery_seconds = .{ .description = "Time for the max landing slowdown to fade (s)", .max = 10, .step = 0.05 },
-    .landing_grace_ticks = .{ .description = "Ticks after landing before friction and the landing slowdown start; a jump or crouch tap in them keeps full speed", .max = ticks_max },
+    .landing_grace_seconds = .{ .description = "Time after landing a jump or crouch tap keeps full speed, before friction and the landing slowdown start (s)", .max = window_seconds_max, .step = window_seconds_step },
     .auto_bunnyhop = .{ .description = "Holding jump jumps again on landing" },
-    .jump_early_window_ticks = .{ .description = "Ticks an early jump press still fires on landing; 0 = landing tick only", .max = ticks_max },
-    .jump_off_edge_window_ticks = .{ .description = "Ticks after walking off an edge a jump still fires", .max = ticks_max },
+    .jump_early_window_seconds = .{ .description = "Time before landing a jump press still fires on landing (s)", .max = window_seconds_max, .step = window_seconds_step },
+    .jump_off_edge_window_seconds = .{ .description = "Time after walking off an edge a jump still fires (s)", .max = window_seconds_max, .step = window_seconds_step },
     .crouch_down_seconds = .{ .description = "Time from standing to fully crouched (s); 0 = instant", .max = 10, .step = 0.01 },
     .crouch_up_seconds = .{ .description = "Time from fully crouched to standing (s); 0 = instant", .max = 10, .step = 0.01 },
     .crouch_speed_blend = .{ .description = "Speed blends toward crouch speed while crouching; off = only once fully crouched" },
     .crouch_tap_height = .{ .description = "Pop-up height when releasing crouch before fully crouched (m); 0 = no crouch tap", .max = 2, .step = 0.01 },
-    .crouch_cooldown_ticks = .{ .description = "Ticks after a crouch starts in which a new crouch press is ignored", .max = ticks_max },
+    .crouch_cooldown_seconds = .{ .description = "Time after a crouch starts in which a new crouch press is ignored (s)", .max = window_seconds_max, .step = window_seconds_step },
     .crouch_soft_landing = .{ .description = "Standing up in the air just before landing lands softly" },
-    .crouch_soft_landing_window_ticks = .{ .description = "Ticks before landing that standing up still lands softly; 0 = landing tick only", .max = ticks_max },
+    .crouch_soft_landing_window_seconds = .{ .description = "Time before landing standing up still lands softly (s); under a tick = landing tick only", .max = window_seconds_max, .step = window_seconds_step },
     .player_width = .{ .description = "Width and depth of the collision box (m)", .min = 0.1, .max = 4, .step = 0.01 },
     .player_height_standing = .{ .description = "Standing collision height (m)", .min = 0.01, .max = 4, .step = 0.01 },
     .player_height_crouched = .{ .description = "Crouched collision height (m)", .min = 0.01, .max = 4, .step = 0.01 },
@@ -190,13 +193,11 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
 pub const cvar_prefix = "sv_";
 
 /// `set` failures: no such parameter, a value of the wrong type, or a
-/// number outside the parameter's `Info` range (non-finite included), or a
-/// fractional value for an integer parameter.
+/// number outside the parameter's `Info` range (non-finite included).
 pub const SetError = error{ UnknownName, TypeMismatch, OutOfRange };
 
 /// Sets the parameter named `name` (no prefix), the entry point for
-/// module-provided tables. Integers are accepted for `f32` parameters, and
-/// whole floats for integer parameters.
+/// module-provided tables. Integers are accepted for `f32` parameters.
 /// Leaves `params` unchanged on error.
 pub fn set(params: *MovementParams, name: []const u8, value: Cvar.Value) SetError!void {
     inline for (field_names, field_types) |field_name, T| {
@@ -244,6 +245,19 @@ pub fn fromCvars(reg: *const CvarRegistry) SetError!MovementParams {
     return params;
 }
 
+/// The whole number of `tick_seconds` ticks nearest to `seconds`, so a
+/// timing parameter lasts the same time at any tick rate.
+pub fn ticks(seconds: f32, tick_seconds: f32) u16 {
+    const count = @round(seconds / tick_seconds);
+    return @intFromFloat(@min(count, std.math.maxInt(u16)));
+}
+
+/// The ticks a window of `seconds` covers, the tick it opens on included,
+/// so it is never shorter than that one tick.
+pub fn windowTicks(seconds: f32, tick_seconds: f32) u16 {
+    return @max(ticks(seconds, tick_seconds), 1);
+}
+
 const field_names = @typeInfo(MovementParams).@"struct".field_names;
 const field_types = @typeInfo(MovementParams).@"struct".field_types;
 
@@ -253,10 +267,6 @@ fn cvarRange(comptime T: type, field_info: Info) Range {
     return switch (@typeInfo(T)) {
         .bool => .{ .min = null, .max = null },
         .float => .{ .min = Cvar.widen(field_info.min), .max = if (field_info.max) |m| Cvar.widen(m) else null },
-        .int => .{
-            .min = @max(field_info.min, std.math.minInt(T)),
-            .max = if (field_info.max) |m| @min(m, std.math.maxInt(T)) else std.math.maxInt(T),
-        },
         else => @compileError("unsupported parameter type " ++ @typeName(T)),
     };
 }
@@ -278,16 +288,6 @@ fn coerce(comptime T: type, value: Cvar.Value, field_info: Info) SetError!T {
             if (field_info.max) |m| if (v > m) return error.OutOfRange;
             return v;
         },
-        .int => {
-            const wide: f64 = switch (value) {
-                .integer => |i| @floatFromInt(i),
-                .floating => |f| if (f == @trunc(f)) f else return error.OutOfRange,
-                else => return error.TypeMismatch,
-            };
-            const range = cvarRange(T, field_info);
-            if (!(wide >= range.min.? and wide <= range.max.?)) return error.OutOfRange;
-            return @intFromFloat(wide);
-        },
         else => @compileError("unsupported parameter type " ++ @typeName(T)),
     }
 }
@@ -296,7 +296,6 @@ fn toValue(x: anytype) Cvar.Value {
     return switch (@typeInfo(@TypeOf(x))) {
         .bool => .{ .boolean = x },
         .float => .{ .floating = Cvar.widen(x) },
-        .int => .{ .integer = x },
         else => @compileError("unsupported parameter type " ++ @typeName(@TypeOf(x))),
     };
 }
@@ -315,10 +314,8 @@ test "set applies a module table and rejects bad entries without changing anythi
     try params.set("gravity", .{ .floating = 9.81 });
     try params.set("air_acceleration", .{ .integer = 100 });
     try params.set("auto_bunnyhop", .{ .boolean = true });
-    try params.set("jump_early_window_ticks", .{ .integer = 3 });
-    try params.set("landing_grace_ticks", .{ .floating = 4 });
-    try testing.expectEqual(3, params.jump_early_window_ticks);
-    try testing.expectEqual(4, params.landing_grace_ticks);
+    try params.set("jump_early_window_seconds", .{ .floating = 0.05 });
+    try testing.expectEqual(0.05, params.jump_early_window_seconds);
     try testing.expectEqual(9.81, params.gravity);
     try testing.expectEqual(100, params.air_acceleration);
     try testing.expect(params.auto_bunnyhop);
@@ -331,19 +328,15 @@ test "set applies a module table and rejects bad entries without changing anythi
     try testing.expectError(error.OutOfRange, params.set("walk_speed_multiplier", .{ .floating = 1.5 }));
     try testing.expectError(error.OutOfRange, params.set("ground_speed", .{ .floating = 1e300 }));
     try testing.expectError(error.OutOfRange, params.set("ground_speed", .{ .floating = std.math.nan(f64) }));
-    try testing.expectError(error.OutOfRange, params.set("jump_early_window_ticks", .{ .integer = -1 }));
-    try testing.expectError(error.OutOfRange, params.set("jump_early_window_ticks", .{ .integer = 65536 }));
-    try testing.expectError(error.OutOfRange, params.set("landing_grace_ticks", .{ .floating = 1.5 }));
-    try testing.expectError(error.TypeMismatch, params.set("landing_grace_ticks", .{ .boolean = true }));
+    try testing.expectError(error.OutOfRange, params.set("landing_grace_seconds", .{ .floating = 2 }));
+    try testing.expectError(error.TypeMismatch, params.set("landing_grace_seconds", .{ .boolean = true }));
     try testing.expectEqual(before, params);
 }
 
 test "get reads back what set wrote, and knows no unprefixed or unknown names" {
     var params: MovementParams = .{};
     try params.set("gravity", .{ .floating = 9.5 });
-    try params.set("landing_grace_ticks", .{ .integer = 5 });
     try testing.expectEqual(Cvar.Value{ .floating = 9.5 }, params.get("gravity").?);
-    try testing.expectEqual(Cvar.Value{ .integer = 5 }, params.get("landing_grace_ticks").?);
     try testing.expectEqual(Cvar.Value{ .boolean = false }, params.get("auto_bunnyhop").?);
     try testing.expectEqual(null, params.get("sv_gravity"));
 }
@@ -360,13 +353,13 @@ test "cvars default to the base values and override them" {
 
     try reg.setFromString("sv_ground_friction", "6");
     try reg.setFromString("sv_auto_bunnyhop", "on");
-    try reg.setFromString("sv_jump_early_window_ticks", "4");
-    try testing.expectError(error.OutOfRange, reg.setFromString("sv_landing_grace_ticks", "70000"));
+    try reg.setFromString("sv_jump_early_window_seconds", "0.03");
+    try testing.expectError(error.OutOfRange, reg.setFromString("sv_landing_grace_seconds", "5"));
     try testing.expectError(error.OutOfRange, reg.setFromString("sv_crouch_speed_multiplier", "2"));
     const params = try fromCvars(&reg);
     try testing.expectEqual(6, params.ground_friction);
     try testing.expect(params.auto_bunnyhop);
-    try testing.expectEqual(4, params.jump_early_window_ticks);
+    try testing.expectEqual(0.03, params.jump_early_window_seconds);
     try testing.expectEqual(8, params.jump_speed);
     try testing.expectEqual(base.crouch_speed_multiplier, params.crouch_speed_multiplier);
 }
@@ -375,4 +368,19 @@ test "reading cvars that were never registered fails" {
     var reg = CvarRegistry.init(testing.allocator);
     defer reg.deinit();
     try testing.expectError(error.UnknownName, fromCvars(&reg));
+}
+
+test "timing windows cover the same time at any tick rate, and at least one tick" {
+    const p: MovementParams = .{};
+    try testing.expectEqual(3, windowTicks(p.landing_grace_seconds, 1.0 / 128.0));
+    try testing.expectEqual(24, windowTicks(p.landing_grace_seconds, 1.0 / 1000.0));
+    try testing.expectEqual(2, windowTicks(p.landing_grace_seconds, 1.0 / 64.0));
+    try testing.expectEqual(1, windowTicks(p.crouch_soft_landing_window_seconds, 1.0 / 128.0));
+    try testing.expectEqual(8, windowTicks(p.crouch_soft_landing_window_seconds, 1.0 / 1000.0));
+    try testing.expectEqual(1, windowTicks(p.crouch_soft_landing_window_seconds, 1.0 / 64.0));
+    try testing.expectEqual(1, windowTicks(0, 1.0 / 128.0));
+    try testing.expectEqual(0, ticks(0, 1.0 / 128.0));
+    try testing.expectEqual(0, ticks(0.003, 1.0 / 128.0));
+    try testing.expectEqual(1, ticks(0.005, 1.0 / 128.0));
+    try testing.expectEqual(std.math.maxInt(u16), ticks(1, 1e-6));
 }

@@ -45,7 +45,7 @@ pub fn update(state: *PlayerState, pressed: bool, collision: *const CollisionWor
     const was_held = state.crouch_held;
     const held = pressed and (was_held or state.crouch_cooldown_ticks_left == 0);
     state.crouch_cooldown_ticks_left -|= 1;
-    if (held and !was_held) state.crouch_cooldown_ticks_left = params.crouch_cooldown_ticks;
+    if (held and !was_held) state.crouch_cooldown_ticks_left = MovementParams.ticks(params.crouch_cooldown_seconds, seconds);
     state.crouch_held = held;
 
     if (held) {
@@ -58,7 +58,7 @@ pub fn update(state: *PlayerState, pressed: bool, collision: *const CollisionWor
     if (was_held and !in_air and state.crouch_amount < 1) crouchTap(state, collision, params);
     const grew = resize(state, collision, params, @max(state.crouch_amount - rate(params.crouch_up_seconds, seconds), 0));
     if (was_held and grew and in_air and params.crouch_soft_landing) {
-        state.crouch_soft_landing_ticks_left = params.crouch_soft_landing_window_ticks +| 1;
+        state.crouch_soft_landing_ticks_left = MovementParams.windowTicks(params.crouch_soft_landing_window_seconds, seconds);
     }
 }
 
@@ -181,7 +181,7 @@ test "crouching in the air keeps the box centre, so the feet rise, and standing 
     update(&state, false, &world, &default_params, tick_seconds);
     try testing.expectEqual(0, state.crouch_amount);
     try testing.expectApproxEqAbs(3, state.position.y, 1e-5);
-    try testing.expectEqual(default_params.crouch_soft_landing_window_ticks + 1, state.crouch_soft_landing_ticks_left);
+    try testing.expectEqual(MovementParams.windowTicks(default_params.crouch_soft_landing_window_seconds, tick_seconds), state.crouch_soft_landing_ticks_left);
 
     update(&state, true, &world, &default_params, tick_seconds);
     try testing.expectEqual(0, state.crouch_soft_landing_ticks_left);
@@ -218,7 +218,7 @@ test "a crouch press within the cooldown is ignored" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
     var params = default_params;
-    params.crouch_cooldown_ticks = 3;
+    params.crouch_cooldown_seconds = 3 * tick_seconds;
     params.crouch_tap_height = 0;
     var state: PlayerState = .{ .on_ground = true };
     update(&state, true, &world, &params, tick_seconds);

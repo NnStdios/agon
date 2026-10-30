@@ -52,6 +52,7 @@ test {
     _ = @import("movement/crouch.zig");
     _ = @import("movement/slide.zig");
     _ = @import("movement/step.zig");
+    _ = @import("movement/tick_rate_tests.zig");
     _ = @import("ecs/sparse_set.zig");
     _ = @import("ecs/ecs.zig");
 }

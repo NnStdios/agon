@@ -31,6 +31,7 @@ const encodings: Encodings = .{
         .crouch_held = .exact,
         .crouch_cooldown_ticks_left = .exact,
         .crouch_soft_landing_ticks_left = .exact,
+        .last_yaw = .exact,
     },
 };
 
@@ -449,7 +450,7 @@ test "a delta sends only the fields that changed and rebuilds the rest from the 
     moved.player_state.?.position.y = 2.5;
     const back, const moved_bits = try deltaRoundTrip(moved, base);
     try testing.expectEqual(moved, back);
-    const leaf_count = 16;
+    const leaf_count = 17;
     try testing.expectEqual(presence_bits + 1 + leaf_count + 23, moved_bits);
 }
 

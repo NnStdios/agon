@@ -57,21 +57,21 @@ with them, never its own.
 | `sv_auto_bunnyhop` | off | Holding jump jumps again on landing |
 | `sv_bunnyhop_cap_multiplier` | 0 | Take-off speed above this many ground speeds triggers the bunnyhop cap; 0 is off (CS 1.6: 1.2) |
 | `sv_bunnyhop_cap_kept_multiplier` | 0.65 | Speed kept when the cap triggers, times the cap |
-| `sv_jump_early_window_ticks` | 0 | Ticks an early jump press still fires on landing |
-| `sv_jump_off_edge_window_ticks` | 0 | Ticks after walking off an edge a jump still fires |
+| `sv_jump_early_window_seconds` | 0 | Time before landing a jump press still fires on landing, s |
+| `sv_jump_off_edge_window_seconds` | 0 | Time after walking off an edge a jump still fires, s |
 | `sv_landing_slowdown_min` | 0.25 | Share of speed lost landing at the min falling speed (0.25 = 25%); a flat jump costs about 31% |
 | `sv_landing_slowdown_max` | 0.6 | Share of speed lost landing at the max falling speed or faster |
 | `sv_landing_slowdown_fall_speed_min` | 5 | Falling speed below which landing costs nothing, m/s; crouch taps and small drops stay free |
 | `sv_landing_slowdown_fall_speed_max` | 15 | Falling speed that gives the max slowdown, m/s (a 5.6 m drop) |
 | `sv_landing_slowdown_recovery_seconds` | 1.3 | Time for the max landing slowdown to fade; smaller ones fade sooner |
-| `sv_landing_grace_ticks` | 2 | Ticks after landing before friction and the landing slowdown start; a jump or crouch tap in them keeps full speed |
+| `sv_landing_grace_seconds` | 0.024 | Time after landing a jump or crouch tap keeps full speed, before friction and the landing slowdown start, s (3 ticks at 128 Hz) |
 | `sv_crouch_down_seconds` | 0.4 | Time from standing to fully crouched; 0 is instant |
 | `sv_crouch_up_seconds` | 0 | Time from fully crouched to standing; 0 is instant |
 | `sv_crouch_speed_blend` | on | Speed blends toward crouch speed while crouching; off applies it only once fully crouched |
 | `sv_crouch_tap_height` | 0.45 | Pop-up when releasing crouch before fully crouched, m; chained, this is ground strafing; 0 is off |
-| `sv_crouch_cooldown_ticks` | 0 | Ticks after a crouch starts in which a new crouch press is ignored |
+| `sv_crouch_cooldown_seconds` | 0 | Time after a crouch starts in which a new crouch press is ignored, s |
 | `sv_crouch_soft_landing` | on | Standing up in the air just before landing lands as if at zero falling speed (CS's crouchbug) |
-| `sv_crouch_soft_landing_window_ticks` | 0 | Ticks before landing that standing up still lands softly |
+| `sv_crouch_soft_landing_window_seconds` | 0.008 | Time before landing that standing up still lands softly, s; the landing tick always counts (1 tick at 128 Hz) |
 | `sv_player_width` | 0.8 | Width and depth of the collision box, m; an axis-aligned box, as in CS |
 | `sv_player_height_standing` | 1.8 | Standing collision height, m |
 | `sv_player_height_crouched` | 0.9 | Crouched collision height, m |

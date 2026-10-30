@@ -29,10 +29,10 @@ collision: *const CollisionWorld,
 tick_seconds: f32,
 
 /// `state` one tick later under `cmd`. A jump fires first, so a jump on
-/// the landing tick, or within `landing_grace_ticks` after it, skips friction
+/// the landing tick, or within `landing_grace_seconds` of landing, skips friction
 /// and the landing slowdown; so does a crouch tap. A jump also fires within
-/// `jump_off_edge_window_ticks` of walking off an edge. A landing within
-/// `crouch_soft_landing_window_ticks` of standing up in the air counts as landing at zero
+/// `jump_off_edge_window_seconds` of walking off an edge. A landing within
+/// `crouch_soft_landing_window_seconds` of standing up in the air counts as landing at zero
 /// falling speed. On the ground the player accelerates toward the wished velocity after friction;
 /// in the air under gravity with air acceleration. Ground moves step up
 /// and down ledges up to `step_height_max` and treat too-steep slopes as walls.
@@ -45,7 +45,7 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
     crouch.update(&next, cmd.buttons.crouch or cmd.presses.crouch > 0, mover.collision, params, seconds);
     if (state.on_ground and !next.on_ground) skipLanding(&next);
     const wish = wishVelocity(cmd, params, crouch.speedScale(params, next.crouch_amount));
-    if (cmd.presses.jump > 0) next.jump_buffer.press(params.jump_early_window_ticks);
+    if (cmd.presses.jump > 0) next.jump_buffer.press(MovementParams.ticks(params.jump_early_window_seconds, seconds));
     var velocity = state.velocity;
     const can_jump = next.on_ground or next.jump_off_edge_ticks_left > 0;
     next.jump_off_edge_ticks_left -|= 1;
@@ -71,7 +71,8 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
     } else {
         // Half the gravity before the move and half after integrates a fall exactly.
         velocity.y -= half_gravity;
-        velocity = air.accelerate(velocity, wish.dir, wish.speed, params, seconds);
+        const turn = InputCommand.yawToRadians(cmd.yaw -% state.last_yaw);
+        velocity = air.accelerate(velocity, wish.dir, wish.speed, signedAngle(turn), params, seconds);
     }
     velocity = clampComponents(velocity, params.velocity_max);
 
@@ -96,22 +97,28 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
             next.on_ground = true;
             // The move clips velocity against the floor it lands on, so the unclipped velocity is the impact speed.
             const falling_speed = if (next.crouch_soft_landing_ticks_left > 0) 0 else half_gravity - velocity.y;
-            if (airborne) land(&next, params, falling_speed);
+            if (airborne) land(&next, params, falling_speed, seconds);
         }
     }
-    if (!airborne and !next.on_ground) next.jump_off_edge_ticks_left = params.jump_off_edge_window_ticks;
+    if (!airborne and !next.on_ground) next.jump_off_edge_ticks_left = MovementParams.ticks(params.jump_off_edge_window_seconds, seconds);
     next.jump_buffer.advance();
     next.crouch_soft_landing_ticks_left -|= 1;
+    next.last_yaw = cmd.yaw;
     return next;
 }
 
+/// `radians` in [0, 2 pi) as the same turn the short way round, in [-pi, pi).
+fn signedAngle(radians: f32) f32 {
+    return if (radians >= std.math.pi) radians - std.math.tau else radians;
+}
+
 /// Holds back the slowdown of a landing at `falling_speed` (m/s, down)
-/// for `landing_grace_ticks`.
-fn land(state: *PlayerState, params: *const MovementParams, falling_speed: f32) void {
+/// for `landing_grace_seconds`, counting the first ground tick, which comes next.
+fn land(state: *PlayerState, params: *const MovementParams, falling_speed: f32, tick_seconds: f32) void {
     state.jump_off_edge_ticks_left = 0;
     state.crouch_soft_landing_ticks_left = 0;
     state.landing_slowdown_pending = jump.landingSlowdown(params, falling_speed);
-    state.landing_grace_ticks_left = params.landing_grace_ticks;
+    state.landing_grace_ticks_left = MovementParams.windowTicks(params.landing_grace_seconds, tick_seconds) - 1;
 }
 
 /// Leaving the ground in time drops the last landing's slowdown.
@@ -352,7 +359,7 @@ test "staying on the ground after landing cuts horizontal speed once the grace t
     while (!state.on_ground) state = mover.step(state, .{});
     const slowdown = state.landing_slowdown_pending;
     try testing.expect(slowdown > default_params.landing_slowdown_min);
-    for (0..default_params.landing_grace_ticks) |_| {
+    for (0..MovementParams.windowTicks(default_params.landing_grace_seconds, seconds_per_tick) - 1) |_| {
         state = mover.step(state, .{});
         try testing.expectApproxEqAbs(5, state.velocity.z, 1e-4);
     }
@@ -411,7 +418,7 @@ test "a buffered jump fires on landing only within the buffer window" {
     defer world.deinit();
     for ([_]u16{ 0, 10 }) |window| {
         var params = default_params;
-        params.jump_early_window_ticks = window;
+        params.jump_early_window_seconds = @as(f32, @floatFromInt(window)) * seconds_per_tick;
         const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
         const first_ground_tick = landingTick(mover) + 1;
         try testing.expect(jumpsAfterPressAt(mover, first_ground_tick - window));
@@ -430,12 +437,12 @@ fn takeOffSpeedJumpingLate(mover: PlayerMover, late_ticks: usize) f32 {
     return jumped.velocity.z;
 }
 
-test "a jump within the landing grace ticks keeps full speed and one tick later does not" {
+test "a jump within landing_grace_seconds keeps full speed and one tick later does not" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
     for ([_]u16{ 0, 3 }) |late| {
         var params = default_params;
-        params.landing_grace_ticks = late;
+        params.landing_grace_seconds = @as(f32, @floatFromInt(late + 1)) * seconds_per_tick;
         const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
         try testing.expectApproxEqAbs(6, takeOffSpeedJumpingLate(mover, late), 1e-4);
         try testing.expect(takeOffSpeedJumpingLate(mover, late + 1) < 6 * (1 - params.landing_slowdown_min));
@@ -455,14 +462,14 @@ fn jumpsAfterWalkingOff(mover: PlayerMover, delay: usize) bool {
     return next.velocity.y > 0;
 }
 
-test "a jump fires within jump_off_edge_window_ticks after walking off an edge and not after it" {
+test "a jump fires within jump_off_edge_window_seconds after walking off an edge and not after it" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
     const without: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
     try testing.expect(!jumpsAfterWalkingOff(without, 0));
 
     var params = default_params;
-    params.jump_off_edge_window_ticks = 3;
+    params.jump_off_edge_window_seconds = 3 * seconds_per_tick;
     const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
     try testing.expect(jumpsAfterWalkingOff(mover, 0));
     try testing.expect(jumpsAfterWalkingOff(mover, 2));
@@ -473,7 +480,7 @@ test "the off-edge jump window does not give a second jump in the air" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
     var params = default_params;
-    params.jump_off_edge_window_ticks = 3;
+    params.jump_off_edge_window_seconds = 3 * seconds_per_tick;
     const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
     const up = mover.step(.{ .on_ground = true }, jump_press);
     const again = mover.step(up, jump_press);
@@ -602,7 +609,7 @@ test "standing up within the soft landing window lands with no slowdown, and ear
     defer world.deinit();
     for ([_]u16{ 0, 3 }) |window| {
         var params = default_params;
-        params.crouch_soft_landing_window_ticks = window;
+        params.crouch_soft_landing_window_seconds = @as(f32, @floatFromInt(window + 1)) * seconds_per_tick;
         const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
         const landing = standingLandingTick(mover);
         try testing.expectEqual(0, slowdownReleasingCrouchAt(mover, landing));
@@ -826,12 +833,12 @@ test "identical inputs give identical states" {
     var world_b = try geometry.stairs(testing.allocator, 0.3, 5);
     defer world_b.deinit();
     var params = default_params;
-    params.jump_early_window_ticks = 12;
-    params.landing_grace_ticks = 3;
-    params.jump_off_edge_window_ticks = 2;
-    params.crouch_soft_landing_window_ticks = 2;
+    params.jump_early_window_seconds = 0.1;
+    params.landing_grace_seconds = 0.03;
+    params.jump_off_edge_window_seconds = 0.016;
+    params.crouch_soft_landing_window_seconds = 0.024;
     params.crouch_up_seconds = 0.1;
-    params.crouch_cooldown_ticks = 3;
+    params.crouch_cooldown_seconds = 0.024;
     const mover_a: PlayerMover = .{ .params = &params, .collision = &world_a, .tick_seconds = seconds_per_tick };
     const mover_b: PlayerMover = .{ .params = &params, .collision = &world_b, .tick_seconds = seconds_per_tick };
     var commands: [1024]InputCommand = undefined;

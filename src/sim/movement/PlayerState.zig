@@ -35,4 +35,7 @@ pub const PlayerState = extern struct {
     /// Ticks left in which a landing counts as a soft landing: as if at zero
     /// falling speed.
     crouch_soft_landing_ticks_left: u16 = 0,
+    /// The yaw of the last command run, in `InputCommand.yaw` units; air
+    /// acceleration turns from it to the next command's over the tick.
+    last_yaw: u16 = 0,
 };

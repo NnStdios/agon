@@ -623,7 +623,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 
 - [ ] **10.5 Dedicated server configuration**
   - Files: `src/server/ServerConfig.zig`, `doc/SERVER.md`.
-  - Do: a documented server config file covering tick rate, max players, module list, map rotation, and movement overrides. Tick rate and max players feed `World.Config`. Link `doc/CS_CONVERSION.md` from `doc/SERVER.md` for operators porting CS configs. Movement overrides: apply module tables with `MovementParams.set`, pass the result to `MovementParams.registerCvars` as the base, and build the world's params with `MovementParams.fromCvars` after the config file and environment load. Add `sv_jump_early_window_seconds`, `sv_landing_grace_seconds`, `sv_jump_off_edge_window_seconds`, `sv_crouch_soft_landing_window_seconds`, and `sv_crouch_cooldown_seconds` mirrors of the five `_ticks` cvars: setting one sets the other through cvar callbacks, converted at `sv_tick_rate` and rounded to whole ticks; the tick values stay fixed when the tick rate changes, and the seconds mirrors are recomputed from them.
+  - Do: a documented server config file covering tick rate, max players, module list, map rotation, and movement overrides. Tick rate and max players feed `World.Config`. Link `doc/CS_CONVERSION.md` from `doc/SERVER.md` for operators porting CS configs. Movement overrides: apply module tables with `MovementParams.set`, pass the result to `MovementParams.registerCvars` as the base, and build the world's params with `MovementParams.fromCvars` after the config file and environment load.
   - Done when: a server is fully configured from config and environment alone.
 
 - [ ] **10.6 Remote admin console**

@@ -1,6 +1,6 @@
 //! `sim.MovementParams` on the wire, so clients predict with the server's
 //! rules: every field in declaration order, little-endian, an `f32` as its
-//! bits, a `u16` as two bytes, a `bool` as one. Adding, removing, or
+//! bits, a `bool` as one byte. Adding, removing, or
 //! reordering a parameter changes the format: bump `net.protocol_version`.
 
 const std = @import("std");
@@ -27,7 +27,6 @@ pub const ReadError = error{
 fn fieldSize(comptime T: type) usize {
     return switch (T) {
         f32 => 4,
-        u16 => 2,
         bool => 1,
         else => @compileError("no wire form for movement parameter type " ++ @typeName(T)),
     };
@@ -39,7 +38,6 @@ pub fn write(params: MovementParams, out: *[size]u8) void {
         const value = @field(params, name);
         switch (T) {
             f32 => std.mem.writeInt(u32, out[offset..][0..4], @bitCast(value), .little),
-            u16 => std.mem.writeInt(u16, out[offset..][0..2], value, .little),
             bool => out[offset] = @intFromBool(value),
             else => comptime unreachable,
         }
@@ -54,7 +52,6 @@ pub fn read(bytes: *const [size]u8) ReadError!MovementParams {
     inline for (field_names, field_types) |name, T| {
         const value: Cvar.Value = switch (T) {
             f32 => .{ .floating = @as(f32, @bitCast(std.mem.readInt(u32, bytes[offset..][0..4], .little))) },
-            u16 => .{ .integer = std.mem.readInt(u16, bytes[offset..][0..2], .little) },
             bool => .{ .boolean = switch (bytes[offset]) {
                 0 => false,
                 1 => true,
@@ -76,7 +73,7 @@ fn changedParams() MovementParams {
     params.gravity = 9.81;
     params.ground_speed = 4.25;
     params.slope_degrees_max = 30;
-    params.landing_grace_ticks = 7;
+    params.landing_grace_seconds = 0.05;
     params.auto_bunnyhop = true;
     params.crouch_speed_blend = false;
     params.look_pitch_degrees_max = 60.5;
@@ -98,7 +95,7 @@ test "movement params out of range, non-finite, or with a bad bool are refused" 
         .{ .gravity = std.math.nan(f32) },
         .{ .ground_speed = std.math.inf(f32) },
         .{ .walk_speed_multiplier = 1.5 },
-        .{ .landing_grace_ticks = 1000 },
+        .{ .landing_grace_seconds = 2 },
     };
     for (bad) |params| {
         write(params, &bytes);
