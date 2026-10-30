@@ -10,10 +10,12 @@
 const std = @import("std");
 const hb = @import("harfbuzz");
 const FontSet = @import("FontSet.zig");
+const ShapeCache = @import("ShapeCache.zig");
 
 const FaceId = FontSet.FaceId;
 
-/// Owns a HarfBuzz buffer and its scratch lists; free with `deinit`.
+/// Owns a HarfBuzz buffer, its scratch lists, and a cache of shaped lines;
+/// free with `deinit`.
 /// Main thread only, like the faces it reads.
 pub const Shaper = @This();
 
@@ -38,6 +40,8 @@ codepoints: std.ArrayList(hb.hb_codepoint_t) = .empty,
 /// The face chosen for each entry of `codepoints`.
 run_faces: std.ArrayList(FaceId) = .empty,
 glyphs: std.ArrayList(Glyph) = .empty,
+/// Shaping is the costliest part of drawing a UI frame, and most text is the same each frame.
+cache: ShapeCache,
 
 /// A shaper for the faces in `fonts`, which must outlive it.
 pub fn init(gpa: std.mem.Allocator, fonts: *const FontSet) Error!Shaper {
@@ -46,7 +50,7 @@ pub fn init(gpa: std.mem.Allocator, fonts: *const FontSet) Error!Shaper {
         hb.hb_buffer_destroy(buffer);
         return error.OutOfMemory;
     }
-    return .{ .gpa = gpa, .fonts = fonts, .buffer = buffer };
+    return .{ .gpa = gpa, .fonts = fonts, .buffer = buffer, .cache = .init(gpa) };
 }
 
 /// Frees the buffer and scratch lists.
@@ -55,11 +59,30 @@ pub fn deinit(shaper: *Shaper) void {
     shaper.codepoints.deinit(shaper.gpa);
     shaper.run_faces.deinit(shaper.gpa);
     shaper.glyphs.deinit(shaper.gpa);
+    shaper.cache.deinit();
+}
+
+/// Starts a frame: cached lines unused for the whole last frame are
+/// dropped. Call once per frame, before any text is measured or drawn.
+pub fn beginFrame(shaper: *Shaper) void {
+    shaper.cache.beginFrame();
+}
+
+/// Forgets every shaped line; call when a face is added or its font
+/// changes, since fallback may now pick other faces.
+pub fn fontsChanged(shaper: *Shaper) void {
+    shaper.cache.clear();
 }
 
 /// Shapes `line` (no `\n`) at `size` pixels with `face` and its fallbacks.
-/// Invalid UTF-8 shapes as U+FFFD. The result is valid until the next call.
+/// Invalid UTF-8 shapes as U+FFFD. The result is valid until the second
+/// `beginFrame` after this call.
 pub fn shape(shaper: *Shaper, face: FaceId, size: u16, line: []const u8) Error![]const Glyph {
+    if (try shaper.cache.get(face, size, line)) |glyphs| return glyphs;
+    return shaper.cache.put(face, size, line, try shaper.shapeUncached(face, size, line));
+}
+
+fn shapeUncached(shaper: *Shaper, face: FaceId, size: u16, line: []const u8) Error![]const Glyph {
     shaper.codepoints.clearRetainingCapacity();
     shaper.glyphs.clearRetainingCapacity();
     var decoder: Codepoints = .{ .bytes = line };

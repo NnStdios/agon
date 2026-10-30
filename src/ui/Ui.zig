@@ -155,9 +155,10 @@ pub fn fontId(face: FontSet.FaceId) u16 {
     return @backingInt(face);
 }
 
-/// Forgets cached text sizes; call when a face's font changes or a face
-/// is added, since text measured before may now be a different size.
+/// Forgets cached text sizes and shapes; call when a face's font changes
+/// or a face is added, since text measured before may now be a different size.
 pub fn fontsChanged(ui: *Ui) void {
+    ui.measure.shaper.fontsChanged();
     zclay.setCurrentContext(ui.context);
     zclay.resetMeasureTextCache();
 }

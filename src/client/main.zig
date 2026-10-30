@@ -210,6 +210,7 @@ pub fn main(init: std.process.Init) u8 {
         draw_list.camera = camera.view(player.eye(&movement, step.alpha));
         draw_list.drawMesh(level_mesh, .identity) catch return outOfMemory();
         glyphs.beginFrame();
+        shaper.beginFrame();
         layout.begin(gfx.contentSize(), ui_input.frame(&window, &gfx, dt));
         const menu_action = menu.declare(&layout, .{
             .cvars = &cvars,
