@@ -394,7 +394,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: give each client's `DeltaWriter` the tick's capture filtered to what that client may see; an entity leaving the set goes out as removed.
   - Done when: hidden players are absent from snapshots in the test level; no visible pop-in when stepping out from behind cover (document the margin).
 
-- [ ] **5.15 Movement at any tick rate**
+- [x] **5.15 Movement at any tick rate**
   - Files: `src/sim/movement/`, `src/sim/MovementParams.zig`, a new tick-rate test file in `src/sim/movement/`.
   - Problem: at `sv_tick_rate 1000` movement is unusable; it should feel the same at any rate from 1 to 1000 (within reason at very low rates).
   - Do: write headless scripted runs at 64, 128, and 1000 Hz measuring jump height and airtime, time to top speed, stopping distance, crouch timing, landing slowdown, bunnyhop speed kept over several hops, and air-strafe speed gain; find every place results depend on the tick rate.
@@ -408,6 +408,13 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: make `zig build`, `zig build test`, and the client and server run correctly in every mode (Debug, ReleaseSafe, ReleaseFast, ReleaseSmall); find why physics differs (C flags such as fast-math on Box3D, float behaviour, or undefined behaviour Debug hides) and fix the cause, not the tests.
   - Do: make a test that can loop forever on bad physics give up after a bounded number of ticks, so a failure fails instead of hanging.
   - Done when: `zig build test` passes in all four modes, and the client and dedicated server start and play in ReleaseFast.
+
+- [ ] **5.17 Network buffers sized in time**
+  - Files: `src/net/Prediction.zig`, `src/net/replication/SnapshotHistory.zig`, `src/net/InputLead.zig`, `src/net/InputSender.zig`, `src/net/net_cvars.zig`, `src/game_server/`.
+  - Problem: buffers and thresholds counted in ticks cover 8x less time at 1000 Hz than at 128 Hz: `Prediction.history_ticks` (256 = 256 ms, so a longer round trip cannot reconcile), `SnapshotHistory.capacity_default` (64 = 64 ms, so deltas fall back to full snapshots over a real network), `InputLead`'s drift thresholds and `net_input_lead_extra_ticks`, and the input redundancy of `InputSender.commands_max`.
+  - Do: size each from a duration at the tick rate (the client learns it from the `Welcome`; create anything it sizes after that), with the 128 Hz values unchanged; rename `net_input_lead_extra_ticks` to a `_milliseconds` cvar per `doc/CVARS.md`.
+  - Do: make the `src/game_server` test fixtures (`TestGame`, `interpolation_tests.zig`, `lag_compensation_tests.zig`) take the tick rate, size their arrays and input patterns in time, and run the prediction, interpolation, and lag compensation tests at 128 and 1000 Hz.
+  - Done when: those tests pass at both rates with a 100 ms round trip and 5% loss, and a remote client at 1000 Hz keeps delta snapshots and needs no corrections.
 
 ---
 
