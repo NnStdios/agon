@@ -27,8 +27,8 @@ pub fn init(replication: *TestReplication, max_players: u16) !void {
     replication.* = .{
         .server = try .init(testing.allocator, .{ .max_players = max_players }),
         .client = .init(testing.allocator),
-        .writer = try .init(testing.allocator, SnapshotHistory.capacity_default),
-        .reader = try .init(testing.allocator, SnapshotHistory.capacity_default),
+        .writer = try .init(testing.allocator, SnapshotHistory.capacityAt(128)),
+        .reader = try .init(testing.allocator, SnapshotHistory.capacityAt(128)),
         .mirrors = .init(testing.allocator),
     };
 }

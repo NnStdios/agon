@@ -130,12 +130,12 @@ pub fn registerClient(reg: *CvarRegistry) CvarRegistry.Error!void {
     });
     const lead: InputLead.Params = .{};
     _ = try reg.register(.{
-        .name = "net_input_lead_extra_ticks",
-        .description = "Ticks your input is sent ahead beyond the round trip; raise it if your input arrives late",
+        .name = "net_input_lead_extra_milliseconds",
+        .description = "Time your input is sent ahead beyond the round trip, rounded to whole ticks; raise it if your input arrives late",
         .flags = .initOne(.client),
-        .default = .{ .integer = lead.extra_ticks },
+        .default = .{ .integer = @intFromFloat(@round(lead.extra_seconds * std.time.ms_per_s)) },
         .min = 0,
-        .max = 32,
+        .max = 250,
     });
     const interpolation: Interpolation.Params = .{};
     _ = try reg.register(.{
@@ -242,7 +242,8 @@ pub fn predictionParams(reg: *const CvarRegistry) ReadError!Prediction.Params {
 
 /// Reads the input lead cvars `registerClient` made.
 pub fn inputLeadParams(reg: *const CvarRegistry) ReadError!InputLead.Params {
-    return .{ .extra_ticks = @intCast(try integer(reg, "net_input_lead_extra_ticks")) };
+    const extra: f32 = @floatFromInt(try integer(reg, "net_input_lead_extra_milliseconds"));
+    return .{ .extra_seconds = extra / std.time.ms_per_s };
 }
 
 /// Reads the interpolation cvars `registerClient` made.

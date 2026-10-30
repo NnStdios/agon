@@ -13,10 +13,9 @@ const testing = std.testing;
 
 const TestGame = @This();
 
-pub const tick_rate = 128;
-pub const tick_seconds = 1.0 / @as(f64, tick_rate);
-const tick_ns = std.time.ns_per_s / tick_rate;
 pub const clients_max = 2;
+
+tick_rate: u16,
 
 loopback: net.LoopbackTransport,
 server_end: *net.LoopbackTransport.Endpoint,
@@ -52,9 +51,10 @@ pub const Client = struct {
     }
 };
 
-pub fn init(game: *TestGame, client_count: usize, network: net.LossyTransport.Options) !void {
+pub fn init(game: *TestGame, tick_rate: u16, client_count: usize, network: net.LossyTransport.Options) !void {
     std.debug.assert(client_count <= clients_max);
     game.* = .{
+        .tick_rate = tick_rate,
         .loopback = .init(testing.allocator),
         .server_end = undefined,
         .server_lossy = undefined,
@@ -92,8 +92,18 @@ pub fn deinit(game: *TestGame) void {
     game.loopback.deinit();
 }
 
+pub fn tickSeconds(game: *const TestGame) f64 {
+    return 1 / @as(f64, @floatFromInt(game.tick_rate));
+}
+
+/// Ticks in `seconds`, rounded down.
+pub fn ticksIn(game: *const TestGame, seconds: f64) u32 {
+    return @intFromFloat(seconds * @as(f64, @floatFromInt(game.tick_rate)));
+}
+
 /// Runs whole ticks, ending just after the clients' tick.
 pub fn runTicks(game: *TestGame, ticks: u32) !void {
+    const tick_ns = @divExact(std.time.ns_per_s, @as(i64, game.tick_rate));
     for (0..ticks * 4) |quarter| {
         const now: Timestamp = .{ .nanoseconds = game.now_ns };
         game.server_lossy.update(now);
@@ -102,12 +112,12 @@ pub fn runTicks(game: *TestGame, ticks: u32) !void {
             0 => try game.server.step(now),
             2 => for (game.clients[0..game.client_count]) |*client| {
                 try client.session.receive(now);
-                client.session.frame(tick_seconds);
+                client.session.frame(game.tickSeconds());
                 try client.session.tick(now, client.input);
             },
             else => {},
         }
-        game.now_ns += tick_ns / 4;
+        game.now_ns += @divExact(tick_ns, 4);
     }
 }
 
@@ -129,14 +139,32 @@ pub const slow_network: net.LossyTransport.Options = .{
     .seed = 5,
 };
 
-/// Strafes and jumps, changing every few hundred milliseconds; `tick`
-/// picks where in the pattern.
-pub fn varyInput(tick: usize) sim.InputCommand {
+/// Runs `seconds` of ticks with each client on `varyInput`, client `i`
+/// running the pattern `i * offset_seconds` ahead.
+pub fn runVaried(game: *TestGame, seconds: f64, offset_seconds: f64) !void {
+    const offset = game.ticksIn(offset_seconds);
+    for (0..game.ticksIn(seconds)) |tick| {
+        for (game.clients[0..game.client_count], 0..) |*client, i| client.input = game.varyInput(tick + i * offset);
+        try game.runTicks(1);
+    }
+}
+
+/// Strafes and jumps, changing every few hundred milliseconds, the same in
+/// time at any tick rate; `tick` picks where in the pattern.
+pub fn varyInput(game: *const TestGame, tick: usize) sim.InputCommand {
+    const now = game.at128Hz(tick);
+    const jump = now % 70 < 2;
+    const jumped_before = tick > 0 and game.at128Hz(tick - 1) % 70 < 2;
     return .{
-        .forward = if (tick % 90 < 60) 127 else -127,
-        .side = if (tick % 50 < 25) 127 else -127,
-        .yaw = @intCast((tick * 97) % 65536),
-        .buttons = .{ .jump = tick % 70 < 2, .walk = tick % 200 > 150 },
-        .presses = .{ .jump = @intFromBool(tick % 70 == 0) },
+        .forward = if (now % 90 < 60) 127 else -127,
+        .side = if (now % 50 < 25) 127 else -127,
+        .yaw = @intCast((tick * 97 * 128 / game.tick_rate) % 65536),
+        .buttons = .{ .jump = jump, .walk = now % 200 > 150 },
+        .presses = .{ .jump = @intFromBool(jump and !jumped_before) },
     };
+}
+
+/// The 128 Hz tick at the same time as `tick`.
+fn at128Hz(game: *const TestGame, tick: usize) usize {
+    return tick * 128 / game.tick_rate;
 }

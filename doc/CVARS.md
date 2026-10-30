@@ -119,7 +119,7 @@ connection keeps the values it started with.
 | `net_connect_timeout_seconds` | 5 | Client: longest wait for a server to let this client in |
 | `net_prediction_smoothing_seconds` | 0.1 | Client: time a correction from the server takes to fade out of your own view (the time constant of an exponential fade); 0 shows it at once |
 | `net_prediction_snap_distance` | 2 | Client: corrections farther than this are shown at once instead of faded, m |
-| `net_input_lead_extra_ticks` | 2 | Client: ticks input is sent ahead beyond the round trip and twice its jitter; raise it if input arrives late |
+| `net_input_lead_extra_milliseconds` | 16 | Client: time input is sent ahead beyond the round trip and twice its jitter, rounded to whole ticks (2 at 128 Hz); raise it if input arrives late |
 | `net_interpolation_delay_min_milliseconds` | 0 | Client: least delay other players are drawn with, like CS's `ex_interp`; 0 is as low as the network allows. Higher is smoother but shows them later. The server's bounds apply |
 | `net_interpolation_jitter_multiplier` | 2 | Client: multiplies the network jitter the interpolation delay covers; lower shows others sooner but is choppier on a bad network |
 

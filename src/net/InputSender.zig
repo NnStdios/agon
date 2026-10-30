@@ -5,9 +5,9 @@ const BitReader = core.BitReader;
 const InputCommand = @import("sim").InputCommand;
 
 /// The client's side of input: keeps the latest commands and writes the
-/// unreliable bytes of each packet to the server, which carry the newest
-/// `Params.commands_per_packet` of them, so a lost packet loses no input as
-/// long as a later one arrives in time. No allocation. Not thread-safe.
+/// unreliable bytes of each packet to the server, which carry the commands
+/// of the last `Params.redundancy_seconds`, so a lost packet loses no input
+/// as long as a later one arrives in time. No allocation. Not thread-safe.
 ///
 /// A packet is a bit saying whether an acknowledged snapshot tick follows,
 /// that tick (32 bits, `DeltaReader.newest_tick`), the command count (6
@@ -15,20 +15,22 @@ const InputCommand = @import("sim").InputCommand;
 /// (`InputCommand.write`), their ticks strictly increasing.
 pub const InputSender = @This();
 
-/// The most commands one packet carries; `read` refuses more.
+/// The most commands one packet carries; `read` refuses more. 640 bytes,
+/// which caps the redundancy at 32 ms at 1000 Hz.
 pub const commands_max = 32;
 
 /// Holds the newest `commands_max` commands, the newest at `(pushed - 1) % commands_max`.
 recent: [commands_max]InputCommand = undefined,
 /// Commands pushed so far.
 pushed: usize = 0,
-params: Params,
+/// Commands each packet carries, 1 to `commands_max`.
+commands_per_packet: u32,
 
 pub const Params = struct {
-    /// Commands each packet carries, 1 to `commands_max`. Covers the ticks
-    /// run between two packets, plus as many again as packets may be lost
-    /// in a row without losing input.
-    commands_per_packet: u8 = 8,
+    /// Time of commands each packet carries, s: the ticks run between two
+    /// packets, plus how long packets may be lost in a row without losing
+    /// input. 8 commands at 128 Hz; at most `commands_max`.
+    redundancy_seconds: f32 = 0.0625,
 };
 
 /// A decoded packet; `commands` points into the buffer given to `read`.
@@ -47,9 +49,12 @@ comptime {
     std.debug.assert(commands_max < 1 << count_bits);
 }
 
-pub fn init(params: Params) InputSender {
-    std.debug.assert(params.commands_per_packet >= 1 and params.commands_per_packet <= commands_max);
-    return .{ .params = params };
+/// `tick_rate` is the server's, from its `handshake.Welcome`; one packet
+/// is sent per tick.
+pub fn init(params: Params, tick_rate: u32) InputSender {
+    std.debug.assert(tick_rate > 0);
+    const ticks: u32 = @intFromFloat(@ceil(params.redundancy_seconds * @as(f32, @floatFromInt(tick_rate))));
+    return .{ .commands_per_packet = std.math.clamp(ticks, 1, commands_max) };
 }
 
 /// Adds the command for the next tick. Its tick must be newer than the
@@ -69,7 +74,7 @@ pub fn newest(sender: *const InputSender) ?InputCommand {
 /// Writes a packet of the newest commands and `acked_tick` into `buffer`
 /// and returns the bytes written. `error.Overflow` when they do not fit.
 pub fn write(sender: *const InputSender, acked_tick: ?u32, buffer: []u8) BitWriter.Error![]const u8 {
-    const count = @min(sender.pushed, sender.params.commands_per_packet);
+    const count = @min(sender.pushed, sender.commands_per_packet);
     var bits: BitWriter = .init(buffer);
     try bits.writeBool(acked_tick != null);
     if (acked_tick) |tick| try bits.writeBits(tick, 32);
@@ -106,8 +111,16 @@ fn pushTicks(sender: *InputSender, first: u32, count: u32) void {
     for (first..first + count) |tick| sender.push(.{ .tick = @intCast(tick), .forward = @intCast(tick % 100) });
 }
 
+test "the redundancy covers the same time at any tick rate, within what a packet carries" {
+    try testing.expectEqual(8, InputSender.init(.{}, 128).commands_per_packet);
+    try testing.expectEqual(4, InputSender.init(.{}, 64).commands_per_packet);
+    try testing.expectEqual(commands_max, InputSender.init(.{}, 1000).commands_per_packet);
+    try testing.expectEqual(1, InputSender.init(.{}, 1).commands_per_packet);
+    try testing.expectEqual(1, InputSender.init(.{ .redundancy_seconds = 0 }, 128).commands_per_packet);
+}
+
 test "a packet carries the newest commands oldest first, and the ack" {
-    var sender: InputSender = .init(.{ .commands_per_packet = 4 });
+    var sender: InputSender = .init(.{ .redundancy_seconds = 4.0 / 128.0 }, 128);
     pushTicks(&sender, 10, 6);
     var buffer: [256]u8 = undefined;
     var commands: [commands_max]InputCommand = undefined;
@@ -121,7 +134,7 @@ test "a packet carries the newest commands oldest first, and the ack" {
 }
 
 test "before enough commands, a packet carries all of them, and none at first" {
-    var sender: InputSender = .init(.{});
+    var sender: InputSender = .init(.{}, 128);
     var buffer: [256]u8 = undefined;
     var commands: [commands_max]InputCommand = undefined;
     const empty = try read(try sender.write(null, &buffer), &commands);
@@ -135,7 +148,7 @@ test "before enough commands, a packet carries all of them, and none at first" {
 }
 
 test "the most commands a packet can carry round-trip after the ring wraps" {
-    var sender: InputSender = .init(.{ .commands_per_packet = commands_max });
+    var sender: InputSender = .init(.{ .redundancy_seconds = 1 }, 128);
     pushTicks(&sender, 1000, commands_max * 3 + 5);
     var buffer: [1024]u8 = undefined;
     var commands: [commands_max]InputCommand = undefined;
@@ -146,7 +159,7 @@ test "the most commands a packet can carry round-trip after the ring wraps" {
 }
 
 test "a buffer too small for the packet overflows" {
-    var sender: InputSender = .init(.{});
+    var sender: InputSender = .init(.{}, 128);
     pushTicks(&sender, 0, 8);
     var buffer: [8 * InputCommand.wire_bits / 8]u8 = undefined;
     try testing.expectError(error.Overflow, sender.write(1, &buffer));
@@ -174,7 +187,7 @@ test "malformed packets are refused" {
     try (InputCommand{ .forward = -128 }).write(&invalid);
     try testing.expectError(error.Malformed, read(invalid.written(), &commands));
 
-    var sender: InputSender = .init(.{});
+    var sender: InputSender = .init(.{}, 128);
     pushTicks(&sender, 0, 2);
     const good = try sender.write(3, &bytes);
     try testing.expectError(error.Malformed, read(good[0 .. good.len - 1], &commands));

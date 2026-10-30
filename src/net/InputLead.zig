@@ -3,24 +3,51 @@ const RoundTripTime = @import("RoundTripTime.zig");
 
 /// Keeps the client's command ticks far enough ahead of the server's that
 /// each command arrives before its tick runs: about a round trip ahead of
-/// the newest snapshot, plus jitter and `Params.extra_ticks`. Small drift is
-/// fixed one tick at a time (a tick that runs two commands or none); a big
-/// one at once, by jumping ahead or holding. Tick numbers never repeat, as
-/// `InputSender.push` needs. Plain data. Not thread-safe.
+/// the newest snapshot, plus jitter and `Params.extra_seconds`. Small drift
+/// is fixed one tick at a time (a tick that runs two commands or none); a
+/// big one at once, by jumping ahead or holding. Tick numbers never repeat,
+/// as `InputSender.push` needs. Plain data. Not thread-safe.
 pub const InputLead = @This();
 
 pub const Params = struct {
-    /// Ticks of lead beyond the round trip and its jitter, for the time a
-    /// command waits on the client before it is sent and on the server
-    /// before its tick.
-    extra_ticks: u8 = 2,
-    /// Drift, in ticks, left alone either way.
-    tolerance_ticks: u8 = 2,
-    /// Drift, in ticks, fixed at once instead of a tick at a time.
-    resync_ticks: u8 = 16,
-    /// Fewest ticks between two one-tick fixes, so a fix shows in the
-    /// snapshots before the next.
+    /// Lead beyond the round trip and its jitter, s, for the time a command
+    /// waits on the client before it is sent and on the server before its
+    /// tick. Rounded to whole ticks.
+    extra_seconds: f32 = 0.016,
+    /// Drift left alone either way, s.
+    tolerance_seconds: f32 = 0.016,
+    /// Drift fixed at once instead of a tick at a time, s.
+    resync_seconds: f32 = 0.125,
+    /// Time the measured drift is smoothed over, s, so one late packet does
+    /// not move the clock.
+    smoothing_seconds: f32 = 0.0625,
+    /// Fewest ticks between two one-tick fixes. Counted in ticks, not time,
+    /// so drift is fixed equally fast at any tick rate: one tick in this
+    /// many runs twice or not at all.
     adjust_interval_ticks: u8 = 8,
+};
+
+/// `Params` rounded to whole ticks at one tick rate.
+const Ticks = struct {
+    extra: u32,
+    tolerance: u32,
+    resync: u32,
+    smoothing: u32,
+
+    fn at(params: Params, tick_rate: u32) Ticks {
+        const tolerance = toTicks(params.tolerance_seconds, tick_rate);
+        return .{
+            .extra = toTicks(params.extra_seconds, tick_rate),
+            .tolerance = tolerance,
+            // At very low tick rates both round to the same tick count.
+            .resync = @max(tolerance + 1, toTicks(params.resync_seconds, tick_rate)),
+            .smoothing = @max(1, toTicks(params.smoothing_seconds, tick_rate)),
+        };
+    }
+
+    fn toTicks(seconds: f32, tick_rate: u32) u32 {
+        return @intFromFloat(@round(seconds * @as(f32, @floatFromInt(tick_rate))));
+    }
 };
 
 /// The commands to run on one client tick.
@@ -32,6 +59,8 @@ pub const Step = struct {
 };
 
 params: Params,
+tick_rate: u32,
+ticks: Ticks,
 /// How far the client's next command tick is ahead of where it should be,
 /// smoothed over snapshots; null before the first.
 drift: ?f32 = null,
@@ -41,26 +70,34 @@ hold_ticks: u32 = 0,
 jump_to: ?u32 = null,
 ticks_since_adjust: u32 = 0,
 
-pub fn init(params: Params) InputLead {
-    std.debug.assert(params.tolerance_ticks < params.resync_ticks);
-    return .{ .params = params };
+/// `tick_rate` is the server's, from its `handshake.Welcome`.
+pub fn init(params: Params, tick_rate: u32) InputLead {
+    std.debug.assert(tick_rate > 0);
+    return .{ .params = params, .tick_rate = tick_rate, .ticks = .at(params, tick_rate) };
+}
+
+/// Changes the params, keeping the drift measured so far.
+pub fn setParams(lead: *InputLead, params: Params) void {
+    lead.params = params;
+    lead.ticks = .at(params, lead.tick_rate);
 }
 
 /// Ticks a command needs ahead of the newest snapshot's tick, given the
-/// round trip and the tick length in seconds.
-pub fn leadTicks(lead: *const InputLead, rtt: RoundTripTime, tick_seconds: f64) u32 {
+/// round trip.
+pub fn leadTicks(lead: *const InputLead, rtt: RoundTripTime) u32 {
     const ns = rtt.smoothed.nanoseconds + 2 * rtt.variation.nanoseconds;
     const seconds = @as(f64, @floatFromInt(ns)) / std.time.ns_per_s;
-    return @as(u32, @intFromFloat(@ceil(seconds / tick_seconds))) + lead.params.extra_ticks;
+    const rate: f64 = @floatFromInt(lead.tick_rate);
+    return @as(u32, @intFromFloat(@ceil(seconds * rate))) + lead.ticks.extra;
 }
 
 /// Takes in a decoded snapshot: the server had run `snapshot_tick` ticks,
 /// and the client's next command is for `next_tick`.
-pub fn observe(lead: *InputLead, snapshot_tick: u32, next_tick: u32, rtt: RoundTripTime, tick_seconds: f64) void {
-    const wanted = snapshot_tick +% lead.leadTicks(rtt, tick_seconds);
+pub fn observe(lead: *InputLead, snapshot_tick: u32, next_tick: u32, rtt: RoundTripTime) void {
+    const wanted = snapshot_tick +% lead.leadTicks(rtt);
     const raw: i32 = @bitCast(next_tick -% wanted);
     const off: f32 = @floatFromInt(raw);
-    if (lead.drift == null or @abs(raw) > lead.params.resync_ticks) {
+    if (lead.drift == null or @abs(raw) > lead.ticks.resync) {
         if (raw < 0) {
             lead.jump_to = wanted;
             lead.hold_ticks = 0;
@@ -71,8 +108,8 @@ pub fn observe(lead: *InputLead, snapshot_tick: u32, next_tick: u32, rtt: RoundT
         lead.drift = 0;
         return;
     }
-    // Smoothed over about eight snapshots, so one late packet does not move the clock.
-    lead.drift = lead.drift.? + (off - lead.drift.?) / 8;
+    // A snapshot comes every tick, so smoothing over ticks is smoothing over time.
+    lead.drift = lead.drift.? + (off - lead.drift.?) / @as(f32, @floatFromInt(lead.ticks.smoothing));
 }
 
 /// The commands to run on the client tick that would next run `next_tick`.
@@ -88,7 +125,7 @@ pub fn step(lead: *InputLead, next_tick: u32) Step {
         return .{ .first_tick = next_tick, .count = 0 };
     }
     const drift = lead.drift orelse return .{ .first_tick = next_tick, .count = 1 };
-    const tolerance: f32 = @floatFromInt(lead.params.tolerance_ticks);
+    const tolerance: f32 = @floatFromInt(lead.ticks.tolerance);
     if (@abs(drift) <= tolerance or lead.ticks_since_adjust < lead.params.adjust_interval_ticks) {
         return .{ .first_tick = next_tick, .count = 1 };
     }
@@ -104,39 +141,44 @@ fn testRtt(smoothed_ms: i64, variation_ms: i64) RoundTripTime {
     return .{ .smoothed = .fromMilliseconds(smoothed_ms), .variation = .fromMilliseconds(variation_ms) };
 }
 
-const test_tick_seconds = 1.0 / 128.0;
+test "the default params are the same ticks as before at 128 Hz, and the same time at 1000 Hz" {
+    try testing.expectEqual(Ticks{ .extra = 2, .tolerance = 2, .resync = 16, .smoothing = 8 }, Ticks.at(.{}, 128));
+    try testing.expectEqual(Ticks{ .extra = 16, .tolerance = 16, .resync = 125, .smoothing = 63 }, Ticks.at(.{}, 1000));
+    const one_hertz = Ticks.at(.{}, 1);
+    try testing.expect(one_hertz.tolerance < one_hertz.resync and one_hertz.smoothing >= 1);
+}
 
-test "the lead covers the round trip, twice its jitter, and the extra ticks" {
-    const lead: InputLead = .init(.{ .extra_ticks = 3 });
-    try testing.expectEqual(3, lead.leadTicks(.empty, test_tick_seconds));
+test "the lead covers the round trip, twice its jitter, and the extra time" {
+    const lead: InputLead = .init(.{ .extra_seconds = 3.0 / 128.0 }, 128);
+    try testing.expectEqual(3, lead.leadTicks(.empty));
     // 100 ms + 2 * 5 ms = 110 ms = 14.08 ticks, so 15.
-    try testing.expectEqual(18, lead.leadTicks(testRtt(100, 5), test_tick_seconds));
+    try testing.expectEqual(18, lead.leadTicks(testRtt(100, 5)));
 }
 
 test "the first snapshot jumps the command ticks to the lead, then they run one per tick" {
-    var lead: InputLead = .init(.{});
+    var lead: InputLead = .init(.{}, 128);
     try testing.expectEqual(Step{ .first_tick = 0, .count = 1 }, lead.step(0));
-    lead.observe(500, 1, testRtt(50, 0), test_tick_seconds);
-    const wanted = 500 + lead.leadTicks(testRtt(50, 0), test_tick_seconds);
+    lead.observe(500, 1, testRtt(50, 0));
+    const wanted = 500 + lead.leadTicks(testRtt(50, 0));
     try testing.expectEqual(Step{ .first_tick = wanted, .count = 1 }, lead.step(1));
     for (0..50) |i| {
         const next: u32 = wanted + 1 + @as(u32, @intCast(i));
-        lead.observe(501 + @as(u32, @intCast(i)), next, testRtt(50, 0), test_tick_seconds);
+        lead.observe(501 + @as(u32, @intCast(i)), next, testRtt(50, 0));
         try testing.expectEqual(Step{ .first_tick = next, .count = 1 }, lead.step(next));
     }
 }
 
 test "small drift is fixed one tick at a time, no faster than the interval" {
-    var lead: InputLead = .init(.{ .tolerance_ticks = 2, .adjust_interval_ticks = 8 });
-    const lead_ticks = lead.leadTicks(.empty, test_tick_seconds);
-    lead.observe(100, 100 + lead_ticks, .empty, test_tick_seconds);
+    var lead: InputLead = .init(.{ .tolerance_seconds = 2.0 / 128.0, .adjust_interval_ticks = 8 }, 128);
+    const lead_ticks = lead.leadTicks(.empty);
+    lead.observe(100, 100 + lead_ticks, .empty);
     // The server is now 5 ticks further along than the client thought.
     var next: u32 = 100 + lead_ticks;
     var server: u32 = 105;
     var catch_up_ticks: u32 = 0;
     var steps_since_catch_up: u32 = 100;
     for (0..300) |_| {
-        lead.observe(server, next, .empty, test_tick_seconds);
+        lead.observe(server, next, .empty);
         const s = lead.step(next);
         try testing.expectEqual(next, s.first_tick);
         try testing.expect(s.count == 1 or s.count == 2);
@@ -155,13 +197,13 @@ test "small drift is fixed one tick at a time, no faster than the interval" {
 }
 
 test "running far ahead holds the command ticks, and far behind jumps them" {
-    var lead: InputLead = .init(.{ .resync_ticks = 16 });
-    const lead_ticks = lead.leadTicks(.empty, test_tick_seconds);
-    lead.observe(100, 100 + lead_ticks, .empty, test_tick_seconds);
-    lead.observe(100, 100 + lead_ticks + 30, .empty, test_tick_seconds);
+    var lead: InputLead = .init(.{ .resync_seconds = 16.0 / 128.0 }, 128);
+    const lead_ticks = lead.leadTicks(.empty);
+    lead.observe(100, 100 + lead_ticks, .empty);
+    lead.observe(100, 100 + lead_ticks + 30, .empty);
     for (0..30) |_| try testing.expectEqual(0, lead.step(1000).count);
     try testing.expectEqual(1, lead.step(1000).count);
 
-    lead.observe(500, 400, .empty, test_tick_seconds);
+    lead.observe(500, 400, .empty);
     try testing.expectEqual(Step{ .first_tick = 500 + lead_ticks, .count = 1 }, lead.step(400));
 }

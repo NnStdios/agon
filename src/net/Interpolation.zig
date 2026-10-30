@@ -66,8 +66,8 @@ const loss_window_seconds = 2;
 /// The delay covers runs of lost snapshots up to the length whose chance
 /// of happening is below this.
 const lost_run_chance_max = 0.01;
-/// Longest run of lost snapshots the delay covers, ticks.
-const lost_run_ticks_max = 8;
+/// Longest run of lost snapshots the delay covers, s: 8 ticks at 128 Hz.
+const lost_run_seconds_max = 0.0625;
 /// A lower delay is reached over about this long; a higher one at once.
 const delay_fall_seconds = 2;
 /// Each snapshot moves the arrival estimate this share of the way to its tick.
@@ -195,7 +195,7 @@ pub fn delaySeconds(interpolation: *const Interpolation) f64 {
 fn neededDelayTicks(interpolation: *const Interpolation, rtt: RoundTripTime) f64 {
     const jitter_seconds = @as(f64, @floatFromInt(rtt.variation.nanoseconds)) / std.time.ns_per_s;
     const jitter_ticks = jitter_seconds * interpolation.params.jitter_multiplier * interpolation.tick_rate;
-    const network = 1 + jitter_ticks + @as(f64, @floatFromInt(lostRunTicks(interpolation.loss)));
+    const network = 1 + jitter_ticks + @as(f64, @floatFromInt(interpolation.lostRunTicks()));
     const floor = interpolation.params.delay_min_seconds * interpolation.tick_rate;
     const min = millisecondsToTicks(interpolation.bounds.delay_min_milliseconds, interpolation.tick_rate);
     const max = millisecondsToTicks(interpolation.bounds.delay_max_milliseconds, interpolation.tick_rate);
@@ -203,11 +203,14 @@ fn neededDelayTicks(interpolation: *const Interpolation, rtt: RoundTripTime) f64
 }
 
 /// The longest run of lost snapshots likely enough to cover: the fewest n
-/// with `loss^(n + 1)` at most `lost_run_chance_max`.
-fn lostRunTicks(loss: f64) u32 {
+/// with `loss^(n + 1)` at most `lost_run_chance_max`, within
+/// `lost_run_seconds_max`.
+fn lostRunTicks(interpolation: *const Interpolation) u32 {
+    const loss = interpolation.loss;
+    const run_max: u32 = @intFromFloat(@round(lost_run_seconds_max * interpolation.tick_rate));
     var run: u32 = 0;
     var chance = loss;
-    while (chance > lost_run_chance_max and run < lost_run_ticks_max) : (run += 1) chance *= loss;
+    while (chance > lost_run_chance_max and run < run_max) : (run += 1) chance *= loss;
     return run;
 }
 

@@ -15,8 +15,16 @@ const Slot = struct {
     snapshot: Snapshot = .empty,
 };
 
-/// Ticks kept by default: half a second at 128 Hz.
-pub const capacity_default = 64;
+/// Time kept for deltas, s: long enough for an ack to come back over a
+/// slow network.
+pub const kept_seconds = 0.5;
+
+/// The capacity that keeps `kept_seconds` at `tick_rate` Hz: 64 at 128 Hz.
+/// The server's `DeltaWriter` and the client's `DeltaReader` must agree.
+pub fn capacityAt(tick_rate: u32) u32 {
+    std.debug.assert(tick_rate > 0);
+    return @intFromFloat(@ceil(kept_seconds * @as(f64, @floatFromInt(tick_rate))));
+}
 
 pub fn init(gpa: std.mem.Allocator, capacity: u32) std.mem.Allocator.Error!SnapshotHistory {
     std.debug.assert(capacity > 0);
@@ -54,6 +62,12 @@ pub fn drop(history: *SnapshotHistory, tick: u32) void {
 }
 
 const testing = std.testing;
+
+test "the capacity covers the kept time at any tick rate" {
+    try testing.expectEqual(64, capacityAt(128));
+    try testing.expectEqual(500, capacityAt(1000));
+    try testing.expectEqual(1, capacityAt(1));
+}
 
 test "a tick is found until a later tick takes its slot" {
     var history: SnapshotHistory = try .init(testing.allocator, 4);

@@ -1,5 +1,5 @@
 //! Remote entity interpolation between two clients of the real server,
-//! through a lossy, slow network.
+//! through a lossy, slow network, at 128 and 1000 Hz.
 
 const std = @import("std");
 const core = @import("core");
@@ -9,9 +9,18 @@ const testing = std.testing;
 
 /// Each player's feet on the server after each tick, by tick.
 const Path = struct {
-    positions: [ticks_max][2]Vec3 = undefined,
+    positions: [][2]Vec3,
 
-    const ticks_max = 2048;
+    /// Long enough for the test's whole run.
+    const seconds_max = 8;
+
+    fn init(game: *const TestGame) !Path {
+        return .{ .positions = try testing.allocator.alloc([2]Vec3, game.ticksIn(seconds_max)) };
+    }
+
+    fn deinit(path: *Path) void {
+        testing.allocator.free(path.positions);
+    }
 
     fn record(path: *Path, game: *TestGame) void {
         const tick = game.server.world.tick_count;
@@ -27,14 +36,15 @@ const Path = struct {
     }
 };
 
-test "two clients see each other moving smoothly, close to the server's path" {
+fn seeEachOtherSmoothly(tick_rate: u16) !void {
     var game: TestGame = undefined;
-    try game.init(2, TestGame.slow_network);
+    try game.init(tick_rate, 2, TestGame.slow_network);
     defer game.deinit();
-    try game.runTicks(TestGame.tick_rate * 2);
-    var path: Path = .{};
+    try game.runTicks(game.ticksIn(2));
+    var path: Path = try .init(&game);
+    defer path.deinit();
     // Recorded a while before measuring, so the path covers every view time.
-    for (0..TestGame.tick_rate / 4) |_| {
+    for (0..game.ticksIn(0.25)) |_| {
         try game.runTicks(1);
         path.record(&game);
     }
@@ -45,10 +55,10 @@ test "two clients see each other moving smoothly, close to the server's path" {
     var error_max: f32 = 0;
     var error_sum: f32 = 0;
     var extrapolated_frames: u32 = 0;
-    const frames = TestGame.tick_rate * 4;
+    const frames = game.ticksIn(4);
     for (0..frames) |tick| {
-        game.clients[0].input = TestGame.varyInput(tick);
-        game.clients[1].input = TestGame.varyInput(tick + 35);
+        game.clients[0].input = game.varyInput(tick);
+        game.clients[1].input = game.varyInput(tick + game.ticksIn(35.0 / 128.0));
         try game.runTicks(1);
         path.record(&game);
 
@@ -78,4 +88,12 @@ test "two clients see each other moving smoothly, close to the server's path" {
     try testing.expect(step_max < true_step_max * 1.1);
     try testing.expect(extrapolated_frames < frames * 2 / 50);
     for (game.clients[0..2]) |*client| try testing.expect(client.interpolation().delaySeconds() < 0.04);
+}
+
+test "two clients at 128 Hz see each other moving smoothly, close to the server's path" {
+    try seeEachOtherSmoothly(128);
+}
+
+test "two clients at 1000 Hz see each other moving smoothly, close to the server's path" {
+    try seeEachOtherSmoothly(1000);
 }

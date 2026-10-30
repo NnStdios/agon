@@ -38,9 +38,8 @@ transport: Transport,
 collision: Collision,
 params: Params,
 connection: ClientConnection,
-reader: DeltaReader,
-sender: InputSender = .init(.{}),
-lead: InputLead,
+/// Created from the server's welcome, which gives the tick rate it is sized by.
+stream: ?Stream = null,
 /// Created from the first snapshot holding this client's player.
 prediction: ?Prediction = null,
 /// Created from the first snapshot.
@@ -48,8 +47,22 @@ interpolation: ?Interpolation = null,
 /// The server's movement rules, from the welcome and later messages; the
 /// client's own `sv_` cvars never apply to a server's game.
 movement: sim.MovementParams = .{},
-welcomed: bool = false,
 buffer: [Transport.max_packet_size]u8 = undefined,
+
+/// Snapshots in and commands out, sized in ticks of the server's rate.
+pub const Stream = struct {
+    reader: DeltaReader,
+    sender: InputSender,
+    lead: InputLead,
+
+    fn init(gpa: std.mem.Allocator, params: Params, tick_rate: u32) std.mem.Allocator.Error!Stream {
+        return .{
+            .reader = try .init(gpa, SnapshotHistory.capacityAt(tick_rate)),
+            .sender = .init(.{}, tick_rate),
+            .lead = .init(params.input_lead, tick_rate),
+        };
+    }
+};
 
 /// Starts connecting to `server` through `transport`, which this session
 /// alone receives from. `expected_identity` is as for `ClientConnection.init`;
@@ -70,15 +83,14 @@ pub fn init(
         .collision = collision,
         .params = params,
         .connection = .init(gpa, io, transport, server, expected_identity, now, params.connection),
-        .reader = try .init(gpa, SnapshotHistory.capacity_default),
-        .lead = .init(params.input_lead),
     };
 }
 
 /// Frees everything without telling the server; `disconnect` first for that.
 pub fn deinit(session: *ServerSession) void {
+    if (session.prediction) |*prediction| prediction.deinit(session.gpa);
     if (session.interpolation) |*interpolation| interpolation.deinit();
-    session.reader.deinit();
+    if (session.stream) |*stream| stream.reader.deinit();
     session.connection.deinit();
 }
 
@@ -86,7 +98,7 @@ pub fn deinit(session: *ServerSession) void {
 /// params apply to the next session.
 pub fn setParams(session: *ServerSession, params: Params) void {
     session.params = params;
-    session.lead.params = params.input_lead;
+    if (session.stream) |*stream| stream.lead.setParams(params.input_lead);
     if (session.prediction) |*prediction| prediction.params = params.prediction;
     if (session.interpolation) |*interpolation| interpolation.params = params.interpolation;
 }
@@ -100,14 +112,15 @@ pub fn receive(session: *ServerSession, now: Timestamp) ReceiveError!void {
     while (try session.transport.receive(&session.buffer)) |datagram| {
         const received = try session.connection.receive(now, datagram) orelse continue;
         if (session.connection.phase != .connected) continue;
-        if (!session.welcomed) {
-            session.welcomed = true;
-            session.movement = session.connection.welcome.?.movement;
+        if (session.stream == null) {
+            const welcome = session.connection.welcome.?;
+            session.stream = try .init(session.gpa, session.params, welcome.tick_rate);
+            session.movement = welcome.movement;
         }
         try session.takeMessages();
         if (session.connection.connection.?.closed != null) return;
         if (received.unreliable.len == 0) continue;
-        const snapshot = session.reader.read(received.unreliable) catch |err| switch (err) {
+        const snapshot = session.stream.?.reader.read(received.unreliable) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             // The server falls back to a full snapshot once it sees the baseline is gone.
             error.MissingBaseline => continue,
@@ -124,19 +137,20 @@ pub const TickError = Connection.SendError || BitWriter.Error;
 /// the first snapshot only the connection runs.
 pub fn tick(session: *ServerSession, now: Timestamp, command: sim.InputCommand) TickError!void {
     if (session.prediction) |*prediction| {
+        const stream = &session.stream.?; // a prediction needs a snapshot
         const viewed = session.withViewTime(command);
-        const step = session.lead.step(prediction.next_tick);
+        const step = stream.lead.step(prediction.next_tick);
         for (0..step.count) |i| {
             var next = viewed;
             next.tick = step.first_tick + @as(u32, @intCast(i));
             // A catch-up tick runs the same buttons, but a press happens once.
             if (i > 0) next.presses = .{};
             prediction.tick(session.mover(), next);
-            session.sender.push(next);
+            stream.sender.push(next);
         }
         const connection = &session.connection.connection.?;
         var bytes: [Channel.max_payload_size]u8 = undefined;
-        try connection.send(now, try session.sender.write(session.reader.newest_tick, bytes[0..connection.unreliableSizeMax()]));
+        try connection.send(now, try stream.sender.write(stream.reader.newest_tick, bytes[0..connection.unreliableSizeMax()]));
     }
     try session.connection.update(now);
 }
@@ -201,9 +215,9 @@ fn takeSnapshot(session: *ServerSession, snapshot: *const Snapshot) std.mem.Allo
     if (session.prediction) |*prediction| {
         _ = prediction.reconcile(session.mover(), snapshot.tick, state);
     } else {
-        session.prediction = .init(session.params.prediction, snapshot.tick, state);
+        session.prediction = try .init(session.gpa, session.params.prediction, welcome.tick_rate, snapshot.tick, state);
     }
-    session.lead.observe(snapshot.tick, session.prediction.?.next_tick, rtt, session.tickSeconds().?);
+    session.stream.?.lead.observe(snapshot.tick, session.prediction.?.next_tick, rtt);
 }
 
 fn dropServer(session: *ServerSession) void {

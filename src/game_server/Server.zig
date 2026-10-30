@@ -79,6 +79,7 @@ const Client = struct {
     fn deinit(client: *Client) void {
         client.server_connection.deinit();
         client.deltas.deinit();
+        client.inputs.deinit();
     }
 };
 
@@ -269,8 +270,10 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
         error.MessageTooLarge => unreachable, // `Welcome.size_max` fits a reliable message
     };
     errdefer server_connection.deinit();
-    const deltas: net.DeltaWriter = try .init(server.gpa, net.SnapshotHistory.capacity_default);
-    server.clients[id] = .{ .server_connection = server_connection, .deltas = deltas, .inputs = .init(server.world.tick_count) };
+    var deltas: net.DeltaWriter = try .init(server.gpa, net.SnapshotHistory.capacityAt(tick_rate));
+    errdefer deltas.deinit();
+    const inputs: InputReceiver = try .init(server.gpa, tick_rate, server.world.tick_count);
+    server.clients[id] = .{ .server_connection = server_connection, .deltas = deltas, .inputs = inputs };
     log.info(.server, "player {d} connected from {f}", .{ id, accepted.address });
     try receiveFrom(&server.clients[id].?, id, now, first_datagram);
 }
@@ -364,7 +367,7 @@ const TestGame = struct {
     lossy: [4]?net.LossyTransport = @splat(null),
     readers: [4]net.DeltaReader,
     decoded: [4]u32 = @splat(0),
-    senders: [4]net.InputSender = @splat(.init(.{})),
+    senders: [4]net.InputSender,
     input: sim.InputCommand = .{},
     /// Ticks each player ran with a command, and without one since its first.
     inputs_taken: [4]u32 = @splat(0),
@@ -373,7 +376,7 @@ const TestGame = struct {
     buffer: [Transport.max_packet_size]u8 = undefined,
 
     fn init(game: *TestGame, players_max: u16) !void {
-        game.* = .{ .network = .init(testing.allocator), .server_end = undefined, .level = undefined, .server = undefined, .ends = undefined, .readers = undefined };
+        game.* = .{ .network = .init(testing.allocator), .server_end = undefined, .level = undefined, .server = undefined, .ends = undefined, .readers = undefined, .senders = undefined };
         game.server_end = try game.network.open();
         for (&game.ends) |*end| end.* = try game.network.open();
         game.level = try .init(testing.allocator);
@@ -382,7 +385,9 @@ const TestGame = struct {
             .map_name = "test_level",
             .spawn_position = sim.TestLevel.spawn_position,
         });
-        for (&game.readers) |*reader| reader.* = try .init(testing.allocator, net.SnapshotHistory.capacity_default);
+        const tick_rate = game.server.world.tick_rate_hz;
+        for (&game.readers) |*reader| reader.* = try .init(testing.allocator, net.SnapshotHistory.capacityAt(tick_rate));
+        for (&game.senders) |*sender| sender.* = .init(.{}, tick_rate);
     }
 
     fn deinit(game: *TestGame) void {

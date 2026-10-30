@@ -279,7 +279,7 @@ test "a baseline older than the history falls back to a full snapshot" {
     for (0..3) |i| _ = try replication.addPlayer(testState(i));
     try replication.sync();
 
-    for (0..SnapshotHistory.capacity_default - 1) |_| _ = try replication.write();
+    for (0..SnapshotHistory.capacityAt(128) - 1) |_| _ = try replication.write();
     try testing.expect(replication.writer.acked_tick != null);
     const bytes = try replication.write();
     try testing.expectEqual(null, replication.writer.acked_tick);
@@ -290,7 +290,7 @@ test "a baseline older than the history falls back to a full snapshot" {
 
     moveAll(&replication, 1);
     const delta = try replication.write();
-    var fresh: DeltaReader = try .init(testing.allocator, SnapshotHistory.capacity_default);
+    var fresh: DeltaReader = try .init(testing.allocator, SnapshotHistory.capacityAt(128));
     defer fresh.deinit();
     try testing.expectError(error.MissingBaseline, fresh.read(delta));
     try testing.expectEqual(null, fresh.newest_tick);
@@ -453,7 +453,7 @@ test "broken snapshots are refused and change nothing" {
     }
     {
         var bits: BitWriter = .init(&buffer);
-        try writeHeader(&bits, tick + 1000, SnapshotHistory.capacity_default);
+        try writeHeader(&bits, tick + 1000, SnapshotHistory.capacityAt(128));
         try bits.writeBits(@backingInt(Kind.end), kind_bits);
         try testing.expectError(error.MissingBaseline, replication.reader.read(bits.written()));
     }

@@ -409,7 +409,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: make a test that can loop forever on bad physics give up after a bounded number of ticks, so a failure fails instead of hanging.
   - Done when: `zig build test` passes in all four modes, and the client and dedicated server start and play in ReleaseFast.
 
-- [ ] **5.17 Network buffers sized in time**
+- [x] **5.17 Network buffers sized in time**
   - Files: `src/net/Prediction.zig`, `src/net/replication/SnapshotHistory.zig`, `src/net/InputLead.zig`, `src/net/InputSender.zig`, `src/net/net_cvars.zig`, `src/game_server/`.
   - Problem: buffers and thresholds counted in ticks cover 8x less time at 1000 Hz than at 128 Hz: `Prediction.history_ticks` (256 = 256 ms, so a longer round trip cannot reconcile), `SnapshotHistory.capacity_default` (64 = 64 ms, so deltas fall back to full snapshots over a real network), `InputLead`'s drift thresholds and `net_input_lead_extra_ticks`, and the input redundancy of `InputSender.commands_max`.
   - Do: size each from a duration at the tick rate (the client learns it from the `Welcome`; create anything it sizes after that), with the 128 Hz values unchanged; rename `net_input_lead_extra_ticks` to a `_milliseconds` cvar per `doc/CVARS.md`.

@@ -10,13 +10,13 @@ const PlayerState = sim.PlayerState;
 /// round trip later. Keeps each recent command and the state it led to;
 /// when the server's state for a tick disagrees, rewinds to it and replays
 /// the newer commands. The camera shows a correction as a fading offset,
-/// so the simulated state stays exact. Plain data, no allocation. Not
-/// thread-safe.
+/// so the simulated state stays exact. Owns its history; free with
+/// `deinit`. Not thread-safe.
 pub const Prediction = @This();
 
-/// Ticks of commands kept: how old a server state can be and still be
-/// checked. 2 s at 128 Hz.
-pub const history_ticks = 256;
+/// Time of commands kept, s: how old a server state can be and still be
+/// checked. 256 ticks at 128 Hz.
+pub const history_seconds = 2;
 
 pub const Params = struct {
     /// Time a correction's jump takes to fade from view, s (the time
@@ -46,8 +46,8 @@ const Entry = struct {
 };
 
 params: Params,
-/// Slot `tick % history_ticks` holds the command for `tick`.
-history: [history_ticks]Entry = undefined,
+/// Slot `tick % history.len` holds the command for `tick`.
+history: []Entry,
 /// The tick prediction started from; commands begin at it.
 first_tick: u32,
 /// The tick the next command is for; `current` is the state after this many ticks.
@@ -63,16 +63,34 @@ smoothing_offset: Vec3 = .zero,
 /// Mismatches corrected so far.
 corrections: u32 = 0,
 
-/// Starts predicting from the server's `state` after `tick_count` ticks.
-pub fn init(params: Params, tick_count: u32, state: PlayerState) Prediction {
-    return .{ .params = params, .first_tick = tick_count, .next_tick = tick_count, .previous = state, .current = state };
+/// Starts predicting from the server's `state` after `tick_count` ticks,
+/// keeping `history_seconds` of commands at `tick_rate` Hz.
+pub fn init(gpa: std.mem.Allocator, params: Params, tick_rate: u32, tick_count: u32, state: PlayerState) std.mem.Allocator.Error!Prediction {
+    std.debug.assert(tick_rate > 0);
+    return .{
+        .params = params,
+        .history = try gpa.alloc(Entry, history_seconds * tick_rate),
+        .first_tick = tick_count,
+        .next_tick = tick_count,
+        .previous = state,
+        .current = state,
+    };
+}
+
+pub fn deinit(prediction: *Prediction, gpa: std.mem.Allocator) void {
+    gpa.free(prediction.history);
+}
+
+/// Ticks of commands kept.
+pub fn historyTicks(prediction: *const Prediction) u32 {
+    return @intCast(prediction.history.len);
 }
 
 /// Runs `command`, whose tick must be `next_tick` or later, but no more than
-/// `history_ticks` later. Ticks skipped before it run on the held input of
+/// `historyTicks()` later. Ticks skipped before it run on the held input of
 /// the latest command, without its presses, as the server runs them.
 pub fn tick(prediction: *Prediction, mover: sim.PlayerMover, command: InputCommand) void {
-    std.debug.assert(command.tick -% prediction.next_tick <= history_ticks);
+    std.debug.assert(command.tick -% prediction.next_tick <= prediction.historyTicks());
     while (prediction.next_tick != command.tick) prediction.run(mover, held(prediction.last_command));
     prediction.run(mover, command);
 }
@@ -82,7 +100,7 @@ fn run(prediction: *Prediction, mover: sim.PlayerMover, command: InputCommand) v
     cmd.tick = prediction.next_tick;
     prediction.previous = prediction.current;
     prediction.current = mover.step(prediction.current, cmd);
-    prediction.history[cmd.tick % history_ticks] = .{ .command = cmd, .after = prediction.current };
+    prediction.history[cmd.tick % prediction.historyTicks()] = .{ .command = cmd, .after = prediction.current };
     prediction.last_command = cmd;
     prediction.next_tick +%= 1;
 }
@@ -124,8 +142,8 @@ fn stateAfter(prediction: *Prediction, tick_count: u32) ?*PlayerState {
     const since_first = tick_count -% prediction.first_tick;
     const predicted_ticks = prediction.next_tick -% prediction.first_tick;
     if (since_first == 0 or since_first > predicted_ticks) return null;
-    if (predicted_ticks - since_first >= history_ticks) return null;
-    return &prediction.history[(tick_count -% 1) % history_ticks].after;
+    if (predicted_ticks - since_first >= prediction.historyTicks()) return null;
+    return &prediction.history[(tick_count -% 1) % prediction.historyTicks()].after;
 }
 
 /// Reruns the commands from `tick_count` on, from the state after it.
@@ -133,7 +151,7 @@ fn replayFrom(prediction: *Prediction, mover: sim.PlayerMover, tick_count: u32) 
     var state = prediction.stateAfter(tick_count).?.*;
     var t = tick_count;
     while (t != prediction.next_tick) : (t +%= 1) {
-        const entry = &prediction.history[t % history_ticks];
+        const entry = &prediction.history[t % prediction.historyTicks()];
         prediction.previous = state;
         state = mover.step(state, entry.command);
         entry.after = state;
@@ -218,7 +236,8 @@ test "a prediction that agrees with the server's rounded state is left alone" {
     var setup: TestSetup = try .init();
     defer setup.deinit();
     const start = try quantized(setup.standing());
-    var prediction: Prediction = .init(.{}, 1000, start);
+    var prediction: Prediction = try .init(testing.allocator, .{}, 128, 1000, start);
+    defer prediction.deinit(testing.allocator);
     var server = setup.standing();
     for (1000..1600) |t| {
         const command = testCommand(@intCast(t));
@@ -238,7 +257,8 @@ test "a mismatch rewinds to the server's state and replays the newer commands" {
     var setup: TestSetup = try .init();
     defer setup.deinit();
     const start = setup.standing();
-    var prediction: Prediction = .init(.{}, 0, start);
+    var prediction: Prediction = try .init(testing.allocator, .{}, 128, 0, start);
+    defer prediction.deinit(testing.allocator);
     var server = start;
     for (0..60) |t| {
         const command = testCommand(@intCast(t));
@@ -267,7 +287,8 @@ test "a correction past the snap distance is shown at once" {
     var setup: TestSetup = try .init();
     defer setup.deinit();
     const start = setup.standing();
-    var prediction: Prediction = .init(.{ .snap_distance = 0.5 }, 0, start);
+    var prediction: Prediction = try .init(testing.allocator, .{ .snap_distance = 0.5 }, 128, 0, start);
+    defer prediction.deinit(testing.allocator);
     for (0..10) |t| prediction.tick(setup.mover(), .{ .tick = @intCast(t) });
     var teleported = start;
     teleported.position.x += 0.6;
@@ -283,7 +304,8 @@ test "a correction past the snap distance is shown at once" {
 test "skipped ticks hold the latest command's input without its presses" {
     var setup: TestSetup = try .init();
     defer setup.deinit();
-    var prediction: Prediction = .init(.{}, 0, setup.standing());
+    var prediction: Prediction = try .init(testing.allocator, .{}, 128, 0, setup.standing());
+    defer prediction.deinit(testing.allocator);
     const jump: InputCommand = .{ .forward = 127, .buttons = .{ .jump = true }, .presses = .{ .jump = 1 } };
     prediction.tick(setup.mover(), jump);
     prediction.tick(setup.mover(), .{ .tick = 5 });
@@ -302,15 +324,16 @@ test "states too old or from before the start are ignored, and one past the pred
     defer setup.deinit();
     const start = setup.standing();
     const first = std.math.maxInt(u32) - 20;
-    var prediction: Prediction = .init(.{}, first, start);
+    var prediction: Prediction = try .init(testing.allocator, .{}, 128, first, start);
+    defer prediction.deinit(testing.allocator);
     var t: u32 = first;
-    for (0..history_ticks + 10) |_| {
+    for (0..prediction.historyTicks() + 10) |_| {
         prediction.tick(setup.mover(), .{ .tick = t });
         t +%= 1;
     }
     try testing.expectEqual(.ignored, prediction.reconcile(setup.mover(), first, start));
-    try testing.expectEqual(.ignored, prediction.reconcile(setup.mover(), t -% history_ticks, start));
-    try testing.expectEqual(.matched, prediction.reconcile(setup.mover(), t -% history_ticks +% 1, start));
+    try testing.expectEqual(.ignored, prediction.reconcile(setup.mover(), t -% prediction.historyTicks(), start));
+    try testing.expectEqual(.matched, prediction.reconcile(setup.mover(), t -% prediction.historyTicks() +% 1, start));
     try testing.expectEqual(.ignored, prediction.reconcile(setup.mover(), first -% 5, start));
 
     var moved = start;

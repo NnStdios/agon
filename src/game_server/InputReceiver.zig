@@ -7,26 +7,44 @@ const Presses = InputCommand.Presses;
 /// command for a tick already run is late: the tick ran on the held input
 /// (`sim.World.tick`), and if no copy of it had arrived, its presses carry
 /// over to the next command taken, so a jump or crouch tap comes late but is
-/// not lost. Commands older than `window_ticks` or more than `window_ticks`
-/// ahead are dropped. No allocation. Not thread-safe.
+/// not lost. Commands older than the window or further ahead than it are
+/// dropped. Owns its queue; free with `deinit`. Not thread-safe.
 pub const InputReceiver = @This();
 
-/// How many ticks ahead commands are queued, and how many back a late
-/// command's presses still count. 0.5 s at 128 Hz.
-pub const window_ticks = 64;
+/// How far ahead commands are queued, and how far back a late command's
+/// presses still count, s. 64 ticks at 128 Hz.
+pub const window_seconds = 0.5;
 
-/// Slot `tick % window_ticks` holds the command for `tick`, from `next_tick` on.
-queue: [window_ticks]?InputCommand = @splat(null),
+gpa: std.mem.Allocator,
+/// Slot `tick % queue.len` holds the command for `tick`, from `next_tick` on.
+queue: []?InputCommand,
+/// Bit `tick % queue.len` is set when `tick`, older than `next_tick`, ran
+/// without a command.
+missed: std.bit_set.Dynamic,
 /// The tick `take` returns the command for next.
 next_tick: u32,
-/// Bit `i` is set when tick `next_tick - 1 - i` ran without a command.
-missed: @Int(.unsigned, window_ticks) = 0,
 /// Presses of late commands, added to the next command taken.
 carried: Presses = .{},
 
-/// Starts with tick `first_tick` the next to run.
-pub fn init(first_tick: u32) InputReceiver {
-    return .{ .next_tick = first_tick };
+/// Starts with tick `first_tick` the next to run, keeping `window_seconds`
+/// of commands at `tick_rate` Hz.
+pub fn init(gpa: std.mem.Allocator, tick_rate: u32, first_tick: u32) std.mem.Allocator.Error!InputReceiver {
+    std.debug.assert(tick_rate > 0);
+    const window: u32 = @intFromFloat(@ceil(window_seconds * @as(f64, @floatFromInt(tick_rate))));
+    const queue = try gpa.alloc(?InputCommand, window);
+    errdefer gpa.free(queue);
+    @memset(queue, null);
+    return .{ .gpa = gpa, .queue = queue, .missed = try .initEmpty(gpa, window), .next_tick = first_tick };
+}
+
+pub fn deinit(receiver: *InputReceiver) void {
+    receiver.missed.deinit(receiver.gpa);
+    receiver.gpa.free(receiver.queue);
+}
+
+/// Ticks of commands kept ahead and back.
+pub fn windowTicks(receiver: *const InputReceiver) u32 {
+    return @intCast(receiver.queue.len);
 }
 
 /// Takes in commands from one packet, in any order, duplicates included.
@@ -43,10 +61,12 @@ pub fn receive(receiver: *InputReceiver, commands: []const InputCommand) void {
 /// The command for the next tick, or null when none arrived. Call once per
 /// tick, as the tick runs.
 pub fn take(receiver: *InputReceiver) ?InputCommand {
-    const slot = &receiver.queue[receiver.next_tick % window_ticks];
+    const index = receiver.next_tick % receiver.windowTicks();
+    const slot = &receiver.queue[index];
     var command = slot.*;
     slot.* = null;
-    receiver.missed = (receiver.missed << 1) | @intFromBool(command == null);
+    // Overwrites the bit of the tick a window ago, which is now too old.
+    receiver.missed.setValue(index, command == null);
     receiver.next_tick +%= 1;
     if (command) |*taken| {
         taken.presses = addPresses(taken.presses, receiver.carried);
@@ -56,17 +76,17 @@ pub fn take(receiver: *InputReceiver) ?InputCommand {
 }
 
 fn queueAhead(receiver: *InputReceiver, command: InputCommand) void {
-    if (command.tick - receiver.next_tick >= window_ticks) return;
-    const slot = &receiver.queue[command.tick % window_ticks];
+    if (command.tick - receiver.next_tick >= receiver.windowTicks()) return;
+    const slot = &receiver.queue[command.tick % receiver.windowTicks()];
     if (slot.* == null) slot.* = command;
 }
 
 fn takeLate(receiver: *InputReceiver, command: InputCommand) void {
     const age = receiver.next_tick - 1 - command.tick;
-    if (age >= window_ticks) return;
-    const bit = @as(@TypeOf(receiver.missed), 1) << @intCast(age);
-    if (receiver.missed & bit == 0) return;
-    receiver.missed &= ~bit;
+    if (age >= receiver.windowTicks()) return;
+    const index = command.tick % receiver.windowTicks();
+    if (!receiver.missed.isSet(index)) return;
+    receiver.missed.unset(index);
     receiver.carried = addPresses(receiver.carried, command.presses);
 }
 
@@ -89,8 +109,14 @@ const TestLink = struct {
     commands: [net.InputSender.commands_max]InputCommand = undefined,
     buffer: [1024]u8 = undefined,
 
-    fn init(commands_per_packet: u8) TestLink {
-        return .{ .sender = .init(.{ .commands_per_packet = commands_per_packet }), .receiver = .init(0) };
+    /// At 128 Hz, each packet carrying `commands_per_packet` commands.
+    fn init(commands_per_packet: u8) !TestLink {
+        const redundancy_seconds = @as(f32, @floatFromInt(commands_per_packet)) / 128;
+        return .{ .sender = .init(.{ .redundancy_seconds = redundancy_seconds }, 128), .receiver = try .init(testing.allocator, 128, 0) };
+    }
+
+    fn deinit(link: *TestLink) void {
+        link.receiver.deinit();
     }
 
     fn packet(link: *TestLink) []const u8 {
@@ -104,7 +130,8 @@ const TestLink = struct {
 };
 
 test "a lost packet loses no input while a later one carries its commands" {
-    var link: TestLink = .init(4);
+    var link: TestLink = try .init(4);
+    defer link.deinit();
     var taken: u32 = 0;
     for (0..200) |tick| {
         link.sender.push(.{ .tick = @intCast(tick), .forward = 127 });
@@ -119,7 +146,8 @@ test "a lost packet loses no input while a later one carries its commands" {
 }
 
 test "copies of a command are applied once and their presses count once" {
-    var receiver: InputReceiver = .init(10);
+    var receiver: InputReceiver = try .init(testing.allocator, 128, 10);
+    defer receiver.deinit();
     const jump: InputCommand = .{ .tick = 10, .presses = .{ .jump = 1 } };
     receiver.receive(&.{ jump, jump });
     receiver.receive(&.{jump});
@@ -130,7 +158,8 @@ test "copies of a command are applied once and their presses count once" {
 }
 
 test "a late command's presses carry to the next command taken, once" {
-    var receiver: InputReceiver = .init(0);
+    var receiver: InputReceiver = try .init(testing.allocator, 128, 0);
+    defer receiver.deinit();
     try testing.expectEqual(null, receiver.take());
     try testing.expectEqual(null, receiver.take());
     const late: InputCommand = .{ .tick = 0, .forward = 127, .presses = .{ .jump = 1, .crouch = 2 } };
@@ -146,23 +175,28 @@ test "a late command's presses carry to the next command taken, once" {
 }
 
 test "commands too old or too far ahead are dropped" {
-    var receiver: InputReceiver = .init(100);
-    for (0..window_ticks + 1) |_| _ = receiver.take();
+    var receiver: InputReceiver = try .init(testing.allocator, 128, 100);
+    defer receiver.deinit();
+    for (0..receiver.windowTicks() + 1) |_| _ = receiver.take();
     receiver.receive(&.{
         .{ .tick = 100, .presses = .{ .jump = 1 } },
-        .{ .tick = receiver.next_tick + window_ticks },
-        .{ .tick = receiver.next_tick + window_ticks - 1, .forward = 5 },
+        .{ .tick = receiver.next_tick + receiver.windowTicks() },
+        .{ .tick = receiver.next_tick + receiver.windowTicks() - 1, .forward = 5 },
     });
-    for (0..window_ticks - 1) |_| try testing.expectEqual(null, receiver.take());
+    for (0..receiver.windowTicks() - 1) |_| try testing.expectEqual(null, receiver.take());
     const last = receiver.take().?;
     try testing.expectEqual(5, last.forward);
     try testing.expectEqual(Presses{}, last.presses);
     try testing.expectEqual(null, receiver.take());
 }
 
-test "the oldest late tick still in the window carries its presses" {
-    var receiver: InputReceiver = .init(0);
-    for (0..window_ticks) |_| _ = receiver.take();
-    receiver.receive(&.{ .{ .tick = 0, .presses = .{ .jump = 1 } }, .{ .tick = window_ticks } });
-    try testing.expectEqual(1, receiver.take().?.presses.jump);
+test "the oldest late tick still in the window carries its presses, at 128 and 1000 Hz" {
+    for ([_]u32{ 128, 1000 }, [_]u32{ 64, 500 }) |tick_rate, window| {
+        var receiver: InputReceiver = try .init(testing.allocator, tick_rate, 0);
+        defer receiver.deinit();
+        try testing.expectEqual(window, receiver.windowTicks());
+        for (0..window) |_| _ = receiver.take();
+        receiver.receive(&.{ .{ .tick = 0, .presses = .{ .jump = 1 } }, .{ .tick = window } });
+        try testing.expectEqual(1, receiver.take().?.presses.jump);
+    }
 }
