@@ -10,7 +10,7 @@ const Camera = @import("Camera.zig");
 const LocalPlayer = @import("LocalPlayer.zig");
 const PlayerInput = @import("PlayerInput.zig");
 const StatsOverlay = @import("StatsOverlay.zig");
-const TestLevel = @import("TestLevel.zig");
+const TestLevel = sim.TestLevel;
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
 const PauseMenu = @import("menu/PauseMenu.zig");
@@ -132,7 +132,7 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer level.deinit();
-    const level_mesh = gfx.createMesh(level.meshDesc()) catch return 1;
+    const level_mesh = createLevelMesh(gpa, &gfx, &level) catch return 1;
     defer gfx.destroyMesh(level_mesh);
     var ui_input: UiInput = .{};
     var console_exec = core.ConsoleExec{ .vfs = &vfs };
@@ -247,6 +247,14 @@ pub fn main(init: std.process.Init) u8 {
     core.log.info(.client, "window closed, shutting down", .{});
     saveSettings(&vfs, &cvars, &bindings);
     return 0;
+}
+
+/// Uploads the level's triangles as one mesh.
+fn createLevelMesh(gpa: std.mem.Allocator, gfx: *renderer.Renderer, level: *const TestLevel) !renderer.Mesh {
+    const vertices = try gpa.alloc(renderer.Mesh.Vertex, level.vertices.items.len);
+    defer gpa.free(vertices);
+    for (level.vertices.items, vertices) |from, *to| to.* = .{ .position = from.position, .color = from.color, .normal = from.normal };
+    return gfx.createMesh(.{ .vertices = vertices, .indices = level.indices.items, .name = "test level" });
 }
 
 /// Mounts the game tree at "/" and, when there is one, the user data folder
@@ -535,7 +543,6 @@ test {
     _ = LocalPlayer;
     _ = PlayerInput;
     _ = StatsOverlay;
-    _ = TestLevel;
     _ = TickAccumulator;
     _ = UiInput;
     _ = console_keys;

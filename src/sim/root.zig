@@ -28,8 +28,12 @@ pub const PlayerMover = @import("movement/PlayerMover.zig");
 /// Crouching: the crouch state machine and the collision box and eye height it sets.
 pub const crouch = @import("movement/crouch.zig");
 
+/// The hard-coded level both the client and the server load until real maps.
+pub const TestLevel = @import("TestLevel.zig");
+
 test {
     _ = @import("World.zig");
+    _ = @import("TestLevel.zig");
     _ = @import("InputCommand.zig");
     _ = @import("MovementParams.zig");
     _ = @import("movement/PlayerMover.zig");

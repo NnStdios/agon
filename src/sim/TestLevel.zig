@@ -1,18 +1,26 @@
 //! A hard-coded level for trying out movement: a walled floor, boxes of
 //! several heights, CS-sized stairs, and a CS-steep ramp up to platforms.
-//! One list of triangles is both drawn (`meshDesc`) and collided with
-//! (`collision`), so what the player sees is what they touch.
+//! One list of triangles is both drawn (`vertices`, by the client) and
+//! collided with (`collision`), so what the player sees is what they touch.
+//! Shared by the client and the server until real maps load.
 
 const std = @import("std");
 const core = @import("core");
 const physics = @import("physics");
-const renderer = @import("renderer");
 
 const Vec3 = core.math.Vec3;
-const Mesh = renderer.Mesh;
 
-/// Owns its triangles and collision world; free with `deinit`. Main thread only.
+/// Owns its triangles and collision world; free with `deinit`. Not thread-safe.
 pub const TestLevel = @This();
+
+/// One corner of a triangle, with what drawing it needs.
+pub const Vertex = struct {
+    position: Vec3,
+    /// sRGB-encoded RGBA bytes.
+    color: [4]u8,
+    /// Unit length, pointing out of the surface.
+    normal: Vec3,
+};
 
 /// An axis-aligned box from `min` to `max`, m.
 const Box = struct {
@@ -44,12 +52,12 @@ const ramp_z: f32 = 4;
 /// How far past the top of the stairs and ramp their platforms run, m.
 const platform_depth: f32 = 3;
 
-const floor_color = Mesh.rgb(0x8a8a88);
-const wall_color = Mesh.rgb(0xb8b2a6);
-const crate_color = Mesh.rgb(0xc08040);
-const step_color = Mesh.rgb(0x6f8fa8);
-const ramp_color = Mesh.rgb(0x7fa070);
-const pillar_color = Mesh.rgb(0xa86060);
+const floor_color = rgb(0x8a8a88);
+const wall_color = rgb(0xb8b2a6);
+const crate_color = rgb(0xc08040);
+const step_color = rgb(0x6f8fa8);
+const ramp_color = rgb(0x7fa070);
+const pillar_color = rgb(0xa86060);
 
 /// Where the player starts, feet on the floor, m: off the pillar's line,
 /// facing the stairs, boxes, and ramp.
@@ -82,7 +90,8 @@ const boxes = [_]Box{
 };
 
 gpa: std.mem.Allocator,
-vertices: std.ArrayList(Mesh.Vertex) = .empty,
+/// The triangles' corners; `indices` takes them three at a time.
+vertices: std.ArrayList(Vertex) = .empty,
 indices: std.ArrayList(u32) = .empty,
 collision: physics.CollisionWorld,
 
@@ -106,11 +115,6 @@ pub fn deinit(level: *TestLevel) void {
     level.collision.deinit();
     level.vertices.deinit(level.gpa);
     level.indices.deinit(level.gpa);
-}
-
-/// The level as one mesh; the slices stay owned by `level`.
-pub fn meshDesc(level: *const TestLevel) Mesh.Desc {
-    return .{ .vertices = level.vertices.items, .indices = level.indices.items, .name = "test level" };
 }
 
 /// How far along Z the ramp runs to climb `ramp_height`, m.
@@ -166,6 +170,10 @@ fn loadCollision(level: *TestLevel) !void {
     defer level.gpa.free(positions);
     for (level.vertices.items, positions) |vertex, *position| position.* = vertex.position;
     try level.collision.addMesh(positions, std.mem.bytesAsSlice([3]u32, std.mem.sliceAsBytes(level.indices.items)));
+}
+
+fn rgb(hex: u24) [4]u8 {
+    return .{ @truncate(hex >> 16), @truncate(hex >> 8), @truncate(hex), 255 };
 }
 
 fn v(x: f32, y: f32, z: f32) Vec3 {

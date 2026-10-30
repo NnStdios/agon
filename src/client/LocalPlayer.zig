@@ -42,7 +42,7 @@ pub fn eye(player: *const LocalPlayer, params: *const sim.MovementParams, alpha:
 }
 
 const testing = std.testing;
-const TestLevel = @import("TestLevel.zig");
+const TestLevel = sim.TestLevel;
 
 test "the eye moves from the previous tick's to the latest tick's as alpha goes 0 to 1" {
     const params: sim.MovementParams = .{};
