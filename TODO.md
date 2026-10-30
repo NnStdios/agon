@@ -427,7 +427,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 
 ## Phase 6: Modules and scripting
 
-- [ ] **6.1 Module manifest and loader**
+- [x] **6.1 Module manifest and loader**
   - Files: `src/modules/Manifest.zig`, `ModuleManager.zig`.
   - Do: versioned manifest (id, version, engine API version, dependencies, entry point, optional content hash). The manager scans configurable module sources (directories now), resolves dependency order, mounts each module into the VFS in order, and reports errors clearly. Nothing is mandatory; server config chooses what loads.
   - Done when: tests for manifest parsing, dependency ordering, cycles, missing dependency, version mismatch.
@@ -440,7 +440,8 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 - [ ] **6.3 Lua runtime: embed and run** `PLAN FIRST`
   - Files: `src/modules/lua/LuaRuntime.zig`, `bindings.zig`.
   - ASK: confirm Lua vs Luau and how it is built.
-  - Do: implement `ScriptRuntime` for Lua; load a module's entry script through the VFS; bind the host API functions. Errors are caught and reported, never crash the host.
+  - Do: implement `ScriptRuntime` for Lua; load a module's entry script through the VFS; bind the host API functions.
+  - Do: read the entry script at `/modules/<id>/<entry>` (`ModuleManager.private_mount_root`), where no other module can shadow it. Errors are caught and reported, never crash the host.
   - Done when: a test script logs, reads a cvar, and creates an entity through the host API; a script error is reported cleanly.
 
 - [ ] **6.4 Lua runtime: sandbox and limits**
@@ -451,11 +452,13 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 - [ ] **6.5 Module events and game hooks**
   - Files: `src/modules/Events.zig`, `src/sim/events.zig`.
   - Do: the sim emits events (player spawned, damaged, tick, round start, etc.) through the module system; modules register handlers and create entities/components. Scripts run on the server; note which hooks the client may run later but do not build client scripting.
+  - Do: have the dedicated server and `LocalServer` scan the game's and the user's module folders with `ModuleManager.scanDirectory`, resolve the modules the server config names, and mount them.
   - Done when: a tiny test module reacts to events and spawns an entity visible to clients.
 
 - [ ] **6.6 Module verification at connect**
   - Files: `src/net/module_sync.zig`, `src/client/ModuleLoader.zig`.
-  - Do: the client verifies it has the same modules and hashes the server requires, then loads them. Downloading is ROADMAP; for now fail with a clear, readable error.
+  - Do: the client verifies it has the same modules and hashes the server requires, then loads them.
+  - Do: define and compute a module's content hash (SHA-256 over its files); `Manifest.content_hash` is only parsed so far, never checked against the files. Downloading is ROADMAP; for now fail with a clear, readable error.
   - Done when: a client with matching modules joins; a client with a missing or different module is refused with a message naming the module.
 
 ---

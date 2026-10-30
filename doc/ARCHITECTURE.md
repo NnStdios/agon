@@ -156,6 +156,8 @@ A module is a directory or zip with a manifest: `id`, `version`, `engine_api_ver
 - Nothing is mandatory. The server decides which modules load. Weapons, grenades, zombie and competitive rules, HUD, and AI behaviour are all modules.
 - First-party modules use exactly the same API as community modules.
 - Modules mount into the virtual filesystem in order, later mounts override earlier ones.
+- The manifest is `module.zon` at the module's root (`modules.Manifest`), versioned by `manifest_version`. Ids are 1 to 64 bytes of `a-z`, `0-9`, `_`, `-`; versions are semantic (`1.2.0`); a dependency names the oldest version it needs, and any later version with the same major satisfies it. A module loads only when its `engine_api_version` equals the engine's (`ModuleManager.engine_api_version`).
+- `ModuleManager` scans module folders (each subfolder with a `module.zon` is a module; the first folder scanned wins on a duplicate id), resolves the requested ids into a load order with dependencies first, and mounts each module at `/` in that order, then at `/modules/<id>` so its own files (the entry script) cannot be shadowed by another module.
 - Client receives the module list and hashes during connect and loads the same set (downloading is ROADMAP).
 - The engine ships only minimal built-in content (a test map, a font, a base UI); everything else is a module.
 
