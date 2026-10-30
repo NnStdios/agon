@@ -394,6 +394,15 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: give each client's `DeltaWriter` the tick's capture filtered to what that client may see; an entity leaving the set goes out as removed.
   - Done when: hidden players are absent from snapshots in the test level; no visible pop-in when stepping out from behind cover (document the margin).
 
+- [ ] **5.15 Movement at any tick rate**
+  - Files: `src/sim/movement/`, `src/sim/MovementParams.zig`, a new tick-rate test file in `src/sim/movement/`.
+  - Problem: at `sv_tick_rate 1000` movement is unusable; it should feel the same at any rate from 1 to 1000 (within reason at very low rates).
+  - Do: write headless scripted runs at 64, 128, and 1000 Hz measuring jump height and airtime, time to top speed, stopping distance, crouch timing, landing slowdown, bunnyhop speed kept over several hops, and air-strafe speed gain; find every place results depend on the tick rate.
+  - Do: check the likely causes first: windows counted in ticks (`landing_grace_ticks` = 2 is 15.6 ms at 128 Hz but 2 ms at 1000 Hz, which may break bunnyhops and crouch taps); per-tick moves at 1000 Hz (about 6 mm at walk speed) being close to the mover's 5 mm slop and the 1 cm ground `skin`; per-tick clamps; snapshot quantization of position and velocity becoming large next to a 1 ms step.
+  - Do: fix what can be made rate-independent (for example windows in seconds, as 10.5's seconds mirrors already plan).
+  - ASK: where a CS 1.6 mechanic is tick-dependent by design (GoldSrc's per-frame air acceleration cap gives more strafe gain at higher frame rates), ask the human whether to normalise it or keep the CS behaviour.
+  - Done when: tests show the measured values within a stated tolerance across the three rates, the human can move normally at 1000 Hz, and anything that cannot be made rate-independent is explained in the report.
+
 ---
 
 ## Phase 6: Modules and scripting
