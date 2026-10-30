@@ -13,6 +13,7 @@ const Listener = @import("Listener.zig");
 const LossyTransport = @import("LossyTransport.zig");
 const Prediction = @import("Prediction.zig");
 const InputLead = @import("InputLead.zig");
+const Interpolation = @import("Interpolation.zig");
 const ReliableQueue = @import("ReliableQueue.zig");
 const Duration = std.Io.Duration;
 
@@ -134,6 +135,24 @@ pub fn registerClient(reg: *CvarRegistry) CvarRegistry.Error!void {
         .min = 0,
         .max = 32,
     });
+    const interpolation: Interpolation.Params = .{};
+    _ = try reg.register(.{
+        .name = "net_interpolation_delay_min_milliseconds",
+        .description = "Least delay others are drawn with; 0 is as low as the network allows. Higher is smoother but shows others later",
+        .flags = .initOne(.client),
+        .default = .{ .integer = @intFromFloat(interpolation.delay_min_seconds * std.time.ms_per_s) },
+        .min = 0,
+        .max = Interpolation.Bounds.delay_limit_milliseconds,
+    });
+    _ = try reg.register(.{
+        .name = "net_interpolation_jitter_multiplier",
+        .description = "Multiplies the network jitter the delay covers; lower shows others sooner but is choppier on a bad network",
+        .flags = .initOne(.client),
+        .default = .{ .floating = interpolation.jitter_multiplier },
+        .min = 0,
+        .max = 10,
+        .step = 0.1,
+    });
 }
 
 /// Cvars only the server reads.
@@ -146,6 +165,23 @@ pub fn registerServer(reg: *CvarRegistry) CvarRegistry.Error!void {
         .default = .{ .integer = defaults.connect_requests_per_second_max },
         .min = 0,
         .max = 100_000,
+    });
+    const bounds: Interpolation.Bounds = .{};
+    _ = try reg.register(.{
+        .name = "sv_interpolation_delay_min_milliseconds",
+        .description = "Least delay clients draw other entities with; read at start-up",
+        .flags = .initOne(.server),
+        .default = .{ .integer = bounds.delay_min_milliseconds },
+        .min = 0,
+        .max = Interpolation.Bounds.delay_limit_milliseconds,
+    });
+    _ = try reg.register(.{
+        .name = "sv_interpolation_delay_max_milliseconds",
+        .description = "Most delay clients draw other entities with; read at start-up",
+        .flags = .initOne(.server),
+        .default = .{ .integer = bounds.delay_max_milliseconds },
+        .min = 0,
+        .max = Interpolation.Bounds.delay_limit_milliseconds,
     });
 }
 
@@ -178,6 +214,23 @@ pub fn predictionParams(reg: *const CvarRegistry) ReadError!Prediction.Params {
 /// Reads the input lead cvars `registerClient` made.
 pub fn inputLeadParams(reg: *const CvarRegistry) ReadError!InputLead.Params {
     return .{ .extra_ticks = @intCast(try integer(reg, "net_input_lead_extra_ticks")) };
+}
+
+/// Reads the interpolation cvars `registerClient` made.
+pub fn interpolationParams(reg: *const CvarRegistry) ReadError!Interpolation.Params {
+    const delay_min: f32 = @floatFromInt(try integer(reg, "net_interpolation_delay_min_milliseconds"));
+    return .{
+        .delay_min_seconds = delay_min / std.time.ms_per_s,
+        .jitter_multiplier = @floatCast(try float(reg, "net_interpolation_jitter_multiplier")),
+    };
+}
+
+/// Reads the interpolation bounds `registerServer` made; a min above the
+/// max is taken as the max.
+pub fn interpolationBounds(reg: *const CvarRegistry) ReadError!Interpolation.Bounds {
+    const max: u16 = @intCast(try integer(reg, "sv_interpolation_delay_max_milliseconds"));
+    const min: u16 = @intCast(try integer(reg, "sv_interpolation_delay_min_milliseconds"));
+    return .{ .delay_min_milliseconds = @min(min, max), .delay_max_milliseconds = max };
 }
 
 /// Reads the cvars `registerServer` made.
@@ -225,6 +278,8 @@ test "params read back from freshly registered cvars equal the structs' defaults
     try testing.expectEqual(Listener.Params{}, try listenerParams(&reg));
     try testing.expectEqual(Prediction.Params{}, try predictionParams(&reg));
     try testing.expectEqual(InputLead.Params{}, try inputLeadParams(&reg));
+    try testing.expectEqual(Interpolation.Params{}, try interpolationParams(&reg));
+    try testing.expectEqual(Interpolation.Bounds{}, try interpolationBounds(&reg));
     var options: LossyTransport.Options = .{ .seed = 7 };
     try readFakeNetwork(&reg, &options);
     try testing.expectEqual(LossyTransport.Options{ .seed = 7 }, options);

@@ -118,6 +118,7 @@ fn run(
         .movement = try sim.MovementParams.fromCvars(cvars),
         .listener = try net.net_cvars.listenerParams(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),
+        .interpolation = try net.net_cvars.interpolationBounds(cvars),
     });
     defer server.deinit();
 
@@ -162,7 +163,7 @@ fn runLine(commands: *core.CommandRegistry, stdout: *std.Io.File.Writer, line: [
 }
 
 /// Puts cvar changes that apply while running into effect. The tick rate,
-/// port, and player count apply on the next start; connection params on
+/// port, player count, and interpolation bounds apply on the next start; connection params on
 /// the next connection.
 fn applyCvars(cvars: *const core.CvarRegistry, server: *Server, fake_network: *net.LossyTransport) !void {
     server.world.movement = try sim.MovementParams.fromCvars(cvars);
@@ -238,6 +239,7 @@ test {
     _ = Server;
     _ = @import("InputReceiver.zig");
     _ = @import("prediction_tests.zig");
+    _ = @import("interpolation_tests.zig");
     _ = ConsoleInput;
     _ = TickClock;
     _ = identity_file;
@@ -250,4 +252,5 @@ test "every server cvar registers, and the params read back from them" {
     _ = try sim.MovementParams.fromCvars(&cvars);
     _ = try net.net_cvars.listenerParams(&cvars);
     _ = try net.net_cvars.connectionParams(&cvars);
+    _ = try net.net_cvars.interpolationBounds(&cvars);
 }

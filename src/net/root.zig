@@ -74,6 +74,9 @@ pub const InputSender = @import("InputSender.zig");
 /// Predicting the client's own player and correcting it from snapshots.
 pub const Prediction = @import("Prediction.zig");
 
+/// Draws other entities a short, adaptive delay in the past, between snapshots.
+pub const Interpolation = @import("Interpolation.zig");
+
 /// Picks the client's command ticks, about a round trip ahead of the server's.
 pub const InputLead = @import("InputLead.zig");
 
@@ -85,7 +88,7 @@ pub const Mirrors = @import("replication/Mirrors.zig");
 
 /// The version of every on-wire format; bump it on any change. The handshake
 /// refuses a mismatch and packet authentication binds it.
-pub const protocol_version: u32 = 5;
+pub const protocol_version: u32 = 6;
 
 test {
     _ = @import("Transport.zig");
@@ -115,4 +118,5 @@ test {
     _ = @import("InputSender.zig");
     _ = @import("Prediction.zig");
     _ = @import("InputLead.zig");
+    _ = @import("Interpolation.zig");
 }

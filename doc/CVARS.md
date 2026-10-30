@@ -98,6 +98,8 @@ Set them in `server.cfg` (in the game folder or `server_data/`), with
 | `sv_port` | 27015 | UDP port the server listens on, over IPv4 and IPv6; read at start-up |
 | `sv_players_max` | 32 | Player slots, 1 to 255; read at start-up. A full server refuses connects |
 | `sv_connect_requests_per_second_max` | 128 | Most connect requests answered per second from everyone; each costs two X25519 operations |
+| `sv_interpolation_delay_min_milliseconds` | 0 | Least delay clients draw other entities with; read at start-up and sent to clients when they connect |
+| `sv_interpolation_delay_max_milliseconds` | 100 | Most delay clients draw other entities with, up to 1000; read at start-up and sent to clients when they connect |
 
 ## Network
 
@@ -114,6 +116,8 @@ connection keeps the values it started with.
 | `net_prediction_smoothing_seconds` | 0.1 | Client: time a correction from the server takes to fade out of your own view (the time constant of an exponential fade); 0 shows it at once |
 | `net_prediction_snap_distance` | 2 | Client: corrections farther than this are shown at once instead of faded, m |
 | `net_input_lead_extra_ticks` | 2 | Client: ticks input is sent ahead beyond the round trip and twice its jitter; raise it if input arrives late |
+| `net_interpolation_delay_min_milliseconds` | 0 | Client: least delay other players are drawn with, like CS's `ex_interp`; 0 is as low as the network allows. Higher is smoother but shows them later. The server's bounds apply |
+| `net_interpolation_jitter_multiplier` | 2 | Client: multiplies the network jitter the interpolation delay covers; lower shows others sooner but is choppier on a bad network |
 
 Fake network, for testing netcode by hand (cheats: need `sv_cheats 1`).
 Each applies to this side's own outgoing packets, like CS 1.6's

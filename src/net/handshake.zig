@@ -12,6 +12,7 @@ const ConnectToken = @import("ConnectToken.zig");
 const ReliableQueue = @import("ReliableQueue.zig");
 const key_exchange = @import("key_exchange.zig");
 const PublicKey = key_exchange.PublicKey;
+const Interpolation = @import("Interpolation.zig");
 const PlayerId = @import("sim").PlayerId;
 
 pub const Kind = enum(u8) {
@@ -163,6 +164,8 @@ pub const Welcome = struct {
     map_name: []const u8,
     /// The modules the client must load, in load order.
     modules: []const Module,
+    /// The interpolation delay range the server allows.
+    interpolation: Interpolation.Bounds = .{},
 
     pub const Module = struct {
         id: []const u8,
@@ -178,11 +181,11 @@ pub const Welcome = struct {
     pub const module_count_max = 512;
 
     /// Largest encoded welcome, bytes.
-    pub const size_max = 2 + 2 + 1 + name_size_max + 2 + module_count_max * (1 + name_size_max + @sizeOf(Hash));
+    pub const size_max = 2 + 2 + 1 + name_size_max + 2 + module_count_max * (1 + name_size_max + @sizeOf(Hash)) + 2 + 2;
 
     pub const EncodeError = error{
         /// A name empty or over `name_size_max`, over `module_count_max`
-        /// modules, or a zero tick rate.
+        /// modules, a zero tick rate, or invalid interpolation bounds.
         InvalidWelcome,
     };
 
@@ -198,9 +201,11 @@ pub const Welcome = struct {
 
     /// Layout, little-endian: the tick rate (`u16`), the player id (`u16`), the map name (a `u8`
     /// length, then the bytes), the module count (`u16`), then per module
-    /// its id (as the map name) and hash. Returns a prefix of `out`.
+    /// its id (as the map name) and hash, then the interpolation delay's
+    /// least and most milliseconds (`u16` each). Returns a prefix of `out`.
     pub fn encode(welcome: Welcome, out: *[size_max]u8) EncodeError![]u8 {
         if (welcome.tick_rate == 0 or welcome.modules.len > module_count_max) return error.InvalidWelcome;
+        if (!welcome.interpolation.isValid()) return error.InvalidWelcome;
         var writer: std.Io.Writer = .fixed(out);
         writer.writeInt(u16, welcome.tick_rate, .little) catch unreachable;
         writer.writeInt(PlayerId, welcome.player_id, .little) catch unreachable;
@@ -210,6 +215,8 @@ pub const Welcome = struct {
             try writeName(&writer, module.id);
             writer.writeAll(&module.hash) catch unreachable;
         }
+        writer.writeInt(u16, welcome.interpolation.delay_min_milliseconds, .little) catch unreachable;
+        writer.writeInt(u16, welcome.interpolation.delay_max_milliseconds, .little) catch unreachable;
         return writer.buffered();
     }
 
@@ -235,8 +242,13 @@ pub const Welcome = struct {
             module.id = try readName(arena, reader);
             module.hash = (try reader.takeArray(@sizeOf(Hash))).*;
         }
+        const interpolation: Interpolation.Bounds = .{
+            .delay_min_milliseconds = try reader.takeInt(u16, .little),
+            .delay_max_milliseconds = try reader.takeInt(u16, .little),
+        };
+        if (!interpolation.isValid()) return error.Malformed;
         if (reader.bufferedLen() != 0) return error.Malformed;
-        return .{ .tick_rate = tick_rate, .player_id = player_id, .map_name = map_name, .modules = modules };
+        return .{ .tick_rate = tick_rate, .player_id = player_id, .map_name = map_name, .modules = modules, .interpolation = interpolation };
     }
 
     /// `out` always has room for valid names, so writes cannot fail.
@@ -308,9 +320,10 @@ test "a welcome survives encoding and decoding, at the name and module limits" {
     const buffer = try testing.allocator.create([Welcome.size_max]u8);
     defer testing.allocator.destroy(buffer);
 
-    const welcome: Welcome = .{ .tick_rate = 128, .player_id = 31, .map_name = "de_test", .modules = &test_modules };
+    const welcome: Welcome = .{ .tick_rate = 128, .player_id = 31, .map_name = "de_test", .modules = &test_modules, .interpolation = .{ .delay_min_milliseconds = 15, .delay_max_milliseconds = 250 } };
     const decoded = try Welcome.decode(arena.allocator(), try welcome.encode(buffer));
     try testing.expectEqual(128, decoded.tick_rate);
+    try testing.expectEqual(welcome.interpolation, decoded.interpolation);
     try testing.expectEqual(31, decoded.player_id);
     try testing.expectEqualStrings("de_test", decoded.map_name);
     try testing.expectEqual(test_modules.len, decoded.modules.len);
@@ -336,6 +349,8 @@ test "an invalid welcome is refused when encoding" {
         .{ .tick_rate = 128, .player_id = 0, .map_name = "", .modules = &.{} },
         .{ .tick_rate = 128, .player_id = 0, .map_name = &too_long, .modules = &.{} },
         .{ .tick_rate = 128, .player_id = 0, .map_name = "map", .modules = &empty_id },
+        .{ .tick_rate = 128, .player_id = 0, .map_name = "map", .modules = &.{}, .interpolation = .{ .delay_min_milliseconds = 50, .delay_max_milliseconds = 40 } },
+        .{ .tick_rate = 128, .player_id = 0, .map_name = "map", .modules = &.{}, .interpolation = .{ .delay_max_milliseconds = Interpolation.Bounds.delay_limit_milliseconds + 1 } },
     };
     for (invalid) |welcome| try testing.expectError(error.InvalidWelcome, welcome.encode(&buffer));
 }
@@ -359,7 +374,9 @@ test "a cut-short, overlong, or garbled welcome is refused when decoding" {
     const empty_name = [_]u8{ 1, 0, 0, 0, 0, 0, 0 };
     const long_name = [_]u8{ 1, 0, 0, 0, Welcome.name_size_max + 1 };
     const too_many_modules = [_]u8{ 1, 0, 0, 0, 1, 'm' } ++ std.mem.toBytes(std.mem.nativeToLittle(u16, Welcome.module_count_max + 1));
-    for ([_][]const u8{ &zero_tick_rate, &empty_name, &long_name, &too_many_modules }) |garbled| {
+    const min_over_max = [_]u8{ 1, 0, 0, 0, 1, 'm', 0, 0, 50, 0, 40, 0 };
+    const max_over_limit = [_]u8{ 1, 0, 0, 0, 1, 'm', 0, 0, 0, 0 } ++ std.mem.toBytes(std.mem.nativeToLittle(u16, Interpolation.Bounds.delay_limit_milliseconds + 1));
+    for ([_][]const u8{ &zero_tick_rate, &empty_name, &long_name, &too_many_modules, &min_over_max, &max_over_limit }) |garbled| {
         try testing.expectError(error.Malformed, Welcome.decode(arena.allocator(), garbled));
     }
 }

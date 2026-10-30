@@ -365,7 +365,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: compare the predicted state with the server's within half a `Replicated` quantization step (1/2048 m for position, 1/512 m/s for velocity), since snapshots quantize it.
   - Done when: tests with the lossy transport: no correction when state matches; correction converges after a forced mismatch; with simulated 100 ms latency and 5% loss, local movement still responds instantly.
 
-- [ ] **5.11 Remote entity interpolation**
+- [x] **5.11 Remote entity interpolation**
   - Files: `src/client/Interpolation.zig`.
   - Do: remote entities are interpolated between snapshots with a configurable delay, handling missing snapshots with a short documented extrapolation limit.
   - Do: expose the smoothing as client cvars (CS 1.6 `cl_interp`/`ex_interp` style) so players choose between choppier but more precise positions and smoother motion, within server-set bounds.
@@ -378,12 +378,14 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: the settings screen's Movement tab (4B.4) changes the local server's `sv_` cvars in singleplayer, and shows them read-only while connected to a remote server.
   - Do: register `net.net_cvars.registerShared` and `registerClient` in the client, put them on a settings tab (the client test wants every cvar on one), build `ClientConnection.Params` with `net_cvars.clientParams`, and wrap the client's transport in a `LossyTransport` driven by `net_cvars.readFakeNetwork`, as `src/server/main.zig` does.
   - Do: drive the client's own player through `net.Prediction` and `net.InputLead` as `TestGame` in `src/server/prediction_tests.zig` does (reconcile each decoded snapshot, `InputLead.step` each tick, push and send the commands), with params from `net_cvars.predictionParams` and `inputLeadParams`; tick at the `Welcome`'s tick rate, draw from `Prediction.eye`, call `Prediction.smooth` each frame, and remove `src/client/LocalPlayer.zig`.
+  - Do: give the client a `net.Interpolation` built from the `Welcome`'s `interpolation` bounds and tick rate, with params from `net_cvars.interpolationParams`; `observe` each decoded snapshot with the channel's round trip, `advance` it each frame, and draw other players where `sample` puts them, as `src/server/TestGame.zig` does.
   - Do: send the server's `MovementParams` to each client (in the `Welcome`, and again whenever an `sv_` movement cvar changes) and predict with them, so prediction follows the server's rules instead of the client's own `sv_` cvars.
   - Done when: singleplayer works with no sockets opened.
 
 - [ ] **5.13 Lag compensation and hitscan**
   - Files: `src/sim/HitboxHistory.zig`, `src/sim/Hitscan.zig`.
   - Do: the server keeps per-player position/hitbox history; a hitscan request is evaluated against the world rewound to the shooter's view time, clamped by a configurable maximum. Hitscan is a ray cast, not an entity.
+  - Do: the shooter's view time is its `net.Interpolation.view_tick` when the shot's command was built; send it with the command, and let the server clamp it to the delay bounds it sent in the `Welcome` (`sv_interpolation_delay_max_milliseconds`).
   - Done when: tests show a shot at a moving target hits where the shooter saw it under simulated latency, and the clamp works.
 
 - [ ] **5.14 Interest management**

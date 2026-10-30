@@ -34,6 +34,8 @@ snapshot: net.Snapshot = .empty,
 connection_params: net.Connection.Params,
 /// The map every `handshake.Welcome` names; owned.
 map_name: []u8,
+/// The interpolation delay range every `handshake.Welcome` allows.
+interpolation: net.Interpolation.Bounds,
 /// Room to encode each new connection's `handshake.Welcome`, which names
 /// its player; owned.
 welcome_buffer: *[net.handshake.Welcome.size_max]u8,
@@ -48,6 +50,7 @@ pub const Config = struct {
     movement: sim.MovementParams = .{},
     listener: net.Listener.Params = .{},
     connection: net.Connection.Params = .{},
+    interpolation: net.Interpolation.Bounds = .{},
 };
 
 /// A connected client and the player it controls.
@@ -81,7 +84,7 @@ pub fn init(
 ) InitError!Server {
     const welcome_buffer = try gpa.create([net.handshake.Welcome.size_max]u8);
     errdefer gpa.destroy(welcome_buffer);
-    _ = try welcomeFor(config.tick_rate_hz, config.map_name, 0).encode(welcome_buffer);
+    _ = try welcomeFor(config.tick_rate_hz, config.map_name, config.interpolation, 0).encode(welcome_buffer);
     const map_name = try gpa.dupe(u8, config.map_name);
     errdefer gpa.free(map_name);
 
@@ -105,12 +108,13 @@ pub fn init(
         .inputs = inputs,
         .connection_params = config.connection,
         .map_name = map_name,
+        .interpolation = config.interpolation,
         .welcome_buffer = welcome_buffer,
     };
 }
 
-fn welcomeFor(tick_rate: u16, map_name: []const u8, id: sim.PlayerId) net.handshake.Welcome {
-    return .{ .tick_rate = tick_rate, .player_id = id, .map_name = map_name, .modules = &.{} };
+fn welcomeFor(tick_rate: u16, map_name: []const u8, interpolation: net.Interpolation.Bounds, id: sim.PlayerId) net.handshake.Welcome {
+    return .{ .tick_rate = tick_rate, .player_id = id, .map_name = map_name, .modules = &.{}, .interpolation = interpolation };
 }
 
 /// Disconnects nobody; call `disconnectAll` first for a clean shutdown.
@@ -198,7 +202,7 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
     state.position = server.spawn_position;
 
     const tick_rate: u16 = @intCast(server.world.tick_rate_hz);
-    const welcome = welcomeFor(tick_rate, server.map_name, id).encode(server.welcome_buffer) catch
+    const welcome = welcomeFor(tick_rate, server.map_name, server.interpolation, id).encode(server.welcome_buffer) catch
         unreachable; // `init` encoded it with another id, which cannot change the outcome
     var server_connection = net.ServerConnection.init(server.gpa, server.transport, accepted, now, welcome, server.connection_params) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
