@@ -11,6 +11,10 @@ Bugs found in dependencies, to report to their projects. Tick an item once it is
 - [ ] With culling on, an off-screen clip element skips its `scissor_start` but still emits its `scissor_end`, so nested clips come out unbalanced. Workaround: `Ui.init` turns Clay's culling off and `clay_render` culls against its own clip stack.
 - [ ] Room for scroll containers is hard-coded to 10 (`Clay__InitializePersistentMemory`), whatever the configured element count, so an 11th clip element a frame logs `internal_error: Clay attempted to make an out of bounds array access` and clipping breaks. Workaround: Clay clips only for scroll areas; text cut at its box edge is a `ui.ClippedText` custom element.
 
+## zmesh (zig-gamedev/zmesh)
+
+- [ ] `zcgltf.Extras.data` is declared `?[*]u8`, but cgltf always allocates it NUL-terminated (`cgltf_parse_json_extras` writes `data[size] = '\0'`), so it should be `?[*:0]u8`. Workaround: `extrasJson` in `tools/assetc/gltf_import.zig` casts it.
+
 ## Zig (ziglang/zig)
 
 - [ ] Zig 0.17.0's LLVM backend miscompiles some C calls on x86_64 System V (Linux; every release mode, and Debug with `-fllvm`; Zig's own Debug backend is right). A struct argument passed in memory loses its `byval` attribute, so it goes as a bare pointer in a register and the callee reads garbage. The `noundef` attributes land one parameter late, so the attribute indexes look shifted by the 12-byte vector structs that each lower to two LLVM parameters (`<2 x float>, float`). Windows x64 and AArch64 lower the same call correctly. Hit with Box3D's `b3Body_CastShape`: its query filter and body transform arrive as garbage and casts miss, breaking every box move in release builds. Workaround: `src/physics/body_cast.zig` redeclares the function with each vector as its two registers; remove it once Zig is fixed. Minimal repro (with `<stdint.h>` and `<stdio.h>`; prints `cat=1 mask=2` in Debug and garbage with `-O ReleaseSafe`; removing any one parameter hides it):
