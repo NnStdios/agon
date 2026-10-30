@@ -7,7 +7,18 @@ pub const Manifest = @import("Manifest.zig");
 /// Finds installed modules, orders them by dependency, and mounts them into the VFS.
 pub const ModuleManager = @import("ModuleManager.zig");
 
+/// The interface a script language implements to run modules.
+pub const ScriptRuntime = @import("ScriptRuntime.zig");
+
+/// The host API: every function scripts may call, described once for all runtimes.
+pub const host_api = @import("host_api.zig");
+
+/// The world, cvars, event handlers, and timers the host API acts on.
+pub const Host = @import("Host.zig");
+
 test {
     _ = &Manifest;
     _ = &ModuleManager;
+    _ = &host_api;
+    _ = &Host;
 }

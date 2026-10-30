@@ -432,7 +432,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: versioned manifest (id, version, engine API version, dependencies, entry point, optional content hash). The manager scans configurable module sources (directories now), resolves dependency order, mounts each module into the VFS in order, and reports errors clearly. Nothing is mandatory; server config chooses what loads.
   - Done when: tests for manifest parsing, dependency ordering, cycles, missing dependency, version mismatch.
 
-- [ ] **6.2 ScriptRuntime interface and host API definition**
+- [x] **6.2 ScriptRuntime interface and host API definition**
   - Files: `src/modules/ScriptRuntime.zig`, `src/modules/host_api.zig`, `doc/HOST_API.md`.
   - Do: define the `ScriptRuntime` interface (load module, deliver events, tick budget, memory limit). Define the host API **once** in a single canonical description from which a runtime derives bindings. Start small: logging, cvar read, entity create/destroy, component get/set for approved components, event subscribe, timers.
   - Done when: a fake in-test runtime implements the interface and exercises the host API; the API is documented.
@@ -442,17 +442,20 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - ASK: confirm Lua vs Luau and how it is built.
   - Do: implement `ScriptRuntime` for Lua; load a module's entry script through the VFS; bind the host API functions.
   - Do: read the entry script at `/modules/<id>/<entry>` (`ModuleManager.private_mount_root`), where no other module can shadow it. Errors are caught and reported, never crash the host.
+  - Do: bind every entry of `host_api.functions` by name through `host_api.call`, raise its errors with `host_api.errorMessage`, and free a callback argument when the host function returns an error.
   - Done when: a test script logs, reads a cvar, and creates an entity through the host API; a script error is reported cleanly.
 
 - [ ] **6.4 Lua runtime: sandbox and limits**
   - Files: `src/modules/lua/Sandbox.zig`.
   - Do: expose only what the host API provides (no `os`, `io`, `package`, `debug`, `load`, `dofile`, `require`; provide our own `require` that resolves inside the module only). Instruction count and memory limits.
+  - Do: count what a module makes through the host API (entities, timers, event handlers) against its limits, so it cannot exhaust host memory through `Host`.
   - Done when: tests prove a script cannot reach the filesystem or OS, an infinite loop is stopped by the budget, and a memory bomb is stopped.
 
 - [ ] **6.5 Module events and game hooks**
   - Files: `src/modules/Events.zig`, `src/sim/events.zig`.
   - Do: the sim emits events (player spawned, damaged, tick, round start, etc.) through the module system; modules register handlers and create entities/components. Scripts run on the server; note which hooks the client may run later but do not build client scripting.
   - Do: have the dedicated server and `LocalServer` scan the game's and the user's module folders with `ModuleManager.scanDirectory`, resolve the modules the server config names, and mount them.
+  - Do: add the sim's events to `host_api.Event` (with their arguments in `doc/HOST_API.md`), and call `Host.tick` after each world tick on the server.
   - Done when: a tiny test module reacts to events and spawns an entity visible to clients.
 
 - [ ] **6.6 Module verification at connect**

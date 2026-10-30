@@ -1,0 +1,452 @@
+//! What the host API acts on for the server's loaded modules: the world and
+//! cvars it reads and changes, and the event handlers and timers scripts
+//! registered, run once per tick.
+
+const std = @import("std");
+const core = @import("core");
+const sim = @import("sim");
+const log = core.log;
+const CvarRegistry = core.CvarRegistry;
+const Vec3 = core.math.Vec3;
+const Manifest = @import("Manifest.zig");
+const ScriptRuntime = @import("ScriptRuntime.zig");
+const host_api = @import("host_api.zig");
+const Callback = host_api.Callback;
+const Caller = host_api.Caller;
+const Event = host_api.Event;
+
+/// Borrows the world and cvars, which must outlive it; owns the handler and
+/// timer lists. Not thread-safe: use it from the server's tick thread.
+const Host = @This();
+
+const Subscription = struct {
+    caller: Caller,
+    event: Event,
+    callback: Callback,
+};
+
+const Timer = struct {
+    id: i64,
+    caller: Caller,
+    /// The `ticks` value on which it fires.
+    fire_tick: u64,
+    callback: Callback,
+};
+
+gpa: std.mem.Allocator,
+world: *sim.World,
+cvars: *const CvarRegistry,
+/// Every runtime a module was loaded with, each once.
+runtimes: std.ArrayList(ScriptRuntime) = .empty,
+subscriptions: std.ArrayList(Subscription) = .empty,
+/// Ordered by `fire_tick`, then by start order.
+timers: std.ArrayList(Timer) = .empty,
+next_timer_id: i64 = 1,
+/// Calls of `tick` so far.
+ticks: u64 = 0,
+
+/// Starts with no modules, handlers, or timers.
+pub fn init(gpa: std.mem.Allocator, world: *sim.World, cvars: *const CvarRegistry) Host {
+    return .{ .gpa = gpa, .world = world, .cvars = cvars };
+}
+
+/// Drops the handlers and timers without releasing their callbacks: the
+/// runtimes free those when they are destroyed, after the host.
+pub fn deinit(host: *Host) void {
+    host.runtimes.deinit(host.gpa);
+    host.subscriptions.deinit(host.gpa);
+    host.timers.deinit(host.gpa);
+}
+
+/// Runs the module's entry script in `runtime`; see `ScriptRuntime.load`.
+pub fn loadModule(host: *Host, runtime: ScriptRuntime, manifest: *const Manifest) ScriptRuntime.LoadError!void {
+    for (host.runtimes.items) |known| {
+        if (known.eql(runtime)) break;
+    } else try host.runtimes.append(host.gpa, runtime);
+    try runtime.load(host, manifest);
+}
+
+/// Runs one tick of scripts: refills the runtimes' budgets, fires the timers
+/// due, then the `tick` handlers. Call once per world tick. A failing
+/// callback is reported by its runtime and does not stop the others.
+pub fn tick(host: *Host) void {
+    host.ticks += 1;
+    for (host.runtimes.items) |runtime| runtime.beginTick();
+    while (host.timers.items.len > 0 and host.timers.items[0].fire_tick <= host.ticks) {
+        const timer = host.timers.orderedRemove(0);
+        runCallback(timer.caller, timer.callback, &.{});
+        timer.caller.runtime.release(timer.callback);
+    }
+    host.dispatch(.tick, &.{});
+}
+
+/// Calls every handler of `event` with `args`, in subscription order.
+/// Handlers subscribed during the dispatch first run on the next one.
+pub fn dispatch(host: *Host, event: Event, args: []const host_api.Value) void {
+    const count = host.subscriptions.items.len;
+    for (0..count) |i| {
+        const subscription = host.subscriptions.items[i];
+        if (subscription.event == event) runCallback(subscription.caller, subscription.callback, args);
+    }
+}
+
+fn runCallback(caller: Caller, callback: Callback, args: []const host_api.Value) void {
+    // The runtime has logged the failure with the module id; one module's
+    // broken handler must not stop the rest of the tick.
+    caller.runtime.call(callback, args) catch {};
+}
+
+/// Registers `callback` as a handler of `event`; see `event_subscribe`.
+pub fn subscribe(host: *Host, caller: Caller, event: Event, callback: Callback) error{OutOfMemory}!void {
+    try host.subscriptions.append(host.gpa, .{ .caller = caller, .event = event, .callback = callback });
+}
+
+/// Schedules `callback` for the first tick at least `delay_seconds` from
+/// now, and at least one tick ahead; returns the timer's id.
+pub fn startTimer(host: *Host, caller: Caller, delay_seconds: f64, callback: Callback) error{OutOfMemory}!i64 {
+    std.debug.assert(delay_seconds >= 0 and delay_seconds <= host_api.timer_delay_seconds_max);
+    const tick_rate: f64 = @floatFromInt(host.world.tick_rate_hz);
+    const delay_ticks: u64 = @intFromFloat(@max(1, @ceil(delay_seconds * tick_rate)));
+    const timer: Timer = .{
+        .id = host.next_timer_id,
+        .caller = caller,
+        .fire_tick = host.ticks + delay_ticks,
+        .callback = callback,
+    };
+    const index = for (host.timers.items, 0..) |other, i| {
+        if (other.fire_tick > timer.fire_tick) break i;
+    } else host.timers.items.len;
+    try host.timers.insert(host.gpa, index, timer);
+    host.next_timer_id += 1;
+    return timer.id;
+}
+
+/// Stops the caller's module's timer `id`; another module's timer, or one
+/// that already fired, is left alone.
+pub fn cancelTimer(host: *Host, caller: Caller, id: i64) void {
+    for (host.timers.items, 0..) |timer, i| {
+        if (timer.id == id and std.mem.eql(u8, timer.caller.module_id, caller.module_id)) {
+            _ = host.timers.orderedRemove(i);
+            timer.caller.runtime.release(timer.callback);
+            return;
+        }
+    }
+}
+
+const testing = std.testing;
+
+/// A runtime whose "scripts" are Zig functions: each module's entry is a
+/// `Script` that calls the host API by name, the way a real binding does,
+/// and callbacks are indices into its list of handlers.
+const FakeRuntime = struct {
+    host: ?*Host = null,
+    module_id: []const u8 = "",
+    scripts: []const Script,
+    handlers: std.ArrayList(Handler) = .empty,
+    released: usize = 0,
+    calls: usize = 0,
+
+    const Script = struct {
+        module_id: []const u8,
+        entry: *const fn (fake: *FakeRuntime) anyerror!void,
+    };
+
+    const Handler = *const fn (fake: *FakeRuntime, args: []const host_api.Value) anyerror!void;
+
+    fn deinit(fake: *FakeRuntime) void {
+        fake.handlers.deinit(testing.allocator);
+    }
+
+    fn runtime(fake: *FakeRuntime) ScriptRuntime {
+        return .{ .ptr = fake, .vtable = &.{ .load = load, .call = call, .release = release, .beginTick = beginTick } };
+    }
+
+    fn invoke(fake: *FakeRuntime, name: []const u8, args: []const host_api.Value) host_api.Error!?host_api.Value {
+        const function = host_api.find(name) orelse unreachable; // tests name real functions
+        return host_api.call(function, fake.host.?, .{ .module_id = fake.module_id, .runtime = fake.runtime() }, args);
+    }
+
+    fn callback(fake: *FakeRuntime, handler: Handler) !host_api.Value {
+        try fake.handlers.append(testing.allocator, handler);
+        return .{ .callback = @fromBackingInt(@intCast(fake.handlers.items.len - 1)) };
+    }
+
+    fn load(ptr: *anyopaque, host: *Host, manifest: *const Manifest) ScriptRuntime.LoadError!void {
+        const fake: *FakeRuntime = @ptrCast(@alignCast(ptr));
+        fake.host = host;
+        fake.module_id = manifest.id;
+        for (fake.scripts) |script| {
+            if (std.mem.eql(u8, script.module_id, manifest.id)) {
+                script.entry(fake) catch return error.ScriptFailed;
+                return;
+            }
+        }
+        return error.ScriptFailed;
+    }
+
+    fn call(ptr: *anyopaque, cb: Callback, args: []const host_api.Value) ScriptRuntime.CallError!void {
+        const fake: *FakeRuntime = @ptrCast(@alignCast(ptr));
+        fake.calls += 1;
+        fake.handlers.items[@backingInt(cb)](fake, args) catch return error.ScriptFailed;
+    }
+
+    fn release(ptr: *anyopaque, cb: Callback) void {
+        const fake: *FakeRuntime = @ptrCast(@alignCast(ptr));
+        _ = cb;
+        fake.released += 1;
+    }
+
+    fn beginTick(ptr: *anyopaque) void {
+        _ = ptr;
+    }
+};
+
+const TestSetup = struct {
+    world: sim.World,
+    cvars: CvarRegistry,
+    host: Host,
+
+    fn init(setup: *TestSetup) !void {
+        setup.world = try .init(testing.allocator, .{ .tick_rate_hz = 64, .max_players = 2 });
+        setup.cvars = .init(testing.allocator);
+        try setup.cvars.registerEngineCvars();
+        setup.host = .init(testing.allocator, &setup.world, &setup.cvars);
+    }
+
+    fn deinit(setup: *TestSetup) void {
+        setup.host.deinit();
+        setup.cvars.deinit();
+        setup.world.deinit();
+    }
+
+    fn manifest(id: []const u8) !Manifest {
+        var buffer: [256]u8 = undefined;
+        const text = try std.fmt.bufPrint(&buffer, ".{{ .manifest_version = 1, .id = \"{s}\", .version = \"1.0.0\", .engine_api_version = 1 }}", .{id});
+        return Manifest.parse(testing.allocator, text, "test");
+    }
+};
+
+test "a script logs, reads cvars, and creates and moves an entity through the host API" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    var manifest = try TestSetup.manifest("spawner");
+    defer manifest.deinit();
+
+    const script = struct {
+        var created: sim.Entity = undefined;
+
+        fn entry(fake: *FakeRuntime) !void {
+            _ = try fake.invoke("log_info", &.{.{ .string = "hello" }});
+            const rate = (try fake.invoke("cvar_get", &.{.{ .string = "sv_tick_rate" }})).?;
+            try testing.expectEqual(128, rate.integer);
+            const cheats = (try fake.invoke("cvar_get", &.{.{ .string = "sv_cheats" }})).?;
+            try testing.expect(!cheats.boolean);
+            try testing.expectError(error.UnknownCvar, fake.invoke("cvar_get", &.{.{ .string = "no_such_cvar" }}));
+
+            created = (try fake.invoke("entity_create", &.{})).?.entity;
+            try testing.expectEqual(null, try fake.invoke("entity_position", &.{.{ .entity = created }}));
+            const spot: Vec3 = .{ .x = 1, .y = 2, .z = 3 };
+            _ = try fake.invoke("entity_set_position", &.{ .{ .entity = created }, .{ .vec3 = spot } });
+            try testing.expectEqual(spot, (try fake.invoke("entity_position", &.{.{ .entity = created }})).?.vec3);
+        }
+    };
+    var fake: FakeRuntime = .{ .scripts = &.{.{ .module_id = "spawner", .entry = script.entry }} };
+    defer fake.deinit();
+
+    try setup.host.loadModule(fake.runtime(), &manifest);
+    const state = setup.world.ecs.get(script.created, .player_state).?;
+    try testing.expectEqual(3, state.position.z);
+    try testing.expect(!setup.world.ecs.has(script.created, .player));
+}
+
+test "arguments that do not match the function's params are refused" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    var manifest = try TestSetup.manifest("bad_args");
+    defer manifest.deinit();
+
+    const script = struct {
+        fn entry(fake: *FakeRuntime) !void {
+            try testing.expectError(error.WrongArguments, fake.invoke("log_info", &.{}));
+            try testing.expectError(error.WrongArguments, fake.invoke("log_info", &.{.{ .integer = 3 }}));
+            try testing.expectError(error.WrongArguments, fake.invoke("timer_start", &.{ .{ .integer = 1 }, .{ .string = "f" } }));
+            try testing.expectError(error.WrongArguments, fake.invoke("entity_create", &.{.{ .boolean = true }}));
+        }
+    };
+    var fake: FakeRuntime = .{ .scripts = &.{.{ .module_id = "bad_args", .entry = script.entry }} };
+    defer fake.deinit();
+    try setup.host.loadModule(fake.runtime(), &manifest);
+}
+
+test "stale entities and players' entities are handled, not crashed on" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    var manifest = try TestSetup.manifest("destroyer");
+    defer manifest.deinit();
+    const player = try setup.world.addPlayer();
+
+    const script = struct {
+        var player_entity: sim.Entity = undefined;
+
+        fn entry(fake: *FakeRuntime) !void {
+            const entity = (try fake.invoke("entity_create", &.{})).?.entity;
+            _ = try fake.invoke("entity_destroy", &.{.{ .entity = entity }});
+            _ = try fake.invoke("entity_destroy", &.{.{ .entity = entity }});
+            try testing.expect(!(try fake.invoke("entity_alive", &.{.{ .entity = entity }})).?.boolean);
+            try testing.expectEqual(null, try fake.invoke("entity_velocity", &.{.{ .entity = entity }}));
+            try testing.expectError(error.StaleEntity, fake.invoke("entity_set_velocity", &.{ .{ .entity = entity }, .{ .vec3 = .zero } }));
+
+            try testing.expectError(error.PlayerEntity, fake.invoke("entity_destroy", &.{.{ .entity = player_entity }}));
+            const fast: Vec3 = .{ .x = 0, .y = 0, .z = 9 };
+            _ = try fake.invoke("entity_set_velocity", &.{ .{ .entity = player_entity }, .{ .vec3 = fast } });
+        }
+    };
+    script.player_entity = setup.world.players[player].?.entity;
+    var fake: FakeRuntime = .{ .scripts = &.{.{ .module_id = "destroyer", .entry = script.entry }} };
+    defer fake.deinit();
+
+    try setup.host.loadModule(fake.runtime(), &manifest);
+    try testing.expect(setup.world.ecs.isAlive(script.player_entity));
+    try testing.expectEqual(9, setup.world.ecs.get(script.player_entity, .player_state).?.velocity.z);
+}
+
+test "timers fire once on the first tick at least their delay away, in due order, and can be cancelled" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    var manifest = try TestSetup.manifest("timers");
+    defer manifest.deinit();
+
+    const script = struct {
+        var fired: std.ArrayList(u8) = .empty;
+
+        fn entry(fake: *FakeRuntime) !void {
+            // At 64 Hz: 0 s -> tick 1, 0.02 s (1.28 ticks) -> tick 2, 1/64 s -> tick 1.
+            _ = try fake.invoke("timer_start", &.{ .{ .number = 0.02 }, try fake.callback(fireB) });
+            _ = try fake.invoke("timer_start", &.{ .{ .number = 0 }, try fake.callback(fireA) });
+            const cancelled = (try fake.invoke("timer_start", &.{ .{ .number = 1.0 / 64.0 }, try fake.callback(fireC) })).?;
+            _ = try fake.invoke("timer_cancel", &.{cancelled});
+            _ = try fake.invoke("timer_cancel", &.{cancelled});
+            try testing.expectError(error.InvalidTimerDelay, fake.invoke("timer_start", &.{ .{ .number = -1 }, try fake.callback(fireC) }));
+            try testing.expectError(error.InvalidTimerDelay, fake.invoke("timer_start", &.{ .{ .number = std.math.nan(f64) }, try fake.callback(fireC) }));
+            try testing.expectError(error.InvalidTimerDelay, fake.invoke("timer_start", &.{ .{ .number = 1e300 }, try fake.callback(fireC) }));
+        }
+
+        fn fireA(fake: *FakeRuntime, args: []const host_api.Value) !void {
+            _ = fake;
+            _ = args;
+            try fired.append(testing.allocator, 'a');
+        }
+
+        fn fireB(fake: *FakeRuntime, args: []const host_api.Value) !void {
+            _ = fake;
+            _ = args;
+            try fired.append(testing.allocator, 'b');
+        }
+
+        fn fireC(fake: *FakeRuntime, args: []const host_api.Value) !void {
+            _ = fake;
+            _ = args;
+            try fired.append(testing.allocator, 'c');
+        }
+    };
+    defer script.fired.deinit(testing.allocator);
+    var fake: FakeRuntime = .{ .scripts = &.{.{ .module_id = "timers", .entry = script.entry }} };
+    defer fake.deinit();
+
+    try setup.host.loadModule(fake.runtime(), &manifest);
+    setup.host.tick();
+    try testing.expectEqualStrings("a", script.fired.items);
+    setup.host.tick();
+    try testing.expectEqualStrings("ab", script.fired.items);
+    for (0..10) |_| setup.host.tick();
+    try testing.expectEqualStrings("ab", script.fired.items);
+    try testing.expectEqual(3, fake.released);
+}
+
+test "a module cannot cancel another module's timer" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    var owner_manifest = try TestSetup.manifest("owner");
+    defer owner_manifest.deinit();
+    var other_manifest = try TestSetup.manifest("other");
+    defer other_manifest.deinit();
+
+    const scripts = struct {
+        var timer: host_api.Value = undefined;
+
+        fn owner(fake: *FakeRuntime) !void {
+            timer = (try fake.invoke("timer_start", &.{ .{ .number = 0 }, try fake.callback(ignore) })).?;
+        }
+
+        fn other(fake: *FakeRuntime) !void {
+            _ = try fake.invoke("timer_cancel", &.{timer});
+        }
+
+        fn ignore(fake: *FakeRuntime, args: []const host_api.Value) !void {
+            _ = fake;
+            _ = args;
+        }
+    };
+    var fake: FakeRuntime = .{ .scripts = &.{
+        .{ .module_id = "owner", .entry = scripts.owner },
+        .{ .module_id = "other", .entry = scripts.other },
+    } };
+    defer fake.deinit();
+
+    try setup.host.loadModule(fake.runtime(), &owner_manifest);
+    try setup.host.loadModule(fake.runtime(), &other_manifest);
+    setup.host.tick();
+    try testing.expectEqual(1, fake.calls);
+}
+
+test "tick handlers run every tick, a failing one does not stop the rest, and new ones start next tick" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    var manifest = try TestSetup.manifest("ticker");
+    defer manifest.deinit();
+
+    const script = struct {
+        var ticks: u32 = 0;
+        var late_ticks: u32 = 0;
+
+        fn entry(fake: *FakeRuntime) !void {
+            _ = try fake.invoke("event_subscribe", &.{ .{ .string = "tick" }, try fake.callback(broken) });
+            _ = try fake.invoke("event_subscribe", &.{ .{ .string = "tick" }, try fake.callback(onTick) });
+            try testing.expectError(error.UnknownEvent, fake.invoke("event_subscribe", &.{ .{ .string = "nope" }, try fake.callback(onTick) }));
+        }
+
+        fn broken(fake: *FakeRuntime, args: []const host_api.Value) !void {
+            _ = fake;
+            _ = args;
+            return error.ScriptError;
+        }
+
+        fn onTick(fake: *FakeRuntime, args: []const host_api.Value) !void {
+            ticks += 1;
+            if (ticks == 1) _ = try fake.invoke("event_subscribe", &.{ .{ .string = "tick" }, try fake.callback(lateTick) });
+            try testing.expectEqual(0, args.len);
+        }
+
+        fn lateTick(fake: *FakeRuntime, args: []const host_api.Value) !void {
+            _ = fake;
+            _ = args;
+            late_ticks += 1;
+        }
+    };
+    var fake: FakeRuntime = .{ .scripts = &.{.{ .module_id = "ticker", .entry = script.entry }} };
+    defer fake.deinit();
+
+    try setup.host.loadModule(fake.runtime(), &manifest);
+    setup.host.tick();
+    try testing.expectEqual(1, script.ticks);
+    try testing.expectEqual(0, script.late_ticks);
+    for (0..4) |_| setup.host.tick();
+    try testing.expectEqual(5, script.ticks);
+    try testing.expectEqual(4, script.late_ticks);
+}

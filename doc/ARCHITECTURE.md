@@ -171,6 +171,8 @@ ScriptRuntime (interface)
   - enforce sandbox (no filesystem, no network, no OS access, instruction/memory limits)
 ```
 
+- `modules.ScriptRuntime` is the interface (`load`, `call`, `release`, `beginTick`, and the `Limits` every runtime enforces). `modules.host_api.functions` is the one host API table: name, typed parameters, result, and implementation; a runtime binds every entry by name and passes converted arguments to `host_api.call`. `modules.Host` holds what the API acts on (the `World`, the cvars) and the scripts' event handlers and timers, run by `Host.tick` once per world tick. Module authors read `doc/HOST_API.md`.
+
 Lua is the first implementation. A WASM implementation (which also covers Zig-compiled mods and other languages) is planned later. Language bindings are derived from a single host API description so they cannot drift.
 
 ## Assets and maps
