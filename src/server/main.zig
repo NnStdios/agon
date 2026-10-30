@@ -3,7 +3,7 @@ const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
 const net = @import("net");
-const Server = @import("Server.zig");
+const Server = @import("game_server").Server;
 const ConsoleInput = @import("ConsoleInput.zig");
 const TickClock = @import("TickClock.zig");
 const identity_file = @import("identity_file.zig");
@@ -17,6 +17,7 @@ comptime {
     _ = @import("sim");
     _ = @import("net");
     _ = @import("modules");
+    _ = @import("game_server");
 }
 
 /// The folder, under the working directory, the server writes its files to.
@@ -236,10 +237,6 @@ fn randomSeed(io: std.Io) u64 {
 }
 
 test {
-    _ = Server;
-    _ = @import("InputReceiver.zig");
-    _ = @import("prediction_tests.zig");
-    _ = @import("interpolation_tests.zig");
     _ = ConsoleInput;
     _ = TickClock;
     _ = identity_file;

@@ -17,6 +17,7 @@ const layers = [_]LayerSpec{
     .{ .name = "sim", .below = &.{ "core", "physics" } },
     .{ .name = "net", .below = &.{ "core", "sim" } },
     .{ .name = "modules", .below = &.{ "core", "sim" } },
+    .{ .name = "game_server", .below = &.{ "core", "physics", "sim", "net" } },
     .{ .name = "platform", .below = &.{"core"}, .shared = false },
     .{ .name = "renderer", .below = &.{ "core", "platform" }, .shared = false },
     .{ .name = "ui", .below = &.{ "core", "renderer" }, .shared = false },

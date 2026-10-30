@@ -27,6 +27,7 @@ comptime {
     _ = @import("sim");
     _ = @import("net");
     _ = @import("modules");
+    _ = @import("game_server");
     _ = @import("platform");
     _ = @import("renderer");
     _ = @import("ui");
