@@ -9,6 +9,7 @@ const Bindings = @import("Bindings.zig");
 const Camera = @import("Camera.zig");
 const LocalPlayer = @import("LocalPlayer.zig");
 const PlayerInput = @import("PlayerInput.zig");
+const StatsOverlay = @import("StatsOverlay.zig");
 const TestLevel = @import("TestLevel.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
@@ -151,6 +152,7 @@ pub fn main(init: std.process.Init) u8 {
     defer events.deinit(gpa);
     var accumulator = TickAccumulator.init(tickRate(&cvars), max_catch_up_ticks);
     var rate_log = TickRateLog{};
+    var stats: StatsOverlay = .{};
     var clock = platform.Clock.init();
     var text_input = false;
     var player = LocalPlayer.spawn(TestLevel.spawn_position);
@@ -204,6 +206,7 @@ pub fn main(init: std.process.Init) u8 {
             rate_log.ticks += 1;
         }
         rate_log.frame(elapsed_ns);
+        stats.record(elapsed_ns, step.ticks);
         if (system_fonts.poll()) |found| {
             font_id = addSystemFont(&system_face, &fonts, found) orelse font_id;
             layout.face = font_id;
@@ -230,6 +233,7 @@ pub fn main(init: std.process.Init) u8 {
             .settings_closed => saveSettings(&vfs, &cvars, &bindings),
             .quit => quit = true,
         }
+        if (boolCvar(&cvars, "hud_stats")) stats.declare(&layout, player.current);
         console.declare(&layout, bundled_id);
         layout.end(&draw_list, &gfx, &glyphs) catch |err| {
             core.log.err(.client, "drawing the UI failed: {t}", .{err});
@@ -334,6 +338,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try ui.Console.registerCvars(cvars);
     try sim.MovementParams.registerCvars(cvars, .{});
     try Camera.registerCvars(cvars);
+    try StatsOverlay.registerCvars(cvars);
     _ = try cvars.register(.{
         .name = "mouse_capture",
         .description = "Hide the cursor and turn the view with raw mouse motion while the console is closed",
@@ -529,6 +534,7 @@ test {
     _ = Camera;
     _ = LocalPlayer;
     _ = PlayerInput;
+    _ = StatsOverlay;
     _ = TestLevel;
     _ = TickAccumulator;
     _ = UiInput;

@@ -286,7 +286,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: load the saved `window_mode`, `window_width`, and `window_height` before creating the window and open it in that mode, so a fullscreen setting does not first show a windowed frame (the client applies them on the first loop frame today).
   - Done when: settings and binds persist across restarts; tests: a save and load round trip, defaults left out, and a failed write keeping the old file.
 
-- [ ] **4B.6 Stats overlay**
+- [x] **4B.6 Stats overlay**
   - Files: `src/client/StatsOverlay.zig`.
   - Do: a corner overlay toggled by a client cvar named per `doc/CVARS.md`, and in the Other tab: frames per second, frame time, tick rate, the player's horizontal speed in m/s, position, and whether they are on the ground. Speed is what shows a bunnyhop or ground-strafe chain working.
   - Done when: the overlay shows and hides from the menu and the console, and adds no visible frame time.

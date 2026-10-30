@@ -14,7 +14,7 @@ A name should tell a player what it does without looking it up.
   `sv_air_acceleration`, `sv_crouch_down_seconds`, `sv_landing_slowdown_max`.
 - **Prefix:** `sv_` for server-owned values every client must match
   (movement, tick rate); the rest are named after what they belong to
-  (`mouse_`, `window_`, `content_`, `render_`, `console_`). Commands have no prefix.
+  (`mouse_`, `window_`, `content_`, `render_`, `console_`, `hud_`). Commands have no prefix.
 - **Full words:** `acceleration`, not `accel`; `crouch`, not `ducktap`. The
   common short words `min`, `max`, and `sv` are fine.
 - **Limits go last:** `move_speed_max`, `slope_degrees_max`, `edge_friction_drop_min`.
@@ -101,6 +101,7 @@ the server's values.
 | `content_scale_resolution` | 0 | 0 draws sharp at window resolution, 1 draws at the content size and scales it |
 | `content_scale_filter` | 1 | Filter for `content_scale_resolution 1`: 0 nearest, 1 linear |
 | `render_vsync` | on | Wait for the display before showing each frame (no tearing); off shows frames at once (mailbox, else immediate) |
+| `hud_stats` | off | Show frame rate, frame time, tick rate, and the player's speed, position, and ground contact in a corner |
 | `console_log_level` | 1 | Lowest log level the console shows: 0 debug, 1 info, 2 warn, 3 error |
 
 ## Commands

@@ -43,6 +43,19 @@ pub const Box = struct {
     corner_radius: f32 = 0,
     border_color: Color = .{ 0, 0, 0, 0 },
     border_width: u16 = 0,
+    /// Lifts the box out of its parent's layout and pins it to the screen;
+    /// null lays it out in its parent.
+    floating: ?Floating = null,
+};
+
+/// Where a floating box sits. The pointer passes through it to what is below.
+pub const Floating = struct {
+    /// The screen point the box is pinned to, by the same point of its own: `.right_top` sits in the top right corner.
+    anchor: zclay.FloatingAttachPointType,
+    /// Pixels from `anchor`, +X right, +Y down.
+    offset: [2]f32 = .{ 0, 0 },
+    /// Higher draws on top; the console is 100.
+    z_index: i16 = 0,
 };
 
 /// Opens a box; the returned function, called with a block of children,
@@ -69,6 +82,13 @@ pub fn declaration(options: Box) zclay.ElementDeclaration {
         .border = .{ .color = options.border_color, .width = .outside(options.border_width) },
     };
     if (options.id) |id| result.id = id.element();
+    if (options.floating) |floating| result.floating = .{
+        .attach_to = .to_root,
+        .attach_points = .{ .element = floating.anchor, .parent = floating.anchor },
+        .offset = .{ .x = floating.offset[0], .y = floating.offset[1] },
+        .z_index = floating.z_index,
+        .pointer_capture_mode = .passthrough,
+    };
     return result;
 }
 

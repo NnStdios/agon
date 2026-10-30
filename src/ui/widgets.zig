@@ -8,6 +8,8 @@ const layout = @import("widgets/layout.zig");
 pub const Size = layout.Size;
 /// A container's direction, size, spacing, and look.
 pub const Box = layout.Box;
+/// Where a floating box is pinned on the screen.
+pub const Floating = layout.Floating;
 pub const TextStyle = layout.TextStyle;
 /// Opens a container: `box(.{...})({ children })`.
 pub const box = layout.box;
