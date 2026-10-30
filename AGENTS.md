@@ -33,7 +33,7 @@ Read `doc/ARCHITECTURE.md` before touching anything structural. Read `TODO.md` t
 6. **Do not ask the human about things you can verify yourself** (APIs, compile errors, test failures). Ask about design choices, dependencies, and anything marked `ASK` in the TODO.
 7. **Do not invent features.** Implement what the step says. If you notice something worth doing, add a short note under "Notes for the human" in your final report, not in code.
 8. **Plan first for big steps.** If a step is marked `PLAN FIRST` in `TODO.md`, or you find it will touch more than about five files, post a short plan (files to create or change, key types, order of work) and wait for the human's go-ahead before writing code.
-9. **Small follow-ups go into `TODO.md`, not the report.** When your work leaves a small concrete task for later (debug logging to remove, a stopgap to replace, a cleanup a later step makes possible), add it as one line to the `Do:` of the future step where it belongs, so the agent doing that step does it then. Write it as a plain task; do not label it temporary. Report only what needs the human: questions, design concerns, and bugs or missing bindings in dependencies (verify those fully before reporting).
+9. **Small follow-ups go into `TODO.md`, not the report.** When your work leaves a small concrete task for later (debug logging to remove, a stopgap to replace, a cleanup a later step makes possible), add it as one line to the `Do:` of the future step where it belongs, so the agent doing that step does it then. Write it as a plain task; do not label it temporary. Report only what needs the human: questions, design concerns, and bugs or missing bindings in dependencies (verify those fully before reporting, and add each as an unticked item under its project in `UPSTREAM.md`).
 10. **Plain ASCII only.** Code, comments, docs, commit messages, and `TODO.md` use plain ASCII characters: `-` (never an em or en dash, or a Unicode minus), `*` (never a multiplication sign), `->`, `<=`, `>=`, `+/-`, `^2`, `deg`, `pi`. Write non-ASCII test data with `\u{...}` escapes. The only exceptions are the human's own text that is non-ASCII on purpose (the Greek in `README.md` and `src/ui/TestScreen.zig`). Before committing, check with `git diff --cached | grep -P '[^\x00-\x7F]'`.
 
 ## Reading documentation and large files
@@ -168,4 +168,5 @@ When a file degrades mid-session - fragmented edits, stale compiler errors, read
 | `doc/ARCHITECTURE.md` | Module layout, layering rules, key decisions. |
 | `doc/CVARS.md` | Every cvar and command with its default, and the naming scheme. |
 | `doc/ZIG_NOTES.md` | Zig 0.17 gotchas. Read before coding, append when you learn something. |
+| `UPSTREAM.md` | Bugs found in dependencies, to report to their projects. |
 | `CONTRIBUTING.md` | How human contributors and their agents work on this repo. |
