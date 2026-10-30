@@ -112,7 +112,7 @@ test "singleplayer connects over the loopback network, walks, and follows a chan
     try net.net_cvars.registerShared(&cvars);
     try net.net_cvars.registerClient(&cvars);
     try modules.ServerScripts.registerCvars(&cvars);
-    var map = try sim.TestLevel.buildMap(testing.allocator);
+    var map = try sim.Map.flatFloor(testing.allocator, 16);
     defer map.deinit();
     var local: LocalServer = undefined;
     try local.init(testing.allocator, testing.io, &map, .zero, &cvars, &.{});
@@ -122,7 +122,7 @@ test "singleplayer connects over the loopback network, walks, and follows a chan
 
     const tick_ns = std.time.ns_per_s / 128;
     var now_ns: i64 = 0;
-    const forward: sim.InputCommand = .{ .forward = 127, .yaw = sim.InputCommand.yawFromRadians(sim.TestLevel.spawn_yaw) };
+    const forward: sim.InputCommand = .{ .forward = 127, .yaw = sim.InputCommand.yawFromRadians(map.spawn().yaw) };
     for (0..256) |_| {
         const now: Timestamp = .{ .nanoseconds = now_ns };
         try local.step(now);
@@ -132,7 +132,7 @@ test "singleplayer connects over the loopback network, walks, and follows a chan
     }
     try testing.expectEqual(.connected, session.connection.phase);
     const predicted = session.prediction.?.current.position;
-    try testing.expect(predicted.z > sim.TestLevel.spawn_position.z + 3);
+    try testing.expect(predicted.z > map.spawn().position.z + 3);
     const id = session.playerId().?;
     const on_server = local.server.world.ecs.get(local.server.world.players[id].?.entity, .player_state).?.position;
     // The client runs a few commands ahead of the server.

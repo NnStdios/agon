@@ -484,7 +484,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: measure `net.LineOfSight` on a loaded map with 32 players in a release build (in Debug on the test level it costs about 43 ms per tick, almost all in hidden pairs at up to 45 rays each); if it is over about 1 ms per tick, recheck hidden pairs only every few ticks and add that interval to the lookahead, or replace it with precomputed visibility behind `net.Interest`.
   - Done when: round-trip tests (including a bad version number and truncated data); a hand-built map file loads in the playground.
 
-- [ ] **7.3 assetc: Blender map conversion**
+- [x] **7.3 assetc: Blender map conversion**
   - Files: `tools/assetc/map_import.zig`, `doc/MAPS.md`.
   - Do: convert a Blender-exported GLB map into the packed map format: render mesh, collision mesh, entities from custom properties. Document the Blender export conventions (naming, custom properties, collision mesh marking) in `doc/MAPS.md`. glTF is right-handed (Y up, asset front +Z); importing into our left-handed world reflects - negate X on positions/normals/translations, quaternions `(x,y,z,w) -> (x,-y,-z,w)`, reverse winding (see `doc/ARCHITECTURE.md`). Verify the Blender exporter's Y-up output and the +Z front convention against the spec here.
   - Do: install converted maps under `zig-out/data/maps/` the way `installModels` in `build.zig` installs models, and once the Blender test map replaces it, remove `tools/mapgen`, `installTestMap`, and `TestLevel.toMap`/`buildMap` (keep `TestLevel` itself for the headless tests).
@@ -621,6 +621,7 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Files: `src/physics/CollisionWorld.zig`, `src/sim/movement/PlayerMover.zig`, a host API addition for collision rules (documented).
   - Do: players collide with each other as in CS: each player's box is in the sweep, at its pose for the tick being simulated (the client predicts against interpolated others).
   - Do: a per-server rule for who a player collides with: enemies, teammates, both, or neither. Build it as a general collision filter list (players, teams, grenades, rockets, props, movers) that modules can set, not a special case for players. Agree the cvar names with the human (`doc/CVARS.md`).
+  - Do: add map collision kinds as Boolean custom properties beside `no_collision`/`no_render` (e.g. `player_collision`: solid to players only, not drawn), carried per triangle in `map_format` so the filter and a later debug renderer can tell them apart; agree the names with the human and document them in `doc/MAPS.md`.
   - Done when: tests for each rule (enemies only, teammates only, both, neither), two players stopping each other head-on, and standing on another player's head.
 
 ---

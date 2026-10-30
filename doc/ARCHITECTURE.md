@@ -82,9 +82,9 @@ src/
 tools/
   assetc/      offline asset compiler (JPEG XL -> KTX2, glTF -> packed formats)
   shaderc/     build-time Slang -> SPIR-V compiler (zslang)
-  mapgen/      build-time writer of the hand-built test map
   bench/       benchmarks (`zig build bench -Doptimize=ReleaseFast`)
 shaders/       Slang shader sources
+maps/          map sources: Blender `.blend` files and their exported `.glb` (doc/MAPS.md)
 modules/       first-party game modules (same format community modules use)
 doc/
 ```
@@ -182,11 +182,11 @@ Lua 5.5 (built from source through the `zlua` binding) is the first implementati
 ## Assets and maps
 
 - Source art lives in the repo (PNG/JPEG now, JPEG XL later, glTF, WAV/OGG). The offline `assetc` tool converts to runtime formats (KTX2/BC7 with mips, packed models, packed maps). The runtime never links an image-source decoder or glTF parser.
-- `zig build` runs `assetc` over the sources listed in `build.zig` (`model_sources`) and installs each output under `zig-out/data/` at its source path with the packed extension (`assets/dev/test_model.glb` -> `data/assets/dev/test_model.agm`); `tools/mapgen` writes `sim.TestLevel` there as `maps/test_level.agmap`. The client and the dedicated server mount that folder (`core.built_data`, found beside the program's `bin` folder) over the game tree, so a converted asset sits beside its source in the VFS; its files may be up to 256 MiB.
+- `zig build` runs `assetc` over the sources listed in `build.zig` (`model_sources`) and installs each output under `zig-out/data/` at its source path with the packed extension (`assets/dev/test_model.glb` -> `data/assets/dev/test_model.agm`), and every map in `map_sources` the same way (`maps/test_level.glb` -> `data/maps/test_level.agmap`). The client and the dedicated server mount that folder (`core.built_data`, found beside the program's `bin` folder) over the game tree, so a converted asset sits beside its source in the VFS; its files may be up to 256 MiB.
 - Packed files share one layout (`core/packed_sections.zig`): magic, version, one element count per section, then the sections, little-endian with no padding.
 - Packed models (`core/model_format.zig`, `.agm`) hold meshes, materials, a parents-first node tree with each node's glTF custom properties as JSON, skins, and animations, already reflected into our frame; `decode` checks every index and range.
 - Packed maps (`core/map_format.zig`, `.agmap`) hold a render mesh (vertices with lightmap UVs and colours, split into surfaces by material and lightmap), a separate collision mesh, entities (class, position, rotation, custom properties as JSON), lights, and lightmap references. `sim.Map` loads `/maps/<name>.agmap` through the VFS and adds the whole collision mesh to its `CollisionWorld` as one `addMesh` (`castBox` checks mesh shapes one by one, with no bounds tree across them); players spawn at the first `player_spawn` entity. The client draws the render mesh in vertex colours until the world pass. Both the dedicated server and singleplayer run the map named `test_level`.
-- Maps are authored in Blender: render mesh (any concave geometry), separate collision mesh, entity markers via custom properties, baked lightmaps. Visibility data is designed with the server in mind.
+- Maps are authored in Blender with no add-ons and exported as GLB (`doc/MAPS.md`): mesh objects are drawn and solid, the `no_collision` and `no_render` custom properties split the two, and empties with a `class` property are entities. `assetc map` (`tools/assetc/map_import.zig`) bakes each node's world transform in and reflects it, merges each material's triangles into one surface, and welds the collision mesh. `maps/test_level.blend` matches `sim.TestLevel`, which headless tests use. Baked lightmaps come later. Visibility data is designed with the server in mind.
 - Release builds read packed, memory-mapped files. Development reads loose files through the same VFS.
 
 ## Rendering

@@ -40,7 +40,7 @@ pub const Hitscan = @import("Hitscan.zig").Hitscan;
 /// A packed map loaded for play, with its collision world.
 pub const Map = @import("Map.zig");
 
-/// The hard-coded level: written as the `test_level` map at build time, and used by headless tests.
+/// The hard-coded level headless tests run on; `maps/test_level.blend` matches it.
 pub const TestLevel = @import("TestLevel.zig");
 
 test {

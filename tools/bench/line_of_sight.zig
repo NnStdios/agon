@@ -1,7 +1,8 @@
 //! Measures `net.LineOfSight` the way the server runs it: every tick, each
 //! of `player_count` players is the viewer for the whole snapshot. Players
-//! stand at random spots on the test level's packed map, moving at random
-//! ground velocities, and now and then move to a new spot. Run with `zig build bench -Doptimize=ReleaseFast`.
+//! stand at random spots on the packed map named on the command line
+//! (`zig build bench` passes the test map), moving at random ground
+//! velocities, and now and then move to a new spot. Run with `zig build bench -Doptimize=ReleaseFast`.
 
 const std = @import("std");
 const core = @import("core");
@@ -21,7 +22,14 @@ const placement_half_size = 15;
 
 pub fn main(init: std.process.Init) !u8 {
     const gpa = init.gpa;
-    var map = try sim.TestLevel.buildMap(gpa);
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    if (args.len != 2) {
+        std.debug.print("usage: bench_line_of_sight <map.agmap>\n", .{});
+        return 2;
+    }
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, args[1], gpa, .unlimited);
+    defer gpa.free(bytes);
+    var map = try sim.Map.fromData(gpa, try core.map_format.decode(gpa, bytes));
     defer map.deinit();
     const movement: sim.MovementParams = .{};
     var line_of_sight: net.LineOfSight = .{ .collision = &map.collision, .params = .{}, .tick_seconds = tick_seconds };

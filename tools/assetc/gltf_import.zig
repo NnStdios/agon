@@ -1,55 +1,40 @@
 //! glTF 2.0 (`.gltf` or `.glb`) to a packed `model_format.Model`: meshes,
-//! materials, the node tree with custom properties, skins, and animations.
-//!
-//! glTF is right-handed with +Y up and the asset front at +Z; our world is
-//! left-handed with the same up and front. A rotation cannot change
-//! handedness, so import reflects through the YZ plane: X is negated on
-//! points and directions, quaternions `(x, y, z, w)` become `(x, -y, -z, w)`,
-//! matrices `M` become `S * M * S` with `S = diag(-1, 1, 1)`, and triangles
-//! reverse their winding.
+//! materials, the node tree with custom properties, skins, and animations,
+//! reflected into our frame (see `gltf.zig`).
 
 const std = @import("std");
 const core = @import("core");
-const zmesh = @import("zmesh");
-const cgltf = zmesh.io.zcgltf;
-const meshopt = zmesh.opt;
+const gltf = @import("gltf.zig");
+const cgltf = gltf.cgltf;
 const format = core.model_format;
 const Model = format.Model;
 const Vec3 = core.math.Vec3;
 const Quat = core.math.Quat;
 const Mat4 = core.math.Mat4;
-
-/// Every failure first writes a line naming the cause to the diagnostics writer.
-pub const Error = error{ OutOfMemory, InvalidGltf, Unsupported, WriteFailed };
-
-/// meshoptimizer's recommended overdraw threshold: up to 5% worse vertex
-/// cache efficiency for less overdraw.
-const overdraw_threshold = 1.05;
+const Error = gltf.Error;
+const fail = gltf.fail;
+const unsupported = gltf.unsupported;
+const slice = gltf.slice;
+const indexOf = gltf.indexOf;
 
 /// Imports the glTF at `path`, whose external buffers are found beside it.
 /// Messages, including warnings for skipped data, go to `diagnostics`. The
 /// result's slices are owned by `allocator` (`Model.deinit`).
 pub fn importFile(allocator: std.mem.Allocator, path: [:0]const u8, diagnostics: *std.Io.Writer) Error!Model {
-    const options: cgltf.Options = .{};
-    const data = cgltf.parseFile(options, path) catch |err| return fail(diagnostics, "{s}: cannot parse: {t}", .{ path, err });
+    const data = try gltf.parseFile(path, diagnostics);
     defer cgltf.free(data);
-    cgltf.loadBuffers(options, data, path) catch |err| return fail(diagnostics, "{s}: cannot load buffers: {t}", .{ path, err });
     return importData(allocator, data, diagnostics);
 }
 
 /// Like `importFile`, for a glTF or GLB held in memory whose buffers are
 /// embedded (GLB chunk or `data:` URIs).
 pub fn importBytes(allocator: std.mem.Allocator, bytes: []const u8, diagnostics: *std.Io.Writer) Error!Model {
-    const options: cgltf.Options = .{};
-    const data = cgltf.parse(options, bytes) catch |err| return fail(diagnostics, "cannot parse: {t}", .{err});
+    const data = try gltf.parseBytes(bytes, diagnostics);
     defer cgltf.free(data);
-    cgltf.loadBuffers(options, data, "") catch |err| return fail(diagnostics, "cannot load buffers: {t}", .{err});
     return importData(allocator, data, diagnostics);
 }
 
 fn importData(allocator: std.mem.Allocator, data: *cgltf.Data, diagnostics: *std.Io.Writer) Error!Model {
-    const validity = cgltf.validate(data);
-    if (validity != .success) return fail(diagnostics, "the glTF is invalid: {t}", .{validity});
     var builder: Builder = .{ .allocator = allocator, .data = data, .diagnostics = diagnostics };
     defer builder.deinit();
     try builder.addMaterials();
@@ -60,16 +45,6 @@ fn importData(allocator: std.mem.Allocator, data: *cgltf.Data, diagnostics: *std
     const model = try builder.finish();
     std.debug.assert(format.validate(model));
     return model;
-}
-
-fn fail(diagnostics: *std.Io.Writer, comptime fmt: []const u8, args: anytype) Error {
-    try diagnostics.print(fmt ++ "\n", args);
-    return error.InvalidGltf;
-}
-
-fn unsupported(diagnostics: *std.Io.Writer, comptime fmt: []const u8, args: anytype) Error {
-    try diagnostics.print(fmt ++ "\n", args);
-    return error.Unsupported;
 }
 
 /// Collects each section in lists, then hands them over as one `Model`.
@@ -139,7 +114,7 @@ const Builder = struct {
                 packed_material.base_color = pbr.base_color_factor;
                 packed_material.metallic = pbr.metallic_factor;
                 packed_material.roughness = pbr.roughness_factor;
-                packed_material.base_color_texture = try builder.string(imagePath(pbr.base_color_texture));
+                packed_material.base_color_texture = try builder.string(gltf.imagePath(pbr.base_color_texture));
             }
             try builder.materials.append(builder.allocator, packed_material);
         }
@@ -161,39 +136,29 @@ const Builder = struct {
 
     fn addPrimitive(builder: *Builder, mesh_name: ?[*:0]const u8, primitive: *const cgltf.Primitive) Error!void {
         const name = std.mem.span(mesh_name orelse "(unnamed)");
-        if (primitive.type != .triangles) {
-            return unsupported(builder.diagnostics, "mesh '{s}': {t} primitives are not supported, only triangles", .{ name, primitive.type });
-        }
-        if (primitive.has_draco_mesh_compression != 0) {
-            return unsupported(builder.diagnostics, "mesh '{s}': Draco compression is not supported; export uncompressed", .{name});
-        }
-        if (primitive.targets_count != 0) {
-            try builder.diagnostics.print("mesh '{s}': morph targets are not supported and were dropped\n", .{name});
-        }
-        const attributes = Attributes.find(primitive.attributes[0..primitive.attributes_count]);
-        const position = attributes.position orelse return fail(builder.diagnostics, "mesh '{s}': a primitive has no positions", .{name});
-        const normal = attributes.normal orelse return unsupported(builder.diagnostics, "mesh '{s}': a primitive has no normals; export with normals", .{name});
-        if (normal.count != position.count) return fail(builder.diagnostics, "mesh '{s}': normal and position counts differ", .{name});
+        try gltf.checkPrimitive(name, primitive, builder.diagnostics);
+        const attributes = try gltf.Attributes.find(name, primitive, builder.diagnostics);
 
-        const vertices = try builder.allocator.alloc(format.Vertex, position.count);
+        const vertices = try builder.allocator.alloc(format.Vertex, attributes.position.count);
         defer builder.allocator.free(vertices);
         for (vertices, 0..) |*vertex, i| vertex.* = try builder.readVertex(name, attributes, i);
 
-        const indices = try builder.readIndices(name, primitive.indices, vertices.len);
+        const indices = try gltf.readIndices(builder.allocator, name, primitive, vertices.len, builder.diagnostics);
         defer builder.allocator.free(indices);
+        gltf.reverseWinding(indices);
         try builder.appendOptimized(vertices, indices, materialIndex(builder.data, primitive.material));
     }
 
-    fn readVertex(builder: *Builder, mesh_name: []const u8, attributes: Attributes, i: usize) Error!format.Vertex {
+    fn readVertex(builder: *Builder, mesh_name: []const u8, attributes: gltf.Attributes, i: usize) Error!format.Vertex {
         var position: [3]f32 = undefined;
         var normal: [3]f32 = undefined;
         var uv: [2]f32 = @splat(0);
-        _ = attributes.position.?.readFloat(i, &position);
-        _ = attributes.normal.?.readFloat(i, &normal);
+        _ = attributes.position.readFloat(i, &position);
+        _ = attributes.normal.readFloat(i, &normal);
         if (attributes.uv) |accessor| _ = accessor.readFloat(i, &uv);
         var vertex: format.Vertex = .{
-            .position = reflectPoint(position),
-            .normal = reflectPoint(normal).normalized(),
+            .position = gltf.reflectPoint(position),
+            .normal = gltf.reflectPoint(normal).normalized(),
             .uv = .{ .x = uv[0], .y = uv[1] },
         };
         if (attributes.joints) |joints_accessor| {
@@ -210,62 +175,18 @@ const Builder = struct {
         return vertex;
     }
 
-    /// Reads the primitive's indices (or 0, 1, 2, ... when it has none),
-    /// checks them, and reverses each triangle's winding.
-    fn readIndices(builder: *Builder, mesh_name: []const u8, accessor: ?*cgltf.Accessor, vertex_count: usize) Error![]u32 {
-        const index_count = if (accessor) |a| a.count else vertex_count;
-        if (index_count % 3 != 0) return fail(builder.diagnostics, "mesh '{s}': index count {d} is not a multiple of 3", .{ mesh_name, index_count });
-        const indices = try builder.allocator.alloc(u32, index_count);
-        errdefer builder.allocator.free(indices);
-        if (accessor) |a| {
-            _ = a.unpackIndices(indices);
-        } else {
-            for (indices, 0..) |*index, i| index.* = @intCast(i);
-        }
-        for (indices) |index| {
-            if (index >= vertex_count) return fail(builder.diagnostics, "mesh '{s}': index {d} is past the last vertex", .{ mesh_name, index });
-        }
-        var triangle: usize = 0;
-        while (triangle < indices.len) : (triangle += 3) {
-            std.mem.swap(u32, &indices[triangle + 1], &indices[triangle + 2]);
-        }
-        return indices;
-    }
-
-    /// Drops duplicate vertices, then orders triangles for the vertex cache
-    /// and less overdraw, and vertices for fetch locality.
     fn appendOptimized(builder: *Builder, vertices: []const format.Vertex, indices: []const u32, material: u32) Error!void {
-        const allocator = builder.allocator;
-        const remap = try allocator.alloc(u32, vertices.len);
-        defer allocator.free(remap);
-        const unique_count = meshopt.generateVertexRemap(remap, indices, format.Vertex, vertices);
-
-        const unique = try allocator.alloc(format.Vertex, unique_count);
-        defer allocator.free(unique);
-        meshopt.remapVertexBuffer(format.Vertex, unique, vertices, remap);
-        const remapped = try allocator.alloc(u32, indices.len);
-        defer allocator.free(remapped);
-        meshopt.remapIndexBuffer(remapped, indices, remap);
-
-        const cache_ordered = try allocator.alloc(u32, indices.len);
-        defer allocator.free(cache_ordered);
-        meshopt.optimizeVertexCache(cache_ordered, remapped, unique_count);
-        const final_indices = remapped;
-        meshopt.optimizeOverdraw(final_indices, cache_ordered, format.Vertex, unique, overdraw_threshold);
-
-        const first_vertex = try builder.count(builder.vertices.items.len);
-        const final_vertices = try builder.vertices.addManyAsSlice(allocator, unique_count);
-        const vertex_count = meshopt.optimizeVertexFetch(format.Vertex, final_vertices, final_indices, unique);
-        std.debug.assert(vertex_count == unique_count);
-
-        try builder.primitives.append(allocator, .{
-            .first_vertex = first_vertex,
-            .vertex_count = try builder.count(unique_count),
+        const optimized = try gltf.optimize(format.Vertex, builder.allocator, vertices, indices);
+        defer optimized.deinit(builder.allocator);
+        try builder.primitives.append(builder.allocator, .{
+            .first_vertex = try builder.count(builder.vertices.items.len),
+            .vertex_count = try builder.count(optimized.vertices.len),
             .first_index = try builder.count(builder.indices.items.len),
-            .index_count = try builder.count(final_indices.len),
+            .index_count = try builder.count(optimized.indices.len),
             .material = material,
         });
-        try builder.indices.appendSlice(allocator, final_indices);
+        try builder.vertices.appendSlice(builder.allocator, optimized.vertices);
+        try builder.indices.appendSlice(builder.allocator, optimized.indices);
     }
 
     /// Adds every node, parents before children, so `parent < index` holds.
@@ -310,10 +231,10 @@ const Builder = struct {
             .parent = if (node.parent) |parent| builder.node_order[indexOf(cgltf.Node, nodes, parent)] else format.none,
             .mesh = if (node.mesh) |mesh| indexOf(cgltf.Mesh, slice(cgltf.Mesh, builder.data.meshes, builder.data.meshes_count), mesh) else format.none,
             .skin = if (node.skin) |skin| indexOf(cgltf.Skin, slice(cgltf.Skin, builder.data.skins, builder.data.skins_count), skin) else format.none,
-            .properties = try builder.string(extrasJson(node.extras)),
+            .properties = try builder.string(gltf.extrasJson(node.extras)),
         };
-        if (node.has_translation != 0) packed_node.translation = reflectPoint(node.translation);
-        if (node.has_rotation != 0) packed_node.rotation = reflectQuat(node.rotation);
+        if (node.has_translation != 0) packed_node.translation = gltf.reflectPoint(node.translation);
+        if (node.has_rotation != 0) packed_node.rotation = gltf.reflectQuat(node.rotation);
         if (node.has_scale != 0) packed_node.scale = .{ .x = node.scale[0], .y = node.scale[1], .z = node.scale[2] };
         return packed_node;
     }
@@ -326,7 +247,7 @@ const Builder = struct {
                 try builder.joints.append(builder.allocator, builder.node_order[indexOf(cgltf.Node, nodes, joint)]);
                 var matrix: [16]f32 = Mat4.identity.m;
                 if (skin.inverse_bind_matrices) |accessor| _ = accessor.readFloat(i, &matrix);
-                try builder.inverse_binds.append(builder.allocator, reflectMatrix(matrix));
+                try builder.inverse_binds.append(builder.allocator, gltf.reflectMatrix(matrix));
             }
             try builder.skins.append(builder.allocator, .{
                 .name = try builder.string(skin.name),
@@ -400,78 +321,8 @@ const Builder = struct {
     }
 };
 
-/// The attributes a primitive uses; any others are ignored.
-const Attributes = struct {
-    position: ?*cgltf.Accessor = null,
-    normal: ?*cgltf.Accessor = null,
-    uv: ?*cgltf.Accessor = null,
-    joints: ?*cgltf.Accessor = null,
-    weights: ?*cgltf.Accessor = null,
-
-    fn find(attributes: []const cgltf.Attribute) Attributes {
-        var found: Attributes = .{};
-        for (attributes) |attribute| {
-            const first_set = attribute.index == 0;
-            switch (attribute.type) {
-                .position => found.position = attribute.data,
-                .normal => found.normal = attribute.data,
-                .texcoord => if (first_set) {
-                    found.uv = attribute.data;
-                },
-                .joints => if (first_set) {
-                    found.joints = attribute.data;
-                },
-                .weights => if (first_set) {
-                    found.weights = attribute.data;
-                },
-                else => {},
-            }
-        }
-        return found;
-    }
-};
-
-/// The base colour image's path as the glTF names it: its URI, else its name.
-fn imagePath(view: cgltf.TextureView) ?[*:0]const u8 {
-    const image = (view.texture orelse return null).image orelse return null;
-    return image.uri orelse image.name;
-}
-
-/// cgltf always NUL-terminates extras, though zmesh types them `?[*]u8` (UPSTREAM.md).
-fn extrasJson(extras: cgltf.Extras) ?[*:0]const u8 {
-    return @ptrCast(extras.data);
-}
-
 fn materialIndex(data: *const cgltf.Data, material: ?*cgltf.Material) u32 {
     return indexOf(cgltf.Material, slice(cgltf.Material, data.materials, data.materials_count), material orelse return format.none);
-}
-
-fn slice(comptime T: type, items: ?[*]T, len: usize) []T {
-    return if (items) |many| many[0..len] else &.{};
-}
-
-/// The index of `item` in `items`, which must hold it.
-fn indexOf(comptime T: type, items: []const T, item: *const T) u32 {
-    return @intCast(@divExact(@intFromPtr(item) - @intFromPtr(items.ptr), @sizeOf(T)));
-}
-
-fn reflectPoint(v: [3]f32) Vec3 {
-    return .{ .x = -v[0], .y = v[1], .z = v[2] };
-}
-
-fn reflectQuat(q: [4]f32) Quat {
-    return .{ .x = q[0], .y = -q[1], .z = -q[2], .w = q[3] };
-}
-
-/// `S * M * S` negates the elements in exactly one of the X row and the X
-/// column. That set is symmetric, so glTF's column-major array maps to our
-/// row-vector `Mat4` (its transpose) element for element.
-fn reflectMatrix(m: [16]f32) Mat4 {
-    var result: Mat4 = .{ .m = m };
-    for (&result.m, 0..) |*element, i| {
-        if ((i / 4 == 0) != (i % 4 == 0)) element.* = -element.*;
-    }
-    return result;
 }
 
 /// Reflects animation output values in place; cubic-spline tangents

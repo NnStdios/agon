@@ -33,6 +33,13 @@ const shader_names = [_][]const u8{ "quad", "mesh" };
 /// under `built_data_dir` at the same path with the packed extension.
 const model_sources = [_][]const u8{"assets/dev/test_model.glb"};
 
+/// Every source map, converted and installed like `model_sources`
+/// (`maps/test_level.glb` -> `data/maps/test_level.agmap`).
+const map_sources = [_][]const u8{test_map_source};
+
+/// The map `zig build bench` measures on.
+const test_map_source = "maps/test_level.glb";
+
 /// Built game data, inside the install prefix; the client mounts it over
 /// the game tree, so converted assets sit at their source paths.
 const built_data_dir = "data";
@@ -145,19 +152,17 @@ pub fn build(b: *std.Build) void {
     const shaderc_tests = b.addTest(.{ .root_module = shaderc.exe.root_module });
     test_step.dependOn(&shaderc.run(b, shaderc_tests).step);
 
-    addBenchmark(b, target, optimize, &layer_mods);
-
-    const host_layers: HostLayers = .init(b);
-    const assetc = addAssetCompiler(b, host_layers);
-    installModels(b, assetc);
-    installTestMap(b, host_layers);
+    const assetc = addAssetCompiler(b);
+    for (model_sources) |source| installConverted(b, assetc, .model, source);
+    for (map_sources) |source| installConverted(b, assetc, .map, source);
+    addBenchmark(b, target, optimize, &layer_mods, assetc);
     const assetc_tests = b.addTest(.{ .root_module = assetc.root_module });
     test_step.dependOn(&b.addRunArtifact(assetc_tests).step);
 }
 
 /// `zig build bench`: times `net.LineOfSight` with a full server's players.
 /// Meaningful only with `-Doptimize=ReleaseFast`.
-fn addBenchmark(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, layer_mods: []const *std.Build.Module) void {
+fn addBenchmark(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, layer_mods: []const *std.Build.Module, assetc: *std.Build.Step.Compile) void {
     const module = b.createModule(.{
         .root_source_file = b.path("tools/bench/line_of_sight.zig"),
         .target = target,
@@ -167,53 +172,29 @@ fn addBenchmark(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
         if (spec.shared) module.addImport(spec.name, mod);
     }
     const bench = b.addExecutable(.{ .name = "bench_line_of_sight", .root_module = module });
-    b.step("bench", "Time net.LineOfSight with 32 players (use -Doptimize=ReleaseFast)").dependOn(&b.addRunArtifact(bench).step);
+    const run = b.addRunArtifact(bench);
+    run.addFileArg2(convert(b, assetc, .map, test_map_source), .{});
+    b.step("bench", "Time net.LineOfSight with 32 players (use -Doptimize=ReleaseFast)").dependOn(&run.step);
 }
 
-/// Host builds of the layers the build-time tools use, so the tools run
-/// on the build machine whatever the game's target.
-const HostLayers = struct {
-    core: *std.Build.Module,
-    sim: *std.Build.Module,
-
-    fn init(b: *std.Build) HostLayers {
-        const host = b.graph.host;
-        const core = b.createModule(.{
-            .root_source_file = b.path("src/core/root.zig"),
-            .target = host,
-            .optimize = .safe,
-            .imports = &.{.{ .name = "zmath", .module = b.dependency("zmath", .{}).module("root") }},
-        });
-        const physics = b.createModule(.{
-            .root_source_file = b.path("src/physics/root.zig"),
-            .target = host,
-            .optimize = .safe,
-            .imports = &.{
-                .{ .name = "core", .module = core },
-                .{ .name = "box3d", .module = b.dependency("zig_box3d", .{ .target = host, .optimize = .safe }).module("box3d") },
-            },
-        });
-        const sim = b.createModule(.{
-            .root_source_file = b.path("src/sim/root.zig"),
-            .target = host,
-            .optimize = .safe,
-            .imports = &.{ .{ .name = "core", .module = core }, .{ .name = "physics", .module = physics } },
-        });
-        return .{ .core = core, .sim = sim };
-    }
-};
-
-/// The offline asset compiler (`tools/assetc`), built for the host on
-/// `host_layers.core`; zmesh never reaches the game.
-fn addAssetCompiler(b: *std.Build, host_layers: HostLayers) *std.Build.Step.Compile {
+/// The offline asset compiler (`tools/assetc`), built for the host on a
+/// host build of `core` so it runs on the build machine whatever the
+/// game's target; zmesh never reaches the game.
+fn addAssetCompiler(b: *std.Build) *std.Build.Step.Compile {
     const host = b.graph.host;
+    const core = b.createModule(.{
+        .root_source_file = b.path("src/core/root.zig"),
+        .target = host,
+        .optimize = .safe,
+        .imports = &.{.{ .name = "zmath", .module = b.dependency("zmath", .{}).module("root") }},
+    });
     const zmesh = b.dependency("zmesh", .{ .target = host, .optimize = .fast });
     const module = b.createModule(.{
         .root_source_file = b.path("tools/assetc/main.zig"),
         .target = host,
         .optimize = .safe,
         .imports = &.{
-            .{ .name = "core", .module = host_layers.core },
+            .{ .name = "core", .module = core },
             .{ .name = "zmesh", .module = zmesh.module("root") },
         },
     });
@@ -221,33 +202,34 @@ fn addAssetCompiler(b: *std.Build, host_layers: HostLayers) *std.Build.Step.Comp
     return b.addExecutable(.{ .name = "assetc", .root_module = module });
 }
 
-/// Converts every model in `model_sources` and installs it under `built_data_dir`.
-fn installModels(b: *std.Build, assetc: *std.Build.Step.Compile) void {
-    for (model_sources) |source| {
-        const packed_path = b.fmt("{s}.agm", .{source[0 .. source.len - std.fs.path.extension(source).len]});
-        const convert = b.addRunArtifact(assetc);
-        convert.addArg("model");
-        convert.addFileArg2(b.path(source), .{});
-        const output = convert.addOutputFileArg2(std.fs.path.basename(packed_path), .{});
-        b.getInstallStep().dependOn(&b.addInstallFileWithDir(output, .prefix, b.fmt("{s}/{s}", .{ built_data_dir, packed_path })).step);
+/// What `assetc` converts a source into, and the packed file's extension.
+const AssetKind = enum {
+    model,
+    map,
+
+    fn extension(kind: AssetKind) []const u8 {
+        return switch (kind) {
+            .model => ".agm",
+            .map => ".agmap",
+        };
     }
+};
+
+/// Converts `source` and installs it under `built_data_dir` at its own
+/// path with the packed extension.
+fn installConverted(b: *std.Build, assetc: *std.Build.Step.Compile, kind: AssetKind, source: []const u8) void {
+    const packed_path = b.fmt("{s}{s}", .{ source[0 .. source.len - std.fs.path.extension(source).len], kind.extension() });
+    const output = convert(b, assetc, kind, source);
+    b.getInstallStep().dependOn(&b.addInstallFileWithDir(output, .prefix, b.fmt("{s}/{s}", .{ built_data_dir, packed_path })).step);
 }
 
-/// Writes the hand-built test level as a packed map with `tools/mapgen`
-/// and installs it under `built_data_dir`.
-fn installTestMap(b: *std.Build, host_layers: HostLayers) void {
-    const mapgen = b.addExecutable(.{
-        .name = "mapgen",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tools/mapgen/main.zig"),
-            .target = b.graph.host,
-            .optimize = .safe,
-            .imports = &.{ .{ .name = "core", .module = host_layers.core }, .{ .name = "sim", .module = host_layers.sim } },
-        }),
-    });
-    const generate = b.addRunArtifact(mapgen);
-    const output = generate.addOutputFileArg2("test_level.agmap", .{});
-    b.getInstallStep().dependOn(&b.addInstallFileWithDir(output, .prefix, built_data_dir ++ "/maps/test_level.agmap").step);
+/// Runs `assetc` on `source` and returns the packed file.
+fn convert(b: *std.Build, assetc: *std.Build.Step.Compile, kind: AssetKind, source: []const u8) std.Build.LazyPath {
+    const run = b.addRunArtifact(assetc);
+    run.addArg(@tagName(kind));
+    run.addFileArg2(b.path(source), .{});
+    const stem = std.fs.path.stem(source);
+    return run.addOutputFileArg2(b.fmt("{s}{s}", .{ stem, kind.extension() }), .{});
 }
 
 /// The build-time Slang compiler (`tools/shaderc`). It runs on the build

@@ -62,6 +62,23 @@ pub fn fromData(gpa: std.mem.Allocator, data: format.Map) error{ OutOfMemory, Ba
     return map;
 }
 
+/// A flat square floor reaching `half_size` m from the origin each way,
+/// spawning at the origin facing +Z: a map for tests that need somewhere
+/// to stand. Free with `deinit`.
+pub fn flatFloor(gpa: std.mem.Allocator, half_size: f32) error{ OutOfMemory, BadMap }!Map {
+    const strings = try gpa.dupe(u8, player_spawn_class);
+    errdefer gpa.free(strings);
+    const vertices = try gpa.dupe(Vec3, &.{
+        .{ .x = -half_size, .y = 0, .z = -half_size }, .{ .x = half_size, .y = 0, .z = -half_size },
+        .{ .x = half_size, .y = 0, .z = half_size },   .{ .x = -half_size, .y = 0, .z = half_size },
+    });
+    errdefer gpa.free(vertices);
+    const triangles = try gpa.dupe([3]u32, &.{ .{ 0, 2, 1 }, .{ 0, 3, 2 } });
+    errdefer gpa.free(triangles);
+    const entities = try gpa.dupe(format.Entity, &.{.{ .class = .{ .offset = 0, .len = player_spawn_class.len }, .position = .{ .x = 0, .y = 0, .z = 0 } }});
+    return fromData(gpa, .{ .strings = strings, .collision_vertices = vertices, .collision_triangles = triangles, .entities = entities });
+}
+
 pub fn deinit(map: *Map) void {
     map.collision.deinit();
     map.data.deinit(map.gpa);
