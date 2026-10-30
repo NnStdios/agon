@@ -270,7 +270,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: give every registered cvar its `choices`, a `step` where a slider needs one, and `min` and `max` wherever a sensible range exists, so the settings screen can show a slider.
   - Done when: tests: choices that disagree with the range are refused at registration; reset restores the default and runs callbacks; visiting order is registration order.
 
-- [ ] **4B.4 Pause menu and settings screen** `PLAN FIRST`
+- [x] **4B.4 Pause menu and settings screen** `PLAN FIRST`
   - Files: `src/client/menu/PauseMenu.zig`, `src/client/menu/Settings.zig`, `src/client/menu/settings_tabs.zig`, `src/platform/Window.zig`, `src/client/main.zig`.
   - Do: Escape opens a pause menu over the game (Resume, Settings, Quit) and frees the mouse; Escape again goes back one level. The console still opens over it.
   - Do: the settings screen has tabs. Video: window mode; window size from common presets up to the desktop size (`Window` reports the display's size); content resolution from presets (follow the window, 16:9 sizes, and 4:3 sizes such as 1280x960 and 1024x768 for stretched play); scale mode; scale resolution; filter. Mouse: sensitivity, the per-count degrees, invert pitch, capture. Controls: every action with its keys; click one and press a key to bind it, Escape cancels, and a button clears it. Movement: every `sv_` cvar, in groups (speed; acceleration and friction; jumping and bunnyhop; landing; crouching; player size; steps and slopes). Other: tick rate, console log level. An "All cvars" tab lists every cvar with a search box, so cvars no tab names still show up.
