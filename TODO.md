@@ -351,7 +351,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: send snapshots with one `DeltaWriter` per client, all encoding the same `Snapshot.capture` of the tick, in the unreliable part of each client's packet (`Connection.unreliableSizeMax` bytes).
   - Done when: the server runs headless; the build proves it links no SDL or Vulkan; two test clients can connect.
 
-- [ ] **5.9 Client input sending**
+- [x] **5.9 Client input sending**
   - Files: `src/net/InputSender.zig`, `src/server/InputReceiver.zig`.
   - Do: client sends `InputCommand`s each tick, each packet redundantly carrying the last several; the server queues them per player and applies them on the right tick, handling duplicates, gaps, and too-old commands.
   - Do: each input packet also carries `DeltaReader.newest_tick`, and the server passes it to that client's `DeltaWriter.acknowledge`.
@@ -361,6 +361,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 - [ ] **5.10 Client prediction and reconciliation** `PLAN FIRST`
   - Files: `src/client/Prediction.zig`.
   - Do: the client predicts the local player with `PlayerMover`; on each server snapshot it compares state at the acked tick and, on mismatch, rewinds and re-simulates unacknowledged inputs. Small corrections are smoothed.
+  - Do: push each tick's command into a `net.InputSender` and send its packet, with `DeltaReader.newest_tick`, as the unreliable part of the client's packets; give commands ticks far enough ahead of the server's that they arrive before their tick runs (the server's `InputReceiver` only carries a late command's presses over).
   - Do: compare the predicted state with the server's within half a `Replicated` quantization step (1/2048 m for position, 1/512 m/s for velocity), since snapshots quantize it.
   - Done when: tests with the lossy transport: no correction when state matches; correction converges after a forced mismatch; with simulated 100 ms latency and 5% loss, local movement still responds instantly.
 

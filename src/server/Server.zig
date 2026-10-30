@@ -4,6 +4,7 @@ const sim = @import("sim");
 const net = @import("net");
 const physics = @import("physics");
 const log = core.log;
+const InputReceiver = @import("InputReceiver.zig");
 const Transport = net.Transport;
 const Address = Transport.Address;
 const Timestamp = std.Io.Timestamp;
@@ -25,7 +26,8 @@ collision: *const physics.CollisionWorld,
 spawn_position: core.math.Vec3,
 /// One per player slot, indexed by `sim.PlayerId`.
 clients: []?Client,
-/// Every slot's command for the tick; null until clients send input.
+/// Every slot's command for the tick being run, from its client's
+/// `InputReceiver`; null when none arrived in time.
 inputs: []?sim.InputCommand,
 /// The world after the latest tick, encoded for each client.
 snapshot: net.Snapshot = .empty,
@@ -49,6 +51,7 @@ pub const Config = struct {
 const Client = struct {
     server_connection: net.ServerConnection,
     deltas: net.DeltaWriter,
+    inputs: InputReceiver,
 
     fn connection(client: *Client) *net.Connection {
         return &client.server_connection.connection;
@@ -118,6 +121,9 @@ pub const StepError = Transport.ReceiveError || std.mem.Allocator.Error;
 /// connection closed. Fails only when the transport or memory does.
 pub fn step(server: *Server, now: Timestamp) StepError!void {
     try server.receiveAll(now);
+    for (server.clients, server.inputs) |*slot, *input| {
+        input.* = if (slot.*) |*client| client.inputs.take() else null;
+    }
     server.world.tick(server.inputs, server.collision);
     try server.snapshot.capture(server.gpa, &server.world);
     for (server.clients, 0..) |*slot, id| {
@@ -152,8 +158,7 @@ fn receiveAll(server: *Server, now: Timestamp) StepError!void {
         if (server.clientAt(datagram.from)) |id| {
             const client = &server.clients[id].?;
             if (client.server_connection.owns(datagram.data)) {
-                _ = try client.server_connection.receive(now, datagram.data);
-                while (client.connection().nextMessage()) |_| {}
+                try receiveFrom(client, id, now, datagram.data);
                 continue;
             }
         }
@@ -188,9 +193,26 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
     };
     errdefer server_connection.deinit();
     const deltas: net.DeltaWriter = try .init(server.gpa, net.SnapshotHistory.capacity_default);
-    server.clients[id] = .{ .server_connection = server_connection, .deltas = deltas };
+    server.clients[id] = .{ .server_connection = server_connection, .deltas = deltas, .inputs = .init(server.world.tick_count) };
     log.info(.server, "player {d} connected from {f}", .{ id, accepted.address });
-    _ = try server.clients[id].?.server_connection.receive(now, first_datagram);
+    try receiveFrom(&server.clients[id].?, id, now, first_datagram);
+}
+
+/// Takes in a datagram the client's connection `owns`: its input and its
+/// snapshot ack. Reliable messages are dropped for now.
+fn receiveFrom(client: *Client, id: sim.PlayerId, now: Timestamp, datagram: []const u8) error{OutOfMemory}!void {
+    const received = try client.server_connection.receive(now, datagram) orelse return;
+    while (client.connection().nextMessage()) |_| {}
+    // Packets sent before the client was connected, and idle ones, carry no input.
+    if (received.unreliable.len == 0) return;
+    var commands: [net.InputSender.commands_max]sim.InputCommand = undefined;
+    const packet = net.InputSender.read(received.unreliable, &commands) catch {
+        log.warn(.server, "dropping player {d}: malformed input", .{id});
+        client.connection().closed = .malformed;
+        return;
+    };
+    if (packet.acked_tick) |tick| client.deltas.acknowledge(tick);
+    client.inputs.receive(packet.commands);
 }
 
 fn sendSnapshot(server: *Server, client: *Client, now: Timestamp) (net.DeltaWriter.Error || net.Connection.SendError)!void {
@@ -237,7 +259,8 @@ const atMilliseconds = struct {
     }
 }.at;
 
-/// A server on the test level and up to four clients over loopback.
+/// A server on the test level and up to four clients over loopback, each
+/// sending `input` every tick once connected.
 const TestGame = struct {
     network: net.LoopbackTransport,
     server_end: *net.LoopbackTransport.Endpoint,
@@ -245,8 +268,14 @@ const TestGame = struct {
     server: Server,
     ends: [4]*net.LoopbackTransport.Endpoint,
     clients: [4]?net.ClientConnection = @splat(null),
+    lossy: [4]?net.LossyTransport = @splat(null),
     readers: [4]net.DeltaReader,
     decoded: [4]u32 = @splat(0),
+    senders: [4]net.InputSender = @splat(.init(.{})),
+    input: sim.InputCommand = .{},
+    /// Ticks each player ran with a command, and without one since its first.
+    inputs_taken: [4]u32 = @splat(0),
+    inputs_missing: [4]u32 = @splat(0),
     now_ms: i64 = 0,
     buffer: [Transport.max_packet_size]u8 = undefined,
 
@@ -265,6 +294,7 @@ const TestGame = struct {
 
     fn deinit(game: *TestGame) void {
         for (&game.clients) |*slot| if (slot.*) |*client| client.deinit();
+        for (&game.lossy) |*slot| if (slot.*) |*lossy| lossy.deinit();
         for (&game.readers) |*reader| reader.deinit();
         game.server.deinit();
         game.level.deinit();
@@ -272,8 +302,22 @@ const TestGame = struct {
     }
 
     fn connect(game: *TestGame, index: usize) void {
-        game.clients[index] = .init(testing.allocator, testing.io, game.ends[index].transport(), game.server_end.address, game.server.listener.identity.public_key, atMilliseconds(game.now_ms), .{});
+        game.connectThrough(index, game.ends[index].transport());
     }
+
+    /// Connects a client whose packets to the server suffer `options`.
+    fn connectLossy(game: *TestGame, index: usize, options: net.LossyTransport.Options) !void {
+        game.lossy[index] = try .init(testing.allocator, game.ends[index].transport(), options);
+        game.connectThrough(index, game.lossy[index].?.transport());
+    }
+
+    fn connectThrough(game: *TestGame, index: usize, transport: Transport) void {
+        game.clients[index] = .init(testing.allocator, testing.io, transport, game.server_end.address, game.server.listener.identity.public_key, atMilliseconds(game.now_ms), .{});
+    }
+
+    /// How far ahead of the server's tick clients send commands, so they
+    /// arrive in time through the lossy transport's delay.
+    const input_lead_ticks = 16;
 
     /// Runs `ms` milliseconds of one tick per millisecond.
     fn run(game: *TestGame, ms: i64) !void {
@@ -281,14 +325,35 @@ const TestGame = struct {
         while (game.now_ms < end) : (game.now_ms += 1) {
             const now = atMilliseconds(game.now_ms);
             try game.server.step(now);
-            for (&game.clients, game.ends, &game.readers, &game.decoded) |*slot, end_point, *reader, *decoded| {
+            game.countInputs();
+            for (&game.lossy) |*slot| if (slot.*) |*lossy| lossy.update(now);
+            for (&game.clients, game.ends, &game.readers, &game.decoded, &game.senders) |*slot, end_point, *reader, *decoded, *sender| {
                 const client = &(slot.* orelse continue);
                 while (try end_point.transport().receive(&game.buffer)) |datagram| {
                     const received = try client.receive(now, datagram) orelse continue;
                     if (client.phase != .connected or received.unreliable.len == 0) continue;
                     if (try reader.read(received.unreliable) != null) decoded.* += 1;
                 }
+                if (client.phase == .connected) {
+                    var command = game.input;
+                    command.tick = game.server.world.tick_count + input_lead_ticks;
+                    sender.push(command);
+                    const connection = &client.connection.?;
+                    var bytes: [net.Channel.max_payload_size]u8 = undefined;
+                    try connection.send(now, try sender.write(reader.newest_tick, bytes[0..connection.unreliableSizeMax()]));
+                }
                 try client.update(now);
+            }
+        }
+    }
+
+    fn countInputs(game: *TestGame) void {
+        const count = game.server.inputs.len;
+        for (game.server.inputs, game.inputs_taken[0..count], game.inputs_missing[0..count]) |input, *taken, *missing| {
+            if (input != null) {
+                taken.* += 1;
+            } else if (taken.* > 0) {
+                missing.* += 1;
             }
         }
     }
@@ -346,4 +411,20 @@ test "a silent client times out and frees its player" {
     try game.run(400);
     try testing.expectEqual(0, game.server.playerCount());
     try testing.expectEqual(0, game.server.world.ecs.count());
+}
+
+test "input through loss, duplication, and jitter reaches every tick, and snapshots are acknowledged" {
+    var game: TestGame = undefined;
+    try game.init(2);
+    defer game.deinit();
+    game.input = .{ .forward = 127, .buttons = .{ .walk = true } };
+    try game.connectLossy(0, .{ .loss_chance = 0.25, .duplicate_chance = 0.1, .latency = .fromMilliseconds(4), .jitter = .fromMilliseconds(4), .seed = 9 });
+    try game.run(600);
+
+    try testing.expect(game.inputs_taken[0] > 300);
+    try testing.expectEqual(0, game.inputs_missing[0]);
+    const player = game.server.world.players[0].?;
+    try testing.expectEqual(127, player.input.forward);
+    try testing.expect(player.input.buttons.walk);
+    try testing.expect(game.server.clients[0].?.deltas.acked_tick != null);
 }
