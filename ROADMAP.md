@@ -111,6 +111,7 @@ Sections:
 
 - Shadow-mapped lights and soft shadows
 - Better dynamic lighting on models, light probes
+- Real-time global illumination as a swappable lighting module beside the baked one, chosen for cost at 1000+ fps (candidates to research then: probe-based GI such as DDGI, radiance cascades, ReSTIR-style many-light sampling)
 - Decals, post-processing (tone mapping, bloom, optional)
 - Vulkan backend refinements (async asset upload, bindless textures)
 - Optional alternative renderer backend behind the existing interface

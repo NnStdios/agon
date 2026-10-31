@@ -8,7 +8,7 @@ Living document. Update it when a decision changes. Keep it short.
 - A clean native engine; all game content is modules.
 - The same codebase builds the client and a headless dedicated server.
 - Always works offline: nothing but joining a remote server needs the network (no online checks, no required downloads).
-- Parts (platform, renderer, audio, script runtime) are swappable behind small interfaces.
+- Every subsystem (platform, renderer, lighting, physics, audio, networking, script runtime, each asset pipeline stage) is a swappable module behind a small engine-owned interface, so the engine can be split off as its own project (Ousia).
 - Readability and maintainability first, performance a close second.
 
 ## Approved technology
