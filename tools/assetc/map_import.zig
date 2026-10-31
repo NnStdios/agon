@@ -9,8 +9,9 @@
 const std = @import("std");
 const core = @import("core");
 const gltf = @import("gltf.zig");
+const tangents = @import("tangents.zig");
 const lighting = @import("lighting.zig");
-const map_textures = @import("map_textures.zig");
+const material_textures = @import("material_textures.zig");
 const cgltf = gltf.cgltf;
 const format = core.map_format;
 const Map = format.Map;
@@ -54,8 +55,8 @@ const watts_to_lumens = 683;
 pub const Imported = struct {
     /// Owned by the allocator given to the import (`Map.deinit`).
     map: Map,
-    /// Also owned by that allocator (`map_textures.free`).
-    textures: []map_textures.Texture,
+    /// Also owned by that allocator (`material_textures.free`).
+    textures: []material_textures.Texture,
     /// From the scene's custom properties; `lightmap_image` is owned by that allocator.
     lighting: lighting.Settings,
     /// Whether every render vertex has authored lightmap UVs (a second UV map).
@@ -63,7 +64,7 @@ pub const Imported = struct {
 
     pub fn deinit(imported: *Imported, allocator: std.mem.Allocator) void {
         imported.map.deinit(allocator);
-        map_textures.free(allocator, imported.textures);
+        material_textures.free(allocator, imported.textures);
         if (imported.lighting.lightmap_image) |path| allocator.free(path);
     }
 };
@@ -128,7 +129,7 @@ const Builder = struct {
     diagnostics: *std.Io.Writer,
     strings: std.ArrayList(u8) = .empty,
     materials: std.ArrayList(format.Material) = .empty,
-    textures: map_textures.Collector,
+    textures: material_textures.Collector,
     /// One per glTF material, then one for triangles without a material.
     sources: []SurfaceSource,
     collision_vertices: std.ArrayList(Vec3) = .empty,
@@ -138,13 +139,14 @@ const Builder = struct {
     movers: std.ArrayList(format.Mover) = .empty,
     mover_vertices: std.ArrayList(format.Vertex) = .empty,
     mover_indices: std.ArrayList(u32) = .empty,
+    mover_surfaces: std.ArrayList(format.Surface) = .empty,
     mover_collision_vertices: std.ArrayList(Vec3) = .empty,
     mover_collision_triangles: std.ArrayList([3]u32) = .empty,
     render_primitives: usize = 0,
     render_primitives_with_uv2: usize = 0,
 
     fn init(allocator: std.mem.Allocator, data: *cgltf.Data, texture_folder: []const u8, diagnostics: *std.Io.Writer) error{OutOfMemory}!Builder {
-        var textures: map_textures.Collector = try .init(allocator, data, texture_folder, diagnostics);
+        var textures: material_textures.Collector = try .init(allocator, data, texture_folder, diagnostics);
         errdefer textures.deinit();
         const sources = try allocator.alloc(SurfaceSource, data.materials_count + 1);
         @memset(sources, .{});
@@ -168,6 +170,7 @@ const Builder = struct {
         builder.movers.deinit(allocator);
         builder.mover_vertices.deinit(allocator);
         builder.mover_indices.deinit(allocator);
+        builder.mover_surfaces.deinit(allocator);
         builder.mover_collision_vertices.deinit(allocator);
         builder.mover_collision_triangles.deinit(allocator);
     }
@@ -222,6 +225,7 @@ const Builder = struct {
         map.movers = try builder.movers.toOwnedSlice(allocator);
         map.mover_vertices = try builder.mover_vertices.toOwnedSlice(allocator);
         map.mover_indices = try builder.mover_indices.toOwnedSlice(allocator);
+        map.mover_surfaces = try builder.mover_surfaces.toOwnedSlice(allocator);
         map.mover_collision_vertices = try builder.mover_collision_vertices.toOwnedSlice(allocator);
         map.mover_collision_triangles = try builder.mover_collision_triangles.toOwnedSlice(allocator);
         return map;
@@ -238,15 +242,9 @@ const Builder = struct {
     }
 
     fn addMaterials(builder: *Builder) Error!void {
-        for (slice(cgltf.Material, builder.data.materials, builder.data.materials_count)) |material| {
-            var packed_material: format.Material = .{ .name = try builder.string(std.mem.span(material.name orelse "")) };
-            if (material.has_pbr_metallic_roughness != 0) {
-                const pbr = material.pbr_metallic_roughness;
-                packed_material.base_color = pbr.base_color_factor;
-                if (try builder.textures.pathOf(pbr.base_color_texture)) |path| {
-                    packed_material.base_color_texture = try builder.string(path);
-                }
-            }
+        for (slice(cgltf.Material, builder.data.materials, builder.data.materials_count)) |*material| {
+            var packed_material = try builder.textures.pack(material, builder, string);
+            packed_material.double_sided = @intFromBool(drawsBothSides(packed_material));
             try builder.materials.append(builder.allocator, packed_material);
         }
     }
@@ -308,6 +306,7 @@ const Builder = struct {
         mover.name = try builder.string(name);
         mover.first_vertex = try builder.count(builder.mover_vertices.items.len);
         mover.first_index = try builder.count(builder.mover_indices.items.len);
+        mover.first_surface = try builder.count(builder.mover_surfaces.items.len);
         mover.first_collision_vertex = try builder.count(builder.mover_collision_vertices.items.len);
         mover.first_collision_triangle = try builder.count(builder.mover_collision_triangles.items.len);
         for (mesh.primitives[0..mesh.primitives_count]) |*primitive| {
@@ -316,16 +315,22 @@ const Builder = struct {
             const indices = try gltf.readIndices(allocator, name, primitive, attributes.position.count, builder.diagnostics);
             defer allocator.free(indices);
             if (!transform.mirrored) gltf.reverseWinding(indices);
-            const tint = builder.materialTint(primitive.material);
             const first_vertex = try builder.count(builder.mover_vertices.items.len - mover.first_vertex);
             for (0..attributes.position.count) |i| {
                 var vertex = readVertex(attributes, transform, i);
                 vertex.position = vertex.position.sub(origin);
-                for (&vertex.color, tint) |*channel, tint_channel| channel.* = @intCast(@as(u16, channel.*) * tint_channel / 255);
                 mover.reach = @max(mover.reach, vertex.position.length());
                 try builder.mover_vertices.append(allocator, vertex);
                 try builder.mover_collision_vertices.append(allocator, vertex.position);
             }
+            if (attributes.tangent == null) {
+                try tangents.compute(format.Vertex, allocator, builder.mover_vertices.items[mover.first_vertex + first_vertex ..], indices);
+            }
+            try builder.mover_surfaces.append(allocator, .{
+                .first_index = try builder.count(builder.mover_indices.items.len - mover.first_index),
+                .index_count = try builder.count(indices.len),
+                .material = if (materialIndex(builder.data, primitive.material)) |index| @intCast(index) else format.none,
+            });
             for (indices) |index| try builder.mover_indices.append(allocator, first_vertex + index);
             for (std.mem.bytesAsSlice([3]u32, std.mem.sliceAsBytes(indices))) |triangle| {
                 try builder.mover_collision_triangles.append(allocator, .{ first_vertex + triangle[0], first_vertex + triangle[1], first_vertex + triangle[2] });
@@ -333,18 +338,11 @@ const Builder = struct {
         }
         mover.vertex_count = try builder.count(builder.mover_vertices.items.len - mover.first_vertex);
         mover.index_count = try builder.count(builder.mover_indices.items.len - mover.first_index);
+        mover.surface_count = try builder.count(builder.mover_surfaces.items.len - mover.first_surface);
         mover.collision_vertex_count = mover.vertex_count;
         mover.collision_triangle_count = mover.index_count / 3;
         if (mover.index_count == 0) return fail(builder.diagnostics, "node '{s}': a mover needs triangles", .{name});
         try builder.movers.append(allocator, mover);
-    }
-
-    /// `material`'s colour as sRGB bytes, which movers bake into their
-    /// vertices because models draw without materials.
-    fn materialTint(builder: *const Builder, material: ?*cgltf.Material) [4]u8 {
-        const index = materialIndex(builder.data, material) orelse return @splat(255);
-        const color = builder.materials.items[index].base_color;
-        return .{ srgbByte(color[0]), srgbByte(color[1]), srgbByte(color[2]), unormByte(color[3]) };
     }
 
     fn addLight(builder: *Builder, node: *const cgltf.Node, name: []const u8, light: *const cgltf.Light, dynamic: bool) Error!void {
@@ -385,6 +383,7 @@ const Builder = struct {
             const source = &builder.sources[materialIndex(builder.data, primitive.material) orelse builder.materials.items.len];
             const first_vertex = try builder.count(source.vertices.items.len);
             for (0..attributes.position.count) |i| try source.vertices.append(allocator, readVertex(attributes, transform, i));
+            if (attributes.tangent == null) try tangents.compute(format.Vertex, allocator, source.vertices.items[first_vertex..], indices);
             for (indices) |index| try source.indices.append(allocator, first_vertex + index);
         }
         if (!properties.no_collision) {
@@ -401,6 +400,13 @@ const Builder = struct {
         }
     }
 };
+
+/// Blender marks every material double-sided unless told otherwise, but a
+/// map's collision is one-sided: a drawn back face would hide a flipped
+/// wall players walk through. Only masked surfaces, which are thin, keep it.
+fn drawsBothSides(material: format.Material) bool {
+    return material.double_sided != 0 and material.alpha_mode == .mask;
+}
 
 /// Which `cell_size` cube holds a point.
 const Cell = [3]i32;
@@ -475,6 +481,11 @@ const Transform = struct {
     fn normal(transform: Transform, direction: [3]f32) Vec3 {
         return transform.normal_matrix.transformDir(gltf.reflectPoint(direction)).normalized();
     }
+
+    fn tangent(transform: Transform, reflected: [4]f32) [4]f32 {
+        const direction = transform.matrix.transformDir(.{ .x = reflected[0], .y = reflected[1], .z = reflected[2] }).normalized();
+        return .{ direction.x, direction.y, direction.z, if (transform.mirrored) -reflected[3] else reflected[3] };
+    }
 };
 
 fn readVertex(attributes: gltf.Attributes, transform: Transform, i: usize) format.Vertex {
@@ -486,13 +497,13 @@ fn readVertex(attributes: gltf.Attributes, transform: Transform, i: usize) forma
     _ = attributes.normal.readFloat(i, &normal);
     if (attributes.uv) |accessor| _ = accessor.readFloat(i, &uv);
     if (attributes.uv2) |accessor| _ = accessor.readFloat(i, &uv2);
-    const color = attributes.readColor(i);
     return .{
         .position = transform.point(position),
         .normal = transform.normal(normal),
         .uv = .{ .x = uv[0], .y = uv[1] },
         .lightmap_uv = .{ .x = uv2[0], .y = uv2[1] },
-        .color = .{ srgbByte(color[0]), srgbByte(color[1]), srgbByte(color[2]), unormByte(color[3]) },
+        .tangent = if (attributes.readTangent(i)) |tangent| transform.tangent(tangent) else .{ 1, 0, 0, 1 },
+        .color = gltf.colorBytes(attributes.readColor(i)),
     };
 }
 
@@ -679,16 +690,6 @@ fn materialIndex(data: *const cgltf.Data, material: ?*cgltf.Material) ?usize {
 }
 
 /// A linear colour channel as an sRGB-encoded byte.
-fn srgbByte(linear: f32) u8 {
-    const clamped = std.math.clamp(linear, 0, 1);
-    const encoded = if (clamped <= 0.0031308) clamped * 12.92 else 1.055 * std.math.pow(f32, clamped, 1.0 / 2.4) - 0.055;
-    return unormByte(encoded);
-}
-
-fn unormByte(value: f32) u8 {
-    return @intFromFloat(@round(std.math.clamp(value, 0, 1) * 255));
-}
-
 const testing = std.testing;
 
 const test_texture_folder = "test_map";
@@ -747,7 +748,7 @@ fn importTestMap(nodes: []const u8, diagnostics: *std.Io.Writer.Allocating) !Map
         std.debug.print("{s}", .{diagnostics.written()});
         return err;
     };
-    map_textures.free(testing.allocator, imported.textures);
+    material_textures.free(testing.allocator, imported.textures);
     return imported.map;
 }
 
@@ -796,12 +797,24 @@ test "a mesh node of a mover's class leaves the world and moves in its own space
     const local = map.mover_collision_vertices[lift.first_collision_vertex];
     try expectVec3(gltf.reflectPoint(.{ 0, 0, 0 }), map.collision_vertices[0].sub(local));
 
+    try testing.expectEqual(1, lift.surface_count);
+    const lift_surface = map.mover_surfaces[lift.first_surface];
+    try testing.expectEqual(0, lift_surface.first_index);
+    try testing.expectEqual(lift.index_count, lift_surface.index_count);
+    try testing.expectEqual(0, lift_surface.material);
+
     const gate = map.movers[1];
     try testing.expectEqual(mover_door_wait_seconds, gate.wait_seconds);
     try testing.expectEqual(3, gate.first_vertex);
     // Blender's +90 deg about Z takes its +X to its +Y: our -X to our -Z.
     try expectVec3(.{ .x = 0, .y = 0, .z = -1 }, gate.end.rotation.rotate(.{ .x = -1, .y = 0, .z = 0 }));
     try testing.expect(format.validate(map));
+}
+
+test "only masked map materials stay double-sided" {
+    try testing.expect(drawsBothSides(.{ .double_sided = 1, .alpha_mode = .mask }));
+    try testing.expect(!drawsBothSides(.{ .double_sided = 1 }));
+    try testing.expect(!drawsBothSides(.{ .alpha_mode = .mask }));
 }
 
 test "a mover without a mesh or with a bad blocked property is refused" {
@@ -1000,7 +1013,7 @@ test "triangles are split into surfaces by cell, none lost or repeated" {
 }
 
 test "a material's embedded or file image becomes a texture in the map's folder" {
-    for ([_]struct { images: []const u8, source: map_textures.Source }{
+    for ([_]struct { images: []const u8, source: material_textures.Source }{
         .{ .images = "[{\"name\":\"Brick wall\",\"bufferView\":0,\"mimeType\":\"image/png\"}]", .source = .{ .embedded = "" } },
         .{ .images = "[{\"uri\":\"tex/My%20Floor.png\"}]", .source = .{ .file = "tex/My Floor.png" } },
     }) |case| {

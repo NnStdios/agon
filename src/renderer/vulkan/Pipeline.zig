@@ -42,6 +42,8 @@ pub const Desc = struct {
     depth_write: bool = true,
     /// Which winding, as seen on screen with +Y up, faces the camera; the back is culled.
     front_face: vk.FrontFace = .counter_clockwise,
+    /// Set per draw with `cmdSetCullMode` instead of culling back faces.
+    dynamic_cull_mode: bool = false,
     /// Bytes of push constants, starting at offset 0, read by `push_constant_stages`.
     push_constant_size: u32 = 0,
     /// Pushes must name exactly these stages.
@@ -108,7 +110,8 @@ pub fn init(device: *const Device, cache: vk.PipelineCache, desc: Desc) Error!Pi
         .alpha_blend_op = .add,
         .color_write_mask = .{ .r = true, .g = true, .b = true, .a = true },
     }};
-    const dynamic_states = [_]vk.DynamicState{ .viewport, .scissor };
+    const dynamic_states = [_]vk.DynamicState{ .viewport, .scissor, .cull_mode };
+    const dynamic_state_count: u32 = if (desc.dynamic_cull_mode) dynamic_states.len else dynamic_states.len - 1;
     const vertex_bindings = [_]vk.VertexInputBindingDescription{.{ .binding = 0, .stride = desc.vertex_stride, .input_rate = .vertex }};
     const binding_count: u32 = if (desc.vertex_attributes.len > 0) vertex_bindings.len else 0;
 
@@ -164,7 +167,7 @@ pub fn init(device: *const Device, cache: vk.PipelineCache, desc: Desc) Error!Pi
             .p_attachments = &blend_attachments,
             .blend_constants = @splat(0),
         },
-        .p_dynamic_state = &.{ .dynamic_state_count = dynamic_states.len, .p_dynamic_states = &dynamic_states },
+        .p_dynamic_state = &.{ .dynamic_state_count = dynamic_state_count, .p_dynamic_states = &dynamic_states },
         .layout = layout,
         .subpass = 0,
         .base_pipeline_index = -1,

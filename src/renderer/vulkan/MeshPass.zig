@@ -14,8 +14,11 @@ const DepthBuffer = @import("DepthBuffer.zig");
 const DynamicBuffer = @import("DynamicBuffer.zig");
 const FrameSync = @import("FrameSync.zig");
 const GpuAllocator = @import("GpuAllocator.zig");
+const MaterialConstants = @import("MaterialConstants.zig").MaterialConstants;
+const MeshParts = @import("MeshParts.zig");
 const Meshes = @import("Meshes.zig");
 const Pipeline = @import("Pipeline.zig");
+const Textures = @import("Textures.zig");
 const DrawList = @import("../DrawList.zig");
 
 const log = core.log;
@@ -37,6 +40,7 @@ pub const DrawData = extern struct {
 
 /// Must match `DrawConstants` in `shaders/mesh.slang`.
 const DrawConstants = extern struct {
+    material: MaterialConstants,
     draw: vk.DeviceAddress,
     vertices: vk.DeviceAddress,
     scene: vk.DeviceAddress,
@@ -48,6 +52,7 @@ pipeline: ?Pipeline = null,
 draws: [FrameSync.frames_in_flight]DynamicBuffer = @splat(.init(.{ .storage_buffer = true, .shader_device_address = true })),
 /// Set once a draw list used a destroyed mesh, so the warning is logged once.
 warned_stale_mesh: bool = false,
+parts: MeshParts = .{},
 
 /// Frees the pipeline and draw buffers. The GPU must be done with them.
 pub fn deinit(pass: *MeshPass, context: *const Context, allocator: *GpuAllocator) void {
@@ -56,7 +61,7 @@ pub fn deinit(pass: *MeshPass, context: *const Context, allocator: *GpuAllocator
 }
 
 /// (Re)builds the pipeline when there is none yet or `color_format` changed.
-pub fn matchFormat(pass: *MeshPass, device: *const Device, cache: vk.PipelineCache, color_format: vk.Format) Pipeline.Error!void {
+pub fn matchFormat(pass: *MeshPass, device: *const Device, cache: vk.PipelineCache, color_format: vk.Format, set_layout: vk.DescriptorSetLayout) Pipeline.Error!void {
     if (pass.pipeline) |pipeline| {
         if (pipeline.color_format == color_format) return;
     }
@@ -69,8 +74,10 @@ pub fn matchFormat(pass: *MeshPass, device: *const Device, cache: vk.PipelineCac
         .depth_test = true,
         // A face whose (b - a) x (c - a) points at the camera winds clockwise on screen.
         .front_face = .clockwise,
+        .dynamic_cull_mode = true,
         .push_constant_size = @sizeOf(DrawConstants),
         .push_constant_stages = push_constant_stages,
+        .set_layouts = &.{set_layout},
         .name = "mesh",
     });
     if (pass.pipeline) |*old| old.deinit(device);
@@ -98,8 +105,8 @@ pub fn drawData(draw: DrawList.MeshDraw) DrawData {
     return data;
 }
 
-/// Records every mesh in `list` with its draw data at `draws` (from
-/// `prepare`) and the scene at `scene` (from `SceneConstants.write`),
+/// Records every mesh in `list`, part by part, with its draw data at
+/// `draws` (from `prepare`) and the scene at `scene` (from `SceneConstants.write`),
 /// drawn into `viewport` and clipped to `scissor`. Destroyed meshes are
 /// skipped (logged once).
 pub fn record(
@@ -107,6 +114,7 @@ pub fn record(
     vkd: vk.DeviceProxy,
     command_buffer: vk.CommandBuffer,
     meshes: *const Meshes,
+    textures: *const Textures,
     list: *const DrawList,
     draws: vk.DeviceAddress,
     scene: vk.DeviceAddress,
@@ -115,6 +123,7 @@ pub fn record(
 ) void {
     const pipeline = pass.pipeline.?;
     vkd.cmdBindPipeline(command_buffer, .graphics, pipeline.handle);
+    vkd.cmdBindDescriptorSets(command_buffer, .graphics, pipeline.layout, 0, &.{textures.set}, null);
     vkd.cmdSetViewport(command_buffer, 0, &.{viewport});
     vkd.cmdSetScissor(command_buffer, 0, &.{scissor});
     for (list.meshes.items, 0..) |draw, i| {
@@ -125,16 +134,16 @@ pub fn record(
             }
             continue;
         };
-        const constants: DrawConstants = .{ .draw = draws + i * @sizeOf(DrawData), .vertices = mesh.vertices, .scene = scene };
-        vkd.cmdPushConstants(command_buffer, pipeline.layout, push_constant_stages, 0, @sizeOf(DrawConstants), &constants);
+        var constants: DrawConstants = .{ .material = undefined, .draw = draws + i * @sizeOf(DrawData), .vertices = mesh.vertices, .scene = scene };
         vkd.cmdBindIndexBuffer(command_buffer, mesh.buffer, mesh.index_offset, .uint32);
-        vkd.cmdDrawIndexed(command_buffer, mesh.index_count, 1, 0, 0, 0);
+        pass.parts.draw(vkd, command_buffer, pipeline.layout, push_constant_stages, textures, mesh.index_count, draw.parts, &constants);
     }
 }
 
-/// The fragment stage reads the draw's light and the scene's dynamic lights.
+/// The fragment stage reads the material, the draw's light, and the scene's dynamic lights.
 const push_constant_stages: vk.ShaderStageFlags = .{ .vertex = true, .fragment = true };
 
 comptime {
+    std.debug.assert(@offsetOf(DrawConstants, "draw") == 64);
     std.debug.assert(@offsetOf(DrawData, "ambient") == 64 and @offsetOf(DrawData, "has_ambient") == 160 and @sizeOf(DrawData) == 176);
 }

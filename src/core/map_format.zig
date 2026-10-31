@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const math = @import("math.zig");
+const material_format = @import("material_format.zig");
 const packed_sections = @import("packed_sections.zig");
 const Vec2 = math.Vec2;
 const Vec3 = math.Vec3;
@@ -17,7 +18,7 @@ const Pose = math.Pose;
 pub const magic = "AGMP".*;
 
 /// Bumped whenever the layout changes; `decode` refuses any other version.
-pub const version: u16 = 5;
+pub const version: u16 = 6;
 
 /// File extension of packed maps.
 pub const extension = ".agmap";
@@ -35,6 +36,9 @@ pub const Vertex = extern struct {
     uv: Vec2,
     /// Where the vertex falls on its surface's lightmap, 0 to 1.
     lightmap_uv: Vec2 = .{ .x = 0, .y = 0 },
+    /// xyz is unit length along the surface, toward +U; the bitangent is
+    /// `cross(normal, xyz) * w`, up the image.
+    tangent: [4]f32 = .{ 1, 0, 0, 1 },
     /// sRGB-encoded RGBA bytes, multiplied with the material's colour.
     color: [4]u8 = @splat(255),
 };
@@ -48,14 +52,7 @@ pub const Surface = extern struct {
     lightmap: u32 = none,
 };
 
-pub const Material = extern struct {
-    name: Str = .empty,
-    /// Linear RGBA multiplier.
-    base_color: [4]f32 = @splat(1),
-    /// The KTX2 texture's path relative to the map file's folder, empty
-    /// when untextured.
-    base_color_texture: Str = .empty,
-};
+pub const Material = material_format.Material;
 
 /// A baked lightmap image, by path.
 pub const Lightmap = extern struct {
@@ -108,6 +105,9 @@ pub const Mover = extern struct {
     vertex_count: u32 = 0,
     first_index: u32 = 0,
     index_count: u32 = 0,
+    /// Its materials: `Map.mover_surfaces`, whose `first_index` counts from this mover's own.
+    first_surface: u32 = 0,
+    surface_count: u32 = 0,
     first_collision_vertex: u32 = 0,
     collision_vertex_count: u32 = 0,
     first_collision_triangle: u32 = 0,
@@ -193,6 +193,7 @@ pub const Map = struct {
     movers: []const Mover = &.{},
     mover_vertices: []const Vertex = &.{},
     mover_indices: []const u32 = &.{},
+    mover_surfaces: []const Surface = &.{},
     mover_collision_vertices: []const Vec3 = &.{},
     mover_collision_triangles: []const [3]u32 = &.{},
 
@@ -238,7 +239,7 @@ pub fn validate(map: Map) bool {
         if (!optionalInRange(surface.lightmap, map.lightmaps.len)) return false;
     }
     for (map.materials) |material| {
-        if (!strInRange(map, material.name) or !strInRange(map, material.base_color_texture)) return false;
+        if (!material_format.valid(material, map.strings.len)) return false;
     }
     for (map.lightmaps) |lightmap| if (!strInRange(map, lightmap.texture)) return false;
     for (map.collision_triangles) |triangle| {
@@ -258,6 +259,12 @@ fn validMover(map: Map, mover: Mover) bool {
     if (std.enums.tagName(MoverKind, mover.kind) == null or std.enums.tagName(MoverBlocked, mover.blocked) == null) return false;
     if (!inRange(mover.first_vertex, mover.vertex_count, map.mover_vertices.len)) return false;
     if (!inRange(mover.first_index, mover.index_count, map.mover_indices.len)) return false;
+    if (!inRange(mover.first_surface, mover.surface_count, map.mover_surfaces.len)) return false;
+    for (map.mover_surfaces[mover.first_surface..][0..mover.surface_count]) |surface| {
+        if (surface.index_count % 3 != 0 or surface.lightmap != none) return false;
+        if (!inRange(surface.first_index, surface.index_count, mover.index_count)) return false;
+        if (!optionalInRange(surface.material, map.materials.len)) return false;
+    }
     if (!inRange(mover.first_collision_vertex, mover.collision_vertex_count, map.mover_collision_vertices.len)) return false;
     if (!inRange(mover.first_collision_triangle, mover.collision_triangle_count, map.mover_collision_triangles.len)) return false;
     for (map.mover_indices[mover.first_index..][0..mover.index_count]) |index| {
@@ -366,6 +373,7 @@ test "a mover survives the round trip, and one reaching out of its mesh is refus
         .wait_seconds = -1,
         .vertex_count = 3,
         .index_count = 3,
+        .surface_count = 1,
         .collision_vertex_count = 3,
         .collision_triangle_count = 1,
     };
@@ -375,6 +383,7 @@ test "a mover survives the round trip, and one reaching out of its mesh is refus
         .movers = &.{mover},
         .mover_vertices = &.{ vertex, vertex, vertex },
         .mover_indices = &.{ 0, 1, 2 },
+        .mover_surfaces = &.{.{ .first_index = 0, .index_count = 3 }},
         .mover_collision_vertices = &corners,
         .mover_collision_triangles = &.{.{ 0, 2, 1 }},
     };
@@ -383,8 +392,12 @@ test "a mover survives the round trip, and one reaching out of its mesh is refus
     var decoded = try decode(testing.allocator, bytes);
     defer decoded.deinit(testing.allocator);
     try testing.expectEqual(mover, decoded.movers[0]);
+    try testing.expectEqualSlices(Surface, map.mover_surfaces, decoded.mover_surfaces);
     try testing.expectEqualSlices([3]u32, map.mover_collision_triangles, decoded.mover_collision_triangles);
 
+    map.mover_surfaces = &.{.{ .first_index = 3, .index_count = 3 }};
+    try testing.expect(!validate(map));
+    map.mover_surfaces = &.{.{ .first_index = 0, .index_count = 3 }};
     map.mover_indices = &.{ 0, 1, 3 };
     try testing.expect(!validate(map));
     map.mover_indices = &.{ 0, 1, 2 };

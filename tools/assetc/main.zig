@@ -1,7 +1,7 @@
 //! Offline asset compiler: converts source art into the packed formats
 //! the game loads, which never parse glTF or decode source images.
 //!
-//! Usage: assetc model <input.gltf|input.glb> <output.agm>
+//! Usage: assetc model <input.gltf|input.glb> <output folder> [<output.d>]
 //!        assetc map <input.gltf|input.glb> <output folder> [<output.d>]
 //!        assetc texture <input.png|input.jpg> <output.ktx2> [--linear] [--quality <1-100>]
 
@@ -10,17 +10,19 @@ const core = @import("core");
 const gltf_import = @import("gltf_import.zig");
 const lighting = @import("lighting.zig");
 const map_import = @import("map_import.zig");
-const map_textures = @import("map_textures.zig");
+const material_textures = @import("material_textures.zig");
+const tangents = @import("tangents.zig");
 const texture_import = @import("texture_import.zig");
 
 const usage =
-    \\usage: assetc model <input.gltf|input.glb> <output.agm>
+    \\usage: assetc model <input.gltf|input.glb> <output folder> [<output.d>]
     \\       assetc map <input.gltf|input.glb> <output folder> [<output.d>]
     \\       assetc texture <input.png|input.jpg> <output.ktx2> [--linear] [--quality <1-100>]
     \\
-    \\  map               writes <name>.agmap and its textures and lightmap in
-    \\                    <name>/, both named after the input; <output.d> lists
-    \\                    the files beside the input it read (Make syntax)
+    \\  model, map        write <name>.agm or <name>.agmap and its textures (and a
+    \\                    map's lightmap) in <name>/, both named after the input;
+    \\                    <output.d> lists the files beside the input it read
+    \\                    (Make syntax)
     \\  --linear          a data image (mask, normal map): no sRGB, no alpha weighting
     \\  --quality <n>     below 100, trade quality for a smaller file (default 100: lossless over BC7)
     \\
@@ -32,7 +34,7 @@ pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
     const kind = if (args.len >= 4) std.meta.stringToEnum(Kind, args[1]) else null;
-    const arguments_fit = args.len == 4 or (kind == .map and args.len == 5);
+    const arguments_fit = args.len == 4 or (kind != .texture and args.len == 5);
     const texture_options = if (kind == .texture) parseTextureOptions(args[4..]) else if (arguments_fit) @as(?texture_import.Options, .{}) else null;
     if (kind == null or texture_options == null) {
         std.debug.print(usage, .{});
@@ -43,8 +45,8 @@ pub fn main(init: std.process.Init) !u8 {
 
     var diagnostics: std.Io.Writer.Allocating = .init(arena);
     const result = switch (kind.?) {
-        .model => writeFile(init.io, output, convertModel(arena, input, &diagnostics.writer)),
-        .map => writeMap(arena, init.io, input, output, if (args.len == 5) args[4] else null, &diagnostics.writer),
+        .model => writeModel(arena, init.io, input, output, depPath(args), &diagnostics.writer),
+        .map => writeMap(arena, init.io, input, output, depPath(args), &diagnostics.writer),
         .texture => writeFile(init.io, output, texture_import.importFile(arena, init.io, input, texture_options.?, &diagnostics.writer)),
     };
     if (diagnostics.written().len != 0) std.debug.print("{s}", .{diagnostics.written()});
@@ -55,10 +57,61 @@ pub fn main(init: std.process.Init) !u8 {
     return 0;
 }
 
-fn convertModel(arena: std.mem.Allocator, input: [:0]const u8, diagnostics: *std.Io.Writer) ![]u8 {
-    return core.model_format.encode(arena, try gltf_import.importFile(arena, input, diagnostics));
+fn depPath(args: []const []const u8) ?[]const u8 {
+    return if (args.len == 5) args[4] else null;
 }
 
+/// Converts the model at `input` into `output_folder`: `<name>.agm` and
+/// each texture its materials use at the paths they hold. With `dep_file`,
+/// also lists there the files beside `input` it read.
+fn writeModel(arena: std.mem.Allocator, io: std.Io, input: [:0]const u8, output_folder: []const u8, dep_file: ?[]const u8, diagnostics: *std.Io.Writer) !void {
+    const name = std.fs.path.stem(input);
+    const imported = try gltf_import.importFile(arena, input, name, diagnostics);
+    var folder = try std.Io.Dir.cwd().createDirPathOpen(io, output_folder, .{});
+    defer folder.close(io);
+    var inputs: std.ArrayList([]const u8) = .empty;
+    _ = try writeTextures(arena, io, folder, name, input, imported.textures, &inputs, diagnostics);
+    const model_file = try std.fmt.allocPrint(arena, "{s}{s}", .{ name, core.model_format.extension });
+    try folder.writeFile(io, .{ .sub_path = model_file, .data = try core.model_format.encode(arena, imported.model) });
+    if (dep_file) |path| try writeDepFile(arena, io, path, output_folder, model_file, input, inputs.items);
+}
+
+/// Converts `textures` into `folder`, each to its path under `<name>/`, and
+/// returns each one's average colour. Files read go in `inputs`.
+fn writeTextures(
+    arena: std.mem.Allocator,
+    io: std.Io,
+    folder: std.Io.Dir,
+    name: []const u8,
+    input: []const u8,
+    textures: []const material_textures.Texture,
+    inputs: *std.ArrayList([]const u8),
+    diagnostics: *std.Io.Writer,
+) ![]const [3]f32 {
+    try folder.createDirPath(io, name);
+    const input_folder = std.fs.path.dirname(input) orelse ".";
+    const texture_colors = try arena.alloc([3]f32, textures.len);
+    for (textures, texture_colors) |texture, *average| {
+        var pixels = switch (texture.source) {
+            .embedded => |bytes| try texture_import.decodeBytes(arena, io, bytes, texture.path, diagnostics),
+            .file => |file| pixels: {
+                try inputs.append(arena, file);
+                break :pixels try texture_import.decodeFile(arena, io, try std.fs.path.joinZ(arena, &.{ input_folder, file }), diagnostics);
+            },
+        };
+        average.* = pixels.averageColor();
+        try folder.writeFile(io, .{ .sub_path = texture.path, .data = try texture_import.convert(arena, pixels.rgba, pixels.width, pixels.height, .{ .color_space = texture.color_space }) });
+    }
+    return texture_colors;
+}
+
+fn writeDepFile(arena: std.mem.Allocator, io: std.Io, path: []const u8, output_folder: []const u8, packed_file: []const u8, input: []const u8, inputs: []const []const u8) !void {
+    const input_folder = std.fs.path.dirname(input) orelse ".";
+    const paths = try arena.alloc([]const u8, inputs.len);
+    for (paths, inputs) |*full, relative| full.* = try std.fs.path.join(arena, &.{ input_folder, relative });
+    const target = try std.fs.path.join(arena, &.{ output_folder, packed_file });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try depFile(arena, target, paths) });
+}
 fn writeFile(io: std.Io, path: []const u8, bytes: anyerror![]const u8) !void {
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try bytes });
 }
@@ -71,22 +124,9 @@ fn writeMap(arena: std.mem.Allocator, io: std.Io, input: [:0]const u8, output_fo
     var imported = try map_import.importFile(arena, input, name, diagnostics);
     var folder = try std.Io.Dir.cwd().createDirPathOpen(io, output_folder, .{});
     defer folder.close(io);
-    try folder.createDirPath(io, name);
     const input_folder = std.fs.path.dirname(input) orelse ".";
     var inputs: std.ArrayList([]const u8) = .empty;
-
-    const texture_colors = try arena.alloc([3]f32, imported.textures.len);
-    for (imported.textures, texture_colors) |texture, *average| {
-        var pixels = switch (texture.source) {
-            .embedded => |bytes| try texture_import.decodeBytes(arena, io, bytes, texture.path, diagnostics),
-            .file => |file| pixels: {
-                try inputs.append(arena, file);
-                break :pixels try texture_import.decodeFile(arena, io, try std.fs.path.joinZ(arena, &.{ input_folder, file }), diagnostics);
-            },
-        };
-        average.* = pixels.averageColor();
-        try folder.writeFile(io, .{ .sub_path = texture.path, .data = try texture_import.convert(arena, pixels.rgba, pixels.width, pixels.height, .{}) });
-    }
+    const texture_colors = try writeTextures(arena, io, folder, name, input, imported.textures, &inputs, diagnostics);
 
     const lightmap_path = try std.fmt.allocPrint(arena, "{s}/lightmap.ktx2", .{name});
     const lit = try lighting.apply(arena, io, &imported.map, imported.lighting, imported.has_lightmap_uvs, try materialColors(arena, imported, texture_colors), input_folder, lightmap_path, diagnostics);
@@ -95,12 +135,7 @@ fn writeMap(arena: std.mem.Allocator, io: std.Io, input: [:0]const u8, output_fo
 
     const map_file = try std.fmt.allocPrint(arena, "{s}{s}", .{ name, core.map_format.extension });
     try folder.writeFile(io, .{ .sub_path = map_file, .data = try core.map_format.encode(arena, imported.map) });
-    if (dep_file) |path| {
-        const paths = try arena.alloc([]const u8, inputs.items.len);
-        for (paths, inputs.items) |*full, relative| full.* = try std.fs.path.join(arena, &.{ input_folder, relative });
-        const target = try std.fs.path.join(arena, &.{ output_folder, map_file });
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try depFile(arena, target, paths) });
-    }
+    if (dep_file) |path| try writeDepFile(arena, io, path, output_folder, map_file, input, inputs.items);
 }
 
 /// Per material, its linear colour: its base colour times its texture's average.
@@ -168,7 +203,8 @@ test {
     _ = @import("lightmap_bake.zig");
     _ = @import("lightmap_uv.zig");
     _ = &map_import;
-    _ = &map_textures;
+    _ = &material_textures;
+    _ = &tangents;
     _ = &texture_import;
     _ = @import("mipmaps.zig");
 }

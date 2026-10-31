@@ -96,6 +96,46 @@ pub const Camera = struct {
 /// linear RGB like a lightmap. A surface blends the three faces it faces.
 pub const AmbientCube = [6][3]f32;
 
+/// How a surface looks, as glTF's metallic-roughness materials say. Each
+/// texture is sampled with the mesh's `uv`, repeating.
+pub const Material = struct {
+    /// Multiplies `texture` and the vertex colours.
+    color: Color = .{ 1, 1, 1, 1 },
+    /// Null is untextured, which meshes and the world show with a 1 m grid.
+    texture: ?Texture = null,
+    /// Tangent-space normals, +Y up the image; null is flat. Read through
+    /// the mesh's tangents.
+    normal_texture: ?Texture = null,
+    /// Scales the normal map's X and Y.
+    normal_scale: f32 = 1,
+    /// Multiplied by `metallic_roughness_texture`'s blue channel.
+    metallic: f32 = 0,
+    /// Multiplied by `metallic_roughness_texture`'s green channel.
+    roughness: f32 = 1,
+    metallic_roughness_texture: ?Texture = null,
+    /// Light given off, linear RGB, which may go over 1.
+    emissive: [3]f32 = @splat(0),
+    /// Multiplies `emissive`.
+    emissive_texture: ?Texture = null,
+    /// Pixels with alpha below this are not drawn; 0 draws them all.
+    alpha_cutoff: f32 = 0,
+    /// Draws back faces too, lit from their own side.
+    double_sided: bool = false,
+
+    /// White, rough, and plain.
+    pub const default: Material = .{};
+};
+
+/// Triangles of a mesh drawn with one material.
+pub const Part = struct {
+    /// The mesh's indices `first_index..first_index + index_count`, a whole
+    /// number of triangles inside the mesh.
+    first_index: u32,
+    index_count: u32,
+    /// Read when the list is drawn, so it must stay alive until then.
+    material: *const Material = &.default,
+};
+
 /// One mesh to draw in the 3D scene.
 pub const MeshDraw = struct {
     mesh: Mesh,
@@ -104,6 +144,9 @@ pub const MeshDraw = struct {
     /// The light where the mesh is (from the map's light probes); null
     /// lights it with a fixed sun and sky.
     ambient: ?AmbientCube = null,
+    /// Must stay alive until the list is drawn; null draws the whole mesh
+    /// with `Material.default`.
+    parts: ?[]const Part = null,
 };
 
 /// One skinned mesh to draw in the 3D scene.
@@ -156,11 +199,8 @@ pub const World = struct {
         index_count: u32,
         /// World-space box holding every triangle; used for culling.
         bounds: Aabb,
-        /// Sampled with the mesh's `uv`, repeating; null is untextured,
-        /// shown plain with a 1 m grid.
-        texture: ?Texture = null,
-        /// Multiplies the texture and the vertex colours.
-        color: Color = .{ 1, 1, 1, 1 },
+        /// Read when the list is drawn, so it must stay alive until then.
+        material: *const Material = &.default,
         /// The light reaching the surface (linear, HDR), sampled with the
         /// mesh's `lightmap_uv`; null lights it with a fixed sun and sky.
         lightmap: ?Texture = null,
@@ -245,20 +285,20 @@ pub fn reset(list: *DrawList, clear_color: Color) void {
 }
 
 /// Adds `mesh` to the 3D scene, placed by `transform` and lit by
-/// `ambient` (see `MeshDraw`). `mesh` must stay alive until the list is
-/// drawn; nothing shows without a `camera`.
-pub fn drawMesh(list: *DrawList, mesh: Mesh, transform: Mat4, ambient: ?AmbientCube) std.mem.Allocator.Error!void {
-    try list.meshes.append(list.gpa, .{ .mesh = mesh, .transform = transform, .ambient = ambient });
+/// `ambient`, drawn as `parts` (see `MeshDraw`). `mesh` must stay alive
+/// until the list is drawn; nothing shows without a `camera`.
+pub fn drawMesh(list: *DrawList, mesh: Mesh, transform: Mat4, ambient: ?AmbientCube, parts: ?[]const Part) std.mem.Allocator.Error!void {
+    try list.meshes.append(list.gpa, .{ .mesh = mesh, .transform = transform, .ambient = ambient, .parts = parts });
 }
 
 /// Adds the skinned `mesh` to the 3D scene like `drawMesh`, its bind pose
 /// moved by `joints` (mesh space to posed mesh space, copied), which must
 /// cover every joint its weights name.
-pub fn drawSkinned(list: *DrawList, mesh: Mesh, transform: Mat4, ambient: ?AmbientCube, joints: []const Mat4) std.mem.Allocator.Error!void {
+pub fn drawSkinned(list: *DrawList, mesh: Mesh, transform: Mat4, ambient: ?AmbientCube, parts: ?[]const Part, joints: []const Mat4) std.mem.Allocator.Error!void {
     const first_joint: u32 = @intCast(list.joints.items.len);
     try list.joints.appendSlice(list.gpa, joints);
     try list.skinned.append(list.gpa, .{
-        .draw = .{ .mesh = mesh, .transform = transform, .ambient = ambient },
+        .draw = .{ .mesh = mesh, .transform = transform, .ambient = ambient, .parts = parts },
         .first_joint = first_joint,
         .joint_count = @intCast(joints.len),
     });

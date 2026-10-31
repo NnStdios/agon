@@ -535,11 +535,10 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: players standing on a mover ride it (its velocity carries them), and movers push players or are blocked by them, as in CS. Design it so anything moving can be stood on the same way, including a rocket a player could ride (a possible rocket launcher, not decided).
   - Done when: tests: riding an elevator up and down, a door pushing a player, standing on a moving platform at speed; a map with many movers costs no more per player than one with a few nearby.
 
-- [ ] **7.11 Textured models**
-  - Files: `tools/assetc/gltf_import.zig`, `src/client/model_mesh.zig`, `src/renderer/vulkan/MeshPass.zig`, `src/renderer/vulkan/SkinnedPass.zig`, shader updates.
-  - Do: use the materials Blender exports in glTF on models, static and skinned: base colour texture and factor first, as `map_textures.zig` does for maps (image to KTX2, loaded by `client/TextureLoader.zig`), instead of the flat vertex colours in `model_mesh.zig`. Each material becomes a draw, or sorted draws, over one mesh, so a model with several materials stays cheap.
-  - Do: draw the map's movers (`src/client/MapMovers.zig`) with their materials too, and drop the base colour `map_import.zig` bakes into their vertices.
-  - Do: list what else Blender's export carries that is worth using (normal, metallic/roughness, emissive, alpha mask) and ask the human which to support. Only Principled BSDF inputs survive glTF export; procedural node setups need baking to a texture first, which belongs in `doc/MAPS.md` or a model authoring doc.
+- [x] **7.11 Textured models**
+  - Files: `src/core/material_format.zig`, `tools/assetc/gltf_import.zig`, `tools/assetc/material_textures.zig`, `tools/assetc/tangents.zig`, `src/client/model_mesh.zig`, `src/client/MaterialTextures.zig`, `src/renderer/vulkan/MeshPass.zig`, `src/renderer/vulkan/SkinnedPass.zig`, `src/renderer/vulkan/WorldPass.zig`, `shaders/scene.slang`, `doc/MODELS.md`.
+  - Do: use the materials Blender exports in glTF on models, static and skinned, on the map's movers, and on the world: base colour, normal, metallic and roughness, emissive, alpha mask, double-sided, and vertex colours. Each material becomes a draw over one mesh, so a model with several materials stays cheap. Drop the base colour `map_import.zig` baked into mover vertices.
+  - Do: shade with Lambert diffuse and GGX specular: highlights from dynamic lights, and reflections of the baked light (ambient cube on models, lightmap on the world). Alpha blend, sharp reflections, and directional lightmaps are in `ROADMAP.md`.
   - Done when: a textured Blender model, static and skinned, shows its material in game.
 
 ---
@@ -664,6 +663,8 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Files: `src/client/player_model.zig`, `src/client/AnimatedModel.zig`, `src/client/main.zig`.
   - Do: draw other players with an animated model instead of the box mesh in `player_model.zig`, one playback per player, blending idle and run from their interpolated speed and facing their yaw.
   - Do: remove the test character from `src/client/main.zig` (`test_character_path`, `testCharacterBlend`, and its drawing), keeping `assets/dev/test_character.glb` only if something still uses it.
+  - Do: remove `test_model` and `test_crate` from `src/client/main.zig` the same way.
+  - Do: share one `TextureLoader` worker and each model's decoded data across players, instead of the one per `AnimatedModel` that `MaterialTextures` starts now.
   - Done when: another player shows as an animated model that runs when they move; a server with 32 players keeps its frame rate.
 
 ---

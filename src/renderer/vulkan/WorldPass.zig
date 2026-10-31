@@ -8,6 +8,7 @@ const vk = @import("vulkan");
 const shaders = @import("shaders");
 const Device = @import("Device.zig");
 const DepthBuffer = @import("DepthBuffer.zig");
+const MaterialConstants = @import("MaterialConstants.zig").MaterialConstants;
 const Meshes = @import("Meshes.zig");
 const Pipeline = @import("Pipeline.zig");
 const Textures = @import("Textures.zig");
@@ -22,13 +23,12 @@ pub const WorldPass = @This();
 
 /// Must match `DrawConstants` in `shaders/world.slang`.
 const DrawConstants = extern struct {
+    material: MaterialConstants,
     vertices: vk.DeviceAddress,
     scene: vk.DeviceAddress,
-    color: DrawList.Color,
-    texture: u32,
     /// 0 when the surface has no lightmap.
     lightmap: u32,
-    padding: [2]u32 = @splat(0),
+    padding: u32 = 0,
 };
 
 /// Built with the first swapchain, since it needs the swapchain's format.
@@ -56,6 +56,7 @@ pub fn matchFormat(pass: *WorldPass, device: *const Device, cache: vk.PipelineCa
         .color_format = color_format,
         .depth_format = DepthBuffer.format,
         .depth_test = true,
+        .dynamic_cull_mode = true,
         // A face whose (b - a) x (c - a) points at the camera winds clockwise on screen.
         .front_face = .clockwise,
         .push_constant_size = @sizeOf(DrawConstants),
@@ -69,8 +70,8 @@ pub fn matchFormat(pass: *WorldPass, device: *const Device, cache: vk.PipelineCa
 
 /// Records `world`'s surfaces that `frustum` may see, with the scene at
 /// `scene` (from `SceneConstants.write`), drawn into `viewport` and clipped to
-/// `scissor`. A destroyed mesh draws nothing, a destroyed texture draws
-/// white, and a destroyed lightmap draws with the fixed light (each logged once).
+/// `scissor`. A destroyed mesh draws nothing, a destroyed texture reads
+/// as absent, and a destroyed lightmap draws with the fixed light (each logged once).
 pub fn record(
     pass: *WorldPass,
     vkd: vk.DeviceProxy,
@@ -99,15 +100,19 @@ pub fn record(
             continue;
         }
         if (!frustum.intersects(surface.bounds)) continue;
-        const texture = textures.descriptorIndex(surface.texture) orelse texture: {
-            warnOnce(&pass.warned_stale_texture, "a world surface used a destroyed texture; drawing it white (logged once)");
-            break :texture textures.descriptorIndex(null).?;
-        };
         const lightmap = if (surface.lightmap == null) 0 else textures.descriptorIndex(surface.lightmap) orelse lightmap: {
             warnOnce(&pass.warned_stale_lightmap, "a world surface used a destroyed lightmap; lighting it with the fixed light (logged once)");
             break :lightmap 0;
         };
-        const constants: DrawConstants = .{ .vertices = mesh.vertices, .scene = scene, .color = surface.color, .texture = texture, .lightmap = lightmap };
+        var stale = false;
+        const constants: DrawConstants = .{
+            .material = .init(surface.material, textures, &stale),
+            .vertices = mesh.vertices,
+            .scene = scene,
+            .lightmap = lightmap,
+        };
+        if (stale) warnOnce(&pass.warned_stale_texture, "a world surface used a destroyed texture; drawing without it (logged once)");
+        vkd.cmdSetCullMode(command_buffer, MaterialConstants.cullMode(surface.material));
         vkd.cmdPushConstants(command_buffer, pipeline.layout, push_constant_stages, 0, @sizeOf(DrawConstants), &constants);
         vkd.cmdDrawIndexed(command_buffer, surface.index_count, 1, surface.first_index, 0, 0);
     }
@@ -123,5 +128,5 @@ fn warnOnce(warned: *bool, comptime message: []const u8) void {
 }
 
 comptime {
-    std.debug.assert(@offsetOf(DrawConstants, "color") == 16 and @offsetOf(DrawConstants, "texture") == 32 and @offsetOf(DrawConstants, "lightmap") == 36);
+    std.debug.assert(@offsetOf(DrawConstants, "vertices") == 64 and @offsetOf(DrawConstants, "lightmap") == 80);
 }

@@ -88,6 +88,7 @@ pub const Attributes = struct {
     /// The second UV set, which maps use for lightmaps.
     uv2: ?*cgltf.Accessor = null,
     color: ?*cgltf.Accessor = null,
+    tangent: ?*cgltf.Accessor = null,
     joints: ?*cgltf.Accessor = null,
     weights: ?*cgltf.Accessor = null,
 
@@ -99,6 +100,7 @@ pub const Attributes = struct {
         var uv: ?*cgltf.Accessor = null;
         var uv2: ?*cgltf.Accessor = null;
         var color: ?*cgltf.Accessor = null;
+        var tangent: ?*cgltf.Accessor = null;
         var joints: ?*cgltf.Accessor = null;
         var weights: ?*cgltf.Accessor = null;
         for (primitive.attributes[0..primitive.attributes_count]) |attribute| {
@@ -106,6 +108,7 @@ pub const Attributes = struct {
             switch (attribute.type) {
                 .position => position = attribute.data,
                 .normal => normal = attribute.data,
+                .tangent => tangent = attribute.data,
                 .texcoord => switch (attribute.index) {
                     0 => uv = attribute.data,
                     1 => uv2 = attribute.data,
@@ -129,6 +132,7 @@ pub const Attributes = struct {
             .uv = uv,
             .uv2 = uv2,
             .color = color,
+            .tangent = tangent,
             .joints = joints,
             .weights = weights,
         };
@@ -147,7 +151,36 @@ pub const Attributes = struct {
         _ = accessor.readFloat(i, rgba[0..accessor.type.numComponents()]);
         return rgba;
     }
+
+    /// Vertex `i`'s tangent in our frame, or null when the mesh has none.
+    pub fn readTangent(attributes: Attributes, i: usize) ?[4]f32 {
+        const accessor = attributes.tangent orelse return null;
+        var tangent: [4]f32 = undefined;
+        _ = accessor.readFloat(i, &tangent);
+        return reflectTangent(tangent);
+    }
 };
+
+/// Reflecting flips the sign `cross(normal, tangent)` needs to stay the same bitangent.
+fn reflectTangent(tangent: [4]f32) [4]f32 {
+    const reflected = reflectPoint(tangent[0..3].*);
+    return .{ reflected.x, reflected.y, reflected.z, -tangent[3] };
+}
+
+/// A linear RGBA colour as sRGB-encoded bytes; alpha stays linear.
+pub fn colorBytes(color: [4]f32) [4]u8 {
+    return .{ srgbByte(color[0]), srgbByte(color[1]), srgbByte(color[2]), unormByte(color[3]) };
+}
+
+fn srgbByte(linear: f32) u8 {
+    const clamped = std.math.clamp(linear, 0, 1);
+    const encoded = if (clamped <= 0.0031308) clamped * 12.92 else 1.055 * std.math.pow(f32, clamped, 1.0 / 2.4) - 0.055;
+    return unormByte(encoded);
+}
+
+fn unormByte(value: f32) u8 {
+    return @intFromFloat(@round(std.math.clamp(value, 0, 1) * 255));
+}
 
 /// Reads the primitive's indices (or 0, 1, 2, ... when it has none) and
 /// checks them. The caller owns the result.
@@ -227,12 +260,6 @@ pub fn weld(allocator: std.mem.Allocator, positions: []const Vec3, triangles: []
     return unique;
 }
 
-/// The base colour image's path as the glTF names it: its URI, else its name.
-pub fn imagePath(view: cgltf.TextureView) ?[*:0]const u8 {
-    const image = (view.texture orelse return null).image orelse return null;
-    return image.uri orelse image.name;
-}
-
 /// cgltf always NUL-terminates extras, though zmesh types them `?[*]u8` (UPSTREAM.md).
 pub fn extrasJson(extras: cgltf.Extras) ?[*:0]const u8 {
     return @ptrCast(extras.data);
@@ -264,4 +291,13 @@ pub fn reflectMatrix(m: [16]f32) Mat4 {
         if ((i / 4 == 0) != (i % 4 == 0)) element.* = -element.*;
     }
     return result;
+}
+
+test "a reflected tangent keeps its bitangent reflected too" {
+    const normal = [3]f32{ 0, 0, 1 };
+    const tangent = [4]f32{ 1, 0, 0, 1 };
+    const original = (Vec3{ .x = normal[0], .y = normal[1], .z = normal[2] }).cross(.{ .x = tangent[0], .y = tangent[1], .z = tangent[2] }).scale(tangent[3]);
+    const reflected = reflectTangent(tangent);
+    const bitangent = reflectPoint(normal).cross(.{ .x = reflected[0], .y = reflected[1], .z = reflected[2] }).scale(reflected[3]);
+    try std.testing.expectEqual(reflectPoint(.{ original.x, original.y, original.z }), bitangent);
 }

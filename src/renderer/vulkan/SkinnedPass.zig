@@ -12,9 +12,12 @@ const DepthBuffer = @import("DepthBuffer.zig");
 const DynamicBuffer = @import("DynamicBuffer.zig");
 const FrameSync = @import("FrameSync.zig");
 const GpuAllocator = @import("GpuAllocator.zig");
+const MaterialConstants = @import("MaterialConstants.zig").MaterialConstants;
 const Meshes = @import("Meshes.zig");
+const MeshParts = @import("MeshParts.zig");
 const MeshPass = @import("MeshPass.zig");
 const Pipeline = @import("Pipeline.zig");
+const Textures = @import("Textures.zig");
 const DrawList = @import("../DrawList.zig");
 
 const log = core.log;
@@ -27,6 +30,7 @@ pub const SkinnedPass = @This();
 
 /// Must match `DrawConstants` in `shaders/skinned.slang`.
 const DrawConstants = extern struct {
+    material: MaterialConstants,
     draw: vk.DeviceAddress,
     vertices: vk.DeviceAddress,
     skin: vk.DeviceAddress,
@@ -49,6 +53,7 @@ draws: [FrameSync.frames_in_flight]DynamicBuffer = @splat(.init(buffer_usage)),
 joints: [FrameSync.frames_in_flight]DynamicBuffer = @splat(.init(buffer_usage)),
 /// Set once a draw list used a destroyed or unskinned mesh, so the warning is logged once.
 warned_bad_mesh: bool = false,
+parts: MeshParts = .{},
 
 /// Frees the pipeline and draw buffers. The GPU must be done with them.
 pub fn deinit(pass: *SkinnedPass, context: *const Context, allocator: *GpuAllocator) void {
@@ -58,7 +63,7 @@ pub fn deinit(pass: *SkinnedPass, context: *const Context, allocator: *GpuAlloca
 }
 
 /// (Re)builds the pipeline when there is none yet or `color_format` changed.
-pub fn matchFormat(pass: *SkinnedPass, device: *const Device, cache: vk.PipelineCache, color_format: vk.Format) Pipeline.Error!void {
+pub fn matchFormat(pass: *SkinnedPass, device: *const Device, cache: vk.PipelineCache, color_format: vk.Format, set_layout: vk.DescriptorSetLayout) Pipeline.Error!void {
     if (pass.pipeline) |pipeline| {
         if (pipeline.color_format == color_format) return;
     }
@@ -71,8 +76,10 @@ pub fn matchFormat(pass: *SkinnedPass, device: *const Device, cache: vk.Pipeline
         .depth_test = true,
         // A face whose (b - a) x (c - a) points at the camera winds clockwise on screen.
         .front_face = .clockwise,
+        .dynamic_cull_mode = true,
         .push_constant_size = @sizeOf(DrawConstants),
         .push_constant_stages = push_constant_stages,
+        .set_layouts = &.{set_layout},
         .name = "skinned",
     });
     if (pass.pipeline) |*old| old.deinit(device);
@@ -108,6 +115,7 @@ pub fn record(
     vkd: vk.DeviceProxy,
     command_buffer: vk.CommandBuffer,
     meshes: *const Meshes,
+    textures: *const Textures,
     list: *const DrawList,
     prepared: Prepared,
     scene: vk.DeviceAddress,
@@ -117,20 +125,21 @@ pub fn record(
     if (list.skinned.items.len == 0) return;
     const pipeline = pass.pipeline.?;
     vkd.cmdBindPipeline(command_buffer, .graphics, pipeline.handle);
+    vkd.cmdBindDescriptorSets(command_buffer, .graphics, pipeline.layout, 0, &.{textures.set}, null);
     vkd.cmdSetViewport(command_buffer, 0, &.{viewport});
     vkd.cmdSetScissor(command_buffer, 0, &.{scissor});
     for (list.skinned.items, 0..) |skinned, i| {
         const mesh = pass.drawable(meshes, skinned) orelse continue;
-        const constants: DrawConstants = .{
+        var constants: DrawConstants = .{
+            .material = undefined,
             .draw = prepared.draws + i * @sizeOf(DrawData),
             .vertices = mesh.vertices,
             .skin = mesh.skin,
             .joints = prepared.joints + @as(u64, skinned.first_joint) * @sizeOf(Mat4),
             .scene = scene,
         };
-        vkd.cmdPushConstants(command_buffer, pipeline.layout, push_constant_stages, 0, @sizeOf(DrawConstants), &constants);
         vkd.cmdBindIndexBuffer(command_buffer, mesh.buffer, mesh.index_offset, .uint32);
-        vkd.cmdDrawIndexed(command_buffer, mesh.index_count, 1, 0, 0, 0);
+        pass.parts.draw(vkd, command_buffer, pipeline.layout, push_constant_stages, textures, mesh.index_count, skinned.draw.parts, &constants);
     }
 }
 
@@ -145,5 +154,5 @@ fn drawable(pass: *SkinnedPass, meshes: *const Meshes, skinned: DrawList.Skinned
     return null;
 }
 
-/// The fragment stage reads the draw's light and the scene's dynamic lights.
+/// The fragment stage reads the material, the draw's light, and the scene's dynamic lights.
 const push_constant_stages: vk.ShaderStageFlags = .{ .vertex = true, .fragment = true };

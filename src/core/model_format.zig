@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const math = @import("math.zig");
+const material_format = @import("material_format.zig");
 const packed_sections = @import("packed_sections.zig");
 const Vec2 = math.Vec2;
 const Vec3 = math.Vec3;
@@ -17,7 +18,7 @@ const Mat4 = math.Mat4;
 pub const magic = "AGNM".*;
 
 /// Bumped whenever the layout changes; `decode` refuses any other version.
-pub const version: u16 = 1;
+pub const version: u16 = 2;
 
 /// File extension of packed models.
 pub const extension = ".agm";
@@ -34,6 +35,11 @@ pub const Vertex = extern struct {
     position: Vec3,
     normal: Vec3,
     uv: Vec2,
+    /// xyz is unit length along the surface, toward +U; the bitangent is
+    /// `cross(normal, xyz) * w`, up the image.
+    tangent: [4]f32 = .{ 1, 0, 0, 1 },
+    /// sRGB-encoded RGBA bytes, multiplied with the material's colour.
+    color: [4]u8 = @splat(255),
     /// Indices into the skin's joint list (`Skin.first_joint` onwards).
     joints: [4]u16 = @splat(0),
     weights: [4]u16 = @splat(0),
@@ -56,20 +62,8 @@ pub const Mesh = extern struct {
     primitive_count: u32,
 };
 
-pub const AlphaMode = enum(u32) { @"opaque", mask, blend };
-
-pub const Material = extern struct {
-    name: Str = .empty,
-    /// Linear RGBA multiplier.
-    base_color: [4]f32 = @splat(1),
-    /// The source image's path as the glTF named it, empty when untextured.
-    base_color_texture: Str = .empty,
-    metallic: f32 = 1,
-    roughness: f32 = 1,
-    alpha_mode: AlphaMode = .@"opaque",
-    alpha_cutoff: f32 = 0.5,
-    double_sided: u32 = 0,
-};
+pub const AlphaMode = material_format.AlphaMode;
+pub const Material = material_format.Material;
 
 /// Nodes are ordered so a parent always comes before its children.
 pub const Node = extern struct {
@@ -208,7 +202,7 @@ pub fn validate(model: Model) bool {
         if (!inRange(mesh.first_primitive, mesh.primitive_count, model.primitives.len)) return false;
     }
     for (model.materials) |material| {
-        if (!strInRange(model, material.name) or !strInRange(model, material.base_color_texture)) return false;
+        if (!material_format.valid(material, model.strings.len)) return false;
     }
     for (model.nodes, 0..) |node, i| {
         if (!strInRange(model, node.name) or !strInRange(model, node.properties)) return false;

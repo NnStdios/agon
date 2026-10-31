@@ -1,10 +1,12 @@
 //! glTF 2.0 (`.gltf` or `.glb`) to a packed `model_format.Model`: meshes,
 //! materials, the node tree with custom properties, skins, and animations,
-//! reflected into our frame (see `gltf.zig`).
+//! reflected into our frame (see `gltf.zig`), and the images its materials use.
 
 const std = @import("std");
 const core = @import("core");
 const gltf = @import("gltf.zig");
+const material_textures = @import("material_textures.zig");
+const tangents = @import("tangents.zig");
 const cgltf = gltf.cgltf;
 const format = core.model_format;
 const Model = format.Model;
@@ -17,34 +19,54 @@ const unsupported = gltf.unsupported;
 const slice = gltf.slice;
 const indexOf = gltf.indexOf;
 
+/// What an import produces; free with `deinit`.
+pub const Imported = struct {
+    /// Its slices are owned by the importing allocator.
+    model: Model,
+    /// The images to convert to the paths its materials hold.
+    textures: []material_textures.Texture,
+
+    pub fn deinit(imported: *Imported, allocator: std.mem.Allocator) void {
+        imported.model.deinit(allocator);
+        material_textures.free(allocator, imported.textures);
+    }
+};
+
 /// Imports the glTF at `path`, whose external buffers are found beside it.
-/// Messages, including warnings for skipped data, go to `diagnostics`. The
-/// result's slices are owned by `allocator` (`Model.deinit`).
-pub fn importFile(allocator: std.mem.Allocator, path: [:0]const u8, diagnostics: *std.Io.Writer) Error!Model {
+/// Material textures get paths in `texture_folder`, relative to the packed
+/// file's folder. Messages, including warnings for skipped data, go to
+/// `diagnostics`.
+pub fn importFile(allocator: std.mem.Allocator, path: [:0]const u8, texture_folder: []const u8, diagnostics: *std.Io.Writer) Error!Imported {
     const data = try gltf.parseFile(path, diagnostics);
     defer cgltf.free(data);
-    return importData(allocator, data, diagnostics);
+    return importData(allocator, data, texture_folder, diagnostics);
 }
 
 /// Like `importFile`, for a glTF or GLB held in memory whose buffers are
 /// embedded (GLB chunk or `data:` URIs).
-pub fn importBytes(allocator: std.mem.Allocator, bytes: []const u8, diagnostics: *std.Io.Writer) Error!Model {
+pub fn importBytes(allocator: std.mem.Allocator, bytes: []const u8, texture_folder: []const u8, diagnostics: *std.Io.Writer) Error!Imported {
     const data = try gltf.parseBytes(bytes, diagnostics);
     defer cgltf.free(data);
-    return importData(allocator, data, diagnostics);
+    return importData(allocator, data, texture_folder, diagnostics);
 }
 
-fn importData(allocator: std.mem.Allocator, data: *cgltf.Data, diagnostics: *std.Io.Writer) Error!Model {
-    var builder: Builder = .{ .allocator = allocator, .data = data, .diagnostics = diagnostics };
+fn importData(allocator: std.mem.Allocator, data: *cgltf.Data, texture_folder: []const u8, diagnostics: *std.Io.Writer) Error!Imported {
+    var builder: Builder = .{
+        .allocator = allocator,
+        .data = data,
+        .diagnostics = diagnostics,
+        .textures = try .init(allocator, data, texture_folder, diagnostics),
+    };
     defer builder.deinit();
     try builder.addMaterials();
     try builder.addMeshes();
     try builder.addNodes();
     try builder.addSkins();
     try builder.addAnimations();
-    const model = try builder.finish();
+    var model = try builder.finish();
+    errdefer model.deinit(allocator);
     std.debug.assert(format.validate(model));
-    return model;
+    return .{ .model = model, .textures = try builder.textures.finish() };
 }
 
 /// Collects each section in lists, then hands them over as one `Model`.
@@ -52,6 +74,7 @@ const Builder = struct {
     allocator: std.mem.Allocator,
     data: *cgltf.Data,
     diagnostics: *std.Io.Writer,
+    textures: material_textures.Collector,
     strings: std.ArrayList(u8) = .empty,
     vertices: std.ArrayList(format.Vertex) = .empty,
     indices: std.ArrayList(u32) = .empty,
@@ -72,6 +95,7 @@ const Builder = struct {
     fn deinit(builder: *Builder) void {
         inline for (@typeInfo(Model).@"struct".field_names) |name| @field(builder, name).deinit(builder.allocator);
         builder.allocator.free(builder.node_order);
+        builder.textures.deinit();
     }
 
     fn finish(builder: *Builder) Error!Model {
@@ -87,7 +111,10 @@ const Builder = struct {
     }
 
     fn string(builder: *Builder, text: ?[*:0]const u8) Error!format.Str {
-        const bytes = std.mem.span(text orelse return .empty);
+        return builder.stringOf(std.mem.span(text orelse return .empty));
+    }
+
+    fn stringOf(builder: *Builder, bytes: []const u8) Error!format.Str {
         const offset = try count(builder, builder.strings.items.len);
         try builder.strings.appendSlice(builder.allocator, bytes);
         return .{ .offset = offset, .len = try count(builder, bytes.len) };
@@ -98,25 +125,8 @@ const Builder = struct {
     }
 
     fn addMaterials(builder: *Builder) Error!void {
-        for (slice(cgltf.Material, builder.data.materials, builder.data.materials_count)) |material| {
-            var packed_material: format.Material = .{
-                .name = try builder.string(material.name),
-                .alpha_mode = switch (material.alpha_mode) {
-                    .@"opaque" => .@"opaque",
-                    .mask => .mask,
-                    .blend => .blend,
-                },
-                .alpha_cutoff = material.alpha_cutoff,
-                .double_sided = @intFromBool(material.double_sided != 0),
-            };
-            if (material.has_pbr_metallic_roughness != 0) {
-                const pbr = material.pbr_metallic_roughness;
-                packed_material.base_color = pbr.base_color_factor;
-                packed_material.metallic = pbr.metallic_factor;
-                packed_material.roughness = pbr.roughness_factor;
-                packed_material.base_color_texture = try builder.string(gltf.imagePath(pbr.base_color_texture));
-            }
-            try builder.materials.append(builder.allocator, packed_material);
+        for (slice(cgltf.Material, builder.data.materials, builder.data.materials_count)) |*material| {
+            try builder.materials.append(builder.allocator, try builder.textures.pack(material, builder, stringOf));
         }
     }
 
@@ -146,6 +156,7 @@ const Builder = struct {
         const indices = try gltf.readIndices(builder.allocator, name, primitive, vertices.len, builder.diagnostics);
         defer builder.allocator.free(indices);
         gltf.reverseWinding(indices);
+        if (attributes.tangent == null) try tangents.compute(format.Vertex, builder.allocator, vertices, indices);
         try builder.appendOptimized(vertices, indices, materialIndex(builder.data, primitive.material));
     }
 
@@ -160,7 +171,9 @@ const Builder = struct {
             .position = gltf.reflectPoint(position),
             .normal = gltf.reflectPoint(normal).normalized(),
             .uv = .{ .x = uv[0], .y = uv[1] },
+            .color = gltf.colorBytes(attributes.readColor(i)),
         };
+        if (attributes.readTangent(i)) |tangent| vertex.tangent = tangent;
         if (attributes.joints) |joints_accessor| {
             const weights_accessor = attributes.weights orelse return fail(builder.diagnostics, "mesh '{s}': joints without weights", .{mesh_name});
             var joints: [4]u32 = undefined;
@@ -416,13 +429,17 @@ fn testGltf(allocator: std.mem.Allocator) ![]u8 {
     , .{ bin.len, base64, bin.len });
 }
 
+const test_texture_folder = "test_model";
+
 fn importTestGltf(text: []const u8) !Model {
     var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
     defer diagnostics.deinit();
-    return importBytes(testing.allocator, text, &diagnostics.writer) catch |err| {
+    const imported = importBytes(testing.allocator, text, test_texture_folder, &diagnostics.writer) catch |err| {
         std.debug.print("{s}", .{diagnostics.written()});
         return err;
     };
+    material_textures.free(testing.allocator, imported.textures);
+    return imported.model;
 }
 
 test "nodes come parents first, reflected, with their properties" {
@@ -517,7 +534,7 @@ test "non-triangle primitives are refused with a message naming the mesh" {
 
     var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
     defer diagnostics.deinit();
-    try testing.expectError(error.Unsupported, importBytes(testing.allocator, lines, &diagnostics.writer));
+    try testing.expectError(error.Unsupported, importBytes(testing.allocator, lines, test_texture_folder, &diagnostics.writer));
     try testing.expect(std.mem.indexOf(u8, diagnostics.written(), "mesh 'tri'") != null);
 }
 

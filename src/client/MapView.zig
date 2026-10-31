@@ -1,18 +1,20 @@
 //! The loaded map as the renderer draws it: its render mesh, uploaded once,
 //! one world surface per map surface, culled by its bounds, its dynamic
-//! lights, and its light probes. Lightmaps and material textures load on a background thread;
-//! until one arrives, its surfaces show untextured, or lit by the fixed light.
+//! lights, and its light probes. Lightmaps and material textures load on a
+//! background thread; until one arrives, its surfaces show without it, or lit
+//! by the fixed light.
 
 const std = @import("std");
 const core = @import("core");
 const renderer = @import("renderer");
 const sim = @import("sim");
-const TextureLoader = @import("TextureLoader.zig");
+const MaterialTextures = @import("MaterialTextures.zig");
 const LightProbes = @import("LightProbes.zig");
 
 const format = core.map_format;
 const log = core.log;
 const Aabb = core.math.Aabb;
+const Material = renderer.DrawList.Material;
 const World = renderer.DrawList.World;
 const Light = renderer.DrawList.Light;
 
@@ -23,38 +25,24 @@ pub const MapView = @This();
 gpa: std.mem.Allocator,
 mesh: renderer.Mesh,
 surfaces: []World.Surface,
-/// Per surface, its texture's index in the loader's paths, or null when untextured.
-surface_textures: []?u32,
-/// Per surface, its lightmap's index in the loader's paths, or null when it has none.
+/// Per surface, its lightmap's index in `lightmapPaths`' result, or null when it has none.
 surface_lightmaps: []?u32,
-/// Per loader path, its texture once loaded; null before, or when it failed.
-textures: []?renderer.Texture,
+materials: MaterialTextures,
 /// The map's lights drawn live each frame.
 lights: []Light,
 /// Null when the map has no probes; models then get the fixed light.
 probes: ?LightProbes,
-/// How many loads `update` has taken from `loader`.
-loaded: usize = 0,
-loader: TextureLoader,
 
 /// Uploads `map`'s render mesh and starts loading its lightmaps and its
 /// materials' textures through `vfs`, from the map folder. `map` is only read during the call.
 pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, gfx: *renderer.Renderer, map: format.Map) !void {
-    var paths = try texturePaths(gpa, map);
+    var paths = try lightmapPaths(gpa, map);
     defer paths.deinit(gpa);
-    const surfaces = try buildSurfaces(gpa, map);
-    errdefer gpa.free(surfaces);
-    const surface_textures = try gpa.alloc(?u32, map.surfaces.len);
-    errdefer gpa.free(surface_textures);
     const surface_lightmaps = try gpa.alloc(?u32, map.surfaces.len);
     errdefer gpa.free(surface_lightmaps);
-    for (map.surfaces, surface_textures, surface_lightmaps) |surface, *texture, *lightmap| {
-        texture.* = if (surface.material == format.none) null else paths.material_textures[surface.material];
-        lightmap.* = if (surface.lightmap == format.none) null else paths.lightmap_textures[surface.lightmap];
+    for (map.surfaces, surface_lightmaps) |surface, *lightmap| {
+        lightmap.* = if (surface.lightmap == format.none) null else paths.lightmaps[surface.lightmap];
     }
-    const textures = try gpa.alloc(?renderer.Texture, paths.paths.items.len);
-    errdefer gpa.free(textures);
-    @memset(textures, null);
     const lights = try dynamicLights(gpa, map);
     errdefer gpa.free(lights);
     var probes = try LightProbes.init(gpa, map);
@@ -64,25 +52,21 @@ pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, 
     view.* = .{
         .gpa = gpa,
         .mesh = mesh,
-        .surfaces = surfaces,
-        .surface_textures = surface_textures,
+        .surfaces = &.{},
         .surface_lightmaps = surface_lightmaps,
-        .textures = textures,
+        .materials = undefined,
         .lights = lights,
         .probes = probes,
-        .loader = .init(gpa, io, vfs),
     };
-    errdefer view.loader.deinit();
-    try view.loader.start(paths.paths.items);
+    try view.materials.init(gpa, io, vfs, sim.Map.folder, map.strings, map.materials, paths.paths.items);
+    errdefer view.materials.deinit(gfx);
+    view.surfaces = try buildSurfaces(gpa, map, view.materials.materials);
 }
 
 /// Stops loading and frees the mesh, textures, and lists.
 pub fn deinit(view: *MapView, gfx: *renderer.Renderer) void {
-    view.loader.deinit();
-    for (view.textures) |texture| if (texture) |t| gfx.destroyTexture(t);
+    view.materials.deinit(gfx);
     gfx.destroyMesh(view.mesh);
-    view.gpa.free(view.textures);
-    view.gpa.free(view.surface_textures);
     view.gpa.free(view.surface_lightmaps);
     view.gpa.free(view.surfaces);
     view.gpa.free(view.lights);
@@ -92,20 +76,9 @@ pub fn deinit(view: *MapView, gfx: *renderer.Renderer) void {
 /// Creates the textures loaded since the last call and puts them on their
 /// surfaces. Never blocks; call once a frame.
 pub fn update(view: *MapView, gfx: *renderer.Renderer) void {
-    while (view.loader.poll()) |polled| {
-        const index: u32 = @intCast(view.loaded);
-        view.loaded += 1;
-        var image = polled.image orelse continue;
-        defer image.deinit(view.gpa);
-        const texture = gfx.createTexture(image.desc(polled.path)) catch |err| {
-            log.warn(.client, "texture {s}: {t}", .{ polled.path, err });
-            continue;
-        };
-        view.textures[index] = texture;
-        for (view.surfaces, view.surface_textures, view.surface_lightmaps) |*surface, wanted_texture, wanted_lightmap| {
-            if (wanted_texture == index) surface.texture = texture;
-            if (wanted_lightmap == index) surface.lightmap = texture;
-        }
+    if (!view.materials.update(gfx)) return;
+    for (view.surfaces, view.surface_lightmaps) |*surface, wanted| {
+        if (wanted) |index| surface.lightmap = view.materials.leadingTexture(index);
     }
 }
 
@@ -155,60 +128,53 @@ const faint_light = 0.005;
 /// The shortest fade distance, so even a very dim light shows, m.
 const fade_distance_min = 1.0;
 
-/// The distinct texture files the map's lightmaps and materials use, as
-/// absolute VFS paths, lightmaps first so the map is lit soonest.
-const TexturePaths = struct {
+/// The distinct lightmap files the map uses, as absolute VFS paths.
+const LightmapPaths = struct {
     /// Each allocated; free with `deinit`.
     paths: std.ArrayList([]const u8) = .empty,
-    /// Per lightmap, its texture's index in `paths`, or null when it names none.
-    lightmap_textures: []?u32 = &.{},
-    /// Per material, its texture's index in `paths`, or null when untextured.
-    material_textures: []?u32 = &.{},
+    /// Per lightmap, its index in `paths`, or null when it names none.
+    lightmaps: []?u32 = &.{},
 
-    fn deinit(texture_paths: *TexturePaths, gpa: std.mem.Allocator) void {
-        for (texture_paths.paths.items) |path| gpa.free(path);
-        texture_paths.paths.deinit(gpa);
-        gpa.free(texture_paths.lightmap_textures);
-        gpa.free(texture_paths.material_textures);
+    fn deinit(lightmap_paths: *LightmapPaths, gpa: std.mem.Allocator) void {
+        for (lightmap_paths.paths.items) |path| gpa.free(path);
+        lightmap_paths.paths.deinit(gpa);
+        gpa.free(lightmap_paths.lightmaps);
     }
 
-    /// The index of `relative` (to the map folder) in `paths`, adding it
-    /// the first time; null when it is empty.
-    fn indexOf(texture_paths: *TexturePaths, gpa: std.mem.Allocator, relative: []const u8) error{OutOfMemory}!?u32 {
+    fn indexOf(lightmap_paths: *LightmapPaths, gpa: std.mem.Allocator, relative: []const u8) error{OutOfMemory}!?u32 {
         if (relative.len == 0) return null;
         const path = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ sim.Map.folder, relative });
-        for (texture_paths.paths.items, 0..) |other, i| {
+        for (lightmap_paths.paths.items, 0..) |other, i| {
             if (std.mem.eql(u8, other, path)) {
                 gpa.free(path);
                 return @intCast(i);
             }
         }
         errdefer gpa.free(path);
-        try texture_paths.paths.append(gpa, path);
-        return @intCast(texture_paths.paths.items.len - 1);
+        try lightmap_paths.paths.append(gpa, path);
+        return @intCast(lightmap_paths.paths.items.len - 1);
     }
 };
 
-fn texturePaths(gpa: std.mem.Allocator, map: format.Map) error{OutOfMemory}!TexturePaths {
-    var result: TexturePaths = .{};
+fn lightmapPaths(gpa: std.mem.Allocator, map: format.Map) error{OutOfMemory}!LightmapPaths {
+    var result: LightmapPaths = .{};
     errdefer result.deinit(gpa);
-    result.lightmap_textures = try gpa.alloc(?u32, map.lightmaps.len);
-    for (map.lightmaps, result.lightmap_textures) |lightmap, *texture| texture.* = try result.indexOf(gpa, map.string(lightmap.texture));
-    result.material_textures = try gpa.alloc(?u32, map.materials.len);
-    for (map.materials, result.material_textures) |material, *texture| texture.* = try result.indexOf(gpa, map.string(material.base_color_texture));
+    result.lightmaps = try gpa.alloc(?u32, map.lightmaps.len);
+    for (map.lightmaps, result.lightmaps) |lightmap, *index| index.* = try result.indexOf(gpa, map.string(lightmap.texture));
     return result;
 }
 
-/// One world surface per map surface, untextured, with its material's colour
-/// and the bounds of its triangles. The caller owns the result.
-fn buildSurfaces(gpa: std.mem.Allocator, map: format.Map) error{OutOfMemory}![]World.Surface {
+/// One world surface per map surface, with its entry of `materials`
+/// (indexed like `Map.materials`) and the bounds of its triangles. The
+/// caller owns the result.
+fn buildSurfaces(gpa: std.mem.Allocator, map: format.Map, materials: []const Material) error{OutOfMemory}![]World.Surface {
     const surfaces = try gpa.alloc(World.Surface, map.surfaces.len);
     for (map.surfaces, surfaces) |from, *to| {
         to.* = .{
             .first_index = from.first_index,
             .index_count = from.index_count,
             .bounds = bounds(map, from),
-            .color = if (from.material == format.none) .{ 1, 1, 1, 1 } else map.materials[from.material].base_color,
+            .material = if (from.material == format.none) &.default else &materials[from.material],
         };
     }
     return surfaces;
@@ -238,15 +204,13 @@ fn createMesh(gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: format.Map) 
 
 const testing = std.testing;
 
-test "surfaces get their triangles' bounds and their material's colour and texture" {
+test "surfaces get their triangles' bounds and their material" {
     const v = struct {
         fn at(x: f32, y: f32, z: f32) format.Vertex {
             return .{ .position = .{ .x = x, .y = y, .z = z }, .normal = .{ .x = 0, .y = 1, .z = 0 }, .uv = .{ .x = 0, .y = 0 } };
         }
     }.at;
-    const strings = "a/brick.ktx2";
     const map: format.Map = .{
-        .strings = strings,
         .vertices = &.{ v(0, 0, 0), v(1, 2, 0), v(0, 0, 3), v(-5, 0, 0), v(-4, 0, 0), v(-5, 0, -1), v(9, 9, 9) },
         .indices = &.{ 0, 1, 2, 3, 4, 5, 3, 5, 4 },
         .surfaces = &.{
@@ -254,23 +218,15 @@ test "surfaces get their triangles' bounds and their material's colour and textu
             .{ .first_index = 3, .index_count = 6, .material = 1 },
             .{ .first_index = 0, .index_count = 3 },
         },
-        .materials = &.{
-            .{ .base_color = .{ 1, 0.5, 0.25, 1 }, .base_color_texture = .{ .offset = 0, .len = strings.len } },
-            .{ .base_color_texture = .{ .offset = 0, .len = strings.len } },
-        },
+        .materials = &.{ .{}, .{} },
     };
-    const surfaces = try buildSurfaces(testing.allocator, map);
+    const materials = [_]Material{ .{ .color = .{ 1, 0.5, 0.25, 1 } }, .{} };
+    const surfaces = try buildSurfaces(testing.allocator, map, &materials);
     defer testing.allocator.free(surfaces);
     try testing.expectEqual(Aabb{ .min = .{ .x = 0, .y = 0, .z = 0 }, .max = .{ .x = 1, .y = 2, .z = 3 } }, surfaces[0].bounds);
     try testing.expectEqual(Aabb{ .min = .{ .x = -5, .y = 0, .z = -1 }, .max = .{ .x = -4, .y = 0, .z = 0 } }, surfaces[1].bounds);
-    try testing.expectEqual([4]f32{ 1, 0.5, 0.25, 1 }, surfaces[0].color);
-    try testing.expectEqual([4]f32{ 1, 1, 1, 1 }, surfaces[2].color);
-
-    var paths = try texturePaths(testing.allocator, map);
-    defer paths.deinit(testing.allocator);
-    try testing.expectEqual(1, paths.paths.items.len);
-    try testing.expectEqualStrings("/maps/a/brick.ktx2", paths.paths.items[0]);
-    try testing.expectEqualSlices(?u32, &.{ 0, 0 }, paths.material_textures);
+    try testing.expectEqual(&materials[0], surfaces[0].material);
+    try testing.expectEqual(Material.default, surfaces[2].material.*);
 }
 
 test "dynamic map lights keep their cone, and get a fade distance when they have none" {
@@ -288,19 +244,16 @@ test "dynamic map lights keep their cone, and get a fade distance when they have
     try testing.expectEqual(0.3, lights[1].spot.?.cone_outer);
 }
 
-test "lightmaps come first in the texture paths and share files with materials" {
-    const strings = "a/light.ktx2a/brick.ktx2";
+test "surfaces share lightmap files, and an empty lightmap names none" {
+    const strings = "a/light.ktx2";
     const light: format.Str = .{ .offset = 0, .len = 12 };
-    const brick: format.Str = .{ .offset = 12, .len = 12 };
     const map: format.Map = .{
         .strings = strings,
-        .materials = &.{ .{ .base_color_texture = brick }, .{}, .{ .base_color_texture = light } },
-        .lightmaps = &.{ .{ .texture = light }, .{ .texture = .empty } },
+        .lightmaps = &.{ .{ .texture = light }, .{ .texture = .empty }, .{ .texture = light } },
     };
-    var paths = try texturePaths(testing.allocator, map);
+    var paths = try lightmapPaths(testing.allocator, map);
     defer paths.deinit(testing.allocator);
-    try testing.expectEqual(2, paths.paths.items.len);
+    try testing.expectEqual(1, paths.paths.items.len);
     try testing.expectEqualStrings("/maps/a/light.ktx2", paths.paths.items[0]);
-    try testing.expectEqualSlices(?u32, &.{ 0, null }, paths.lightmap_textures);
-    try testing.expectEqualSlices(?u32, &.{ 1, null, 0 }, paths.material_textures);
+    try testing.expectEqualSlices(?u32, &.{ 0, null, 0 }, paths.lightmaps);
 }

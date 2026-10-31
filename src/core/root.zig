@@ -41,6 +41,7 @@ pub const Vfs = @import("Vfs.zig");
 pub const vfs_path = @import("vfs_path.zig");
 
 /// The packed, versioned model format `assetc` writes and the game loads.
+pub const material_format = @import("material_format.zig");
 pub const model_format = @import("model_format.zig");
 
 /// The folder of converted game data the build installs.
@@ -62,6 +63,7 @@ test {
     _ = &ConsoleExec;
     _ = &Vfs;
     _ = &vfs_path;
+    _ = &material_format;
     _ = &model_format;
     _ = &map_format;
 }

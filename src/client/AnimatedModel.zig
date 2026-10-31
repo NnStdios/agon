@@ -6,19 +6,22 @@ const core = @import("core");
 const sim = @import("sim");
 const renderer = @import("renderer");
 const model_mesh = @import("model_mesh.zig");
+const MaterialTextures = @import("MaterialTextures.zig");
 const format = core.model_format;
 const Animation = sim.Animation;
 const AmbientCube = renderer.DrawList.AmbientCube;
+const Part = renderer.DrawList.Part;
 const Mat4 = core.math.Mat4;
 
 /// Owns the decoded model, its meshes, and its pose storage; free with
 /// `deinit`. Drawing allocates nothing. Main thread only.
 pub const AnimatedModel = @This();
 
-pub const LoadError = error{ OutOfMemory, MissingFile, BadModel } || renderer.Renderer.MeshError;
+pub const LoadError = error{ OutOfMemory, MissingFile, BadModel } || renderer.Renderer.MeshError || std.Thread.SpawnError;
 
 const Skinned = struct {
     mesh: renderer.Mesh,
+    parts: []const Part,
     /// Index in `Model.skins`.
     skin: u32,
 };
@@ -29,7 +32,10 @@ arena: std.heap.ArenaAllocator,
 model: format.Model,
 /// Null when every mesh of the model is skinned.
 static_mesh: ?renderer.Mesh = null,
+static_parts: []const Part = &.{},
 skinned: []Skinned = &.{},
+/// Heap-allocated because its worker holds on to it while the model moves.
+materials: *MaterialTextures,
 /// Plays the model's first clip after `load`; change it freely.
 animation: Animation = .{},
 poses: []Animation.NodePose,
@@ -38,9 +44,10 @@ node_matrices: []Mat4,
 /// As long as the model's longest skin.
 joint_matrices: []Mat4,
 
-/// Reads the packed model at VFS `path` and uploads its meshes. Failures
-/// are logged naming the file.
-pub fn load(gpa: std.mem.Allocator, gfx: *renderer.Renderer, vfs: *core.Vfs, path: []const u8) LoadError!AnimatedModel {
+/// Reads the packed model at VFS `path`, uploads its meshes, and starts
+/// loading its textures, beside it, on a background thread; see
+/// `pollTextures`. Failures are logged naming the file.
+pub fn load(gpa: std.mem.Allocator, io: std.Io, gfx: *renderer.Renderer, vfs: *core.Vfs, path: []const u8) LoadError!AnimatedModel {
     const bytes = vfs.read(path, gpa) orelse {
         core.log.warn(.client, "model {s} is missing; was it built?", .{path});
         return error.MissingFile;
@@ -55,12 +62,17 @@ pub fn load(gpa: std.mem.Allocator, gfx: *renderer.Renderer, vfs: *core.Vfs, pat
     var arena: std.heap.ArenaAllocator = .init(gpa);
     errdefer arena.deinit();
     const storage = arena.allocator();
+    const materials = try gpa.create(MaterialTextures);
+    errdefer gpa.destroy(materials);
+    try materials.init(gpa, io, vfs, std.fs.path.dirname(path) orelse "", model.strings, model.materials, &.{});
+    errdefer materials.deinit(gfx);
     var joint_max: u32 = 0;
     for (model.skins) |skin| joint_max = @max(joint_max, skin.joint_count);
     var result: AnimatedModel = .{
         .gpa = gpa,
         .arena = undefined,
         .model = model,
+        .materials = materials,
         .poses = try storage.alloc(Animation.NodePose, model.nodes.len),
         .scratch_poses = try storage.alloc(Animation.NodePose, model.nodes.len),
         .node_matrices = try storage.alloc(Mat4, model.nodes.len),
@@ -75,19 +87,34 @@ pub fn load(gpa: std.mem.Allocator, gfx: *renderer.Renderer, vfs: *core.Vfs, pat
         var baked = try model_mesh.Baked.initSkin(gpa, model, skin);
         defer baked.deinit(gpa);
         if (baked.indices.len == 0) continue;
-        skinned.appendAssumeCapacity(.{ .mesh = try createMesh(gfx, baked, path), .skin = skin });
+        const parts = try drawParts(storage, baked, materials);
+        skinned.appendAssumeCapacity(.{ .mesh = try createMesh(gfx, baked, path), .parts = parts, .skin = skin });
     }
     result.skinned = skinned.items;
 
     var baked = try model_mesh.Baked.initStatic(gpa, model);
     defer baked.deinit(gpa);
-    if (baked.indices.len != 0) result.static_mesh = try createMesh(gfx, baked, path);
+    if (baked.indices.len != 0) {
+        result.static_parts = try drawParts(storage, baked, materials);
+        result.static_mesh = try createMesh(gfx, baked, path);
+    }
+    errdefer if (result.static_mesh) |mesh| gfx.destroyMesh(mesh);
     if (result.static_mesh == null and result.skinned.len == 0) {
         core.log.warn(.client, "model {s} has no triangles", .{path});
         return error.BadModel;
     }
     result.arena = arena;
     return result;
+}
+
+/// `baked`'s parts as the draw list takes them, pointing into `materials`.
+fn drawParts(storage: std.mem.Allocator, baked: model_mesh.Baked, materials: *const MaterialTextures) error{OutOfMemory}![]const Part {
+    const parts = try storage.alloc(Part, baked.parts.len);
+    for (baked.parts, parts) |from, *to| {
+        to.* = .{ .first_index = from.first_index, .index_count = from.index_count };
+        if (from.material != format.none) to.material = &materials.materials[from.material];
+    }
+    return parts;
 }
 
 fn createMesh(gfx: *renderer.Renderer, baked: model_mesh.Baked, path: []const u8) renderer.Renderer.MeshError!renderer.Mesh {
@@ -98,6 +125,8 @@ fn createMesh(gfx: *renderer.Renderer, baked: model_mesh.Baked, path: []const u8
 pub fn deinit(animated: *AnimatedModel, gfx: *renderer.Renderer) void {
     if (animated.static_mesh) |mesh| gfx.destroyMesh(mesh);
     for (animated.skinned) |entry| gfx.destroyMesh(entry.mesh);
+    animated.materials.deinit(gfx);
+    animated.gpa.destroy(animated.materials);
     animated.model.deinit(animated.gpa);
     animated.arena.deinit();
 }
@@ -111,6 +140,12 @@ pub fn playBlended(animated: *AnimatedModel, first: []const u8, second: []const 
     };
 }
 
+/// Puts textures loaded since the last call on the model's materials.
+/// Never blocks; call once a frame.
+pub fn pollTextures(animated: *AnimatedModel, gfx: *renderer.Renderer) void {
+    _ = animated.materials.update(gfx);
+}
+
 /// Moves playback `seconds` forward.
 pub fn update(animated: *AnimatedModel, seconds: f32) void {
     animated.animation.advance(animated.model, seconds);
@@ -119,13 +154,13 @@ pub fn update(animated: *AnimatedModel, seconds: f32) void {
 /// Adds the model in its current pose to `list`, placed by `transform` and
 /// lit by `ambient` (see `DrawList.MeshDraw`).
 pub fn draw(animated: *AnimatedModel, list: *renderer.DrawList, transform: Mat4, ambient: ?AmbientCube) std.mem.Allocator.Error!void {
-    if (animated.static_mesh) |mesh| try list.drawMesh(mesh, transform, ambient);
+    if (animated.static_mesh) |mesh| try list.drawMesh(mesh, transform, ambient, animated.static_parts);
     if (animated.skinned.len == 0) return;
     animated.animation.pose(animated.model, animated.poses, animated.scratch_poses);
     for (animated.skinned) |entry| {
         const skin = animated.model.skins[entry.skin];
         const joints = animated.joint_matrices[0..skin.joint_count];
         Animation.jointMatrices(animated.model, skin, animated.poses, animated.node_matrices, joints);
-        try list.drawSkinned(entry.mesh, transform, ambient, joints);
+        try list.drawSkinned(entry.mesh, transform, ambient, entry.parts, joints);
     }
 }

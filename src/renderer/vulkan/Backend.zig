@@ -467,8 +467,8 @@ fn rebuildSwapchain(backend: *Backend, extent: vk.Extent2D) DrawError!void {
     backend.stale = false;
     backend.blit_filter = if (fresh.transfer_dst) RenderTarget.blitFilter(context, fresh.format) else null;
     try backend.matchPipelines(fresh.format);
-    try backend.mesh_pass.matchFormat(&context.device, backend.pipeline_cache.handle, fresh.format);
-    try backend.skinned_pass.matchFormat(&context.device, backend.pipeline_cache.handle, fresh.format);
+    try backend.mesh_pass.matchFormat(&context.device, backend.pipeline_cache.handle, fresh.format, backend.textures.set_layout);
+    try backend.skinned_pass.matchFormat(&context.device, backend.pipeline_cache.handle, fresh.format, backend.textures.set_layout);
     try backend.sprite_pass.matchFormat(&context.device, backend.pipeline_cache.handle, fresh.format, backend.textures.set_layout);
     try backend.world_pass.matchFormat(&context.device, backend.pipeline_cache.handle, fresh.format, backend.textures.set_layout);
 }
@@ -720,8 +720,8 @@ fn recordScene(backend: *Backend, command_buffer: vk.CommandBuffer, prepared: Pr
     if (prepared.list.world) |world| {
         backend.world_pass.record(vkd, command_buffer, &backend.meshes, &backend.textures, world, scene.constants, scene.frustum, viewport, rect2d(dst));
     }
-    backend.mesh_pass.record(vkd, command_buffer, &backend.meshes, prepared.list, scene.draws, scene.constants, viewport, rect2d(dst));
-    backend.skinned_pass.record(vkd, command_buffer, &backend.meshes, prepared.list, scene.skinned, scene.constants, viewport, rect2d(dst));
+    backend.mesh_pass.record(vkd, command_buffer, &backend.meshes, &backend.textures, prepared.list, scene.draws, scene.constants, viewport, rect2d(dst));
+    backend.skinned_pass.record(vkd, command_buffer, &backend.meshes, &backend.textures, prepared.list, scene.skinned, scene.constants, viewport, rect2d(dst));
     backend.sprite_pass.record(vkd, command_buffer, &backend.textures, scene.sprites, scene.constants, viewport, rect2d(dst));
 }
 

@@ -29,12 +29,6 @@ struct DrawConstants
 [[vk::push_constant]]
 ConstantBuffer<DrawConstants> draw;
 
-// Bindings must match src/renderer/vulkan/Textures.zig.
-[[vk::binding(0, 0)]]
-Texture2D textures[];
-[[vk::binding(1, 0)]]
-SamplerState clamp_sampler;
-
 struct VertexOutput
 {
     float4 position : SV_Position;

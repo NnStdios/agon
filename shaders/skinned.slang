@@ -1,5 +1,6 @@
-// Skinned meshes: each vertex moved by up to four joint matrices, then lit
-// like the mesh pass. Everything is pulled through buffer device addresses.
+// Skinned meshes: each vertex moved by up to four joint matrices, then
+// textured and lit like the mesh pass, part by part. Everything but the
+// material is pulled through buffer device addresses.
 
 import scene;
 
@@ -11,6 +12,7 @@ struct Joint
 // Must match `DrawConstants` in src/renderer/vulkan/SkinnedPass.zig.
 struct DrawConstants
 {
+    Material material;
     DrawData* data;
     Vertex* vertices;
     SkinWeights* skin;
@@ -26,7 +28,9 @@ struct VertexOutput
     float4 position : SV_Position;
     float3 world : POSITION0;
     float3 normal : NORMAL0;
-    float3 color : COLOR0;
+    float4 tangent : TANGENT0;
+    float4 color : COLOR0;
+    float2 uv : TEXCOORD0;
 };
 
 uint4 unpackHalves(uint2 packed)
@@ -55,13 +59,16 @@ VertexOutput vertexMain(uint vertex_index : SV_VulkanVertexID)
     output.world = world.xyz;
     // Right for rotations and uniform scales, as in the mesh shader.
     output.normal = mul(mul(float4(v.normal, 0.0), skin), draw.data.model).xyz;
-    output.color = srgbToLinear(unpackColor(v.color).rgb);
+    output.tangent = float4(mul(mul(float4(v.tangent.xyz, 0.0), skin), draw.data.model).xyz, v.tangent.w);
+    float4 color = unpackColor(v.color);
+    output.color = float4(srgbToLinear(color.rgb), color.a);
+    output.uv = v.uv;
     return output;
 }
 
 [shader("fragment")]
-float4 fragmentMain(VertexOutput input) : SV_Target
+float4 fragmentMain(VertexOutput input, bool front_face : SV_IsFrontFace) : SV_Target
 {
-    float3 light = modelLight(draw.data, draw.scene, input.world, normalize(input.normal));
-    return float4(input.color * light, 1.0);
+    Surface surface = readSurface(draw.material, input.uv, input.color, input.normal, input.tangent, front_face);
+    return float4(shadeModel(draw.data, draw.scene, surface, input.world), 1.0);
 }

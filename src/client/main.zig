@@ -55,6 +55,8 @@ const test_model_path = "/assets/dev/test_model.agm";
 const test_model_position: core.math.Vec3 = .{ .x = 3, .y = 0, .z = -9 };
 
 /// A character with `idle` and `run` clips, shown beside the test model.
+const test_crate_path = "/assets/dev/test_crate.agm";
+const test_crate_position: core.math.Vec3 = .{ .x = 4.5, .y = 0, .z = -9 };
 const test_character_path = "/assets/dev/test_character.agm";
 const test_character_position: core.math.Vec3 = .{ .x = 1.5, .y = 0, .z = -9 };
 /// Seconds for it to go from idle to run and back.
@@ -169,16 +171,18 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer map_view.deinit(&gfx);
-    var map_movers = MapMovers.init(gpa, &gfx, map.data) catch |err| {
+    var map_movers = MapMovers.init(gpa, &gfx, map.data, map_view.materials.materials) catch |err| {
         core.log.err(.client, "drawing the map's movers failed: {t}", .{err});
         return 1;
     };
     defer map_movers.deinit(&gfx);
     const player_mesh = player_model.createMesh(&gfx) catch return 1;
     defer gfx.destroyMesh(player_mesh);
-    var test_model = AnimatedModel.load(gpa, &gfx, &vfs, test_model_path) catch null;
+    var test_model = AnimatedModel.load(gpa, io, &gfx, &vfs, test_model_path) catch null;
     defer if (test_model) |*model| model.deinit(&gfx);
-    var test_character = AnimatedModel.load(gpa, &gfx, &vfs, test_character_path) catch null;
+    var test_crate = AnimatedModel.load(gpa, io, &gfx, &vfs, test_crate_path) catch null;
+    defer if (test_crate) |*model| model.deinit(&gfx);
+    var test_character = AnimatedModel.load(gpa, io, &gfx, &vfs, test_character_path) catch null;
     defer if (test_character) |*character| character.deinit(&gfx);
     if (test_character) |*character| character.playBlended("idle", "run");
     var test_character_seconds: f32 = 0;
@@ -315,10 +319,16 @@ pub fn main(init: std.process.Init) u8 {
         map_view.addLights(&draw_list) catch return outOfMemory();
         drawMovers(&draw_list, &session, &map_movers, &map_view, step.alpha) catch return outOfMemory();
         if (test_model) |*model| {
+            model.pollTextures(&gfx);
             model.update(dt);
             model.draw(&draw_list, .fromTranslation(test_model_position), modelLight(&map_view, test_model_position)) catch return outOfMemory();
         }
+        if (test_crate) |*model| {
+            model.pollTextures(&gfx);
+            model.draw(&draw_list, .fromTranslation(test_crate_position), modelLight(&map_view, test_crate_position)) catch return outOfMemory();
+        }
         if (test_character) |*character| {
+            character.pollTextures(&gfx);
             test_character_seconds += dt;
             character.animation.blend = testCharacterBlend(test_character_seconds);
             character.update(dt);
@@ -432,7 +442,7 @@ fn drawOtherPlayers(list: *renderer.DrawList, session: *const net.ServerSession,
         const id = entry.components.player orelse continue;
         if (id == own) continue;
         const state = (interpolation.sample(entry.entity) orelse continue).player_state orelse continue;
-        try list.drawMesh(mesh, player_model.transform(&session.movement, state), modelLight(map_view, state.position));
+        try list.drawMesh(mesh, player_model.transform(&session.movement, state), modelLight(map_view, state.position), null);
     }
 }
 
@@ -441,11 +451,11 @@ fn drawOtherPlayers(list: *renderer.DrawList, session: *const net.ServerSession,
 fn drawMovers(list: *renderer.DrawList, session: *const net.ServerSession, map_movers: *const MapMovers, map_view: *const MapView, alpha: f32) std.mem.Allocator.Error!void {
     const movers = if (session.movers) |*movers| movers else return;
     const tick = if (session.prediction) |*prediction| prediction.next_tick else return;
-    for (map_movers.meshes, movers.states, 0..) |mesh, state, i| {
+    for (map_movers.meshes, map_movers.mover_parts, movers.states, 0..) |mesh, parts, state, i| {
         if (state.broken) continue;
         const pose = sim.Movers.blend(movers.pose(i, tick -% 1), movers.pose(i, tick), alpha);
         const drawn = mesh orelse continue;
-        try list.drawMesh(drawn, MapMovers.transform(pose), modelLight(map_view, pose.position));
+        try list.drawMesh(drawn, MapMovers.transform(pose), modelLight(map_view, pose.position), parts);
     }
 }
 
@@ -814,6 +824,7 @@ test {
     _ = user_config;
     _ = MapView;
     _ = @import("LightProbes.zig");
+    _ = @import("MaterialTextures.zig");
     _ = @import("TextureLoader.zig");
 }
 

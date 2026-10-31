@@ -34,6 +34,9 @@ pub const Vertex = extern struct {
     uv: Vec2 = .{ .x = 0, .y = 0 },
     /// Where the vertex falls on the world's lightmap, 0..1 across it; unused elsewhere.
     lightmap_uv: Vec2 = .{ .x = 0, .y = 0 },
+    /// xyz is unit length along the surface, toward +U; the bitangent is
+    /// `cross(normal, xyz) * w`, up the image. Only normal maps read it.
+    tangent: [4]f32 = .{ 1, 0, 0, 1 },
 };
 
 /// How one vertex follows a skeleton. Laid out as `SkinWeights` in
@@ -66,7 +69,7 @@ pub fn rgb(hex: u24) [4]u8 {
 }
 
 comptime {
-    std.debug.assert(@sizeOf(Vertex) == 48);
+    std.debug.assert(@sizeOf(Vertex) == 64);
     std.debug.assert(@offsetOf(Vertex, "normal") == 16 and @offsetOf(Vertex, "uv") == 32 and @offsetOf(Vertex, "lightmap_uv") == 40);
     std.debug.assert(@sizeOf(SkinWeights) == 16);
 }

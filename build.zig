@@ -31,7 +31,7 @@ const shader_names = [_][]const u8{ "quad", "mesh", "skinned", "world", "sprite"
 
 /// Every source model, converted by `assetc` at build time and installed
 /// under `built_data_dir` at the same path with the packed extension.
-const model_sources = [_][]const u8{ "assets/dev/test_model.glb", "assets/dev/test_character.glb" };
+const model_sources = [_][]const u8{ "assets/dev/test_model.glb", "assets/dev/test_crate.glb", "assets/dev/test_character.glb" };
 
 /// Every source map, converted and installed like `model_sources`
 /// (`maps/test_level.glb` -> `data/maps/test_level.agmap`), with the
@@ -161,8 +161,8 @@ pub fn build(b: *std.Build) void {
     const shaderc_tests = b.addTest(.{ .root_module = shaderc.exe.root_module });
     test_step.dependOn(&shaderc.run(b, shaderc_tests).step);
 
-    for (model_sources) |source| installConverted(b, assetc, .model, source);
-    for (map_sources) |source| installMap(b, assetc, source);
+    for (model_sources) |source| installWithTextures(b, assetc, .model, source);
+    for (map_sources) |source| installWithTextures(b, assetc, .map, source);
     for (texture_sources) |source| installConverted(b, assetc, .texture, source);
     addBenchmark(b, target, optimize, &layer_mods, assetc);
     const assetc_tests = b.addTest(.{ .root_module = assetc.root_module });
@@ -182,7 +182,7 @@ fn addBenchmark(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     }
     const bench = b.addExecutable(.{ .name = "bench_line_of_sight", .root_module = module });
     const run = b.addRunArtifact(bench);
-    run.addFileArg2(convertMap(b, assetc, test_map_source).path(b, b.fmt("{s}.agmap", .{std.fs.path.stem(test_map_source)})), .{});
+    run.addFileArg2(convertWithTextures(b, assetc, .map, test_map_source).path(b, b.fmt("{s}.agmap", .{std.fs.path.stem(test_map_source)})), .{});
     b.step("bench", "Time net.LineOfSight with 32 players (use -Doptimize=ReleaseFast)").dependOn(&run.step);
 }
 
@@ -334,14 +334,16 @@ const basis_encoder_sources = [_][]const u8{
     "transcoder/basisu_transcoder.cpp",
 };
 
-/// What `assetc` converts a single-file source into, and the packed file's extension.
+/// What `assetc` converts a source into, and the packed file's extension.
 const AssetKind = enum {
     model,
+    map,
     texture,
 
     fn extension(kind: AssetKind) []const u8 {
         return switch (kind) {
             .model => ".agm",
+            .map => ".agmap",
             .texture => ".ktx2",
         };
     }
@@ -355,22 +357,22 @@ fn installConverted(b: *std.Build, assetc: *std.Build.Step.Compile, kind: AssetK
     b.getInstallStep().dependOn(&b.addInstallFileWithDir(output, .prefix, b.fmt("{s}/{s}", .{ built_data_dir, packed_path })).step);
 }
 
-/// Converts the map `source` and installs the map and its texture folder
-/// under `built_data_dir`, beside where the source sits.
-fn installMap(b: *std.Build, assetc: *std.Build.Step.Compile, source: []const u8) void {
+/// Converts the model or map `source` and installs it and its texture
+/// folder under `built_data_dir`, beside where the source sits.
+fn installWithTextures(b: *std.Build, assetc: *std.Build.Step.Compile, kind: AssetKind, source: []const u8) void {
     const install = b.addInstallDirectory(.{
-        .source_dir = convertMap(b, assetc, source),
+        .source_dir = convertWithTextures(b, assetc, kind, source),
         .install_dir = .prefix,
         .install_subdir = b.fmt("{s}/{s}", .{ built_data_dir, std.fs.path.dirname(source) orelse "" }),
     });
     b.getInstallStep().dependOn(&install.step);
 }
 
-/// Runs `assetc` on the map `source` and returns the folder holding
-/// `<name>.agmap` and its textures' `<name>/` folder.
-fn convertMap(b: *std.Build, assetc: *std.Build.Step.Compile, source: []const u8) std.Build.LazyPath {
+/// Runs `assetc` on the model or map `source` and returns the folder
+/// holding the packed file and its textures' `<name>/` folder.
+fn convertWithTextures(b: *std.Build, assetc: *std.Build.Step.Compile, kind: AssetKind, source: []const u8) std.Build.LazyPath {
     const run = b.addRunArtifact(assetc);
-    run.addArg("map");
+    run.addArg(@tagName(kind));
     run.addFileArg2(b.path(source), .{});
     const output = run.addOutputDirectoryArg2(std.fs.path.stem(source), .{});
     _ = run.addDepFileOutputArg2(b.fmt("{s}.d", .{std.fs.path.stem(source)}), .{});

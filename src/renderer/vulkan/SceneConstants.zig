@@ -21,6 +21,8 @@ pub const SceneConstants = @This();
 const Scene = extern struct {
     view_projection: Mat4,
     view: Mat4,
+    /// The camera's world position in xyz.
+    camera: [4]f32,
     lights: vk.DeviceAddress,
     clusters: vk.DeviceAddress,
     light_indices: vk.DeviceAddress,
@@ -68,6 +70,7 @@ pub fn write(
     const scene: Scene = .{
         .view_projection = view.mul(projection),
         .view = view,
+        .camera = cameraPosition(view),
         .lights = base + lights_offset,
         .clusters = base + clusters_offset,
         .light_indices = base + indices_offset,
@@ -82,6 +85,28 @@ pub fn write(
     return base;
 }
 
+/// Where the camera of `view` (a rotation and translation) sits: row
+/// vectors, so the world origin lands at -eye * rotation.
+fn cameraPosition(view: Mat4) [4]f32 {
+    const m = view.m;
+    const t = [3]f32{ m[12], m[13], m[14] };
+    return .{
+        -(t[0] * m[0] + t[1] * m[1] + t[2] * m[2]),
+        -(t[0] * m[4] + t[1] * m[5] + t[2] * m[6]),
+        -(t[0] * m[8] + t[1] * m[9] + t[2] * m[10]),
+        0,
+    };
+}
+
 comptime {
-    std.debug.assert(@offsetOf(Scene, "view") == 64 and @offsetOf(Scene, "lights") == 128 and @offsetOf(Scene, "projection_scale") == 152 and @sizeOf(Scene) == 168);
+    std.debug.assert(@offsetOf(Scene, "view") == 64 and @offsetOf(Scene, "lights") == 144 and @offsetOf(Scene, "projection_scale") == 168 and @sizeOf(Scene) == 184);
+}
+
+test "the camera position comes back out of its view matrix" {
+    const eye: core.math.Vec3 = .{ .x = 3, .y = -2, .z = 7 };
+    const view = Mat4.lookTo(eye, core.math.Vec3.normalized(.{ .x = 1, .y = 0.5, .z = -2 }), .{ .x = 0, .y = 1, .z = 0 });
+    const position = cameraPosition(view);
+    try std.testing.expectApproxEqAbs(eye.x, position[0], 1e-5);
+    try std.testing.expectApproxEqAbs(eye.y, position[1], 1e-5);
+    try std.testing.expectApproxEqAbs(eye.z, position[2], 1e-5);
 }
