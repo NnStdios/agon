@@ -44,6 +44,8 @@ worker: ?std.Thread = null,
 mutex: std.Io.Mutex = .init,
 commands_ready: std.Io.Condition = .init,
 commands: std.ArrayList(Command) = .empty,
+/// Set by `watchVolumes`.
+cvars: ?*const core.CvarRegistry = null,
 /// What the cvars last asked for.
 volumes: Volumes = .{},
 
@@ -86,7 +88,7 @@ pub fn stopAll(audio: *Audio) void {
     audio.push(.stop_all, .unless_full);
 }
 
-/// Registers the volume cvars; read them with `syncVolumes`.
+/// Registers the volume cvars; follow them with `watchVolumes`.
 pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     const volumes = [_]struct { name: []const u8, description: []const u8 }{
         .{ .name = "audio_volume", .description = "Volume of everything, 0 to 1" },
@@ -113,8 +115,23 @@ pub fn registerCommands(audio: *Audio, commands: *core.CommandRegistry) core.Com
     try commands.register(.{ .name = "audio_stop", .description = "stop every sound playing", .handler = cmdStop, .ctx = audio });
 }
 
-/// Applies the volume cvars when they changed; call once a frame.
-pub fn syncVolumes(audio: *Audio, cvars: *const core.CvarRegistry) void {
+const volume_cvars = [_][]const u8{ "audio_volume", "audio_volume_effects", "audio_volume_music" };
+
+/// Follows the volume cvars from now on; `audio` must outlive `cvars`' last
+/// change. Each change queues as it happens, so a sound played after setting
+/// a volume is never heard at the old one, not even for its first frame.
+pub fn watchVolumes(audio: *Audio, cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
+    audio.cvars = cvars;
+    for (volume_cvars) |name| try cvars.addCallback(name, .{ .ctx = audio, .function = onVolumeChanged });
+    audio.syncVolumes(cvars);
+}
+
+fn onVolumeChanged(ctx: ?*anyopaque, _: *const core.Cvar, _: core.Cvar.Value) void {
+    const audio = of(ctx);
+    audio.syncVolumes(audio.cvars.?); // `watchVolumes` sets it before adding this callback
+}
+
+fn syncVolumes(audio: *Audio, cvars: *const core.CvarRegistry) void {
     const volumes: Volumes = .{
         .master = volumeCvar(cvars, "audio_volume"),
         .effects = volumeCvar(cvars, "audio_volume_effects"),
@@ -206,4 +223,26 @@ fn playArgument(audio: *Audio, argument: []const u8, options: PlayOptions, out: 
         return;
     };
     audio.play(path, options);
+}
+
+const testing = std.testing;
+
+test "a volume set before a play reaches the worker first, however soon the play follows" {
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var cvars = core.CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try registerCvars(&cvars);
+    // Never started, so the queue shows what the worker would get, in order.
+    var audio = Audio.init(testing.allocator, testing.io, &vfs);
+    defer audio.deinit();
+    try cvars.setFromString("audio_volume", "0.25");
+    try audio.watchVolumes(&cvars);
+    try cvars.setFromString("audio_volume_music", "0");
+    audio.play("/sound", .{});
+
+    try testing.expectEqual(3, audio.commands.items.len);
+    try testing.expectEqual(0.25, audio.commands.items[0].volumes.master);
+    try testing.expectEqual(0, audio.commands.items[1].volumes.music);
+    try testing.expect(audio.commands.items[2] == .play);
 }

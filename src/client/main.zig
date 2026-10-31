@@ -140,6 +140,10 @@ pub fn main(init: std.process.Init) u8 {
     var player_input: PlayerInput = .{};
     var menu: PauseMenu = .{};
     var sound = audio.Audio.init(gpa, io, &vfs);
+    sound.watchVolumes(&cvars) catch |err| {
+        core.log.err(.client, "cvar registration failed: {}", .{err});
+        return 1;
+    };
     registerCommands(&commands, &bindings, &console, &player_input, &sound) catch |err| {
         core.log.err(.client, "command registration failed: {}", .{err});
         return 1;
@@ -297,7 +301,6 @@ pub fn main(init: std.process.Init) u8 {
         gfx.setScaling(scalingFromCvars(&cvars));
         gfx.setVsync(boolCvar(&cvars, "render_vsync"));
         gfx.setDynamicLightsMax(@intCast(intCvar(&cvars, "render_dynamic_lights_max")));
-        sound.syncVolumes(&cvars);
 
         applyCvars(&cvars, &local_server, &client_network, &session) catch return outOfMemory();
         accumulator.setRate(tickRate(&session, &local_server));
