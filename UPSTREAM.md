@@ -14,6 +14,7 @@ Bugs found in dependencies, to report to their projects. Tick an item once it is
 ## zmesh (zig-gamedev/zmesh)
 
 - [ ] `zcgltf.Extras.data` is declared `?[*]u8`, but cgltf always allocates it NUL-terminated (`cgltf_parse_json_extras` writes `data[size] = '\0'`), so it should be `?[*:0]u8`. Workaround: `extrasJson` in `tools/assetc/gltf_import.zig` casts it.
+- [ ] `cgltf_decode_uri` (and `cgltf_decode_string`) are declared in `zcgltf.zig` but not exposed as public functions, so image URIs (`My%20Wall.png`) cannot be decoded through the binding. Workaround: `percentDecode` in `tools/assetc/map_textures.zig`.
 
 ## Zig (ziglang/zig)
 
