@@ -49,7 +49,7 @@ Sections:
 
 **Settings (cvars, server-side with client caps):** bitrate, frame size, sample rate, codec complexity, optional low-fi effects (band-limit, noise), max talkers, push-to-talk or voice activation.
 
-**Outline:** 1) capture and playback through the audio module; 2) Opus encode/decode (ASK about the library); 3) voice message type, jitter buffer, packet loss concealment; 4) server relay with team/proximity rules; 5) quality cvars and client caps; 6) per-player recording hook for replays.
+**Outline:** 1) capture and playback through the audio module; 2) Opus encode/decode (libopus, already a dependency; its Deep PLC and DRED options conceal lost packets and are worth testing here, at about 3 MB of model data); 3) voice message type, jitter buffer, packet loss concealment; 4) server relay with team/proximity rules; 5) quality cvars and client caps; 6) per-player recording hook for replays.
 
 ---
 
@@ -154,6 +154,7 @@ Dump new ideas here. When one grows, give it its own section above.
 - Tracy profiling via ztracy (add when it supports 0.17)
 - Backdrop effects such as blur behind menus: a new `DrawList.Backdrop.Effect` kind that splits the 2D batches at its `first_quad` and reads the frame drawn so far
 - Steam Audio HRTF for positional footstep audio (heavy integration on top of miniaudio)
+- Neural audio codecs (DAC, EnCodec, and other residual vector quantization designs) for sound files: not planned. They reconstruct plausible audio rather than the original, and DAC's 44.1 kHz decoder took 15.4 s of CPU per 10 s of audio with about 77 million parameters (about 300 MB), against a sound budget of well under a millisecond. Revisit only for a small, verifiably faithful decoder that runs on the CPU.
 - OAC (AOMedia's Open Audio Codec, the intended Opus successor) as another sound format beside Opus: revisit once it has a frozen bitstream, a published specification, and a stable file format. As of 2026-10 it is a work in progress based on libopus, its only tag is v0.0.0, and its README warns against distributing files made with its tools.
 - zgpu/Dawn evaluated: not planned. A WebGPU backend, if ever wanted, goes behind the renderer interface.
 - Localization system
