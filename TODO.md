@@ -575,7 +575,7 @@ Done right after Phase 7, once the world renderer is complete. The human sees th
   - Do: 3D positional sounds with a listener following the camera, attenuation parameters.
   - Done when: a positional sound in the playground pans correctly as you turn.
 
-- [ ] **8.3 Opus sound builds**
+- [x] **8.3 Opus sound builds**
   - Files: `tools/assetc/`, `build.zig`, `doc/ARCHITECTURE.md`.
   - Do: a build flag, off by default, that makes `assetc` convert every FLAC and WAV sound to Opus for builds short on space (mobile, small downloads). Without the flag, sounds install untouched. Sources are never changed, and MP3 or Opus sources are left alone, as encoding lossy audio twice loses quality for little size.
   - Do: the bitrate is a build option with a documented default. Keep loops gapless (Ogg Opus pre-skip and end trimming) and convert sources to 48 kHz, the only rate Opus decodes to natively.

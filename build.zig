@@ -43,12 +43,16 @@ const map_sources = [_][]const u8{test_map_source};
 /// (`assets/dev/checker.png` -> `data/assets/dev/checker.ktx2`).
 const texture_sources = [_][]const u8{ test_texture_source, "assets/dev/muzzle_flash.png", "assets/dev/particle_soft.png" };
 
-/// Every sound, installed unchanged under `built_data_dir` at its own path.
+/// Every sound, installed under `built_data_dir` at its own path: unchanged,
+/// or with `-Dopus-sounds` as Opus when it is FLAC or WAV.
 const sound_sources = [_][]const u8{ test_flac_source, test_opus_source };
 
 /// The sounds the audio tests decode.
 const test_flac_source = "assets/dev/test_tone.flac";
 const test_opus_source = "assets/dev/test_tone_opus.opus";
+
+/// `-Dopus-bitrate`'s default, kbit/s: `sound_import.default_bitrate_kbps`.
+const opus_bitrate_kbps_default = 96;
 
 /// The texture the renderer's KTX2 tests decode.
 const test_texture_source = "assets/dev/checker.png";
@@ -181,9 +185,9 @@ pub fn build(b: *std.Build) void {
     for (model_sources) |source| installWithTextures(b, assetc, .model, source);
     for (map_sources) |source| installWithTextures(b, assetc, .map, source);
     for (texture_sources) |source| installConverted(b, assetc, .texture, source);
-    for (sound_sources) |source| {
-        b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path(source), .prefix, b.fmt("{s}/{s}", .{ built_data_dir, source })).step);
-    }
+    const opus_sounds = b.option(bool, "opus-sounds", "Convert every FLAC and WAV sound to Opus, for builds short on space (default: off)") orelse false;
+    const opus_bitrate = b.option(u32, "opus-bitrate", "Bitrate of sounds converted by -Dopus-sounds, kbit/s, 6 to 510 (default: 96)") orelse opus_bitrate_kbps_default;
+    for (sound_sources) |source| installSound(b, assetc, source, if (opus_sounds) opus_bitrate else null);
     addBenchmark(b, target, optimize, &layer_mods, assetc);
     const assetc_tests = b.addTest(.{ .root_module = assetc.root_module });
     test_step.dependOn(&b.addRunArtifact(assetc_tests).step);
@@ -233,6 +237,14 @@ fn addAssetCompiler(b: *std.Build) *std.Build.Step.Compile {
     module.linkLibrary(basisLibrary(b, host, .encoder));
     module.linkLibrary(tinybvhLibrary(b, host));
     module.addImport("xatlas", xatlasModule(b, host));
+    const zaudio = b.dependency("zaudio", .{ .target = host, .optimize = .fast });
+    module.addImport("zaudio", zaudio.module("root"));
+    module.linkLibrary(zaudio.artifact("miniaudio"));
+    // Leave its deep-plc, dred, and osce options unset; see UPSTREAM.md.
+    module.addImport("opus", b.dependency("opus", .{ .target = host, .optimize = .fast }).module("opus"));
+    // For the tests: the file reader the game uses, and a real source.
+    module.addImport("ogg_opus", b.createModule(.{ .root_source_file = b.path("src/audio/OggOpus.zig"), .target = host, .optimize = .safe }));
+    module.addImport("test_flac", embedFile(b, test_flac_source));
     return b.addExecutable(.{ .name = "assetc", .root_module = module });
 }
 
@@ -386,6 +398,25 @@ fn installWithTextures(b: *std.Build, assetc: *std.Build.Step.Compile, kind: Ass
         .install_subdir = b.fmt("{s}/{s}", .{ built_data_dir, std.fs.path.dirname(source) orelse "" }),
     });
     b.getInstallStep().dependOn(&install.step);
+}
+
+/// Installs the sound `source` under `built_data_dir`: converted to Opus at
+/// `opus_bitrate` kbit/s if given and it is FLAC or WAV, otherwise as it is.
+/// Lossy sources stay as they are, as encoding them twice loses quality.
+fn installSound(b: *std.Build, assetc: *std.Build.Step.Compile, source: []const u8, opus_bitrate: ?u32) void {
+    const extension = std.fs.path.extension(source);
+    const lossless = std.mem.eql(u8, extension, ".flac") or std.mem.eql(u8, extension, ".wav");
+    if (opus_bitrate == null or !lossless) {
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path(source), .prefix, b.fmt("{s}/{s}", .{ built_data_dir, source })).step);
+        return;
+    }
+    const run = b.addRunArtifact(assetc);
+    run.addArg("sound");
+    run.addFileArg2(b.path(source), .{});
+    const output = run.addOutputFileArg2(b.fmt("{s}.opus", .{std.fs.path.stem(source)}), .{});
+    run.addArgs(&.{ "--bitrate", b.fmt("{d}", .{opus_bitrate.?}) });
+    const installed = b.fmt("{s}/{s}.opus", .{ built_data_dir, source[0 .. source.len - extension.len] });
+    b.getInstallStep().dependOn(&b.addInstallFileWithDir(output, .prefix, installed).step);
 }
 
 /// Runs `assetc` on the model or map `source` and returns the folder

@@ -4,6 +4,7 @@
 //! Usage: assetc model <input.gltf|input.glb> <output folder> [<output.d>]
 //!        assetc map <input.gltf|input.glb> <output folder> [<output.d>]
 //!        assetc texture <input.png|input.jpg> <output.ktx2> [--linear] [--quality <1-100>]
+//!        assetc sound <input.flac|input.wav> <output.opus> [--bitrate <kbit/s>]
 
 const std = @import("std");
 const core = @import("core");
@@ -11,6 +12,8 @@ const gltf_import = @import("gltf_import.zig");
 const lighting = @import("lighting.zig");
 const map_import = @import("map_import.zig");
 const material_textures = @import("material_textures.zig");
+const opus_encode = @import("opus_encode.zig");
+const sound_import = @import("sound_import.zig");
 const tangents = @import("tangents.zig");
 const texture_import = @import("texture_import.zig");
 
@@ -18,6 +21,7 @@ const usage =
     \\usage: assetc model <input.gltf|input.glb> <output folder> [<output.d>]
     \\       assetc map <input.gltf|input.glb> <output folder> [<output.d>]
     \\       assetc texture <input.png|input.jpg> <output.ktx2> [--linear] [--quality <1-100>]
+    \\       assetc sound <input.flac|input.wav> <output.opus> [--bitrate <kbit/s>]
     \\
     \\  model, map        write <name>.agm or <name>.agmap and its textures (and a
     \\                    map's lightmap) in <name>/, both named after the input;
@@ -25,18 +29,21 @@ const usage =
     \\                    (Make syntax)
     \\  --linear          a data image (mask, normal map): no sRGB, no alpha weighting
     \\  --quality <n>     below 100, trade quality for a smaller file (default 100: lossless over BC7)
+    \\  --bitrate <n>     target bitrate of the sound, 6 to 510 (default 96)
     \\
 ;
 
-const Kind = enum { model, map, texture };
+const Kind = enum { model, map, texture, sound };
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
     const kind = if (args.len >= 4) std.meta.stringToEnum(Kind, args[1]) else null;
-    const arguments_fit = args.len == 4 or (kind != .texture and args.len == 5);
-    const texture_options = if (kind == .texture) parseTextureOptions(args[4..]) else if (arguments_fit) @as(?texture_import.Options, .{}) else null;
-    if (kind == null or texture_options == null) {
+    const takes_flags = kind == .texture or kind == .sound;
+    const arguments_fit = takes_flags or args.len == 4 or args.len == 5;
+    const texture_options = if (kind == .texture) parseTextureOptions(args[4..]) else @as(?texture_import.Options, .{});
+    const sound_options = if (kind == .sound) parseSoundOptions(args[4..]) else @as(?sound_import.Options, .{});
+    if (kind == null or !arguments_fit or texture_options == null or sound_options == null) {
         std.debug.print(usage, .{});
         return 2;
     }
@@ -48,6 +55,7 @@ pub fn main(init: std.process.Init) !u8 {
         .model => writeModel(arena, init.io, input, output, depPath(args), &diagnostics.writer),
         .map => writeMap(arena, init.io, input, output, depPath(args), &diagnostics.writer),
         .texture => writeFile(init.io, output, texture_import.importFile(arena, init.io, input, texture_options.?, &diagnostics.writer)),
+        .sound => writeFile(init.io, output, sound_import.importFile(arena, init.io, input, sound_options.?, &diagnostics.writer)),
     };
     if (diagnostics.written().len != 0) std.debug.print("{s}", .{diagnostics.written()});
     result catch |err| {
@@ -189,6 +197,15 @@ fn parseTextureOptions(flags: []const []const u8) ?texture_import.Options {
     return options;
 }
 
+/// The flags after a sound's paths, or null when they do not parse.
+fn parseSoundOptions(flags: []const []const u8) ?sound_import.Options {
+    if (flags.len == 0) return .{};
+    if (flags.len != 2 or !std.mem.eql(u8, flags[0], "--bitrate")) return null;
+    const bitrate_kbps = std.fmt.parseInt(u32, flags[1], 10) catch return null;
+    if (bitrate_kbps < opus_encode.bitrate_kbps_min or bitrate_kbps > opus_encode.bitrate_kbps_max) return null;
+    return .{ .bitrate_kbps = bitrate_kbps };
+}
+
 test "depFile escapes spaces and lists every source" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
@@ -204,6 +221,8 @@ test {
     _ = @import("lightmap_uv.zig");
     _ = &map_import;
     _ = &material_textures;
+    _ = &opus_encode;
+    _ = &sound_import;
     _ = &tangents;
     _ = &texture_import;
     _ = @import("mipmaps.zig");
