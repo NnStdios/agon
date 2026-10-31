@@ -16,6 +16,11 @@ Bugs found in dependencies, to report to their projects. Tick an item once it is
 - [ ] `zcgltf.Extras.data` is declared `?[*]u8`, but cgltf always allocates it NUL-terminated (`cgltf_parse_json_extras` writes `data[size] = '\0'`), so it should be `?[*:0]u8`. Workaround: `extrasJson` in `tools/assetc/gltf_import.zig` casts it.
 - [ ] `cgltf_decode_uri` (and `cgltf_decode_string`) are declared in `zcgltf.zig` but not exposed as public functions, so image URIs (`My%20Wall.png`) cannot be decoded through the binding. Workaround: `percentDecode` in `tools/assetc/map_textures.zig`.
 
+## tinybvh (jbikker/tinybvh)
+
+- [ ] `WATERTIGHT_TRITEST` (Woop et al.'s test in `BVHBase::TriHit`) is not watertight when the compiler fuses multiply-adds, which clang does by default (`-ffp-contract=on`, also `zig c++`): `U = Cx * By - Cy * Bx` becomes an FMA, so an edge shared by two triangles is not evaluated as the exact negation in each, and a ray through it misses both. Repro (1.9.1, `-O2 -march=native`): triangles `(-0.25,5,-0.25) (0.25,5,0.25) (-0.25,5,0.25)` and `(-0.25,5,-0.25) (0.25,5,-0.25) (0.25,5,0.25)`, ray from `(0.159, 0.005, 0.159)` along `+Y`: `IsOccluded` is false (V comes out as -1.3e-9 instead of 0). `#pragma STDC FP_CONTRACT OFF` around the test, or explicit rounding, would fix it. Workaround: `build.zig` builds tinybvh with `-ffp-contract=off`.
+- [ ] The SIMD leaf tests of the wide CPU layouts (e.g. `BVH4_CPU`) are plain Moeller-Trumbore with no watertight option, so rays through shared edges can miss both triangles (the same repro misses with `BVH4_CPU`). Workaround: `tools/assetc/bvh_shim.cpp` uses the binary `BVH` with `WATERTIGHT_TRITEST`.
+
 ## Zig (ziglang/zig)
 
 - [ ] `std.compress.zstd.Decompress` (Zig 0.17.0) decodes Huffman-coded literals slowly. `decodeLiterals` walks the Huffman tree a few bits at a time per byte, while libzstd uses table lookups over four interleaved streams. On literal-heavy data it is about 60 times slower than libzstd: BC7 blocks run at 11-14 MB/s against 700-1100 MB/s for `zstd -b -d`, with 68% of the time in `decodeLiterals` under `perf`. On match-heavy text it is about 8 times slower (107-140 MB/s against about 950 MB/s). All numbers are ReleaseFast. Direct mode, indirect mode, and a fixed `Writer` all time the same.
