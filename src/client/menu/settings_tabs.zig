@@ -170,6 +170,7 @@ const other = [_]Item{
     .{ .cvar = "sv_script_memory_max_megabytes" },
     .{ .cvar = "console_log_level" },
     .{ .cvar = "hud_stats" },
+    .{ .cvar = "hud_frame_profile" },
     .{ .cvar = "render_debug_light" },
     .{ .cvar = "render_debug_effects" },
 };

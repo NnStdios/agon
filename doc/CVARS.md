@@ -163,6 +163,7 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `render_debug_light` | off | Hang a light just ahead of the camera, for testing dynamic lights |
 | `render_debug_effects` | off | Loop a muzzle flash and an explosion beside the test models, for testing sprites and particles |
 | `hud_stats` | off | Show frame rate, frame time, tick rate, and the player's speed, position, and ground contact in a corner |
+| `hud_frame_profile` | off | Show where each frame's time goes on the CPU and GPU in a corner, and write it to the log twice a second |
 | `console_log_level` | 1 | Lowest log level the console shows: 0 debug, 1 info, 2 warn, 3 error |
 
 ## Commands

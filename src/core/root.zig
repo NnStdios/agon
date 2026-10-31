@@ -16,6 +16,9 @@ pub const BitWriter = @import("BitWriter.zig").BitWriter;
 /// Bit-level reader; the inverse of `BitWriter`.
 pub const BitReader = @import("BitReader.zig").BitReader;
 
+/// Where a client frame's time goes, per zone.
+pub const FrameProfile = @import("FrameProfile.zig");
+
 /// Cvar value types, flags, and parsing.
 pub const Cvar = @import("Cvar.zig");
 

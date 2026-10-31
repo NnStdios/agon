@@ -243,12 +243,21 @@ pub fn main(init: std.process.Init) u8 {
     var accumulator = TickAccumulator.init(tickRate(&session, &local_server), catch_up_ns_max);
     var rate_log = TickRateLog{};
     var stats: StatsOverlay = .{};
+    var profile: core.FrameProfile = .{};
+    var windows_logged: u64 = 0;
+    const probe = profile.probe();
+    gfx.setProfile(probe);
+    layout.probe = probe;
+    shaper.probe = probe;
     var clock = platform.Clock.init();
     var text_input = false;
     var camera: Camera = .{ .yaw = spawn.yaw };
     var desktop: ?settings_tabs.Size = null;
     var quit = false;
     while (!window.close_requested and !quit) {
+        const show_profile = boolCvar(&cvars, "hud_frame_profile");
+        profile.setEnabled(show_profile);
+        const input_started = probe.start();
         window.pollEvents(&events, gpa) catch {
             core.log.err(.client, "out of memory queueing input events", .{});
             return 1;
@@ -286,9 +295,11 @@ pub fn main(init: std.process.Init) u8 {
 
         applyCvars(&cvars, &local_server, &client_network, &session) catch return outOfMemory();
         accumulator.setRate(tickRate(&session, &local_server));
+        probe.stop(.input, input_started);
         const elapsed_ns = clock.lap();
         const step = accumulator.advance(elapsed_ns);
         if (step.dropped > 0) core.log.warn(.client, "fell behind, dropped {d} ticks", .{step.dropped});
+        const ticks_started = probe.start();
         for (0..step.ticks) |_| {
             const now = std.Io.Timestamp.now(io, .awake);
             local_server.step(now) catch |err| {
@@ -299,6 +310,7 @@ pub fn main(init: std.process.Init) u8 {
             runClientTick(&session, now, player_input.takeCommand(camera.yaw, camera.pitch)) catch return outOfMemory();
             rate_log.ticks += 1;
         }
+        probe.stop(.ticks, ticks_started);
         reportClose(&session, &close_reported);
         rate_log.frame(elapsed_ns);
         stats.record(elapsed_ns, step.ticks);
@@ -308,8 +320,11 @@ pub fn main(init: std.process.Init) u8 {
             layout.fontsChanged();
         }
         const dt = @as(f32, @floatFromInt(elapsed_ns)) / std.time.ns_per_s;
+        const update_started = probe.start();
         session.frame(dt);
         console.update(dt) catch return outOfMemory();
+        probe.stop(.update, update_started);
+        const scene_started = probe.start();
         draw_list.reset(clear_color);
         const eye = eyePosition(&session, spawn.position, step.alpha);
         draw_list.camera = camera.view(eye);
@@ -339,6 +354,8 @@ pub fn main(init: std.process.Init) u8 {
         debug_effects.update(&gfx, &particles, dt, boolCvar(&cvars, "render_debug_effects"));
         particles.update(dt);
         particles.draw(&draw_list) catch return outOfMemory();
+        probe.stop(.scene, scene_started);
+        const declare_started = probe.start();
         glyphs.beginFrame();
         shaper.beginFrame();
         layout.begin(gfx.contentSize(), ui_input.frame(&window, &gfx, dt));
@@ -356,8 +373,12 @@ pub fn main(init: std.process.Init) u8 {
             .settings_closed => saveSettings(&vfs, &cvars, &bindings),
             .quit => quit = true,
         }
-        if (boolCvar(&cvars, "hud_stats")) stats.declare(&layout, ownPlayer(&session, spawn.position));
         console.declare(&layout, bundled_id);
+        probe.stop(.ui_declare, declare_started);
+        const overlay_started = probe.start();
+        if (boolCvar(&cvars, "hud_stats")) stats.declare(&layout, ownPlayer(&session, spawn.position));
+        if (show_profile) StatsOverlay.declareProfile(&layout, &profile);
+        probe.stop(.ui_overlay, overlay_started);
         layout.end(&draw_list, &gfx, &glyphs) catch |err| {
             core.log.err(.client, "drawing the UI failed: {t}", .{err});
             return 1;
@@ -366,6 +387,11 @@ pub fn main(init: std.process.Init) u8 {
         // Presenting waits for the display, which paces the loop; with nothing to present, wait for the next tick.
         const drawn = gfx.draw(&draw_list) catch return 1;
         if (!drawn) platform.Clock.sleep(accumulator.nsUntilNextTick());
+        profile.finishFrame(elapsed_ns);
+        if (profile.windows_finished != windows_logged) {
+            windows_logged = profile.windows_finished;
+            StatsOverlay.logProfile(&profile);
+        }
     }
     core.log.info(.client, "window closed, shutting down", .{});
     saveSettings(&vfs, &cvars, &bindings);

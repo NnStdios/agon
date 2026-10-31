@@ -210,4 +210,4 @@ Lua 5.5 (built from source through the `zlua` binding) is the first implementati
 
 - Source-style developer console with cvars, built with our own UI.
 - Cvars cover engine and server configuration; server config files and environment variables map onto cvars. Cvars flagged `cheat` (testing aids that would be unfair) stay at their defaults unless `sv_cheats` is on, and go back to them when it is turned off.
-- Tracy profiling is optional (ask human first).
+- Frame profiling is our own: `core.FrameProfile` averages CPU zones, the renderer adds GPU pass times from timestamp queries, and `hud_frame_profile` shows them and logs them. Tracy stays optional (ask human first).

@@ -14,6 +14,7 @@ const shaders = @import("shaders");
 const Context = @import("Context.zig");
 const Swapchain = @import("Swapchain.zig");
 const FrameSync = @import("FrameSync.zig");
+const GpuTimers = @import("GpuTimers.zig");
 const Pipeline = @import("Pipeline.zig");
 const PipelineCache = @import("PipelineCache.zig");
 const GpuAllocator = @import("GpuAllocator.zig");
@@ -111,6 +112,9 @@ failed_target: ?vk.Extent2D = null,
 blit_filter: ?vk.Filter = null,
 warned_no_blit: bool = false,
 warned_no_linear: bool = false,
+/// Where the frame's time is reported; see `Renderer.setProfile`.
+probe: core.FrameProfile.Probe = .{},
+gpu_timers: GpuTimers,
 
 /// Brings up Vulkan for `window`. `library`, `window`, and `storage.dir`
 /// must outlive the backend; `gpa` owns it and its swapchain arrays.
@@ -140,7 +144,9 @@ pub fn create(gpa: std.mem.Allocator, storage: Storage, library: *const platform
         .meshes = undefined,
         .batcher = .init(gpa),
         .dynamic_lights = undefined,
+        .gpu_timers = .init(gpa, context),
     };
+    errdefer backend.gpu_timers.deinit(context);
     errdefer backend.gpu_allocator.deinit();
     backend.textures = try .init(gpa, context, &backend.gpu_allocator);
     errdefer backend.textures.deinit(context, &backend.gpu_allocator);
@@ -170,6 +176,7 @@ pub fn destroy(backend: *Backend) void {
     backend.batcher.deinit();
     backend.meshes.deinit(context, &backend.gpu_allocator);
     backend.textures.deinit(context, &backend.gpu_allocator);
+    backend.gpu_timers.deinit(context);
     backend.gpu_allocator.deinit();
     backend.pipeline_cache.deinit(device);
     if (backend.swapchain) |*swapchain| swapchain.deinit(backend.gpa, context);
@@ -218,6 +225,11 @@ pub fn setVsync(backend: *Backend, vsync: bool) void {
     backend.stale = true;
 }
 
+/// Sets where frame times go; see `Renderer.setProfile`.
+pub fn setProfile(backend: *Backend, probe: core.FrameProfile.Probe) void {
+    backend.probe = probe;
+}
+
 /// Caps the dynamic lights drawn at once; see `Renderer.setDynamicLightsMax`.
 pub fn setDynamicLightsMax(backend: *Backend, max: u32) void {
     backend.dynamic_lights_max = @min(max, DynamicLights.lights_max);
@@ -258,15 +270,24 @@ pub fn drawFrame(backend: *Backend, list: *const DrawList) DrawError!bool {
     const drawn = if (view.filter != null) backend.target.?.extent else swapchain.extent;
     try backend.readyDepth(drawn);
 
+    const probe = backend.probe;
+    const fence_wait = probe.start();
     _ = vkd.waitForFences(&.{frame.done}, .true, std.math.maxInt(u64)) catch |err| return gpuFailed("waiting for a frame", err);
+    probe.stop(.draw_fence_wait, fence_wait);
+    const slot: u32 = @intCast(backend.frames.index);
+    backend.gpu_timers.collect(backend.context, slot, probe);
     // After the fence wait: the GPU is done with this frame's buffers.
     backend.textures.collect(backend.context, &backend.gpu_allocator, backend.frames.submitted);
     backend.meshes.collect(backend.context, &backend.gpu_allocator, backend.frames.submitted);
+    const vertex_buffer = try backend.uploadVertices(list);
+    const prepare = probe.start();
     const prepared: Prepared = .{
         .list = list,
-        .vertex_buffer = try backend.uploadVertices(list),
+        .vertex_buffer = vertex_buffer,
         .scene = try backend.prepareScene(list, content),
     };
+    probe.stop(.draw_prepare_scene, prepare);
+    const acquire = probe.start();
     const acquired = vkd.acquireNextImageKHR(swapchain.handle, std.math.maxInt(u64), frame.image_acquired, .null) catch |err| switch (err) {
         error.OutOfDateKHR => {
             backend.stale = true;
@@ -274,12 +295,15 @@ pub fn drawFrame(backend: *Backend, list: *const DrawList) DrawError!bool {
         },
         else => return gpuFailed("acquiring a swapchain image", err),
     };
+    probe.stop(.draw_acquire, acquire);
     if (acquired.result == .suboptimal_khr) backend.stale = true;
     // Reset only once an image is sure to be submitted, or the next wait would hang.
     vkd.resetFences(&.{frame.done}) catch |err| return gpuFailed("resetting a fence", err);
 
     const image = acquired.image_index;
+    const record = probe.start();
     backend.recordFrame(frame, swapchain, image, prepared, view) catch |err| return gpuFailed("recording a frame", err);
+    probe.stop(.draw_record, record);
 
     const wait = [_]vk.SemaphoreSubmitInfo{.{
         .semaphore = frame.image_acquired,
@@ -295,6 +319,7 @@ pub fn drawFrame(backend: *Backend, list: *const DrawList) DrawError!bool {
         .device_index = 0,
     }};
     const commands = [_]vk.CommandBufferSubmitInfo{.{ .command_buffer = frame.command_buffer, .device_mask = 0 }};
+    const submit = probe.start();
     vkd.queueSubmit2(backend.context.device.graphics_queue, &.{.{
         .wait_semaphore_info_count = wait.len,
         .p_wait_semaphore_infos = &wait,
@@ -303,8 +328,11 @@ pub fn drawFrame(backend: *Backend, list: *const DrawList) DrawError!bool {
         .signal_semaphore_info_count = signal.len,
         .p_signal_semaphore_infos = &signal,
     }}, frame.done) catch |err| return gpuFailed("submitting a frame", err);
+    probe.stop(.draw_submit, submit);
     backend.frames.advance();
 
+    const present = probe.start();
+    defer probe.stop(.draw_present, present);
     const present_result = vkd.queuePresentKHR(backend.context.device.present_queue, &.{
         .wait_semaphore_count = 1,
         .p_wait_semaphores = @ptrCast(&swapchain.render_finished[image]),
@@ -521,7 +549,12 @@ const vertex_attributes = [_]vk.VertexInputAttributeDescription{
 /// Batches `list` and copies its vertices into the current frame's
 /// buffer, which the GPU must be done with. Returns that buffer.
 fn uploadVertices(backend: *Backend, list: *const DrawList) DrawError!vk.Buffer {
+    const probe = backend.probe;
+    const batch = probe.start();
     try backend.batcher.build(list, backend);
+    probe.stop(.draw_batch, batch);
+    const upload = probe.start();
+    defer probe.stop(.draw_upload, upload);
     const bytes = std.mem.sliceAsBytes(backend.batcher.vertices.items);
     const buffer = &backend.vertex_buffers[backend.frames.index];
     const mapped = try buffer.reserve(backend.context, &backend.gpu_allocator, bytes.len);
@@ -534,14 +567,19 @@ fn recordFrame(backend: *Backend, frame: *const FrameSync.Frame, swapchain: *con
     const command_buffer = frame.command_buffer;
     try vkd.resetCommandPool(frame.command_pool, .{});
     try vkd.beginCommandBuffer(command_buffer, &.{ .flags = .{ .one_time_submit = true } });
+    backend.gpu_timers.begin(vkd, command_buffer, @intCast(backend.frames.index), backend.probe.enabled());
+    const upload = backend.probe.start();
     try backend.textures.record(backend.context, &backend.gpu_allocator, command_buffer, backend.frames.index);
     try backend.meshes.record(backend.context, &backend.gpu_allocator, command_buffer, backend.frames.index);
+    backend.probe.stop(.draw_upload, upload);
+    backend.gpu_timers.mark(vkd, command_buffer, .upload);
     backend.prepareDepth(command_buffer);
     if (view.filter) |filter| {
         backend.recordScaled(command_buffer, swapchain.images[image], prepared, view, filter);
     } else {
         backend.recordDirect(command_buffer, swapchain, image, prepared, view);
     }
+    backend.gpu_timers.mark(vkd, command_buffer, .blit);
     try vkd.endCommandBuffer(command_buffer);
 }
 
@@ -717,12 +755,17 @@ fn recordScene(backend: *Backend, command_buffer: vk.CommandBuffer, prepared: Pr
         .max_depth = 1,
     };
     const vkd = backend.context.device.api();
+    const timers = &backend.gpu_timers;
     if (prepared.list.world) |world| {
         backend.world_pass.record(vkd, command_buffer, &backend.meshes, &backend.textures, world, scene.constants, scene.frustum, viewport, rect2d(dst));
     }
+    timers.mark(vkd, command_buffer, .world);
     backend.mesh_pass.record(vkd, command_buffer, &backend.meshes, &backend.textures, prepared.list, scene.draws, scene.constants, viewport, rect2d(dst));
+    timers.mark(vkd, command_buffer, .mesh);
     backend.skinned_pass.record(vkd, command_buffer, &backend.meshes, &backend.textures, prepared.list, scene.skinned, scene.constants, viewport, rect2d(dst));
+    timers.mark(vkd, command_buffer, .skinned);
     backend.sprite_pass.record(vkd, command_buffer, &backend.textures, scene.sprites, scene.constants, viewport, rect2d(dst));
+    timers.mark(vkd, command_buffer, .sprites);
 }
 
 /// Records the batched quads with `placed.src` (content pixels) spread over
@@ -745,6 +788,7 @@ fn recordQuads(backend: *Backend, command_buffer: vk.CommandBuffer, placed: scal
         vkd.cmdSetScissor(command_buffer, 0, &.{rect2d(placed.scissor(batch.clip))});
         vkd.cmdDraw(command_buffer, batch.vertex_count, 1, batch.first_vertex, 0);
     }
+    backend.gpu_timers.mark(vkd, command_buffer, .quads);
 }
 
 fn rect2d(rect: scaling.Rect) vk.Rect2D {

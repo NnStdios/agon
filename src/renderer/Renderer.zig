@@ -12,6 +12,7 @@
 //! scene under the 2D quads: world units are metres, +Y up, +Z forward.
 
 const std = @import("std");
+const core = @import("core");
 const platform = @import("platform");
 const Backend = @import("vulkan/Backend.zig");
 const DrawList = @import("DrawList.zig");
@@ -111,6 +112,13 @@ pub fn setScaling(renderer: *Renderer, settings: scaling.Scaling) void {
 /// before the next frame, a short GPU wait.
 pub fn setVsync(renderer: *Renderer, vsync: bool) void {
     renderer.backend.setVsync(vsync);
+}
+
+/// Reports each frame's CPU zones and GPU passes to `probe`, whose profile
+/// must outlive the renderer or be replaced first. GPU times arrive a few
+/// frames late. Not called: nothing is measured.
+pub fn setProfile(renderer: *Renderer, probe: core.FrameProfile.Probe) void {
+    renderer.backend.setProfile(probe);
 }
 
 /// Draws at most `max` of a draw list's dynamic lights at once (those

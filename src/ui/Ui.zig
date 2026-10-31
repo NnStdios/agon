@@ -81,6 +81,8 @@ gpa: std.mem.Allocator,
 memory: []u8,
 context: *zclay.Context,
 measure: TextMeasure,
+/// Where layout and text time is reported; set after `init` to measure it.
+probe: core.FrameProfile.Probe = .{},
 theme: Theme = .{},
 /// The face widgets draw their text in.
 face: FontSet.FaceId,
@@ -192,7 +194,12 @@ pub fn begin(ui: *Ui, size: renderer.scaling.Size, input: Input) void {
 /// text elements must stay valid until this returns.
 pub fn end(ui: *Ui, list: *renderer.DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas) GlyphAtlas.Error!void {
     const area: renderer.DrawList.Rect = .{ .x = 0, .y = 0, .width = @floatFromInt(ui.size.width), .height = @floatFromInt(ui.size.height) };
-    try clay_render.draw(ui.endLayout(), area, list, gfx, atlas, ui.measure.shaper, ui.theme.corner_power);
+    const layout_started = ui.probe.start();
+    const commands = ui.endLayout();
+    ui.probe.stop(.clay_layout, layout_started);
+    const render_started = ui.probe.start();
+    defer ui.probe.stop(.clay_render, render_started);
+    try clay_render.draw(commands, area, list, gfx, atlas, ui.measure.shaper, ui.theme.corner_power);
 }
 
 /// Finishes the frame's layout and applies what this frame's presses
@@ -292,6 +299,8 @@ pub fn clippedText(ui: *Ui, text: ClippedText) ?*const ClippedText {
 }
 
 fn measureText(utf8: []const u8, config: *zclay.TextElementConfig, ui: *Ui) zclay.Dimensions {
+    const started = ui.probe.start();
+    defer ui.probe.stop(.text_measure, started);
     const size = ui.measure.measure(@fromBackingInt(config.font_id), config.font_size, utf8);
     return .{ .w = size.width, .h = size.height };
 }

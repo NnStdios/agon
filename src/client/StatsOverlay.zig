@@ -8,6 +8,7 @@ const core = @import("core");
 const sim = @import("sim");
 const ui = @import("ui");
 
+const FrameProfile = core.FrameProfile;
 const Ui = ui.Ui;
 const w = ui.widgets;
 
@@ -29,8 +30,15 @@ frames_per_second: f64 = 0,
 frame_ms: f64 = 0,
 ticks_per_second: f64 = 0,
 
-/// Registers `hud_stats`, which shows the overlay.
+/// Registers `hud_stats`, which shows the overlay, and `hud_frame_profile`,
+/// which measures the frame and shows the breakdown.
 pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
+    _ = try cvars.register(.{
+        .name = "hud_frame_profile",
+        .description = "Show where each frame's time goes on the CPU and GPU in a corner, and write it to the log twice a second",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = false },
+    });
     _ = try cvars.register(.{
         .name = "hud_stats",
         .description = "Show frame rate, frame time, tick rate, and the player's speed, position, and ground contact in a corner",
@@ -79,6 +87,66 @@ pub fn declare(overlay: *const StatsOverlay, layout: *Ui, player: sim.PlayerStat
         row(layout, "Position", layout.print("{d:.2} {d:.2} {d:.2}", .{ p.x, p.y, p.z }));
         row(layout, "On ground", if (player.on_ground) "yes" else "no");
     });
+}
+
+/// Declares `profile`'s breakdown in the top left corner. Call between
+/// `ui.begin` and `ui.end`, only while `hud_frame_profile` is on.
+pub fn declareProfile(layout: *Ui, profile: *const FrameProfile) void {
+    const theme = &layout.theme;
+    var panel = w.panel(theme, .{
+        .width = .{ .fixed = panel_width },
+        .floating = .{ .anchor = .left_top, .offset = .{ @floatFromInt(theme.gap), @floatFromInt(theme.gap) }, .z_index = z_index },
+    });
+    panel.padding = theme.control_padding;
+    panel.gap = 0;
+    w.box(panel)({
+        row(layout, "Frame", layout.print("{d:.3} ms", .{profile.frame_ms}));
+        for (std.enums.values(FrameProfile.Zone)) |zone| {
+            if (zone.kind() == .gpu and !profile.hasGpuTimes()) continue;
+            row(layout, zoneName(zone), layout.print("{d:.3} ms", .{profile.zone_ms.get(zone)}));
+        }
+        row(layout, "Other", layout.print("{d:.3} ms", .{profile.other_ms}));
+    });
+}
+
+/// Writes `profile`'s averages to the log as one line, so runs can be compared.
+pub fn logProfile(profile: *const FrameProfile) void {
+    var line_buffer: [1024]u8 = undefined;
+    var line: std.Io.Writer = .fixed(&line_buffer);
+    for (std.enums.values(FrameProfile.Zone)) |zone| {
+        line.print(" {t}={d:.3}", .{ zone, profile.zone_ms.get(zone) }) catch break;
+    }
+    core.log.info(.client, "frame profile, ms: frame={d:.3} other={d:.3}{s}", .{ profile.frame_ms, profile.other_ms, line.buffered() });
+}
+
+fn zoneName(zone: FrameProfile.Zone) []const u8 {
+    return switch (zone) {
+        .input => "Input",
+        .ticks => "Ticks",
+        .update => "Update",
+        .scene => "Scene building",
+        .ui_declare => "UI declaration",
+        .ui_overlay => "Overlays",
+        .clay_layout => "Clay layout",
+        .clay_render => "Clay render",
+        .draw_fence_wait => "Fence wait",
+        .draw_batch => "2D batching",
+        .draw_upload => "Buffer uploads",
+        .draw_prepare_scene => "Scene upload",
+        .draw_acquire => "Image acquire",
+        .draw_record => "Recording",
+        .draw_submit => "Submit",
+        .draw_present => "Present",
+        .text_measure => "UI text measuring",
+        .text_shape => "UI text shaping",
+        .gpu_upload => "GPU uploads",
+        .gpu_world => "GPU world",
+        .gpu_mesh => "GPU meshes",
+        .gpu_skinned => "GPU skinned",
+        .gpu_sprites => "GPU sprites",
+        .gpu_quads => "GPU 2D",
+        .gpu_blit => "GPU blit",
+    };
 }
 
 fn row(layout: *Ui, name: []const u8, value: []const u8) void {

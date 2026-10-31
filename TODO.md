@@ -547,7 +547,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 
 Done right after Phase 7, once the world renderer is complete. The human sees the frame rate fall from about 1500 to about 300 fps (0.7 ms to 3.3 ms a frame) when a menu with many elements opens, which is far too much for a UI.
 
-- [ ] **7B.1 Frame profiling** `PLAN FIRST`
+- [x] **7B.1 Frame profiling** `PLAN FIRST`
   - Files: `src/client/StatsOverlay.zig`, `src/renderer/` (GPU timestamps), `doc/ARCHITECTURE.md`.
   - ASK: whether to use an external profiler (e.g. Tracy, optional, off by default) or only our own timers (propose options).
   - Do: measure where a frame's time goes on CPU and GPU: input, ticks, UI declaration, Clay layout, text shaping and measuring, `clay_render`, 2D batching, buffer uploads, each render pass (GPU timestamp queries), present and its wait. Show the breakdown in the stats overlay behind a cvar.

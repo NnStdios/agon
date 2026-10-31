@@ -8,6 +8,7 @@
 //! on its own, with the whole line as context.
 
 const std = @import("std");
+const core = @import("core");
 const hb = @import("harfbuzz");
 const FontSet = @import("FontSet.zig");
 const ShapeCache = @import("ShapeCache.zig");
@@ -42,6 +43,8 @@ run_faces: std.ArrayList(FaceId) = .empty,
 glyphs: std.ArrayList(Glyph) = .empty,
 /// Shaping is the costliest part of drawing a UI frame, and most text is the same each frame.
 cache: ShapeCache,
+/// Where shaping time is reported; set after `init` to measure it.
+probe: core.FrameProfile.Probe = .{},
 
 /// A shaper for the faces in `fonts`, which must outlive it.
 pub fn init(gpa: std.mem.Allocator, fonts: *const FontSet) Error!Shaper {
@@ -79,6 +82,8 @@ pub fn fontsChanged(shaper: *Shaper) void {
 /// `beginFrame` after this call.
 pub fn shape(shaper: *Shaper, face: FaceId, size: u16, line: []const u8) Error![]const Glyph {
     if (try shaper.cache.get(face, size, line)) |glyphs| return glyphs;
+    const started = shaper.probe.start();
+    defer shaper.probe.stop(.text_shape, started);
     return shaper.cache.put(face, size, line, try shaper.shapeUncached(face, size, line));
 }
 
