@@ -1,5 +1,6 @@
 //! The packed map format the game loads: a render mesh, a separate
-//! collision mesh, entities, lights, and lightmap references, already in
+//! collision mesh, entities, lights, lightmap references, and light
+//! probes for what moves through the map, already in
 //! our left-handed world frame. The layout is `packed_sections`'s, one
 //! section per `Map` field; references between sections are indices, so
 //! the data is pointer-free, and `decode` checks every one.
@@ -15,7 +16,7 @@ const Quat = math.Quat;
 pub const magic = "AGMP".*;
 
 /// Bumped whenever the layout changes; `decode` refuses any other version.
-pub const version: u16 = 3;
+pub const version: u16 = 4;
 
 /// File extension of packed maps.
 pub const extension = ".agmap";
@@ -98,6 +99,37 @@ pub const Light = extern struct {
     cone_outer: f32 = 0.7854,
 };
 
+/// A regular grid of light probes over the map, lighting what moves
+/// through it (players, models). Probe `(x, y, z)` sits at
+/// `origin + (x, y, z) * spacing` and is `Map.probes[(z * counts[1] + y) * counts[0] + x]`.
+pub const ProbeGrid = extern struct {
+    origin: Vec3,
+    /// Distance between neighbouring probes along each axis, m.
+    spacing: f32,
+    counts: [3]u32,
+
+    /// How many probes the grid holds.
+    pub fn count(grid: ProbeGrid) u64 {
+        return @as(u64, grid.counts[0]) * grid.counts[1] * grid.counts[2];
+    }
+};
+
+/// Where a probe ended up.
+pub const ProbePlace = enum(u16) {
+    open,
+    /// Inside geometry, so it saw no real light; its light is copied from
+    /// open neighbours, and models use it only when no open probe is near.
+    inside_geometry,
+};
+
+/// The light around one point of the `ProbeGrid`, as an ambient cube.
+pub const Probe = extern struct {
+    /// Per direction (+X, -X, +Y, -Y, +Z, -Z), the light a white surface
+    /// facing that way there would give off: linear RGB, like the lightmap.
+    light: [6][3]f16,
+    place: ProbePlace = .open,
+};
+
 /// A whole map. Slices are owned by whoever built it; a decoded one by
 /// the allocator passed to `decode`, freed with `deinit`.
 pub const Map = struct {
@@ -112,6 +144,9 @@ pub const Map = struct {
     collision_triangles: []const [3]u32 = &.{},
     entities: []const Entity = &.{},
     lights: []const Light = &.{},
+    /// None, or one grid for `probes`.
+    probe_grids: []const ProbeGrid = &.{},
+    probes: []const Probe = &.{},
 
     /// Frees every slice; only for maps whose slices all came from `allocator`.
     pub fn deinit(map: *Map, allocator: std.mem.Allocator) void {
@@ -165,7 +200,15 @@ pub fn validate(map: Map) bool {
         if (!strInRange(map, entity.class) or !strInRange(map, entity.properties)) return false;
     }
     for (map.lights) |light| if (light.mode == .dynamic and light.kind == .directional) return false;
-    return true;
+    return validProbes(map);
+}
+
+fn validProbes(map: Map) bool {
+    if (map.probe_grids.len == 0) return map.probes.len == 0;
+    if (map.probe_grids.len > 1) return false;
+    const grid = map.probe_grids[0];
+    if (!(grid.spacing > 0) or !std.math.isFinite(grid.spacing)) return false;
+    return grid.count() == map.probes.len;
 }
 
 fn strInRange(map: Map, str: Str) bool {
@@ -200,6 +243,11 @@ const sample: Map = .{
         .properties = .{ .offset = 38, .len = 14 },
     }},
     .lights = &.{.{ .kind = .spot, .mode = .dynamic, .position = .{ .x = 0, .y = 3, .z = 0 }, .color = .{ 1, 0.9, 0.8 }, .intensity = 2, .range = 8, .cone_inner = 0.3, .cone_outer = 0.5 }},
+    .probe_grids = &.{.{ .origin = .{ .x = -1, .y = 0.5, .z = -1 }, .spacing = 2, .counts = .{ 2, 1, 1 } }},
+    .probes = &.{
+        .{ .light = .{ .{ 0.5, 0.25, 1 }, .{ 0, 0, 0 }, .{ 2, 2, 2 }, .{ 0.1, 0.1, 0.1 }, .{ 0, 1, 0 }, .{ 1, 0, 0 } } },
+        .{ .light = @splat(@splat(0)), .place = .inside_geometry },
+    },
 };
 
 fn expectMapsEqual(expected: Map, actual: Map) !void {
@@ -255,6 +303,18 @@ test "a map with the wrong magic or version is refused" {
     try testing.expectError(error.UnsupportedVersion, decode(testing.allocator, bytes));
 }
 
+test "an unknown probe place is refused" {
+    const bytes = try encode(testing.allocator, sample);
+    defer testing.allocator.free(bytes);
+    std.mem.writeInt(u16, bytes[bytes.len - 2 ..][0..2], 5, .little);
+    try testing.expectError(error.InvalidData, decode(testing.allocator, bytes));
+}
+
+comptime {
+    // No padding, so encoded maps compare equal byte for byte.
+    std.debug.assert(@sizeOf(Probe) == packed_sections.packedSize(Probe));
+}
+
 test "a model file is not a map" {
     const model_format = @import("model_format.zig");
     const bytes = try model_format.encode(testing.allocator, .{});
@@ -306,10 +366,36 @@ test "out-of-range map references are invalid" {
     try expectInvalid(map);
 }
 
+test "probes must match their grid" {
+    var map = sample;
+    map.probes = sample.probes[0..1];
+    try expectInvalid(map);
+    map = sample;
+    map.probe_grids = &.{};
+    try expectInvalid(map);
+    map = sample;
+    map.probe_grids = &.{ sample.probe_grids[0], sample.probe_grids[0] };
+    try expectInvalid(map);
+    map = sample;
+    map.probe_grids = &.{.{ .origin = .zero, .spacing = 0, .counts = .{ 2, 1, 1 } }};
+    try expectInvalid(map);
+    map = sample;
+    map.probe_grids = &.{.{ .origin = .zero, .spacing = 1, .counts = .{ 1 << 31, 1 << 31, 2 } }};
+    try expectInvalid(map);
+    map.probe_grids = &.{};
+    map.probes = &.{};
+    try testing.expect(validate(map));
+}
+
+/// Where the last light starts in an encoded `sample`.
+fn lastLightOffset(bytes: []const u8) usize {
+    return bytes.len - packed_sections.packedSize(Light) - packed_sections.packedSize(ProbeGrid) - 2 * packed_sections.packedSize(Probe);
+}
+
 test "an unknown light kind is refused" {
     const bytes = try encode(testing.allocator, sample);
     defer testing.allocator.free(bytes);
-    const kind_offset = bytes.len - packed_sections.packedSize(Light);
+    const kind_offset = lastLightOffset(bytes);
     std.mem.writeInt(u32, bytes[kind_offset..][0..4], 7, .little);
     try testing.expectError(error.InvalidData, decode(testing.allocator, bytes));
 }
@@ -317,7 +403,7 @@ test "an unknown light kind is refused" {
 test "an unknown light mode is refused" {
     const bytes = try encode(testing.allocator, sample);
     defer testing.allocator.free(bytes);
-    const mode_offset = bytes.len - packed_sections.packedSize(Light) + @sizeOf(LightKind);
+    const mode_offset = lastLightOffset(bytes) + @sizeOf(LightKind);
     std.mem.writeInt(u32, bytes[mode_offset..][0..4], 9, .little);
     try testing.expectError(error.InvalidData, decode(testing.allocator, bytes));
 }

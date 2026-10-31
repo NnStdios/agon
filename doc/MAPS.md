@@ -76,7 +76,11 @@ Add lights as usual in Blender (**Add > Light**): **Point**, **Spot**, and **Sun
 
 #### Dynamic lights
 
-Lights are baked by default: free in the game, with soft shadows and bounced light, but fixed. To have the game draw a **Point** or **Spot** light live each frame instead, give the light object the checkbox `dynamic` (**Object Properties > Custom Properties**, as for meshes below). A dynamic light is left out of the lightmap; it lights the world and players with the same colour, power, and cone, but casts no shadows yet, so it shines through walls, and it adds no bounced light. Without a Custom Distance it fades out where it gets too faint to see. Suns cannot be dynamic yet. Use them sparingly for now, for lights that will move, flicker, or switch, once scripts can drive them.
+Lights are baked by default: free in the game, with soft shadows and bounced light, but fixed. To have the game draw a **Point** or **Spot** light live each frame instead, give the light object the checkbox `dynamic` (**Object Properties > Custom Properties**, as for meshes below). A dynamic light is left out of the lightmap; it lights the world and players with the same colour, power, and cone, but casts no shadows yet, so it shines through walls, and it adds no bounced light. Without a Custom Distance it fades out where it gets too faint to see. Suns cannot be dynamic yet. Use them sparingly for now, for lights meant to change later.
+
+#### Light probes
+
+Players and models are lit from the same baked light through **light probes**: the build places a grid of them over the whole map by itself (nothing to place in Blender), traces the light around each one, and the game blends the nearest probes for each model, so a player under cover or in a dark corridor is not lit by the sun. Probes that land inside walls are found and ignored. Set `light_probe_spacing` (below) for a finer or coarser grid; very large maps get a coarser one automatically, with a warning.
 
 Outdoor maps also need light from the sky: give the scene (**Scene Properties > Custom Properties**) the property below. Blender's own World colour is not exported.
 
@@ -91,6 +95,7 @@ All optional. Add them under **Scene Properties > Custom Properties > New**, the
 | `lightmap_image` | String | | For `external`: the baked image, a path beside the `.glb`. |
 | `lightmap_texel_size` | Float | 0.25 | World size of one lightmap texel, m. Smaller is sharper and takes longer to bake. |
 | `lightmap_bounces` | Integer | 2 | Times light bounces between surfaces; 0 is direct light and sky only. |
+| `light_probe_spacing` | Float | 1.5 | Distance between light probes, m. Smaller follows shadows on players more closely and takes longer to bake. |
 
 Unknown scene properties are reported as warnings; groups of properties (add-ons' scene settings) are ignored.
 
@@ -110,4 +115,4 @@ The image is used as the light reaching each surface, the same as a built-in bak
 
 ## The test map
 
-`maps/test_level.blend` is `sim.TestLevel` made in Blender: the same walls, boxes, stairs, ramp, and surf ridge, with a `player_spawn`, lit by a sun, two coloured lamps, and a `sky_color`. Headless tests use `TestLevel`; the game runs the Blender map.
+`maps/test_level.blend` is `sim.TestLevel` made in Blender: the same walls, boxes, stairs, ramp, and surf ridge, with a `player_spawn`, lit by a sun, two coloured lamps, a teal `dynamic` lamp, and a `sky_color`. Headless tests use `TestLevel`; the game runs the Blender map.

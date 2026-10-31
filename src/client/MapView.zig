@@ -1,6 +1,6 @@
 //! The loaded map as the renderer draws it: its render mesh, uploaded once,
-//! one world surface per map surface, culled by its bounds, and its dynamic
-//! lights. Lightmaps and material textures load on a background thread;
+//! one world surface per map surface, culled by its bounds, its dynamic
+//! lights, and its light probes. Lightmaps and material textures load on a background thread;
 //! until one arrives, its surfaces show untextured, or lit by the fixed light.
 
 const std = @import("std");
@@ -8,6 +8,7 @@ const core = @import("core");
 const renderer = @import("renderer");
 const sim = @import("sim");
 const TextureLoader = @import("TextureLoader.zig");
+const LightProbes = @import("LightProbes.zig");
 
 const format = core.map_format;
 const log = core.log;
@@ -15,7 +16,7 @@ const Aabb = core.math.Aabb;
 const World = renderer.DrawList.World;
 const Light = renderer.DrawList.Light;
 
-/// Owns the mesh, textures, surface lists, and lights; free with `deinit` before
+/// Owns the mesh, textures, surface lists, lights, and probes; free with `deinit` before
 /// the renderer goes. Main thread only; must not move after `init`.
 pub const MapView = @This();
 
@@ -30,6 +31,8 @@ surface_lightmaps: []?u32,
 textures: []?renderer.Texture,
 /// The map's lights drawn live each frame.
 lights: []Light,
+/// Null when the map has no probes; models then get the fixed light.
+probes: ?LightProbes,
 /// How many loads `update` has taken from `loader`.
 loaded: usize = 0,
 loader: TextureLoader,
@@ -54,6 +57,8 @@ pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, 
     @memset(textures, null);
     const lights = try dynamicLights(gpa, map);
     errdefer gpa.free(lights);
+    var probes = try LightProbes.init(gpa, map);
+    errdefer if (probes) |*p| p.deinit();
     const mesh = try createMesh(gpa, gfx, map);
     errdefer gfx.destroyMesh(mesh);
     view.* = .{
@@ -64,6 +69,7 @@ pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, 
         .surface_lightmaps = surface_lightmaps,
         .textures = textures,
         .lights = lights,
+        .probes = probes,
         .loader = .init(gpa, io, vfs),
     };
     errdefer view.loader.deinit();
@@ -80,6 +86,7 @@ pub fn deinit(view: *MapView, gfx: *renderer.Renderer) void {
     view.gpa.free(view.surface_lightmaps);
     view.gpa.free(view.surfaces);
     view.gpa.free(view.lights);
+    if (view.probes) |*probes| probes.deinit();
 }
 
 /// Creates the textures loaded since the last call and puts them on their
@@ -105,6 +112,13 @@ pub fn update(view: *MapView, gfx: *renderer.Renderer) void {
 /// The map as a draw list's world; valid until `update` or `deinit`.
 pub fn world(view: *const MapView) World {
     return .{ .mesh = view.mesh, .surfaces = view.surfaces };
+}
+
+/// The baked light at `point` for a model there, or null when the map has
+/// no probes (draw it with the fixed light).
+pub fn ambientAt(view: *const MapView, point: core.math.Vec3) ?renderer.DrawList.AmbientCube {
+    const probes = if (view.probes) |*probes| probes else return null;
+    return probes.ambientAt(point);
 }
 
 /// Adds the map's dynamic lights to `list`.

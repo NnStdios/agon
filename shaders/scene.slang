@@ -1,6 +1,7 @@
 // What the 3D scene's shaders share: the vertex and scene layouts, colour
 // decoding, clustered dynamic lights, and the fixed sun and sky light for
-// whatever has no lightmap (models, and maps converted without one).
+// whatever has no baked light (maps converted without lighting, and models
+// on them).
 //
 // Matrices compile row-major (zslang's default), matching `Mat4`'s memory
 // order, and points are row vectors: `mul(p, M)` is `Mat4.transformPoint`.

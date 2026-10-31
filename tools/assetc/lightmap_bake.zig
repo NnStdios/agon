@@ -8,9 +8,9 @@
 
 const std = @import("std");
 const core = @import("core");
-const Bvh = @import("Bvh.zig");
+const RayScene = @import("RayScene.zig");
 const lightmap_uv = @import("lightmap_uv.zig");
-const srgbToLinear = @import("mipmaps.zig").srgbToLinear;
+const sampling = @import("sampling.zig");
 const format = core.map_format;
 const Map = format.Map;
 const Vec3 = core.math.Vec3;
@@ -19,13 +19,9 @@ const Rgb = [3]f32;
 
 /// What the bake reads.
 pub const Input = struct {
-    /// Its vertices' `lightmap_uv`s must cover `atlas` (see `lightmap_uv`).
-    map: *const Map,
+    /// The map's vertices' `lightmap_uv`s must cover `atlas` (see `lightmap_uv`).
+    rays: *const RayScene,
     atlas: lightmap_uv.Atlas,
-    /// Per material, its linear colour averaged over its texture.
-    material_colors: []const Rgb,
-    /// Linear light from the sky, where rays leave the map; black indoors.
-    sky_color: Rgb = @splat(0),
 };
 
 /// How the baker trades time for quality. Defaults suit a CS-sized map.
@@ -50,6 +46,10 @@ pub const Params = struct {
     /// Times neighbours are spread into texels no triangle covers, so
     /// filtering at chart edges never reads black.
     dilation_steps: u8 = 4,
+
+    pub fn shadows(params: Params) RayScene.Shadows {
+        return .{ .rays = params.shadow_rays, .light_radius = params.light_radius, .sun_angle_degrees = params.sun_angle_degrees };
+    }
 };
 
 /// A baked lightmap: linear RGB per texel, alpha 1, rows top first.
@@ -65,7 +65,7 @@ pub const Image = struct {
     }
 };
 
-pub const Error = error{ OutOfMemory, TooManyTriangles } || std.Thread.SpawnError;
+pub const Error = error{OutOfMemory} || std.Thread.SpawnError;
 
 /// Bakes the lightmap of `input`. The result is allocated with `allocator`.
 pub fn bake(allocator: std.mem.Allocator, input: Input, params: Params) Error!Image {
@@ -113,92 +113,24 @@ const Sample = struct {
     face_normal: Vec3,
 };
 
-/// The map as rays see it: the triangles, their colours, and where each
-/// texel lies.
+/// Where each texel lies on the map, and the rays to trace from there.
 const Scene = struct {
     input: Input,
-    bvh: Bvh,
-    /// Per triangle, as `Bvh` numbers them.
-    triangles: [][3]u32,
-    triangle_colors: []Rgb,
-    /// Per vertex, its colour as linear RGB.
-    vertex_colors: []Rgb,
-    face_normals: []Vec3,
     samples: []Sample,
     /// Per texel, whether a triangle covers its centre.
     covered: std.bit_set.Dynamic,
 
     fn init(allocator: std.mem.Allocator, input: Input) Error!Scene {
-        const map = input.map;
-        const triangles = try allocator.dupe([3]u32, std.mem.bytesAsSlice([3]u32, std.mem.sliceAsBytes(map.indices)));
-        errdefer allocator.free(triangles);
-        const triangle_colors = try allocator.alloc(Rgb, triangles.len);
-        errdefer allocator.free(triangle_colors);
-        @memset(triangle_colors, @splat(1));
-        for (map.surfaces) |surface| {
-            if (surface.material == format.none) continue;
-            const first = surface.first_index / 3;
-            @memset(triangle_colors[first..][0 .. surface.index_count / 3], input.material_colors[surface.material]);
-        }
-        const vertex_colors = try allocator.alloc(Rgb, map.vertices.len);
-        errdefer allocator.free(vertex_colors);
-        for (vertex_colors, map.vertices) |*linear, v| {
-            for (linear, v.color[0..3]) |*channel, byte| channel.* = srgbToLinear(@as(f32, @floatFromInt(byte)) / 255);
-        }
-        const face_normals = try allocator.alloc(Vec3, triangles.len);
-        errdefer allocator.free(face_normals);
-        const positions = try allocator.alloc(Vec3, map.vertices.len);
-        defer allocator.free(positions);
-        for (positions, map.vertices) |*p, v| p.* = v.position;
-        for (face_normals, triangles) |*n, t| n.* = faceNormal(positions[t[0]], positions[t[1]], positions[t[2]]);
-        var bvh: Bvh = try .init(allocator, positions, triangles);
-        errdefer bvh.deinit(allocator);
+        const rays = input.rays;
         var covered: std.bit_set.Dynamic = try .initEmpty(allocator, @as(usize, input.atlas.width) * input.atlas.height);
         errdefer covered.deinit(allocator);
-        const samples = try rasterize(allocator, map, triangles, face_normals, input.atlas, &covered);
-        return .{
-            .input = input,
-            .bvh = bvh,
-            .triangles = triangles,
-            .triangle_colors = triangle_colors,
-            .vertex_colors = vertex_colors,
-            .face_normals = face_normals,
-            .samples = samples,
-            .covered = covered,
-        };
+        const samples = try rasterize(allocator, rays.map, rays.triangles, rays.face_normals, input.atlas, &covered);
+        return .{ .input = input, .samples = samples, .covered = covered };
     }
 
     fn deinit(scene: *Scene, allocator: std.mem.Allocator) void {
-        scene.bvh.deinit(allocator);
-        allocator.free(scene.triangles);
-        allocator.free(scene.triangle_colors);
-        allocator.free(scene.vertex_colors);
-        allocator.free(scene.face_normals);
         allocator.free(scene.samples);
         scene.covered.deinit(allocator);
-    }
-
-    /// Where a ray hit: its triangle's corner weights at the hit point.
-    fn weights(scene: *const Scene, triangle: u32, point: Vec3) [3]f32 {
-        const t = scene.triangles[triangle];
-        const v = scene.input.map.vertices;
-        return barycentric(v[t[0]].position, v[t[1]].position, v[t[2]].position, point);
-    }
-
-    /// The colour and lightmap UV of `triangle` at the corner weights `w`.
-    fn surfaceAt(scene: *const Scene, triangle: u32, w: [3]f32) struct { color: Rgb, uv: Vec2 } {
-        const t = scene.triangles[triangle];
-        const v = scene.input.map.vertices;
-        var color = scene.triangle_colors[triangle];
-        var vertex_color: Rgb = @splat(0);
-        var uv: Vec2 = .zero;
-        for (t, w) |index, weight| {
-            for (&vertex_color, scene.vertex_colors[index]) |*out, linear| out.* += linear * weight;
-            uv.x += v[index].lightmap_uv.x * weight;
-            uv.y += v[index].lightmap_uv.y * weight;
-        }
-        for (&color, vertex_color) |*channel, tint| channel.* *= tint;
-        return .{ .color = color, .uv = uv };
     }
 };
 
@@ -304,115 +236,43 @@ fn seed(sample: usize, pass: Job.Pass, bounce: u8) u64 {
     return std.hash.Wyhash.hash(@backingInt(pass) + @as(u64, bounce) * 2, std.mem.asBytes(&@as(u64, sample)));
 }
 
-/// Light from the map's lights reaching `sample`, divided by pi, so a white
-/// surface there gives off this much.
+/// Light from the map's baked lights reaching `sample`, divided by pi, so
+/// a white surface there gives off this much.
 fn directLight(scene: *const Scene, params: Params, sample: Sample, random: std.Random) Rgb {
     var light: Rgb = @splat(0);
     const origin = sample.position.add(sample.face_normal.scale(params.surface_offset));
-    for (scene.input.map.lights) |l| {
+    for (scene.input.rays.map.lights) |l| {
         if (l.mode != .baked) continue;
-        const irradiance = switch (l.kind) {
-            .point, .spot => pointIrradiance(scene, params, l, sample.normal, origin, random),
-            .directional => sunIrradiance(scene, params, l, sample.normal, origin, random),
-        };
+        const arrival = scene.input.rays.lightArrival(params.shadows(), l, origin, sample.normal, random) orelse continue;
+        const irradiance = arrival.irradiance * sample.normal.dot(arrival.direction);
         for (&light, l.color) |*out, c| out.* += c * irradiance / std.math.pi;
     }
     return light;
 }
 
-/// Irradiance from a point or spot light, W/m^2, shadowed.
-fn pointIrradiance(scene: *const Scene, params: Params, light: format.Light, normal: Vec3, origin: Vec3, random: std.Random) f32 {
-    const to_light = light.position.sub(origin);
-    const distance = to_light.length();
-    if (distance < 1e-4) return 0;
-    const direction = to_light.scale(1 / distance);
-    const cosine = normal.dot(direction);
-    if (cosine <= 0) return 0;
-    var falloff = 1 / (distance * distance);
-    if (light.range > 0) {
-        const ratio = distance / light.range;
-        falloff *= std.math.pow(f32, std.math.clamp(1 - ratio * ratio * ratio * ratio, 0, 1), 2);
-    }
-    if (light.kind == .spot) falloff *= spotFactor(light, direction.neg());
-    if (falloff == 0) return 0;
-    const visible = visibility(scene, params, origin, random, .{ .point = .{ .centre = light.position, .radius = params.light_radius } });
-    return light.intensity * cosine * falloff * visible;
-}
-
-/// KHR_lights_punctual's cone falloff, for `direction` from the light.
-fn spotFactor(light: format.Light, direction: Vec3) f32 {
-    const cos_outer = @cos(light.cone_outer);
-    const cos_inner = @cos(light.cone_inner);
-    const scale = 1 / @max(1e-3, cos_inner - cos_outer);
-    const t = std.math.clamp((light.direction.dot(direction) - cos_outer) * scale, 0, 1);
-    return t * t;
-}
-
-/// Irradiance from a directional light, W/m^2, shadowed.
-fn sunIrradiance(scene: *const Scene, params: Params, light: format.Light, normal: Vec3, origin: Vec3, random: std.Random) f32 {
-    const towards = light.direction.neg();
-    const cosine = normal.dot(towards);
-    if (cosine <= 0) return 0;
-    const half_angle = params.sun_angle_degrees * std.math.pi / 360;
-    const visible = visibility(scene, params, origin, random, .{ .sun = .{ .towards = towards, .half_angle = half_angle } });
-    return light.intensity * cosine * visible;
-}
-
-const Emitter = union(enum) {
-    point: struct { centre: Vec3, radius: f32 },
-    sun: struct { towards: Vec3, half_angle: f32 },
-};
-
-/// Share of shadow rays from `origin` that reach the emitter.
-fn visibility(scene: *const Scene, params: Params, origin: Vec3, random: std.Random, emitter: Emitter) f32 {
-    const rays = @max(params.shadow_rays, 1);
-    var unblocked: u32 = 0;
-    for (0..rays) |_| {
-        switch (emitter) {
-            .point => |p| {
-                const target = p.centre.add(randomInBall(random).scale(p.radius));
-                const to = target.sub(origin);
-                const distance = to.length();
-                if (distance < 1e-4) {
-                    unblocked += 1;
-                    continue;
-                }
-                if (!scene.bvh.occluded(origin, to.scale(1 / distance), distance)) unblocked += 1;
-            },
-            .sun => |s| {
-                const direction = randomInCone(random, s.towards, s.half_angle);
-                if (!scene.bvh.occluded(origin, direction, far)) unblocked += 1;
-            },
-        }
-    }
-    return @as(f32, @floatFromInt(unblocked)) / @as(f32, @floatFromInt(rays));
-}
-
-/// Longer than any map; rays that travel this far reach the sky.
-const far = 1e5;
-
 /// Light from the sky and from `previous` on the surfaces rays hit, as it
 /// reaches `sample` (divided by pi like `directLight`), and whether the
 /// sample lies inside geometry.
 fn gather(scene: *const Scene, params: Params, previous: Layer, sample: Sample, bounce: u8, random: std.Random) struct { light: Rgb, inside: bool } {
+    const scene_rays = scene.input.rays;
     const origin = sample.position.add(sample.face_normal.scale(params.surface_offset));
     const rays = @max(params.gather_rays, 1);
     var sum: Rgb = @splat(0);
     var back_faces: u32 = 0;
     for (0..rays) |_| {
-        const direction = cosineDirection(random, sample.normal);
+        const direction = sampling.cosineDirection(random, sample.normal);
         if (direction.dot(sample.face_normal) <= 0) continue;
-        const hit = scene.bvh.intersect(origin, direction, far) orelse {
-            for (&sum, scene.input.sky_color) |*s, sky| s.* += sky;
+        const hit = scene_rays.bvh.intersect(origin, direction, RayScene.far) orelse {
+            for (&sum, scene_rays.sky_color) |*s, sky| s.* += sky;
             continue;
         };
-        if (direction.dot(scene.face_normals[hit.triangle]) > 0) {
+        if (direction.dot(scene_rays.face_normals[hit.triangle]) > 0) {
             back_faces += 1;
             continue;
         }
         if (params.bounces == 0) continue;
         const point = origin.add(direction.scale(hit.t));
-        const surface = scene.surfaceAt(hit.triangle, scene.weights(hit.triangle, point));
+        const surface = scene_rays.surfaceAt(hit.triangle, point);
         const incoming = previous.sample(scene.input.atlas, surface.uv);
         for (&sum, surface.color, incoming) |*s, c, l| s.* += c * l;
     }
@@ -508,28 +368,6 @@ fn dilate(allocator: std.mem.Allocator, layer: *Layer, covered: std.bit_set.Dyna
     }
 }
 
-fn faceNormal(a: Vec3, b: Vec3, c: Vec3) Vec3 {
-    const n = b.sub(a).cross(c.sub(a));
-    return if (n.lengthSq() > 0) n.normalized() else .{ .x = 0, .y = 1, .z = 0 };
-}
-
-/// Corner weights of `p` (on the triangle's plane) in triangle `a b c`.
-fn barycentric(a: Vec3, b: Vec3, c: Vec3, p: Vec3) [3]f32 {
-    const e0 = b.sub(a);
-    const e1 = c.sub(a);
-    const e2 = p.sub(a);
-    const d00 = e0.dot(e0);
-    const d01 = e0.dot(e1);
-    const d11 = e1.dot(e1);
-    const d20 = e2.dot(e0);
-    const d21 = e2.dot(e1);
-    const denominator = d00 * d11 - d01 * d01;
-    if (@abs(denominator) < 1e-20) return .{ 1, 0, 0 };
-    const v = (d11 * d20 - d01 * d21) / denominator;
-    const w = (d00 * d21 - d01 * d20) / denominator;
-    return .{ 1 - v - w, v, w };
-}
-
 /// Corner weights of `p` in the 2D triangle `corners`, or null when `p`
 /// lies outside it (edges count as inside).
 fn barycentric2d(corners: [3]Vec2, p: Vec2) ?[3]f32 {
@@ -544,41 +382,6 @@ fn barycentric2d(corners: [3]Vec2, p: Vec2) ?[3]f32 {
     const tolerance = -1e-6;
     if (w0 < tolerance or w1 < tolerance or w2 < tolerance) return null;
     return .{ w0, w1, w2 };
-}
-
-/// Two unit vectors at right angles to `n` and each other.
-fn tangents(n: Vec3) [2]Vec3 {
-    const helper: Vec3 = if (@abs(n.x) < 0.9) .{ .x = 1, .y = 0, .z = 0 } else .{ .x = 0, .y = 1, .z = 0 };
-    const t = n.cross(helper).normalized();
-    return .{ t, n.cross(t) };
-}
-
-/// A direction around `n`, more likely the closer it is to `n` (cosine weighted).
-fn cosineDirection(random: std.Random, n: Vec3) Vec3 {
-    const r = @sqrt(random.float(f32));
-    const angle = 2 * std.math.pi * random.float(f32);
-    const t = tangents(n);
-    const up = @sqrt(@max(0, 1 - r * r));
-    return t[0].scale(r * @cos(angle)).add(t[1].scale(r * @sin(angle))).add(n.scale(up)).normalized();
-}
-
-/// A uniformly random direction within `half_angle` radians of `axis`.
-fn randomInCone(random: std.Random, axis: Vec3, half_angle: f32) Vec3 {
-    if (half_angle <= 0) return axis;
-    const cos_max = @cos(half_angle);
-    const cos_theta = 1 - random.float(f32) * (1 - cos_max);
-    const sin_theta = @sqrt(@max(0, 1 - cos_theta * cos_theta));
-    const angle = 2 * std.math.pi * random.float(f32);
-    const t = tangents(axis);
-    return t[0].scale(sin_theta * @cos(angle)).add(t[1].scale(sin_theta * @sin(angle))).add(axis.scale(cos_theta)).normalized();
-}
-
-/// A uniformly random point in the unit ball.
-fn randomInBall(random: std.Random) Vec3 {
-    while (true) {
-        const p: Vec3 = .{ .x = random.float(f32) * 2 - 1, .y = random.float(f32) * 2 - 1, .z = random.float(f32) * 2 - 1 };
-        if (p.lengthSq() <= 1) return p;
-    }
 }
 
 const testing = std.testing;
@@ -628,6 +431,12 @@ fn triangleSlice(charted: lightmap_uv.Charted) []const [3]u32 {
     return std.mem.bytesAsSlice([3]u32, std.mem.sliceAsBytes(charted.indices));
 }
 
+fn testBake(allocator: std.mem.Allocator, map: *const Map, atlas: lightmap_uv.Atlas, material_colors: []const Rgb, sky_color: Rgb, params: Params) !Image {
+    var rays: RayScene = try .init(allocator, map, material_colors, sky_color);
+    defer rays.deinit(allocator);
+    return bake(allocator, .{ .rays = &rays, .atlas = atlas }, params);
+}
+
 const hard_light: Params = .{ .bounces = 0, .shadow_rays = 1, .light_radius = 0, .gather_rays = 16 };
 
 test "a point light falls off with the square of distance" {
@@ -641,7 +450,7 @@ test "a point light falls off with the square of distance" {
         .indices = charted.indices,
         .lights = &.{.{ .kind = .point, .position = .{ .x = 0, .y = height, .z = 0 }, .intensity = intensity }},
     };
-    var image = try bake(allocator, .{ .map = &map, .atlas = charted.atlas, .material_colors = &.{} }, hard_light);
+    var image = try testBake(allocator, &map, charted.atlas, &.{}, @splat(0), hard_light);
     defer image.deinit(allocator);
     const range = try coveredRange(allocator, charted, image, triangleSlice(charted));
     const expected = intensity / (height * height) / std.math.pi;
@@ -658,7 +467,7 @@ test "a quad between a light and the floor shadows it" {
         .indices = charted.indices,
         .lights = &.{.{ .kind = .point, .position = .{ .x = 0, .y = 10, .z = 0 }, .intensity = 10 }},
     };
-    var image = try bake(allocator, .{ .map = &map, .atlas = charted.atlas, .material_colors = &.{} }, hard_light);
+    var image = try testBake(allocator, &map, charted.atlas, &.{}, @splat(0), hard_light);
     defer image.deinit(allocator);
     const floor = triangleSlice(charted)[0..2];
     const range = try coveredRange(allocator, charted, image, floor);
@@ -670,7 +479,7 @@ test "an open floor sees the whole sky" {
     var charted = try testScene(allocator, 1, &.{0});
     defer charted.deinit(allocator);
     const map: Map = .{ .vertices = charted.vertices, .indices = charted.indices };
-    var image = try bake(allocator, .{ .map = &map, .atlas = charted.atlas, .material_colors = &.{}, .sky_color = .{ 0.5, 0.25, 1 } }, hard_light);
+    var image = try testBake(allocator, &map, charted.atlas, &.{}, .{ 0.5, 0.25, 1 }, hard_light);
     defer image.deinit(allocator);
     const range = try coveredRange(allocator, charted, image, triangleSlice(charted));
     try testing.expectApproxEqAbs(@as(f32, 0.5), range[0], 1e-5);
@@ -689,9 +498,9 @@ test "bounced light takes the colour of the surface it bounces off" {
         .lights = &.{.{ .kind = .point, .position = .{ .x = 0, .y = 0.5, .z = 0 }, .intensity = 1 }},
     };
     const colors = [_]Rgb{ .{ 1, 1, 1 }, .{ 1, 0, 0 } };
-    var image = try bake(allocator, .{ .map = &map, .atlas = charted.atlas, .material_colors = &colors }, .{ .bounces = 1, .shadow_rays = 1, .light_radius = 0 });
+    var image = try testBake(allocator, &map, charted.atlas, &colors, @splat(0), .{ .bounces = 1, .shadow_rays = 1, .light_radius = 0 });
     defer image.deinit(allocator);
-    var direct_only = try bake(allocator, .{ .map = &map, .atlas = charted.atlas, .material_colors = &colors }, .{ .bounces = 0, .shadow_rays = 1, .light_radius = 0 });
+    var direct_only = try testBake(allocator, &map, charted.atlas, &colors, @splat(0), .{ .bounces = 0, .shadow_rays = 1, .light_radius = 0 });
     defer direct_only.deinit(allocator);
     var covered: std.bit_set.Dynamic = try .initEmpty(allocator, image.texels.len);
     defer covered.deinit(allocator);

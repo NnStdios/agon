@@ -510,7 +510,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: make image files a map references (glTF Separate exports) build inputs of its `assetc map` run, e.g. with a dependency file like `tools/shaderc` writes, so editing one reconverts the map; embedded GLB images already are.
   - Done when: a map with baked lighting renders with lightmaps applied.
 
-- [ ] **7.7 Dynamic lights**
+- [x] **7.7 Dynamic lights**
   - Files: `src/renderer/DynamicLights.zig`, shader updates.
   - Do: clustered forward dynamic lights (point and spot, no shadows yet) affecting world and models: lights are assigned to view-space clusters each frame, so many lights cost little; the most drawn at once is a cvar.
   - Do: map lights are baked by default; a Blender light with the `dynamic` custom property is left out of the bake and drawn live instead. A `render_debug_light` cvar hangs a light at the camera to test with.
@@ -520,6 +520,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 - [ ] **7.8 Skinned models**
   - Files: `src/renderer/SkinnedPass.zig`, `src/sim/Animation.zig`.
   - Do: skinned mesh rendering from the packed model format with animation playback (sampling, blending between two clips).
+  - Do: light skinned models like `MeshPass` does: the probes' ambient cube per draw (`DrawList.MeshDraw.ambient`) plus the clustered dynamic lights.
   - Done when: an animated character model plays idle and run; tests for animation sampling and blend weights.
 
 - [ ] **7.9 Sprites and particles**

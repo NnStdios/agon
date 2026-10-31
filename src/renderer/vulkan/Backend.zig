@@ -154,7 +154,7 @@ pub fn destroy(backend: *Backend) void {
     device.api().deviceWaitIdle() catch |err| log.warn(.render, "vkDeviceWaitIdle failed during shutdown: {t}", .{err});
     if (backend.storage.dir) |dir| backend.pipeline_cache.save(backend.gpa, backend.storage.io, device, dir);
     if (backend.quad_pipeline) |*pipeline| pipeline.deinit(device);
-    backend.mesh_pass.deinit(device);
+    backend.mesh_pass.deinit(context, &backend.gpu_allocator);
     backend.world_pass.deinit(device);
     backend.scene_constants.deinit(context, &backend.gpu_allocator);
     backend.dynamic_lights.deinit();
@@ -386,6 +386,8 @@ const Prepared = struct {
 const Scene = struct {
     /// The scene constants' device address.
     constants: vk.DeviceAddress,
+    /// The mesh draws' data, from `MeshPass.prepare`.
+    draws: vk.DeviceAddress,
     frustum: Frustum,
 };
 
@@ -398,6 +400,7 @@ fn prepareScene(backend: *Backend, list: *const DrawList, content: scaling.Size)
     try backend.dynamic_lights.build(list.lights.items, camera.view, .fromPerspective(projection), backend.dynamic_lights_max);
     return .{
         .constants = try backend.scene_constants.write(backend.context, &backend.gpu_allocator, backend.frames.index, camera.view, projection, &backend.dynamic_lights),
+        .draws = try backend.mesh_pass.prepare(backend.context, &backend.gpu_allocator, backend.frames.index, list),
         .frustum = .fromViewProjection(camera.view.mul(projection)),
     };
 }
@@ -705,7 +708,7 @@ fn recordScene(backend: *Backend, command_buffer: vk.CommandBuffer, prepared: Pr
     if (prepared.list.world) |world| {
         backend.world_pass.record(vkd, command_buffer, &backend.meshes, &backend.textures, world, scene.constants, scene.frustum, viewport, rect2d(dst));
     }
-    backend.mesh_pass.record(vkd, command_buffer, &backend.meshes, prepared.list, scene.constants, viewport, rect2d(dst));
+    backend.mesh_pass.record(vkd, command_buffer, &backend.meshes, prepared.list, scene.draws, scene.constants, viewport, rect2d(dst));
 }
 
 /// Records the batched quads with `placed.src` (content pixels) spread over

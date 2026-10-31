@@ -506,6 +506,8 @@ fn readSceneSettings(allocator: std.mem.Allocator, data: *const cgltf.Data, diag
             settings.sky_color = try colorProperty(key, value, diagnostics);
         } else if (std.mem.eql(u8, key, "lightmap_texel_size")) {
             settings.texel_size = try positiveProperty(key, value, diagnostics);
+        } else if (std.mem.eql(u8, key, "light_probe_spacing")) {
+            settings.probes.spacing = try positiveProperty(key, value, diagnostics);
         } else if (std.mem.eql(u8, key, "lightmap_bounces")) {
             settings.bake.bounces = std.math.cast(u8, @as(i64, @intFromFloat(try numberProperty(key, value, diagnostics)))) orelse
                 return fail(diagnostics, "scene: 'lightmap_bounces' must be 0 to 255", .{});

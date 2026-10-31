@@ -1,14 +1,19 @@
 //! Draws a draw list's 3D scene: every mesh, lit and depth-tested with
-//! reverse depth. The scene constants (`SceneConstants`) and vertices in
-//! each mesh's buffer are both read through device addresses, so a draw
-//! binds only its index buffer and push constants.
+//! reverse depth. Each draw's transform and light go into a per-frame
+//! buffer, read like the scene constants (`SceneConstants`) and each
+//! mesh's vertices through device addresses, so a draw binds only its
+//! index buffer and push constants.
 
 const std = @import("std");
 const core = @import("core");
 const vk = @import("vulkan");
 const shaders = @import("shaders");
+const Context = @import("Context.zig");
 const Device = @import("Device.zig");
 const DepthBuffer = @import("DepthBuffer.zig");
+const DynamicBuffer = @import("DynamicBuffer.zig");
+const FrameSync = @import("FrameSync.zig");
+const GpuAllocator = @import("GpuAllocator.zig");
 const Meshes = @import("Meshes.zig");
 const Pipeline = @import("Pipeline.zig");
 const DrawList = @import("../DrawList.zig");
@@ -16,25 +21,38 @@ const DrawList = @import("../DrawList.zig");
 const log = core.log;
 const Mat4 = core.math.Mat4;
 
-/// Owns the pipeline; free with `deinit` once the GPU is done with it.
-/// Main thread only.
+/// Owns the pipeline and draw buffers; free with `deinit` once the GPU is
+/// done with them. Main thread only.
 pub const MeshPass = @This();
+
+/// Must match `DrawData` in `shaders/mesh.slang`.
+const DrawData = extern struct {
+    model: Mat4,
+    /// `DrawList.AmbientCube`, each face padded to four floats.
+    ambient: [6][4]f32,
+    /// 0 lights the mesh with the fixed sun and sky instead of `ambient`.
+    has_ambient: u32,
+    padding: [3]u32 = @splat(0),
+};
 
 /// Must match `DrawConstants` in `shaders/mesh.slang`.
 const DrawConstants = extern struct {
-    model: Mat4,
+    draw: vk.DeviceAddress,
     vertices: vk.DeviceAddress,
     scene: vk.DeviceAddress,
 };
 
 /// Built with the first swapchain, since it needs the swapchain's format.
 pipeline: ?Pipeline = null,
+/// One per frame in flight, so the CPU never writes draws the GPU is still reading.
+draws: [FrameSync.frames_in_flight]DynamicBuffer = @splat(.init(.{ .storage_buffer = true, .shader_device_address = true })),
 /// Set once a draw list used a destroyed mesh, so the warning is logged once.
 warned_stale_mesh: bool = false,
 
-/// Frees the pipeline. The GPU must be done with it.
-pub fn deinit(pass: *MeshPass, device: *const Device) void {
-    if (pass.pipeline) |*pipeline| pipeline.deinit(device);
+/// Frees the pipeline and draw buffers. The GPU must be done with them.
+pub fn deinit(pass: *MeshPass, context: *const Context, allocator: *GpuAllocator) void {
+    if (pass.pipeline) |*pipeline| pipeline.deinit(&context.device);
+    for (&pass.draws) |*buffer| buffer.deinit(context, allocator);
 }
 
 /// (Re)builds the pipeline when there is none yet or `color_format` changed.
@@ -59,7 +77,28 @@ pub fn matchFormat(pass: *MeshPass, device: *const Device, cache: vk.PipelineCac
     pass.pipeline = fresh;
 }
 
-/// Records every mesh in `list` with the scene at `scene` (from `SceneConstants.write`),
+/// Writes the transform and light of every mesh in `list`, in order, into
+/// frame `frame_index`'s buffer, which the GPU must be done with, and
+/// returns its device address for `record`.
+pub fn prepare(pass: *MeshPass, context: *const Context, allocator: *GpuAllocator, frame_index: usize, list: *const DrawList) DynamicBuffer.Error!vk.DeviceAddress {
+    const buffer = &pass.draws[frame_index];
+    const mapped = try buffer.reserve(context, allocator, list.meshes.items.len * @sizeOf(DrawData));
+    const draws = std.mem.bytesAsSlice(DrawData, mapped[0 .. list.meshes.items.len * @sizeOf(DrawData)]);
+    for (draws, list.meshes.items) |*out, draw| out.* = drawData(draw);
+    return context.device.api().getBufferDeviceAddress(&.{ .buffer = buffer.handle });
+}
+
+fn drawData(draw: DrawList.MeshDraw) DrawData {
+    var data: DrawData = .{ .model = draw.transform, .ambient = @splat(@splat(0)), .has_ambient = 0 };
+    if (draw.ambient) |cube| {
+        for (&data.ambient, cube) |*out, face| out.* = .{ face[0], face[1], face[2], 0 };
+        data.has_ambient = 1;
+    }
+    return data;
+}
+
+/// Records every mesh in `list` with its draw data at `draws` (from
+/// `prepare`) and the scene at `scene` (from `SceneConstants.write`),
 /// drawn into `viewport` and clipped to `scissor`. Destroyed meshes are
 /// skipped (logged once).
 pub fn record(
@@ -68,6 +107,7 @@ pub fn record(
     command_buffer: vk.CommandBuffer,
     meshes: *const Meshes,
     list: *const DrawList,
+    draws: vk.DeviceAddress,
     scene: vk.DeviceAddress,
     viewport: vk.Viewport,
     scissor: vk.Rect2D,
@@ -76,7 +116,7 @@ pub fn record(
     vkd.cmdBindPipeline(command_buffer, .graphics, pipeline.handle);
     vkd.cmdSetViewport(command_buffer, 0, &.{viewport});
     vkd.cmdSetScissor(command_buffer, 0, &.{scissor});
-    for (list.meshes.items) |draw| {
+    for (list.meshes.items, 0..) |draw, i| {
         const mesh = meshes.get(draw.mesh) orelse {
             if (!pass.warned_stale_mesh) {
                 log.warn(.render, "a draw list used destroyed mesh {f}; skipping it (logged once)", .{draw.mesh.handle});
@@ -84,16 +124,16 @@ pub fn record(
             }
             continue;
         };
-        const constants: DrawConstants = .{ .model = draw.transform, .vertices = mesh.vertices, .scene = scene };
+        const constants: DrawConstants = .{ .draw = draws + i * @sizeOf(DrawData), .vertices = mesh.vertices, .scene = scene };
         vkd.cmdPushConstants(command_buffer, pipeline.layout, push_constant_stages, 0, @sizeOf(DrawConstants), &constants);
         vkd.cmdBindIndexBuffer(command_buffer, mesh.buffer, mesh.index_offset, .uint32);
         vkd.cmdDrawIndexed(command_buffer, mesh.index_count, 1, 0, 0, 0);
     }
 }
 
-/// The fragment stage reads the scene's dynamic lights.
+/// The fragment stage reads the draw's light and the scene's dynamic lights.
 const push_constant_stages: vk.ShaderStageFlags = .{ .vertex = true, .fragment = true };
 
 comptime {
-    std.debug.assert(@offsetOf(DrawConstants, "vertices") == 64 and @sizeOf(DrawConstants) == 80);
+    std.debug.assert(@offsetOf(DrawData, "ambient") == 64 and @offsetOf(DrawData, "has_ambient") == 160 and @sizeOf(DrawData) == 176);
 }

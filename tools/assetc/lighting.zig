@@ -1,15 +1,18 @@
-//! The map pipeline's lighting stage: gives a converted map its lightmap.
-//! Which lightmap it gets is the map's choice (see `Mode`): baked here,
-//! baked by another tool, or none. Each source is its own file with the
-//! same shape (a float RGBA image for the atlas the map's lightmap UVs
-//! span), so another baker plugs in as one more `Mode`.
+//! The map pipeline's lighting stage: gives a converted map its lightmap
+//! and light probes. Which lightmap it gets is the map's choice (see
+//! `Mode`): baked here, baked by another tool, or none. Each source is its
+//! own file with the same shape (a float RGBA image for the atlas the map's
+//! lightmap UVs span), so another baker plugs in as one more `Mode`. The
+//! probes are traced here against whichever lightmap the map got.
 
 const std = @import("std");
 const core = @import("core");
 const zstbi = @import("zstbi");
 const basis = @import("basis.zig");
+const RayScene = @import("RayScene.zig");
 const lightmap_bake = @import("lightmap_bake.zig");
 const lightmap_uv = @import("lightmap_uv.zig");
+const probe_bake = @import("probe_bake.zig");
 const srgbToLinear = @import("mipmaps.zig").srgbToLinear;
 const format = core.map_format;
 const Map = format.Map;
@@ -22,7 +25,7 @@ pub const Mode = enum {
     /// Baked by another tool: the image `Settings.lightmap_image`, on the
     /// lightmap UVs the meshes carry (their second UV map).
     external,
-    /// No lightmap; the game lights the map with its fixed fallback light.
+    /// No lightmap or probes; the game lights the map with its fixed fallback light.
     none,
 };
 
@@ -40,6 +43,7 @@ pub const Settings = struct {
     /// Texels kept free around each chart.
     padding: u32 = 2,
     bake: lightmap_bake.Params = .{},
+    probes: probe_bake.Params = .{},
 };
 
 /// What the stage read besides the map, and its output.
@@ -61,8 +65,8 @@ pub const Error = error{
     WriteFailed,
 } || std.Thread.SpawnError;
 
-/// Gives `map` its lightmap as `settings` choose, replacing its vertices
-/// with lightmap-UV'd ones and pointing every surface at `lightmap_path`
+/// Gives `map` its lightmap as `settings` choose, and probes traced against
+/// it, replacing its vertices with lightmap-UV'd ones and pointing every surface at `lightmap_path`
 /// (relative to the map file's folder). `has_lightmap_uvs` says every
 /// render vertex carries authored lightmap UVs; `material_colors` holds
 /// each material's linear colour for bounced light. Slices of `map` must
@@ -84,31 +88,42 @@ pub fn apply(
     else
         &.{};
     errdefer allocator.free(inputs);
-    var image: lightmap_bake.Image = switch (settings.mode) {
+    const atlas: ?lightmap_uv.Atlas = switch (settings.mode) {
         .none => unreachable,
-        .bake => try bakeBuiltIn(allocator, map, settings, has_lightmap_uvs, material_colors, diagnostics),
-        .external => image: {
+        .bake => try chart(allocator, map, settings, has_lightmap_uvs, diagnostics),
+        .external => atlas: {
             if (!has_lightmap_uvs) {
                 try diagnostics.print("lighting is external, but not every mesh has a second UV map for the lightmap\n", .{});
                 return error.InvalidLighting;
             }
-            const path = settings.lightmap_image orelse {
+            if (settings.lightmap_image == null) {
                 try diagnostics.print("lighting is external, but the scene has no lightmap_image property\n", .{});
                 return error.InvalidLighting;
-            };
-            const full_path = try std.fs.path.joinZ(allocator, &.{ input_folder, path });
-            defer allocator.free(full_path);
-            break :image try loadImage(allocator, io, full_path, diagnostics);
+            }
+            break :atlas null;
         },
     };
+    var rays: RayScene = try .init(allocator, map, material_colors, settings.sky_color);
+    defer rays.deinit(allocator);
+    var image: lightmap_bake.Image = if (atlas) |a|
+        try lightmap_bake.bake(allocator, .{ .rays = &rays, .atlas = a }, settings.bake)
+    else image: {
+        const full_path = try std.fs.path.joinZ(allocator, &.{ input_folder, settings.lightmap_image.? });
+        defer allocator.free(full_path);
+        break :image try loadImage(allocator, io, full_path, diagnostics);
+    };
     defer image.deinit(allocator);
+    const probes = try probe_bake.bake(allocator, .{ .rays = &rays, .lightmap = image }, settings.probes, diagnostics);
     const ktx2 = try basis.encodeHdr(allocator, image.texels, image.width, image.height);
     errdefer allocator.free(ktx2);
+    if (probes) |p| try storeProbes(allocator, map, p);
     try pointSurfacesAt(allocator, map, lightmap_path);
     return .{ .ktx2 = ktx2, .inputs = inputs };
 }
 
-fn bakeBuiltIn(allocator: std.mem.Allocator, map: *Map, settings: Settings, has_lightmap_uvs: bool, material_colors: []const Rgb, diagnostics: *std.Io.Writer) Error!lightmap_bake.Image {
+/// Charts `map`'s render mesh into a lightmap atlas, replacing its
+/// vertices and indices with the charted ones.
+fn chart(allocator: std.mem.Allocator, map: *Map, settings: Settings, has_lightmap_uvs: bool, diagnostics: *std.Io.Writer) Error!lightmap_uv.Atlas {
     var texel_size = settings.texel_size;
     const charted = while (true) {
         var attempt = try lightmap_uv.generate(allocator, map.*, .{
@@ -125,12 +140,17 @@ fn bakeBuiltIn(allocator: std.mem.Allocator, map: *Map, settings: Settings, has_
     allocator.free(map.indices);
     map.vertices = charted.vertices;
     map.indices = charted.indices;
-    return lightmap_bake.bake(allocator, .{
-        .map = map,
-        .atlas = charted.atlas,
-        .material_colors = material_colors,
-        .sky_color = settings.sky_color,
-    }, settings.bake);
+    return charted.atlas;
+}
+
+/// Puts `probes` into `map`, taking ownership of its slice.
+fn storeProbes(allocator: std.mem.Allocator, map: *Map, probes: probe_bake.Result) error{OutOfMemory}!void {
+    errdefer allocator.free(probes.probes);
+    const grids = try allocator.dupe(format.ProbeGrid, &.{probes.grid});
+    allocator.free(map.probe_grids);
+    allocator.free(map.probes);
+    map.probe_grids = grids;
+    map.probes = probes.probes;
 }
 
 /// A lightmap image from another baker: Radiance HDR (`.hdr`) as stored,

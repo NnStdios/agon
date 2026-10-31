@@ -282,8 +282,8 @@ pub fn main(init: std.process.Init) u8 {
         map_view.update(&gfx);
         draw_list.world = map_view.world();
         map_view.addLights(&draw_list) catch return outOfMemory();
-        if (test_model) |mesh| draw_list.drawMesh(mesh, .fromTranslation(test_model_position)) catch return outOfMemory();
-        drawOtherPlayers(&draw_list, &session, player_mesh) catch return outOfMemory();
+        if (test_model) |mesh| draw_list.drawMesh(mesh, .fromTranslation(test_model_position), modelLight(&map_view, test_model_position)) catch return outOfMemory();
+        drawOtherPlayers(&draw_list, &session, player_mesh, &map_view) catch return outOfMemory();
         glyphs.beginFrame();
         shaper.beginFrame();
         layout.begin(gfx.contentSize(), ui_input.frame(&window, &gfx, dt));
@@ -364,15 +364,23 @@ fn debugLight(eye: core.math.Vec3, forward: core.math.Vec3) renderer.DrawList.Li
 /// How far ahead of the eye the debug light hangs, m.
 const debug_light_distance = 0.5;
 
+/// The map's baked light for a model standing at `position`.
+fn modelLight(map_view: *const MapView, position: core.math.Vec3) ?renderer.DrawList.AmbientCube {
+    return map_view.ambientAt(position.add(.{ .x = 0, .y = model_light_height, .z = 0 }));
+}
+
+/// Height above a model's feet where its light is sampled, m: about a player's chest.
+const model_light_height = 1.0;
+
 /// Draws every other player where interpolation shows them.
-fn drawOtherPlayers(list: *renderer.DrawList, session: *const net.ServerSession, mesh: renderer.Mesh) std.mem.Allocator.Error!void {
+fn drawOtherPlayers(list: *renderer.DrawList, session: *const net.ServerSession, mesh: renderer.Mesh, map_view: *const MapView) std.mem.Allocator.Error!void {
     const interpolation = if (session.interpolation) |*interpolation| interpolation else return;
     const own = session.playerId() orelse return;
     for (interpolation.entities()) |entry| {
         const id = entry.components.player orelse continue;
         if (id == own) continue;
         const state = (interpolation.sample(entry.entity) orelse continue).player_state orelse continue;
-        try list.drawMesh(mesh, player_model.transform(&session.movement, state));
+        try list.drawMesh(mesh, player_model.transform(&session.movement, state), modelLight(map_view, state.position));
     }
 }
 
@@ -723,6 +731,7 @@ test {
     _ = @import("menu/cvar_row.zig");
     _ = user_config;
     _ = MapView;
+    _ = @import("LightProbes.zig");
     _ = @import("TextureLoader.zig");
 }
 

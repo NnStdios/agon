@@ -91,11 +91,19 @@ pub const Camera = struct {
     near: f32 = 0.05,
 };
 
+/// The light around a point, as an ambient cube: per direction (+X, -X,
+/// +Y, -Y, +Z, -Z), the light a white surface facing that way gives off,
+/// linear RGB like a lightmap. A surface blends the three faces it faces.
+pub const AmbientCube = [6][3]f32;
+
 /// One mesh to draw in the 3D scene.
 pub const MeshDraw = struct {
     mesh: Mesh,
     /// Mesh space to world space: rotation, uniform scale, and translation.
     transform: Mat4 = .identity,
+    /// The light where the mesh is (from the map's light probes); null
+    /// lights it with a fixed sun and sky.
+    ambient: ?AmbientCube = null,
 };
 
 /// The static world: one mesh in world space, drawn in surfaces, each
@@ -188,10 +196,11 @@ pub fn reset(list: *DrawList, clear_color: Color) void {
     list.lights.clearRetainingCapacity();
 }
 
-/// Adds `mesh` to the 3D scene, placed by `transform`. `mesh` must stay
-/// alive until the list is drawn; nothing shows without a `camera`.
-pub fn drawMesh(list: *DrawList, mesh: Mesh, transform: Mat4) std.mem.Allocator.Error!void {
-    try list.meshes.append(list.gpa, .{ .mesh = mesh, .transform = transform });
+/// Adds `mesh` to the 3D scene, placed by `transform` and lit by
+/// `ambient` (see `MeshDraw`). `mesh` must stay alive until the list is
+/// drawn; nothing shows without a `camera`.
+pub fn drawMesh(list: *DrawList, mesh: Mesh, transform: Mat4, ambient: ?AmbientCube) std.mem.Allocator.Error!void {
+    try list.meshes.append(list.gpa, .{ .mesh = mesh, .transform = transform, .ambient = ambient });
 }
 
 /// Adds `light` to the 3D scene; `light.range` must be over 0.
