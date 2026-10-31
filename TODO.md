@@ -504,7 +504,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: convert the images map materials reference (`base_color_texture`) to KTX2 in `assetc`, point the materials at the `.ktx2` paths, and load them with `client/TextureLoader.zig`.
   - Done when: a Blender-made map renders at a stable high frame rate; a test covers frustum culling edge cases.
 
-- [ ] **7.6 World rendering: lightmaps**
+- [x] **7.6 World rendering: lightmaps**
   - Files: `src/renderer/Lightmap.zig`, shader updates, `tools/assetc` lightmap packing.
   - Do: a lightmap atlas from the map pipeline, sampled in the world shader.
   - Do: make image files a map references (glTF Separate exports) build inputs of its `assetc map` run, e.g. with a dependency file like `tools/shaderc` writes, so editing one reconverts the map; embedded GLB images already are.

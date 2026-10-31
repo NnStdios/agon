@@ -9,6 +9,7 @@
 const std = @import("std");
 const core = @import("core");
 const gltf = @import("gltf.zig");
+const lighting = @import("lighting.zig");
 const map_textures = @import("map_textures.zig");
 const cgltf = gltf.cgltf;
 const format = core.map_format;
@@ -33,16 +34,26 @@ const no_render_property = "no_render";
 /// centre: smaller culls more finely, larger costs fewer draws.
 const cell_size = 16;
 
-/// A converted map and the images its materials use.
+/// Blender's glTF exporter writes lights in its default lighting mode
+/// (Standard) as candela and lux: watts times this. Dividing it back gives
+/// W/sr and W/m^2, the units Cycles lights in.
+const watts_to_lumens = 683;
+
+/// A converted map, the images its materials use, and how it is lit.
 pub const Imported = struct {
     /// Owned by the allocator given to the import (`Map.deinit`).
     map: Map,
     /// Also owned by that allocator (`map_textures.free`).
     textures: []map_textures.Texture,
+    /// From the scene's custom properties; `lightmap_image` is owned by that allocator.
+    lighting: lighting.Settings,
+    /// Whether every render vertex has authored lightmap UVs (a second UV map).
+    has_lightmap_uvs: bool,
 
     pub fn deinit(imported: *Imported, allocator: std.mem.Allocator) void {
         imported.map.deinit(allocator);
         map_textures.free(allocator, imported.textures);
+        if (imported.lighting.lightmap_image) |path| allocator.free(path);
     }
 };
 
@@ -70,10 +81,16 @@ fn importData(allocator: std.mem.Allocator, data: *cgltf.Data, texture_folder: [
     try builder.addMaterials();
     for (slice(cgltf.Node, data.nodes, data.nodes_count)) |*node| try builder.addNode(node);
     if (builder.collision_triangles.items.len == 0) return fail(diagnostics, "the map has no collision mesh", .{});
+    const settings = try readSceneSettings(allocator, data, diagnostics);
+    errdefer if (settings.lightmap_image) |path| allocator.free(path);
+    const has_lightmap_uvs = builder.render_primitives > 0 and builder.render_primitives_with_uv2 == builder.render_primitives;
+    if (builder.render_primitives_with_uv2 > 0 and !has_lightmap_uvs) {
+        try diagnostics.print("only some meshes have a second UV map, so the lightmap UVs are generated instead\n", .{});
+    }
     var map = try builder.finish();
     errdefer map.deinit(allocator);
     std.debug.assert(format.validate(map));
-    return .{ .map = map, .textures = try builder.textures.finish() };
+    return .{ .map = map, .textures = try builder.textures.finish(), .lighting = settings, .has_lightmap_uvs = has_lightmap_uvs };
 }
 
 /// What a node's custom properties ask of the importer.
@@ -104,6 +121,9 @@ const Builder = struct {
     collision_vertices: std.ArrayList(Vec3) = .empty,
     collision_triangles: std.ArrayList([3]u32) = .empty,
     entities: std.ArrayList(format.Entity) = .empty,
+    lights: std.ArrayList(format.Light) = .empty,
+    render_primitives: usize = 0,
+    render_primitives_with_uv2: usize = 0,
 
     fn init(allocator: std.mem.Allocator, data: *cgltf.Data, texture_folder: []const u8, diagnostics: *std.Io.Writer) error{OutOfMemory}!Builder {
         var textures: map_textures.Collector = try .init(allocator, data, texture_folder, diagnostics);
@@ -126,6 +146,7 @@ const Builder = struct {
         builder.collision_vertices.deinit(allocator);
         builder.collision_triangles.deinit(allocator);
         builder.entities.deinit(allocator);
+        builder.lights.deinit(allocator);
     }
 
     /// Optimises each material's triangles in each cell into one surface
@@ -174,6 +195,7 @@ const Builder = struct {
         map.surfaces = try surfaces.toOwnedSlice(allocator);
         map.materials = try builder.materials.toOwnedSlice(allocator);
         map.entities = try builder.entities.toOwnedSlice(allocator);
+        map.lights = try builder.lights.toOwnedSlice(allocator);
         return map;
     }
 
@@ -212,7 +234,7 @@ const Builder = struct {
             if (node.mesh != null) try builder.diagnostics.print("node '{s}': an entity's mesh is not part of the map and was dropped\n", .{name});
             return builder.addEntity(node, name, class, extras);
         }
-        if (node.light != null) try builder.diagnostics.print("node '{s}': lights are not imported yet and were skipped\n", .{name});
+        if (node.light) |light| try builder.addLight(node, name, light);
         const mesh = node.mesh orelse return;
         if (properties.no_collision and properties.no_render) {
             try builder.diagnostics.print("node '{s}': it is neither drawn nor collided with, so it was dropped\n", .{name});
@@ -242,6 +264,28 @@ const Builder = struct {
         });
     }
 
+    fn addLight(builder: *Builder, node: *const cgltf.Node, name: []const u8, light: *const cgltf.Light) Error!void {
+        const world = node.transformWorld();
+        // A glTF light shines down its node's -Z.
+        const forward: Vec3 = .{ .x = -world[8], .y = -world[9], .z = -world[10] };
+        if (forward.lengthSq() == 0) return fail(builder.diagnostics, "node '{s}': its transform scales the light to nothing", .{name});
+        try builder.lights.append(builder.allocator, .{
+            .kind = switch (light.type) {
+                .point => .point,
+                .spot => .spot,
+                .directional => .directional,
+                .invalid => return fail(builder.diagnostics, "node '{s}': the light has no known type", .{name}),
+            },
+            .position = gltf.reflectPoint(world[12..15].*),
+            .direction = gltf.reflectPoint(.{ forward.x, forward.y, forward.z }).normalized(),
+            .color = light.color,
+            .intensity = light.intensity / watts_to_lumens,
+            .range = light.range,
+            .cone_inner = light.spot_inner_cone_angle,
+            .cone_outer = light.spot_outer_cone_angle,
+        });
+    }
+
     fn addPrimitive(builder: *Builder, mesh_name: []const u8, primitive: *const cgltf.Primitive, transform: Transform, properties: Properties) Error!void {
         const allocator = builder.allocator;
         try gltf.checkPrimitive(mesh_name, primitive, builder.diagnostics);
@@ -251,6 +295,8 @@ const Builder = struct {
         if (!transform.mirrored) gltf.reverseWinding(indices);
 
         if (!properties.no_render) {
+            builder.render_primitives += 1;
+            if (attributes.uv2 != null) builder.render_primitives_with_uv2 += 1;
             const source = &builder.sources[materialIndex(builder.data, primitive.material) orelse builder.materials.items.len];
             const first_vertex = try builder.count(source.vertices.items.len);
             for (0..attributes.position.count) |i| try source.vertices.append(allocator, readVertex(attributes, transform, i));
@@ -350,14 +396,17 @@ fn readVertex(attributes: gltf.Attributes, transform: Transform, i: usize) forma
     var position: [3]f32 = undefined;
     var normal: [3]f32 = undefined;
     var uv: [2]f32 = @splat(0);
+    var uv2: [2]f32 = @splat(0);
     _ = attributes.position.readFloat(i, &position);
     _ = attributes.normal.readFloat(i, &normal);
     if (attributes.uv) |accessor| _ = accessor.readFloat(i, &uv);
+    if (attributes.uv2) |accessor| _ = accessor.readFloat(i, &uv2);
     const color = attributes.readColor(i);
     return .{
         .position = transform.point(position),
         .normal = transform.normal(normal),
         .uv = .{ .x = uv[0], .y = uv[1] },
+        .lightmap_uv = .{ .x = uv2[0], .y = uv2[1] },
         .color = .{ srgbByte(color[0]), srgbByte(color[1]), srgbByte(color[2]), unormByte(color[3]) },
     };
 }
@@ -413,6 +462,79 @@ fn flag(name: []const u8, key: []const u8, value: std.json.Value, diagnostics: *
     };
 }
 
+/// The lighting choices in the scene's custom properties (see
+/// `doc/MAPS.md`), with defaults for the ones it lacks. The result's
+/// `lightmap_image` is allocated with `allocator`.
+fn readSceneSettings(allocator: std.mem.Allocator, data: *const cgltf.Data, diagnostics: *std.Io.Writer) Error!lighting.Settings {
+    var settings: lighting.Settings = .{};
+    const scene = data.scene orelse (if (data.scenes_count > 0) &data.scenes.?[0] else return settings);
+    const parsed = try parseExtras(allocator, "(scene)", std.mem.span(gltf.extrasJson(scene.extras) orelse ""), diagnostics) orelse return settings;
+    defer parsed.deinit();
+    const object = switch (parsed.value) {
+        .object => |object| object,
+        else => return fail(diagnostics, "the scene's custom properties are not a JSON object", .{}),
+    };
+    var it = object.iterator();
+    while (it.next()) |entry| {
+        const key = entry.key_ptr.*;
+        const value = entry.value_ptr.*;
+        if (std.mem.eql(u8, key, "lighting")) {
+            const text = switch (value) {
+                .string => |text| text,
+                else => return fail(diagnostics, "scene: 'lighting' must be text: bake, external, or none", .{}),
+            };
+            settings.mode = std.meta.stringToEnum(lighting.Mode, text) orelse return fail(diagnostics, "scene: 'lighting' must be bake, external, or none, not '{s}'", .{text});
+        } else if (std.mem.eql(u8, key, "lightmap_image")) {
+            const text = switch (value) {
+                .string => |text| text,
+                else => return fail(diagnostics, "scene: 'lightmap_image' must be text (a path beside the glTF)", .{}),
+            };
+            if (settings.lightmap_image) |old| allocator.free(old);
+            settings.lightmap_image = try allocator.dupe(u8, text);
+        } else if (std.mem.eql(u8, key, "sky_color")) {
+            settings.sky_color = try colorProperty(key, value, diagnostics);
+        } else if (std.mem.eql(u8, key, "lightmap_texel_size")) {
+            settings.texel_size = try positiveProperty(key, value, diagnostics);
+        } else if (std.mem.eql(u8, key, "lightmap_bounces")) {
+            settings.bake.bounces = std.math.cast(u8, @as(i64, @intFromFloat(try numberProperty(key, value, diagnostics)))) orelse
+                return fail(diagnostics, "scene: 'lightmap_bounces' must be 0 to 255", .{});
+        } else if (value != .object) {
+            // Groups of properties (objects) are Blender add-ons' scene settings, not misspellings.
+            try diagnostics.print("scene: unknown custom property '{s}' was ignored\n", .{key});
+        }
+    }
+    return settings;
+}
+
+fn numberProperty(key: []const u8, value: std.json.Value, diagnostics: *std.Io.Writer) Error!f32 {
+    return switch (value) {
+        .integer => |n| @floatFromInt(n),
+        .float => |n| @floatCast(n),
+        else => fail(diagnostics, "scene: '{s}' must be a number", .{key}),
+    };
+}
+
+fn positiveProperty(key: []const u8, value: std.json.Value, diagnostics: *std.Io.Writer) Error!f32 {
+    const n = try numberProperty(key, value, diagnostics);
+    if (!(n > 0) or !std.math.isFinite(n)) return fail(diagnostics, "scene: '{s}' must be above 0", .{key});
+    return n;
+}
+
+/// A linear RGB colour: a Float Array property of three values, 0 or more.
+fn colorProperty(key: []const u8, value: std.json.Value, diagnostics: *std.Io.Writer) Error![3]f32 {
+    const items = switch (value) {
+        .array => |array| array.items,
+        else => return fail(diagnostics, "scene: '{s}' must be three numbers (a Float Array of 3)", .{key}),
+    };
+    if (items.len != 3) return fail(diagnostics, "scene: '{s}' must be three numbers (a Float Array of 3)", .{key});
+    var rgb: [3]f32 = undefined;
+    for (&rgb, items) |*channel, item| {
+        channel.* = try numberProperty(key, item, diagnostics);
+        if (!(channel.* >= 0) or !std.math.isFinite(channel.*)) return fail(diagnostics, "scene: '{s}' must not be negative", .{key});
+    }
+    return rgb;
+}
+
 fn materialIndex(data: *const cgltf.Data, material: ?*cgltf.Material) ?usize {
     return indexOf(cgltf.Material, slice(cgltf.Material, data.materials, data.materials_count), material orelse return null);
 }
@@ -436,6 +558,12 @@ const test_texture_folder = "test_map";
 /// coloured linear `(0.2, 0, 1)`, with `nodes` as its node list. Non-empty
 /// `images` (a JSON list) gives its material a base colour texture of the first.
 fn testGltf(allocator: std.mem.Allocator, nodes: []const u8, images: []const u8) ![]u8 {
+    return testGltfWithRoot(allocator, nodes, images, "");
+}
+
+/// Like `testGltf`, with `root` (top-level members, each followed by a
+/// comma) added to the glTF's top level.
+fn testGltfWithRoot(allocator: std.mem.Allocator, nodes: []const u8, images: []const u8, root: []const u8) ![]u8 {
     var buffer: std.Io.Writer.Allocating = .init(allocator);
     defer buffer.deinit();
     const w = &buffer.writer;
@@ -468,9 +596,9 @@ fn testGltf(allocator: std.mem.Allocator, nodes: []const u8, images: []const u8)
         \\ {{"bufferView":0,"byteOffset":108,"componentType":5123,"count":3,"type":"SCALAR"}}],
         \\"materials":[{{"name":"paint","pbrMetallicRoughness":{{"baseColorFactor":[1,0.5,0.25,1]{s}}}}}],
         \\"meshes":[{{"name":"tri","primitives":[{{"attributes":{{"POSITION":0,"NORMAL":1,"COLOR_0":2}},"indices":3,"material":0}}]}}],
-        \\{s}{s}{s}
+        \\{s}{s}{s}{s}
         \\"nodes":[{s}]}}
-    , .{ bin.len, base64, bin.len, texture, textures, images, if (images.len == 0) "" else ",", nodes });
+    , .{ bin.len, base64, bin.len, texture, textures, images, if (images.len == 0) "" else ",", root, nodes });
 }
 
 fn importTestMap(nodes: []const u8, diagnostics: *std.Io.Writer.Allocating) !Map {
@@ -708,5 +836,74 @@ test "a material's embedded or file image becomes a texture in the map's folder"
                 try testing.expectEqualStrings(file, texture.source.file);
             },
         }
+    }
+}
+
+test "lights are reflected into our frame and converted from Blender's units" {
+    const root =
+        \\"extensionsUsed":["KHR_lights_punctual"],
+        \\"extensions":{"KHR_lights_punctual":{"lights":[
+        \\ {"type":"point","intensity":683,"color":[1,0.5,0.25],"range":7},
+        \\ {"type":"directional","intensity":1366}]}},
+    ;
+    const nodes =
+        \\{"mesh":0},
+        \\{"translation":[1,2,3],"extensions":{"KHR_lights_punctual":{"light":0}}},
+        \\{"rotation":[0,0.70710678,0,0.70710678],"extensions":{"KHR_lights_punctual":{"light":1}}}
+    ;
+    const text = try testGltfWithRoot(testing.allocator, nodes, "", root);
+    defer testing.allocator.free(text);
+    var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer diagnostics.deinit();
+    var imported = try importBytes(testing.allocator, text, test_texture_folder, &diagnostics.writer);
+    defer imported.deinit(testing.allocator);
+    try testing.expectEqualStrings("", diagnostics.written());
+
+    const lights = imported.map.lights;
+    try testing.expectEqual(2, lights.len);
+    try testing.expectEqual(format.LightKind.point, lights[0].kind);
+    try expectVec3(.{ .x = -1, .y = 2, .z = 3 }, lights[0].position);
+    try testing.expectEqual([3]f32{ 1, 0.5, 0.25 }, lights[0].color);
+    try testing.expectApproxEqAbs(@as(f32, 1), lights[0].intensity, 1e-6);
+    try testing.expectEqual(@as(f32, 7), lights[0].range);
+    // Turned 90 deg about +Y, a glTF light's -Z points along glTF's -X: our +X.
+    try testing.expectEqual(format.LightKind.directional, lights[1].kind);
+    try expectVec3(.{ .x = 1, .y = 0, .z = 0 }, lights[1].direction);
+    try testing.expectApproxEqAbs(@as(f32, 2), lights[1].intensity, 1e-6);
+}
+
+test "the scene's custom properties choose the lighting" {
+    const scene =
+        \\"scenes":[{"nodes":[0],"extras":{"lighting":"external","lightmap_image":"baked.hdr","sky_color":[0.1,0.2,0.3],
+        \\ "lightmap_texel_size":0.5,"lightmap_bounces":3,"some_addon":{"setting":1}}}],"scene":0,
+    ;
+    const text = try testGltfWithRoot(testing.allocator, "{\"mesh\":0}", "", scene);
+    defer testing.allocator.free(text);
+    var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer diagnostics.deinit();
+    var imported = try importBytes(testing.allocator, text, test_texture_folder, &diagnostics.writer);
+    defer imported.deinit(testing.allocator);
+    try testing.expectEqualStrings("", diagnostics.written());
+    const settings = imported.lighting;
+    try testing.expectEqual(lighting.Mode.external, settings.mode);
+    try testing.expectEqualStrings("baked.hdr", settings.lightmap_image.?);
+    try testing.expectEqual([3]f32{ 0.1, 0.2, 0.3 }, settings.sky_color);
+    try testing.expectEqual(@as(f32, 0.5), settings.texel_size);
+    try testing.expectEqual(@as(u8, 3), settings.bake.bounces);
+    try testing.expect(!imported.has_lightmap_uvs);
+
+    const bad = [_][]const u8{
+        \\"scenes":[{"nodes":[0],"extras":{"lighting":"sunny"}}],"scene":0,
+        ,
+        \\"scenes":[{"nodes":[0],"extras":{"sky_color":[1,1]}}],"scene":0,
+        ,
+        \\"scenes":[{"nodes":[0],"extras":{"lightmap_texel_size":0}}],"scene":0,
+        ,
+    };
+    for (bad) |root| {
+        const bad_text = try testGltfWithRoot(testing.allocator, "{\"mesh\":0}", "", root);
+        defer testing.allocator.free(bad_text);
+        diagnostics.clearRetainingCapacity();
+        try testing.expectError(error.InvalidGltf, importBytes(testing.allocator, bad_text, test_texture_folder, &diagnostics.writer));
     }
 }

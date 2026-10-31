@@ -7,7 +7,7 @@ Maps are made in Blender with nothing but its built-in tools: no add-ons. Everyt
 1. Build the map in Blender and save the `.blend` as `maps/<name>.blend`.
 2. Export it with **File > Export > glTF 2.0** as `maps/<name>.glb`, beside the `.blend` (settings below).
 3. List `maps/<name>.glb` in `map_sources` in `build.zig` once.
-4. `zig build` converts it with `assetc map` into `zig-out/data/maps/<name>.agmap`, and the textures it uses into `zig-out/data/maps/<name>/`, printing any warnings, and the game loads it as the map `<name>`.
+4. `zig build` converts it with `assetc map` into `zig-out/data/maps/<name>.agmap`, and the textures it uses and its baked lightmap into `zig-out/data/maps/<name>/`, printing any warnings, and the game loads it as the map `<name>`. Editing the GLB, or an image file it uses, reconverts it.
 
 Commit both the `.blend` (what you edit) and the `.glb` (what the build reads), so building never needs Blender. Re-export after every edit. To convert by hand: `assetc map maps/<name>.glb <output folder>`.
 
@@ -19,6 +19,8 @@ Start from the exporter's defaults and check these:
 |---|---|---|
 | Format | glTF Binary (`.glb`) | One file. |
 | Include > Data > Custom Properties | **on** (off by default) | Carries the properties below. |
+| Include > Data > Punctual Lights | **on** (off by default) | Exports the lights the lightmap is baked from. |
+| Data > Lighting > Lighting Mode | Standard (default) | The baker turns its units back into Blender's. |
 | Transform > +Y Up | on (default) | The importer expects glTF's Y-up. |
 | Data > Mesh > Apply Modifiers | on | The game sees what the viewport shows. |
 | Data > Mesh > Normals | on (default) | Lighting and winding need them. |
@@ -64,10 +66,44 @@ An entity is an **Empty** with a String custom property **`class`**. Its positio
 |---|---|
 | `player_spawn` | Where players spawn; the first one is used. |
 
-## Not imported yet
+## Lighting
 
-Lights (skipped with a warning), baked lightmaps, and second UV sets.
+The static world is lit by a lightmap: the light reaching every spot of every surface, baked once when the map is converted, with shadows and light bouncing between surfaces. A surface shows as its colour times that light. Players and models are not in it.
+
+### Lights and sky
+
+Add lights as usual in Blender (**Add > Light**): **Point**, **Spot**, and **Sun** are baked; **Area** lights are not exported. Their colour and power (W) or strength (W/m^2) mean what they mean in Cycles, so a map lit in Blender's viewport looks about the same in the game; a Sun of strength 3 to 5 is daylight. A light's **Custom Distance** (under Light > Custom Distance) becomes the range past which it fades out. Shadows are softened by the baker by a fixed amount, not by a light's radius or angle, which the exporter does not write out.
+
+Outdoor maps also need light from the sky: give the scene (**Scene Properties > Custom Properties**) the property below. Blender's own World colour is not exported.
+
+### Scene properties
+
+All optional. Add them under **Scene Properties > Custom Properties > New**, then the gear icon to set the type.
+
+| Property | Type | Default | Meaning |
+|---|---|---|---|
+| `sky_color` | Float Array, 3, subtype Linear Color | black | Light from the sky, where rays leave the map. About `0.2 0.3 0.45` for a clear day. |
+| `lighting` | String | `bake` | Where the lightmap comes from: `bake` (built in), `external` (another baker, below), or `none` (no lightmap; the game uses a fixed sun and sky). |
+| `lightmap_image` | String | | For `external`: the baked image, a path beside the `.glb`. |
+| `lightmap_texel_size` | Float | 0.25 | World size of one lightmap texel, m. Smaller is sharper and takes longer to bake. |
+| `lightmap_bounces` | Integer | 2 | Times light bounces between surfaces; 0 is direct light and sky only. |
+
+Unknown scene properties are reported as warnings; groups of properties (add-ons' scene settings) are ignored.
+
+### Lightmap UVs
+
+The baker unwraps the map for its lightmap itself. To lay out the lightmap by hand instead, give **every** mesh a second UV map (**Object Data Properties > UV Maps**, the second entry; Blender's **UV > Lightmap Pack** makes a good start): the baker then keeps those charts and only packs them. If only some meshes have one, all are unwrapped automatically, with a warning.
+
+### Baking with another tool
+
+Set `lighting` to `external` to use a lightmap baked elsewhere, such as Cycles:
+
+1. Give every mesh a second UV map laid out for the lightmap (above).
+2. Bake the light into one image on that UV map (in Cycles: **Bake Type** Diffuse, contributions **Direct** and **Indirect** only, not Color), and save it beside the `.glb` as Radiance HDR (`.hdr`), or as PNG or JPEG, which are read as sRGB.
+3. Set the scene's `lightmap_image` to the image's file name, and re-export.
+
+The image is used as the light reaching each surface, the same as a built-in bake, and edits to it reconvert the map.
 
 ## The test map
 
-`maps/test_level.blend` is `sim.TestLevel` made in Blender: the same walls, boxes, stairs, ramp, and surf ridge, with a `player_spawn`. Headless tests use `TestLevel`; the game runs the Blender map.
+`maps/test_level.blend` is `sim.TestLevel` made in Blender: the same walls, boxes, stairs, ramp, and surf ridge, with a `player_spawn`, lit by a sun, two coloured lamps, and a `sky_color`. Headless tests use `TestLevel`; the game runs the Blender map.

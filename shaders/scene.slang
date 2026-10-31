@@ -1,6 +1,6 @@
 // What the 3D scene's shaders share: the vertex and scene layouts, colour
-// decoding, and the fixed sun and sky light that stands in for real
-// lighting until lightmaps.
+// decoding, and the fixed sun and sky light for whatever has no lightmap
+// (models, and maps converted without one).
 //
 // Matrices compile row-major (zslang's default), matching `Mat4`'s memory
 // order, and points are row vectors: `mul(p, M)` is `Mat4.transformPoint`.
@@ -14,6 +14,7 @@ public struct Vertex
     public float3 normal;
     public uint padding;
     public float2 uv;
+    public float2 lightmap_uv;
 };
 
 // Must match `Scene` in src/renderer/vulkan/MeshPass.zig.

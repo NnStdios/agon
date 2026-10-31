@@ -117,6 +117,9 @@ pub const World = struct {
         texture: ?Texture = null,
         /// Multiplies the texture and the vertex colours.
         color: Color = .{ 1, 1, 1, 1 },
+        /// The light reaching the surface (linear, HDR), sampled with the
+        /// mesh's `lightmap_uv`; null lights it with a fixed sun and sky.
+        lightmap: ?Texture = null,
     };
 };
 

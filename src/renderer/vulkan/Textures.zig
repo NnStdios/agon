@@ -48,7 +48,7 @@ const Slots = zpool.Pool(Texture.index_bits, Texture.generation_bits, Texture, S
 
 /// The texture-array binding in the set; must match `shaders/quad.slang`.
 const textures_binding = 0;
-/// The sampler binding in the set; must match `shaders/quad.slang`.
+/// The clamping sampler binding in the set; must match `shaders/quad.slang` and `shaders/world.slang`.
 const sampler_binding = 1;
 /// The repeating sampler's binding in the set; must match `shaders/world.slang`.
 const repeat_sampler_binding = 2;
@@ -404,12 +404,13 @@ fn vulkanFormat(format: Texture.Format) vk.Format {
         .r8_coverage => .r8_unorm,
         .bc7_srgb => .bc7_srgb_block,
         .bc7_unorm => .bc7_unorm_block,
+        .bc6h_ufloat => .bc6h_ufloat_block,
     };
 }
 
 fn swizzle(format: Texture.Format) vk.ComponentMapping {
     return switch (format) {
-        .rgba8_srgb, .rgba8_unorm, .bc7_srgb, .bc7_unorm => .{ .r = .identity, .g = .identity, .b = .identity, .a = .identity },
+        .rgba8_srgb, .rgba8_unorm, .bc7_srgb, .bc7_unorm, .bc6h_ufloat => .{ .r = .identity, .g = .identity, .b = .identity, .a = .identity },
         .r8_coverage => .{ .r = .one, .g = .one, .b = .one, .a = .r },
     };
 }

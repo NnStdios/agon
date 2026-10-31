@@ -32,6 +32,8 @@ pub const Vertex = extern struct {
     padding: u32 = 0,
     /// Texture coordinates, 0..1 across a texture from its top-left; repeats beyond.
     uv: Vec2 = .{ .x = 0, .y = 0 },
+    /// Where the vertex falls on the world's lightmap, 0..1 across it; unused elsewhere.
+    lightmap_uv: Vec2 = .{ .x = 0, .y = 0 },
 };
 
 /// What to create. Triangles are `indices` taken three at a time; one
@@ -52,8 +54,8 @@ pub fn rgb(hex: u24) [4]u8 {
 }
 
 comptime {
-    std.debug.assert(@sizeOf(Vertex) == 40);
-    std.debug.assert(@offsetOf(Vertex, "normal") == 16 and @offsetOf(Vertex, "uv") == 32);
+    std.debug.assert(@sizeOf(Vertex) == 48);
+    std.debug.assert(@offsetOf(Vertex, "normal") == 16 and @offsetOf(Vertex, "uv") == 32 and @offsetOf(Vertex, "lightmap_uv") == 40);
 }
 
 test "rgb puts red first" {

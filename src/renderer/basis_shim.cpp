@@ -9,17 +9,18 @@ struct AgonKtx2Info {
     uint32_t height;
     uint32_t level_count;
     bool srgb;
+    bool hdr;
 };
 
 // Opens `bytes` (which must outlive the handle) and fills `info`; null when
-// it is not a 2D LDR Basis KTX2 file.
+// it is not a 2D Basis KTX2 file.
 extern "C" void *agon_ktx2_open(const uint8_t *bytes, uint32_t len, AgonKtx2Info *info)
 {
     static std::once_flag initialized;
     std::call_once(initialized, [] { basist::basisu_transcoder_init(); });
 
     basist::ktx2_transcoder *transcoder = new basist::ktx2_transcoder();
-    if (!transcoder->init(bytes, len) || !transcoder->is_ldr() || transcoder->get_layers() > 1 ||
+    if (!transcoder->init(bytes, len) || transcoder->get_layers() > 1 ||
         transcoder->get_faces() != 1 || !transcoder->start_transcoding()) {
         delete transcoder;
         return nullptr;
@@ -28,14 +29,18 @@ extern "C" void *agon_ktx2_open(const uint8_t *bytes, uint32_t len, AgonKtx2Info
     info->height = transcoder->get_height();
     info->level_count = transcoder->get_levels() ? transcoder->get_levels() : 1;
     info->srgb = transcoder->is_srgb();
+    info->hdr = transcoder->is_hdr();
     return transcoder;
 }
 
-// Transcodes mip `level` to BC7 into `blocks`, room for `block_count` blocks.
-extern "C" bool agon_ktx2_transcode_bc7(void *handle, uint32_t level, uint8_t *blocks, uint32_t block_count)
+// Transcodes mip `level` into `blocks`, room for `block_count` blocks: to
+// BC6H for an HDR file, else to BC7.
+extern "C" bool agon_ktx2_transcode(void *handle, uint32_t level, uint8_t *blocks, uint32_t block_count)
 {
     basist::ktx2_transcoder *transcoder = static_cast<basist::ktx2_transcoder *>(handle);
-    return transcoder->transcode_image_level(level, 0, 0, blocks, block_count, basist::transcoder_texture_format::cTFBC7_RGBA);
+    const basist::transcoder_texture_format target =
+        transcoder->is_hdr() ? basist::transcoder_texture_format::cTFBC6H : basist::transcoder_texture_format::cTFBC7_RGBA;
+    return transcoder->transcode_image_level(level, 0, 0, blocks, block_count, target);
 }
 
 extern "C" void agon_ktx2_close(void *handle)

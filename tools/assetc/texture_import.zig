@@ -35,38 +35,70 @@ pub const Error = error{
     ImageTooLarge,
 } || basis.Error;
 
-/// Decodes the image at `path` and converts it. Messages go to
-/// `diagnostics`. The result is allocated with `allocator`.
-pub fn importFile(allocator: std.mem.Allocator, io: std.Io, path: [:0]const u8, options: Options, diagnostics: *std.Io.Writer) (Error || error{ImageLoadFailed})![]u8 {
+/// Decoded pixels: four bytes per pixel, straight alpha, rows top first.
+pub const Pixels = struct {
+    width: u32,
+    height: u32,
+    /// Owned; free with `deinit`.
+    rgba: []u8,
+
+    pub fn deinit(pixels: *Pixels, allocator: std.mem.Allocator) void {
+        allocator.free(pixels.rgba);
+        pixels.* = undefined;
+    }
+
+    /// The image's average colour, linear RGB (its pixels read as sRGB).
+    pub fn averageColor(pixels: Pixels) [3]f32 {
+        var sum: [3]f64 = @splat(0);
+        var i: usize = 0;
+        while (i < pixels.rgba.len) : (i += 4) {
+            for (&sum, pixels.rgba[i..][0..3]) |*s, byte| s.* += mipmaps.srgbToLinear(@as(f32, @floatFromInt(byte)) / 255);
+        }
+        const count: f64 = @floatFromInt(@max(pixels.rgba.len / 4, 1));
+        return .{ @floatCast(sum[0] / count), @floatCast(sum[1] / count), @floatCast(sum[2] / count) };
+    }
+};
+
+/// Decodes the PNG or JPEG at `path`. Messages go to `diagnostics`. The
+/// result is allocated with `allocator`.
+pub fn decodeFile(allocator: std.mem.Allocator, io: std.Io, path: [:0]const u8, diagnostics: *std.Io.Writer) (Error || error{ImageLoadFailed})!Pixels {
     zstbi.init(io, allocator);
     defer zstbi.deinit();
     const image = zstbi.Image.loadFromFile(path, 4) catch {
         diagnostics.print("{s}: not a PNG or JPEG zstbi can decode\n", .{path}) catch {};
         return error.ImageLoadFailed;
     };
-    return convertImage(allocator, image, path, options, diagnostics);
+    return copyPixels(allocator, image, path, diagnostics);
 }
 
-/// Like `importFile`, for an encoded PNG or JPEG in memory; `name` is for messages.
-pub fn importBytes(allocator: std.mem.Allocator, io: std.Io, bytes: []const u8, name: []const u8, options: Options, diagnostics: *std.Io.Writer) (Error || error{ImageLoadFailed})![]u8 {
+/// Like `decodeFile`, for an encoded PNG or JPEG in memory; `name` is for messages.
+pub fn decodeBytes(allocator: std.mem.Allocator, io: std.Io, bytes: []const u8, name: []const u8, diagnostics: *std.Io.Writer) (Error || error{ImageLoadFailed})!Pixels {
     zstbi.init(io, allocator);
     defer zstbi.deinit();
     const image = zstbi.Image.loadFromMemory(bytes, 4) catch {
         diagnostics.print("{s}: not a PNG or JPEG zstbi can decode\n", .{name}) catch {};
         return error.ImageLoadFailed;
     };
-    return convertImage(allocator, image, name, options, diagnostics);
+    return copyPixels(allocator, image, name, diagnostics);
 }
 
-/// Converts and frees `image`, decoded as RGBA.
-fn convertImage(allocator: std.mem.Allocator, decoded: zstbi.Image, name: []const u8, options: Options, diagnostics: *std.Io.Writer) Error![]u8 {
+/// Decodes the image at `path` and converts it. Messages go to
+/// `diagnostics`. The result is allocated with `allocator`.
+pub fn importFile(allocator: std.mem.Allocator, io: std.Io, path: [:0]const u8, options: Options, diagnostics: *std.Io.Writer) (Error || error{ImageLoadFailed})![]u8 {
+    var pixels = try decodeFile(allocator, io, path, diagnostics);
+    defer pixels.deinit(allocator);
+    return convert(allocator, pixels.rgba, pixels.width, pixels.height, options);
+}
+
+/// Copies and frees `image`, decoded as RGBA.
+fn copyPixels(allocator: std.mem.Allocator, decoded: zstbi.Image, name: []const u8, diagnostics: *std.Io.Writer) Error!Pixels {
     var image = decoded;
     defer image.deinit();
     if (image.is_hdr or image.bytes_per_component != 1) {
         diagnostics.print("{s}: HDR and 16-bit images are not supported\n", .{name}) catch {};
         return error.UnsupportedImage;
     }
-    return convert(allocator, image.data, image.width, image.height, options);
+    return .{ .width = image.width, .height = image.height, .rgba = try allocator.dupe(u8, image.data) };
 }
 
 /// Converts `rgba` (four bytes per pixel, straight alpha, rows top first)

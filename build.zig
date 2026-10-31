@@ -211,7 +211,47 @@ fn addAssetCompiler(b: *std.Build) *std.Build.Step.Compile {
     });
     module.linkLibrary(zmesh.artifact("zmesh"));
     module.linkLibrary(basisLibrary(b, host, .encoder));
+    module.linkLibrary(tinybvhLibrary(b, host));
+    module.addImport("xatlas", xatlasModule(b, host));
     return b.addExecutable(.{ .name = "assetc", .root_module = module });
+}
+
+/// tinybvh behind `tools/assetc/bvh_shim.cpp`, for the lightmap baker.
+/// Always optimized, like Basis; its SIMD kernels follow the host CPU.
+fn tinybvhLibrary(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Step.Compile {
+    const library = b.addLibrary(.{
+        .name = "tinybvh",
+        .root_module = b.createModule(.{ .target = target, .optimize = .fast, .link_libcpp = true }),
+    });
+    library.root_module.addIncludePath(b.dependency("tinybvh", .{}).path(""));
+    library.root_module.addCSourceFile(.{
+        .file = b.path("tools/assetc/bvh_shim.cpp"),
+        // Fusing multiply-adds rounds a shared edge differently in its two
+        // triangles, so rays slip between them: the watertight test needs them apart.
+        .flags = &.{ "-std=c++17", "-fno-sanitize=undefined", "-ffp-contract=off", "-Wno-#warnings" },
+    });
+    return library;
+}
+
+/// xatlas (lightmap charts and atlas packing) built from source with its
+/// C API, translated to Zig. Always optimized.
+fn xatlasModule(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Module {
+    const source = b.dependency("xatlas", .{}).path("source/xatlas");
+    const library = b.addLibrary(.{
+        .name = "xatlas",
+        .root_module = b.createModule(.{ .target = target, .optimize = .fast, .link_libcpp = true }),
+    });
+    library.root_module.addCMacro("XATLAS_C_API", "1");
+    library.root_module.addCSourceFile(.{ .file = source.path(b, "xatlas.cpp"), .flags = &.{ "-std=c++11", "-fno-sanitize=undefined" } });
+    const translate = b.addTranslateC(.{
+        .root_source_file = source.path(b, "xatlas_c.h"),
+        .target = target,
+        .optimize = .fast,
+        .link_libc = true,
+    });
+    const module = translate.createModule();
+    module.linkLibrary(library);
+    return module;
 }
 
 /// Which half of Basis Universal to build.
@@ -332,7 +372,9 @@ fn convertMap(b: *std.Build, assetc: *std.Build.Step.Compile, source: []const u8
     const run = b.addRunArtifact(assetc);
     run.addArg("map");
     run.addFileArg2(b.path(source), .{});
-    return run.addOutputDirectoryArg2(std.fs.path.stem(source), .{});
+    const output = run.addOutputDirectoryArg2(std.fs.path.stem(source), .{});
+    _ = run.addDepFileOutputArg2(b.fmt("{s}.d", .{std.fs.path.stem(source)}), .{});
+    return output;
 }
 
 /// Runs `assetc` on `source` and returns the packed file.

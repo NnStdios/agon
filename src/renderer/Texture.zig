@@ -32,12 +32,14 @@ pub const Format = enum {
     bc7_srgb,
     /// Data images as BC7 blocks: sampled as stored.
     bc7_unorm,
+    /// Linear HDR colour (lightmaps) as BC6H blocks, unsigned: RGB, no alpha.
+    bc6h_ufloat,
 
     /// Pixels along each side of one block: 4 for block-compressed formats, else 1.
     pub fn blockDimension(format: Format) u32 {
         return switch (format) {
             .rgba8_srgb, .rgba8_unorm, .r8_coverage => 1,
-            .bc7_srgb, .bc7_unorm => 4,
+            .bc7_srgb, .bc7_unorm, .bc6h_ufloat => 4,
         };
     }
 
@@ -46,7 +48,7 @@ pub const Format = enum {
         return switch (format) {
             .rgba8_srgb, .rgba8_unorm => 4,
             .r8_coverage => 1,
-            .bc7_srgb, .bc7_unorm => 16,
+            .bc7_srgb, .bc7_unorm, .bc6h_ufloat => 16,
         };
     }
 

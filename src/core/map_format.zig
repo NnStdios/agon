@@ -79,10 +79,11 @@ pub const Light = extern struct {
     direction: Vec3 = .{ .x = 0, .y = -1, .z = 0 },
     /// Linear RGB.
     color: [3]f32 = @splat(1),
-    /// Multiplier on `color`.
+    /// Multiplier on `color`: for point and spot lights, radiant intensity
+    /// in W/sr; for directional lights, irradiance in W/m^2 (as Cycles lights).
     intensity: f32 = 1,
-    /// Distance at which a point or spot light fades out, m.
-    range: f32 = 10,
+    /// Distance at which a point or spot light fades out, m; 0 for never.
+    range: f32 = 0,
     /// Half-angles of a spot light's full-brightness and outer cones, radians.
     cone_inner: f32 = 0,
     cone_outer: f32 = 0.7854,

@@ -1,7 +1,7 @@
 //! The loaded map as the renderer draws it: its render mesh, uploaded once,
-//! and one world surface per map surface, culled by its bounds. Material
-//! textures load on a background thread; until one arrives, its surfaces
-//! show untextured.
+//! and one world surface per map surface, culled by its bounds. Lightmaps
+//! and material textures load on a background thread; until one arrives,
+//! its surfaces show untextured, or lit by the fixed light.
 
 const std = @import("std");
 const core = @import("core");
@@ -23,14 +23,16 @@ mesh: renderer.Mesh,
 surfaces: []World.Surface,
 /// Per surface, its texture's index in the loader's paths, or null when untextured.
 surface_textures: []?u32,
+/// Per surface, its lightmap's index in the loader's paths, or null when it has none.
+surface_lightmaps: []?u32,
 /// Per loader path, its texture once loaded; null before, or when it failed.
 textures: []?renderer.Texture,
 /// How many loads `update` has taken from `loader`.
 loaded: usize = 0,
 loader: TextureLoader,
 
-/// Uploads `map`'s render mesh and starts loading its materials' textures
-/// through `vfs`, from the map folder. `map` is only read during the call.
+/// Uploads `map`'s render mesh and starts loading its lightmaps and its
+/// materials' textures through `vfs`, from the map folder. `map` is only read during the call.
 pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, gfx: *renderer.Renderer, map: format.Map) !void {
     var paths = try texturePaths(gpa, map);
     defer paths.deinit(gpa);
@@ -38,8 +40,11 @@ pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, 
     errdefer gpa.free(surfaces);
     const surface_textures = try gpa.alloc(?u32, map.surfaces.len);
     errdefer gpa.free(surface_textures);
-    for (map.surfaces, surface_textures) |surface, *texture| {
+    const surface_lightmaps = try gpa.alloc(?u32, map.surfaces.len);
+    errdefer gpa.free(surface_lightmaps);
+    for (map.surfaces, surface_textures, surface_lightmaps) |surface, *texture, *lightmap| {
         texture.* = if (surface.material == format.none) null else paths.material_textures[surface.material];
+        lightmap.* = if (surface.lightmap == format.none) null else paths.lightmap_textures[surface.lightmap];
     }
     const textures = try gpa.alloc(?renderer.Texture, paths.paths.items.len);
     errdefer gpa.free(textures);
@@ -51,6 +56,7 @@ pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, 
         .mesh = mesh,
         .surfaces = surfaces,
         .surface_textures = surface_textures,
+        .surface_lightmaps = surface_lightmaps,
         .textures = textures,
         .loader = .init(gpa, io, vfs),
     };
@@ -65,6 +71,7 @@ pub fn deinit(view: *MapView, gfx: *renderer.Renderer) void {
     gfx.destroyMesh(view.mesh);
     view.gpa.free(view.textures);
     view.gpa.free(view.surface_textures);
+    view.gpa.free(view.surface_lightmaps);
     view.gpa.free(view.surfaces);
 }
 
@@ -81,8 +88,9 @@ pub fn update(view: *MapView, gfx: *renderer.Renderer) void {
             continue;
         };
         view.textures[index] = texture;
-        for (view.surfaces, view.surface_textures) |*surface, wanted| {
-            if (wanted == index) surface.texture = texture;
+        for (view.surfaces, view.surface_textures, view.surface_lightmaps) |*surface, wanted_texture, wanted_lightmap| {
+            if (wanted_texture == index) surface.texture = texture;
+            if (wanted_lightmap == index) surface.lightmap = texture;
         }
     }
 }
@@ -92,42 +100,47 @@ pub fn world(view: *const MapView) World {
     return .{ .mesh = view.mesh, .surfaces = view.surfaces };
 }
 
-/// The distinct texture files the map's materials use, as absolute VFS paths.
+/// The distinct texture files the map's lightmaps and materials use, as
+/// absolute VFS paths, lightmaps first so the map is lit soonest.
 const TexturePaths = struct {
     /// Each allocated; free with `deinit`.
     paths: std.ArrayList([]const u8) = .empty,
+    /// Per lightmap, its texture's index in `paths`, or null when it names none.
+    lightmap_textures: []?u32 = &.{},
     /// Per material, its texture's index in `paths`, or null when untextured.
-    material_textures: []?u32,
+    material_textures: []?u32 = &.{},
 
     fn deinit(texture_paths: *TexturePaths, gpa: std.mem.Allocator) void {
         for (texture_paths.paths.items) |path| gpa.free(path);
         texture_paths.paths.deinit(gpa);
+        gpa.free(texture_paths.lightmap_textures);
         gpa.free(texture_paths.material_textures);
+    }
+
+    /// The index of `relative` (to the map folder) in `paths`, adding it
+    /// the first time; null when it is empty.
+    fn indexOf(texture_paths: *TexturePaths, gpa: std.mem.Allocator, relative: []const u8) error{OutOfMemory}!?u32 {
+        if (relative.len == 0) return null;
+        const path = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ sim.Map.folder, relative });
+        for (texture_paths.paths.items, 0..) |other, i| {
+            if (std.mem.eql(u8, other, path)) {
+                gpa.free(path);
+                return @intCast(i);
+            }
+        }
+        errdefer gpa.free(path);
+        try texture_paths.paths.append(gpa, path);
+        return @intCast(texture_paths.paths.items.len - 1);
     }
 };
 
 fn texturePaths(gpa: std.mem.Allocator, map: format.Map) error{OutOfMemory}!TexturePaths {
-    var result: TexturePaths = .{ .material_textures = try gpa.alloc(?u32, map.materials.len) };
+    var result: TexturePaths = .{};
     errdefer result.deinit(gpa);
-    for (map.materials, result.material_textures) |material, *texture| {
-        const relative = map.string(material.base_color_texture);
-        if (relative.len == 0) {
-            texture.* = null;
-            continue;
-        }
-        const path = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ sim.Map.folder, relative });
-        const existing = for (result.paths.items, 0..) |other, i| {
-            if (std.mem.eql(u8, other, path)) break i;
-        } else null;
-        if (existing) |i| {
-            gpa.free(path);
-            texture.* = @intCast(i);
-        } else {
-            errdefer gpa.free(path);
-            texture.* = @intCast(result.paths.items.len);
-            try result.paths.append(gpa, path);
-        }
-    }
+    result.lightmap_textures = try gpa.alloc(?u32, map.lightmaps.len);
+    for (map.lightmaps, result.lightmap_textures) |lightmap, *texture| texture.* = try result.indexOf(gpa, map.string(lightmap.texture));
+    result.material_textures = try gpa.alloc(?u32, map.materials.len);
+    for (map.materials, result.material_textures) |material, *texture| texture.* = try result.indexOf(gpa, map.string(material.base_color_texture));
     return result;
 }
 
@@ -162,7 +175,9 @@ fn bounds(map: format.Map, surface: format.Surface) Aabb {
 fn createMesh(gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: format.Map) !renderer.Mesh {
     const vertices = try gpa.alloc(renderer.Mesh.Vertex, map.vertices.len);
     defer gpa.free(vertices);
-    for (map.vertices, vertices) |from, *to| to.* = .{ .position = from.position, .color = from.color, .normal = from.normal, .uv = from.uv };
+    for (map.vertices, vertices) |from, *to| {
+        to.* = .{ .position = from.position, .color = from.color, .normal = from.normal, .uv = from.uv, .lightmap_uv = from.lightmap_uv };
+    }
     return gfx.createMesh(.{ .vertices = vertices, .indices = map.indices, .name = "map" });
 }
 
@@ -201,4 +216,21 @@ test "surfaces get their triangles' bounds and their material's colour and textu
     try testing.expectEqual(1, paths.paths.items.len);
     try testing.expectEqualStrings("/maps/a/brick.ktx2", paths.paths.items[0]);
     try testing.expectEqualSlices(?u32, &.{ 0, 0 }, paths.material_textures);
+}
+
+test "lightmaps come first in the texture paths and share files with materials" {
+    const strings = "a/light.ktx2a/brick.ktx2";
+    const light: format.Str = .{ .offset = 0, .len = 12 };
+    const brick: format.Str = .{ .offset = 12, .len = 12 };
+    const map: format.Map = .{
+        .strings = strings,
+        .materials = &.{ .{ .base_color_texture = brick }, .{}, .{ .base_color_texture = light } },
+        .lightmaps = &.{ .{ .texture = light }, .{ .texture = .empty } },
+    };
+    var paths = try texturePaths(testing.allocator, map);
+    defer paths.deinit(testing.allocator);
+    try testing.expectEqual(2, paths.paths.items.len);
+    try testing.expectEqualStrings("/maps/a/light.ktx2", paths.paths.items[0]);
+    try testing.expectEqualSlices(?u32, &.{ 0, null }, paths.lightmap_textures);
+    try testing.expectEqualSlices(?u32, &.{ 1, null, 0 }, paths.material_textures);
 }

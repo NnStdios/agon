@@ -118,7 +118,8 @@ fn toByte(value: f32) u8 {
     return @intFromFloat(@round(std.math.clamp(value, 0, 1) * 255));
 }
 
-fn srgbToLinear(value: f32) f32 {
+/// An sRGB-encoded value, 0 to 1, as linear light.
+pub fn srgbToLinear(value: f32) f32 {
     return if (value <= 0.04045) value / 12.92 else std.math.pow(f32, (value + 0.055) / 1.055, 2.4);
 }
 

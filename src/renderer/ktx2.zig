@@ -1,13 +1,13 @@
-//! KTX2 textures as `assetc` writes them (Basis Universal XUBC7, or any
-//! other 2D LDR Basis codec), transcoded to BC7 levels ready for
-//! `Renderer.createTexture`. Pure CPU work, safe on any thread, so loaders
+//! KTX2 textures as `assetc` writes them (Basis Universal XUBC7 or another
+//! 2D LDR Basis codec, transcoded to BC7; UASTC HDR, transcoded to BC6H),
+//! ready for `Renderer.createTexture`. Pure CPU work, safe on any thread, so loaders
 //! run it off the main thread. Another codec replaces `basis_shim.cpp`.
 
 const std = @import("std");
 const Texture = @import("Texture.zig");
 
 pub const Error = error{
-    /// Not a 2D LDR Basis KTX2 file, or a level failed to transcode.
+    /// Not a 2D Basis KTX2 file, or a level failed to transcode.
     InvalidTexture,
     /// Wider or taller than `max_dimension`.
     TooLarge,
@@ -42,13 +42,15 @@ const Info = extern struct {
     height: u32,
     level_count: u32,
     srgb: bool,
+    hdr: bool,
 };
 
 extern fn agon_ktx2_open(bytes: [*]const u8, len: u32, info: *Info) ?*anyopaque;
-extern fn agon_ktx2_transcode_bc7(handle: *anyopaque, level: u32, blocks: [*]u8, block_count: u32) bool;
+extern fn agon_ktx2_transcode(handle: *anyopaque, level: u32, blocks: [*]u8, block_count: u32) bool;
 extern fn agon_ktx2_close(handle: *anyopaque) void;
 
-/// Transcodes every level of the KTX2 file `bytes` to BC7. The result is
+/// Transcodes every level of the KTX2 file `bytes` to BC7, or BC6H when it
+/// holds an HDR image. The result is
 /// allocated with `allocator`; free it with `Image.deinit`.
 pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Image {
     var info: Info = undefined;
@@ -59,7 +61,7 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Image {
     if (info.width > max_dimension or info.height > max_dimension) return error.TooLarge;
     if (info.level_count > std.math.log2_int(u32, @max(info.width, info.height)) + 1) return error.InvalidTexture;
 
-    const format: Texture.Format = if (info.srgb) .bc7_srgb else .bc7_unorm;
+    const format: Texture.Format = if (info.hdr) .bc6h_ufloat else if (info.srgb) .bc7_srgb else .bc7_unorm;
     const levels = try allocator.alloc([]u8, info.level_count);
     var done: usize = 0;
     errdefer {
@@ -72,7 +74,7 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Image {
         level.* = try allocator.alloc(u8, format.byteLength(width, height));
         done += 1;
         const block_count: u32 = @intCast(level.len / format.blockSize());
-        if (!agon_ktx2_transcode_bc7(handle, @intCast(index), level.*.ptr, block_count)) return error.InvalidTexture;
+        if (!agon_ktx2_transcode(handle, @intCast(index), level.*.ptr, block_count)) return error.InvalidTexture;
     }
     return .{ .format = format, .width = info.width, .height = info.height, .levels = levels };
 }

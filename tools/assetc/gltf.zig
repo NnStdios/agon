@@ -85,6 +85,8 @@ pub const Attributes = struct {
     position: *cgltf.Accessor,
     normal: *cgltf.Accessor,
     uv: ?*cgltf.Accessor = null,
+    /// The second UV set, which maps use for lightmaps.
+    uv2: ?*cgltf.Accessor = null,
     color: ?*cgltf.Accessor = null,
     joints: ?*cgltf.Accessor = null,
     weights: ?*cgltf.Accessor = null,
@@ -95,6 +97,7 @@ pub const Attributes = struct {
         var position: ?*cgltf.Accessor = null;
         var normal: ?*cgltf.Accessor = null;
         var uv: ?*cgltf.Accessor = null;
+        var uv2: ?*cgltf.Accessor = null;
         var color: ?*cgltf.Accessor = null;
         var joints: ?*cgltf.Accessor = null;
         var weights: ?*cgltf.Accessor = null;
@@ -103,8 +106,10 @@ pub const Attributes = struct {
             switch (attribute.type) {
                 .position => position = attribute.data,
                 .normal => normal = attribute.data,
-                .texcoord => if (first_set) {
-                    uv = attribute.data;
+                .texcoord => switch (attribute.index) {
+                    0 => uv = attribute.data,
+                    1 => uv2 = attribute.data,
+                    else => {},
                 },
                 .color => if (first_set) {
                     color = attribute.data;
@@ -122,6 +127,7 @@ pub const Attributes = struct {
             .position = position orelse return fail(diagnostics, "mesh '{s}': a primitive has no positions", .{mesh_name}),
             .normal = normal orelse return unsupported(diagnostics, "mesh '{s}': a primitive has no normals; export with normals", .{mesh_name}),
             .uv = uv,
+            .uv2 = uv2,
             .color = color,
             .joints = joints,
             .weights = weights,
