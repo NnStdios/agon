@@ -184,7 +184,7 @@ Lua 5.5 (built from source through the `zlua` binding) is the first implementati
 
 ## Assets and maps
 
-- Source art lives in the repo (PNG/JPEG now, JPEG XL later, glTF, WAV/OGG). The offline `assetc` tool converts to runtime formats (KTX2/BC7 with mips, packed models, packed maps). The runtime never links an image-source decoder or glTF parser.
+- Source art lives in the repo (PNG/JPEG now, JPEG XL later, glTF, FLAC). The offline `assetc` tool converts to runtime formats (KTX2/BC7 with mips, packed models, packed maps). The runtime never links an image-source decoder or glTF parser.
 - `zig build` runs `assetc` over the sources listed in `build.zig` (`model_sources`) and installs each output, with its `<name>/` texture folder, under `zig-out/data/` at its source path with the packed extension (`assets/dev/test_model.glb` -> `data/assets/dev/test_model.agm`), and every map in `map_sources` the same way (`maps/test_level.glb` -> `data/maps/test_level.agmap`), with the textures its materials use converted to KTX2 in a folder named after it (`data/maps/test_level/`). The client and the dedicated server mount that folder (`core.built_data`, found beside the program's `bin` folder) over the game tree, so a converted asset sits beside its source in the VFS; its files may be up to 256 MiB.
 - Packed files share one layout (`core/packed_sections.zig`): magic, version, one element count per section, then the sections, little-endian with no padding.
 - Packed models (`core/model_format.zig`, `.agm`) hold meshes, materials, a parents-first node tree with each node's glTF custom properties as JSON, skins, and animations, already reflected into our frame; `decode` checks every index and range.

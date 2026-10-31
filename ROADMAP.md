@@ -154,6 +154,7 @@ Dump new ideas here. When one grows, give it its own section above.
 - Tracy profiling via ztracy (add when it supports 0.17)
 - Backdrop effects such as blur behind menus: a new `DrawList.Backdrop.Effect` kind that splits the 2D batches at its `first_quad` and reads the frame drawn so far
 - Steam Audio HRTF for positional footstep audio (heavy integration on top of miniaudio)
+- OAC (AOMedia's Open Audio Codec, the intended Opus successor) as another sound format beside Opus: revisit once it has a frozen bitstream, a published specification, and a stable file format. As of 2026-10 it is a work in progress based on libopus, its only tag is v0.0.0, and its README warns against distributing files made with its tools.
 - zgpu/Dawn evaluated: not planned. A WebGPU backend, if ever wanted, goes behind the renderer interface.
 - Localization system
 - Server browser and master list (the list can also vouch for each server's identity key, so even a first join cannot be intercepted)

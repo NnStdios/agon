@@ -565,8 +565,8 @@ Done right after Phase 7, once the world renderer is complete. The human sees th
 
 - [ ] **8.1 Audio basics**
   - Files: `src/audio/Audio.zig`, `src/audio/Sound.zig`.
-  - ASK: which sound formats are needed beyond WAV, MP3, and FLAC (OGG or Opus would need an extra decoder).
   - Do: a wrapper around zaudio (miniaudio); no zaudio types outside `audio/`. Init off the main thread, load sounds through the VFS, play 2D sounds, volume cvars.
+  - Do: support WAV, MP3, FLAC, and Opus (`.opus`, Ogg Opus). FLAC is what the project ships; Opus is for modders and for builds that trade quality for size (8.3). Refer to sounds by path without the extension, so a module's sounds keep working whichever format a build carries.
   - Do: ship sounds as FLAC (lossless, about half the size of WAV). Decode short sounds (weapons, footsteps, UI) to PCM in memory when the map or module loads, so playing one never decodes; stream long ones (music, ambience) instead, as holding them decoded costs about 10 MB per minute of stereo.
   - Done when: a sound plays from a console command.
 
@@ -574,6 +574,12 @@ Done right after Phase 7, once the world renderer is complete. The human sees th
   - Files: `src/audio/Listener.zig`, `src/audio/Emitter.zig`.
   - Do: 3D positional sounds with a listener following the camera, attenuation parameters.
   - Done when: a positional sound in the playground pans correctly as you turn.
+
+- [ ] **8.3 Opus sound builds**
+  - Files: `tools/assetc/`, `build.zig`, `doc/ARCHITECTURE.md`.
+  - Do: a build flag, off by default, that makes `assetc` convert every FLAC and WAV sound to Opus for builds short on space (mobile, small downloads). Without the flag, sounds install untouched. Sources are never changed, and MP3 or Opus sources are left alone, as encoding lossy audio twice loses quality for little size.
+  - Do: the bitrate is a build option with a documented default. Keep loops gapless (Ogg Opus pre-skip and end trimming) and convert sources to 48 kHz, the only rate Opus decodes to natively.
+  - Done when: a build with the flag runs with only `.opus` sounds and needs no change to code or modules, a build without it is unchanged, and the size saved on the test sounds is in the report.
 
 ---
 
