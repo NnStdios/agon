@@ -113,6 +113,13 @@ pub fn setVsync(renderer: *Renderer, vsync: bool) void {
     renderer.backend.setVsync(vsync);
 }
 
+/// Draws at most `max` of a draw list's dynamic lights at once (those
+/// nearest the camera), and never more than `dynamic_lights_max` in the
+/// renderer's root. Applies from the next frame.
+pub fn setDynamicLightsMax(renderer: *Renderer, max: u32) void {
+    renderer.backend.setDynamicLightsMax(max);
+}
+
 /// The size draw lists are laid out in, in content pixels: the scaling's
 /// content size, or the window's drawable size when it follows the window.
 pub fn contentSize(renderer: *const Renderer) scaling.Size {

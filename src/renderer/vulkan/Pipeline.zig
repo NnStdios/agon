@@ -30,8 +30,10 @@ pub const Desc = struct {
     depth_test: bool = false,
     /// Which winding, as seen on screen with +Y up, faces the camera; the back is culled.
     front_face: vk.FrontFace = .counter_clockwise,
-    /// Bytes of push constants the vertex stage reads, starting at offset 0.
-    vertex_push_constant_size: u32 = 0,
+    /// Bytes of push constants, starting at offset 0, read by `push_constant_stages`.
+    push_constant_size: u32 = 0,
+    /// Pushes must name exactly these stages.
+    push_constant_stages: vk.ShaderStageFlags = .{ .vertex = true },
     /// Per-vertex inputs read from vertex buffer binding 0; empty means no vertex buffer.
     vertex_attributes: []const vk.VertexInputAttributeDescription = &.{},
     /// Bytes between consecutive vertices in binding 0.
@@ -60,11 +62,11 @@ pub fn init(device: *const Device, cache: vk.PipelineCache, desc: Desc) Error!Pi
     defer vkd.destroyShaderModule(module, null);
 
     const push_constants = [_]vk.PushConstantRange{.{
-        .stage_flags = .{ .vertex = true },
+        .stage_flags = desc.push_constant_stages,
         .offset = 0,
-        .size = desc.vertex_push_constant_size,
+        .size = desc.push_constant_size,
     }};
-    const push_constant_count: u32 = if (desc.vertex_push_constant_size > 0) push_constants.len else 0;
+    const push_constant_count: u32 = if (desc.push_constant_size > 0) push_constants.len else 0;
     const layout = vkd.createPipelineLayout(&.{
         .set_layout_count = @intCast(desc.set_layouts.len),
         .p_set_layouts = desc.set_layouts.ptr,

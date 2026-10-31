@@ -7,6 +7,7 @@ const std = @import("std");
 const math = @import("core").math;
 const Aabb = math.Aabb;
 const Mat4 = math.Mat4;
+const Vec3 = math.Vec3;
 const Mesh = @import("Mesh.zig");
 const Texture = @import("Texture.zig");
 
@@ -123,13 +124,39 @@ pub const World = struct {
     };
 };
 
+/// A light drawn live each frame, added to the baked light of everything
+/// within `range`. It casts no shadows yet, so it shines through walls.
+pub const Light = struct {
+    position: Vec3,
+    /// Linear RGB.
+    color: [3]f32 = @splat(1),
+    /// Radiant intensity, W/sr, as map lights: a white surface facing it
+    /// 1 m away shows `color * intensity / pi`.
+    intensity: f32,
+    /// Distance at which it has faded to nothing, m; must be over 0.
+    range: f32,
+    /// Null shines every way.
+    spot: ?Spot = null,
+
+    pub const Spot = struct {
+        /// Unit length, the way it shines.
+        direction: Vec3,
+        /// Half-angles of the full-brightness and outer cones, radians.
+        cone_inner: f32,
+        cone_outer: f32,
+    };
+};
+
 gpa: std.mem.Allocator,
-/// Null draws no 3D scene, and `world` and `meshes` are ignored.
+/// Null draws no 3D scene, and `world`, `meshes`, and `lights` are ignored.
 camera: ?Camera = null,
 /// Drawn in the 3D scene with `meshes`; nothing when null.
 world: ?World = null,
 /// The 3D scene, depth-tested, so their order does not matter.
 meshes: std.ArrayList(MeshDraw) = .empty,
+/// Light the world and meshes; the renderer draws at most its cap of
+/// them (see `Renderer.setDynamicLightsMax`), nearest the camera first.
+lights: std.ArrayList(Light) = .empty,
 /// The colour the window is cleared to before anything is drawn.
 clear_color: Color = .{ 0, 0, 0, 1 },
 /// Drawn in order over the 3D scene, later quads over earlier ones.
@@ -142,14 +169,15 @@ pub fn init(gpa: std.mem.Allocator) DrawList {
     return .{ .gpa = gpa };
 }
 
-/// Frees the quad and mesh storage.
+/// Frees the quad, mesh, and light storage.
 pub fn deinit(list: *DrawList) void {
     list.quads.deinit(list.gpa);
     list.meshes.deinit(list.gpa);
+    list.lights.deinit(list.gpa);
 }
 
 /// Empties the list for a new frame cleared to `clear_color`, with no
-/// camera or world, keeping its memory.
+/// camera, world, or lights, keeping its memory.
 pub fn reset(list: *DrawList, clear_color: Color) void {
     list.clear_color = clear_color;
     list.camera = null;
@@ -157,12 +185,19 @@ pub fn reset(list: *DrawList, clear_color: Color) void {
     list.clip = null;
     list.quads.clearRetainingCapacity();
     list.meshes.clearRetainingCapacity();
+    list.lights.clearRetainingCapacity();
 }
 
 /// Adds `mesh` to the 3D scene, placed by `transform`. `mesh` must stay
 /// alive until the list is drawn; nothing shows without a `camera`.
 pub fn drawMesh(list: *DrawList, mesh: Mesh, transform: Mat4) std.mem.Allocator.Error!void {
     try list.meshes.append(list.gpa, .{ .mesh = mesh, .transform = transform });
+}
+
+/// Adds `light` to the 3D scene; `light.range` must be over 0.
+pub fn addLight(list: *DrawList, light: Light) std.mem.Allocator.Error!void {
+    std.debug.assert(light.range > 0);
+    try list.lights.append(list.gpa, light);
 }
 
 /// Clips every quad added after this call to `clip` (content pixels), or

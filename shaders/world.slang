@@ -70,5 +70,6 @@ float4 fragmentMain(VertexOutput input) : SV_Target
     float3 light = input.lightmap == 0
         ? sceneLight(n)
         : textures[NonUniformResourceIndex(input.lightmap)].Sample(clamp_sampler, input.lightmap_uv).rgb;
+    light += dynamicLight(draw.scene, input.world, n);
     return float4(albedo * light * (1.0 - grid), 1.0);
 }

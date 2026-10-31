@@ -247,6 +247,7 @@ pub fn main(init: std.process.Init) u8 {
         syncWindowMode(&window, &cvars);
         gfx.setScaling(scalingFromCvars(&cvars));
         gfx.setVsync(boolCvar(&cvars, "render_vsync"));
+        gfx.setDynamicLightsMax(@intCast(intCvar(&cvars, "render_dynamic_lights_max")));
 
         applyCvars(&cvars, &local_server, &client_network, &session) catch return outOfMemory();
         accumulator.setRate(tickRate(&session, &local_server));
@@ -275,7 +276,9 @@ pub fn main(init: std.process.Init) u8 {
         session.frame(dt);
         console.update(dt) catch return outOfMemory();
         draw_list.reset(clear_color);
-        draw_list.camera = camera.view(eyePosition(&session, spawn.position, step.alpha));
+        const eye = eyePosition(&session, spawn.position, step.alpha);
+        draw_list.camera = camera.view(eye);
+        if (boolCvar(&cvars, "render_debug_light")) draw_list.addLight(debugLight(eye, camera.forward())) catch return outOfMemory();
         map_view.update(&gfx);
         draw_list.world = map_view.world();
         if (test_model) |mesh| draw_list.drawMesh(mesh, .fromTranslation(test_model_position)) catch return outOfMemory();
@@ -346,6 +349,19 @@ fn eyePosition(session: *const net.ServerSession, spawn_position: core.math.Vec3
     if (session.prediction) |*prediction| return prediction.eye(&session.movement, alpha);
     return spawn_position.add(.{ .x = 0, .y = session.movement.eye_height_standing, .z = 0 });
 }
+
+/// The `render_debug_light` lantern, held just ahead of the eye.
+fn debugLight(eye: core.math.Vec3, forward: core.math.Vec3) renderer.DrawList.Light {
+    return .{
+        .position = eye.add(forward.scale(debug_light_distance)),
+        .color = .{ 1, 0.85, 0.6 },
+        .intensity = 100,
+        .range = 20,
+    };
+}
+
+/// How far ahead of the eye the debug light hangs, m.
+const debug_light_distance = 0.5;
 
 /// Draws every other player where interpolation shows them.
 fn drawOtherPlayers(list: *renderer.DrawList, session: *const net.ServerSession, mesh: renderer.Mesh) std.mem.Allocator.Error!void {
@@ -538,6 +554,20 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .description = "Wait for the display before showing each frame: no tearing, more latency; off shows frames as soon as they are drawn",
         .flags = .initOne(.client),
         .default = .{ .boolean = true },
+    });
+    _ = try cvars.register(.{
+        .name = "render_dynamic_lights_max",
+        .description = "Most dynamic lights drawn at once, nearest first; lower is faster with many lights in view",
+        .flags = .initOne(.client),
+        .default = .{ .integer = 256 },
+        .min = 0,
+        .max = renderer.dynamic_lights_max,
+    });
+    _ = try cvars.register(.{
+        .name = "render_debug_light",
+        .description = "Hang a light just ahead of the camera, for testing dynamic lights",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = false },
     });
 }
 

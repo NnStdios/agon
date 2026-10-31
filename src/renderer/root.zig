@@ -18,6 +18,8 @@ pub const Mesh = @import("Mesh.zig");
 pub const ktx2 = @import("ktx2.zig");
 /// What a camera sees, for culling boxes.
 pub const Frustum = @import("Frustum.zig");
+/// The most dynamic lights the renderer draws at once, whatever `Renderer.setDynamicLightsMax` asks for.
+pub const dynamic_lights_max = @import("DynamicLights.zig").lights_max;
 /// Content size and scale modes: how the game's content maps onto the window.
 pub const scaling = @import("scaling.zig");
 
@@ -40,6 +42,7 @@ test {
     _ = &scaling;
     _ = &ktx2;
     _ = &Frustum;
+    _ = @import("DynamicLights.zig");
 }
 
 test "zpool compiles on this Zig version" {

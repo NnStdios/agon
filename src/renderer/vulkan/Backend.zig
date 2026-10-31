@@ -23,8 +23,10 @@ const RenderTarget = @import("RenderTarget.zig");
 const DepthBuffer = @import("DepthBuffer.zig");
 const Meshes = @import("Meshes.zig");
 const MeshPass = @import("MeshPass.zig");
+const SceneConstants = @import("SceneConstants.zig");
 const WorldPass = @import("WorldPass.zig");
 const Frustum = @import("../Frustum.zig");
+const DynamicLights = @import("../DynamicLights.zig");
 const barrier = @import("barrier.zig");
 const Batcher2d = @import("../Batcher2d.zig");
 const DrawList = @import("../DrawList.zig");
@@ -54,7 +56,7 @@ pub const MeshError = Meshes.Error;
 
 /// Drawing failures that end rendering (device lost, out of memory, ...);
 /// the reason is logged before returning.
-pub const DrawError = error{GpuFailed} || Swapchain.Error || Pipeline.Error || DynamicBuffer.Error || DepthBuffer.Error;
+pub const DrawError = error{GpuFailed} || std.mem.Allocator.Error || Swapchain.Error || Pipeline.Error || DynamicBuffer.Error || DepthBuffer.Error;
 
 /// Where the backend keeps files between launches.
 pub const Storage = struct {
@@ -77,6 +79,10 @@ textures: Textures,
 meshes: Meshes,
 mesh_pass: MeshPass = .{},
 world_pass: WorldPass = .{},
+scene_constants: SceneConstants = .{},
+dynamic_lights: DynamicLights,
+/// The most dynamic lights drawn at once; see `Renderer.setDynamicLightsMax`.
+dynamic_lights_max: u32 = DynamicLights.lights_max,
 batcher: Batcher2d,
 /// One per frame in flight, so the CPU never writes vertices the GPU is still reading.
 vertex_buffers: [FrameSync.frames_in_flight]DynamicBuffer = @splat(.init(.{ .vertex_buffer = true })),
@@ -129,11 +135,14 @@ pub fn create(gpa: std.mem.Allocator, storage: Storage, library: *const platform
         .textures = undefined,
         .meshes = undefined,
         .batcher = .init(gpa),
+        .dynamic_lights = undefined,
     };
     errdefer backend.gpu_allocator.deinit();
     backend.textures = try .init(gpa, context, &backend.gpu_allocator);
     errdefer backend.textures.deinit(context, &backend.gpu_allocator);
     backend.meshes = try .init(gpa);
+    errdefer backend.meshes.deinit(context, &backend.gpu_allocator);
+    backend.dynamic_lights = try .init(gpa);
     return backend;
 }
 
@@ -145,8 +154,10 @@ pub fn destroy(backend: *Backend) void {
     device.api().deviceWaitIdle() catch |err| log.warn(.render, "vkDeviceWaitIdle failed during shutdown: {t}", .{err});
     if (backend.storage.dir) |dir| backend.pipeline_cache.save(backend.gpa, backend.storage.io, device, dir);
     if (backend.quad_pipeline) |*pipeline| pipeline.deinit(device);
-    backend.mesh_pass.deinit(context, &backend.gpu_allocator);
+    backend.mesh_pass.deinit(device);
     backend.world_pass.deinit(device);
+    backend.scene_constants.deinit(context, &backend.gpu_allocator);
+    backend.dynamic_lights.deinit();
     if (backend.depth) |*depth| depth.deinit(context, &backend.gpu_allocator);
     if (backend.target) |*target| target.deinit(context, &backend.gpu_allocator);
     for (&backend.vertex_buffers) |*buffer| buffer.deinit(context, &backend.gpu_allocator);
@@ -199,6 +210,11 @@ pub fn setVsync(backend: *Backend, vsync: bool) void {
     if (vsync == backend.vsync) return;
     backend.vsync = vsync;
     backend.stale = true;
+}
+
+/// Caps the dynamic lights drawn at once; see `Renderer.setDynamicLightsMax`.
+pub fn setDynamicLightsMax(backend: *Backend, max: u32) void {
+    backend.dynamic_lights_max = @min(max, DynamicLights.lights_max);
 }
 
 /// The size draw lists are laid out in; see `Renderer.contentSize`.
@@ -373,15 +389,16 @@ const Scene = struct {
     frustum: Frustum,
 };
 
-/// Writes the scene constants for `list`'s camera into this frame's buffer,
-/// which the GPU must be done with; null when there is no camera.
+/// Writes the scene constants and dynamic lights for `list`'s camera into
+/// this frame's buffer, which the GPU must be done with; null when there is no camera.
 fn prepareScene(backend: *Backend, list: *const DrawList, content: scaling.Size) DrawError!?Scene {
     const camera = list.camera orelse return null;
     const aspect = @as(f32, @floatFromInt(content.width)) / @as(f32, @floatFromInt(content.height));
-    const view_projection = camera.view.mul(.perspective(camera.fov_y, aspect, camera.near));
+    const projection: Mat4 = .perspective(camera.fov_y, aspect, camera.near);
+    try backend.dynamic_lights.build(list.lights.items, camera.view, .fromPerspective(projection), backend.dynamic_lights_max);
     return .{
-        .constants = try backend.mesh_pass.prepare(backend.context, &backend.gpu_allocator, backend.frames.index, view_projection),
-        .frustum = .fromViewProjection(view_projection),
+        .constants = try backend.scene_constants.write(backend.context, &backend.gpu_allocator, backend.frames.index, camera.view, projection, &backend.dynamic_lights),
+        .frustum = .fromViewProjection(camera.view.mul(projection)),
     };
 }
 
@@ -457,7 +474,7 @@ fn matchPipelines(backend: *Backend, format: vk.Format) Pipeline.Error!void {
         .depth_format = DepthBuffer.format,
         .vertex_attributes = &vertex_attributes,
         .vertex_stride = @sizeOf(Batcher2d.Vertex),
-        .vertex_push_constant_size = @sizeOf(QuadConstants),
+        .push_constant_size = @sizeOf(QuadConstants),
         .set_layouts = &.{backend.textures.set_layout},
         .alpha_blend = true,
         .name = "quad",

@@ -1,6 +1,6 @@
 //! Draws a draw list's static world: its surfaces that the camera can see,
 //! one indexed draw each, textured and lightmapped through the bindless set
-//! and depth-tested with reverse depth. Shares the scene constants `MeshPass` writes.
+//! and depth-tested with reverse depth. Reads the scene constants `SceneConstants` writes.
 
 const std = @import("std");
 const core = @import("core");
@@ -58,7 +58,8 @@ pub fn matchFormat(pass: *WorldPass, device: *const Device, cache: vk.PipelineCa
         .depth_test = true,
         // A face whose (b - a) x (c - a) points at the camera winds clockwise on screen.
         .front_face = .clockwise,
-        .vertex_push_constant_size = @sizeOf(DrawConstants),
+        .push_constant_size = @sizeOf(DrawConstants),
+        .push_constant_stages = push_constant_stages,
         .set_layouts = &.{set_layout},
         .name = "world",
     });
@@ -67,7 +68,7 @@ pub fn matchFormat(pass: *WorldPass, device: *const Device, cache: vk.PipelineCa
 }
 
 /// Records `world`'s surfaces that `frustum` may see, with the scene at
-/// `scene` (from `MeshPass.prepare`), drawn into `viewport` and clipped to
+/// `scene` (from `SceneConstants.write`), drawn into `viewport` and clipped to
 /// `scissor`. A destroyed mesh draws nothing, a destroyed texture draws
 /// white, and a destroyed lightmap draws with the fixed light (each logged once).
 pub fn record(
@@ -107,10 +108,13 @@ pub fn record(
             break :lightmap 0;
         };
         const constants: DrawConstants = .{ .vertices = mesh.vertices, .scene = scene, .color = surface.color, .texture = texture, .lightmap = lightmap };
-        vkd.cmdPushConstants(command_buffer, pipeline.layout, .{ .vertex = true }, 0, @sizeOf(DrawConstants), &constants);
+        vkd.cmdPushConstants(command_buffer, pipeline.layout, push_constant_stages, 0, @sizeOf(DrawConstants), &constants);
         vkd.cmdDrawIndexed(command_buffer, surface.index_count, 1, surface.first_index, 0, 0);
     }
 }
+
+/// The fragment stage reads the scene's dynamic lights.
+const push_constant_stages: vk.ShaderStageFlags = .{ .vertex = true, .fragment = true };
 
 fn warnOnce(warned: *bool, comptime message: []const u8) void {
     if (warned.*) return;

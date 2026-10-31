@@ -1,18 +1,14 @@
 //! Draws a draw list's 3D scene: every mesh, lit and depth-tested with
-//! reverse depth. Per-frame scene constants live in a small buffer and
-//! vertices in each mesh's buffer, both read through device addresses, so a
-//! draw binds only its index buffer and push constants.
+//! reverse depth. The scene constants (`SceneConstants`) and vertices in
+//! each mesh's buffer are both read through device addresses, so a draw
+//! binds only its index buffer and push constants.
 
 const std = @import("std");
 const core = @import("core");
 const vk = @import("vulkan");
 const shaders = @import("shaders");
-const Context = @import("Context.zig");
 const Device = @import("Device.zig");
 const DepthBuffer = @import("DepthBuffer.zig");
-const DynamicBuffer = @import("DynamicBuffer.zig");
-const FrameSync = @import("FrameSync.zig");
-const GpuAllocator = @import("GpuAllocator.zig");
 const Meshes = @import("Meshes.zig");
 const Pipeline = @import("Pipeline.zig");
 const DrawList = @import("../DrawList.zig");
@@ -20,14 +16,9 @@ const DrawList = @import("../DrawList.zig");
 const log = core.log;
 const Mat4 = core.math.Mat4;
 
-/// Owns the pipeline and the scene buffers; free with `deinit` once the
-/// GPU is done with them. Main thread only.
+/// Owns the pipeline; free with `deinit` once the GPU is done with it.
+/// Main thread only.
 pub const MeshPass = @This();
-
-/// Must match `Scene` in `shaders/scene.slang`.
-const Scene = extern struct {
-    view_projection: Mat4,
-};
 
 /// Must match `DrawConstants` in `shaders/mesh.slang`.
 const DrawConstants = extern struct {
@@ -38,15 +29,12 @@ const DrawConstants = extern struct {
 
 /// Built with the first swapchain, since it needs the swapchain's format.
 pipeline: ?Pipeline = null,
-/// One per frame in flight, so the CPU never writes constants the GPU is still reading.
-scenes: [FrameSync.frames_in_flight]DynamicBuffer = @splat(.init(.{ .storage_buffer = true, .shader_device_address = true })),
 /// Set once a draw list used a destroyed mesh, so the warning is logged once.
 warned_stale_mesh: bool = false,
 
-/// Frees the pipeline and scene buffers. The GPU must be done with them.
-pub fn deinit(pass: *MeshPass, context: *const Context, allocator: *GpuAllocator) void {
-    if (pass.pipeline) |*pipeline| pipeline.deinit(&context.device);
-    for (&pass.scenes) |*buffer| buffer.deinit(context, allocator);
+/// Frees the pipeline. The GPU must be done with it.
+pub fn deinit(pass: *MeshPass, device: *const Device) void {
+    if (pass.pipeline) |*pipeline| pipeline.deinit(device);
 }
 
 /// (Re)builds the pipeline when there is none yet or `color_format` changed.
@@ -63,25 +51,15 @@ pub fn matchFormat(pass: *MeshPass, device: *const Device, cache: vk.PipelineCac
         .depth_test = true,
         // A face whose (b - a) x (c - a) points at the camera winds clockwise on screen.
         .front_face = .clockwise,
-        .vertex_push_constant_size = @sizeOf(DrawConstants),
+        .push_constant_size = @sizeOf(DrawConstants),
+        .push_constant_stages = push_constant_stages,
         .name = "mesh",
     });
     if (pass.pipeline) |*old| old.deinit(device);
     pass.pipeline = fresh;
 }
 
-/// Writes the scene constants for `view_projection` (world to clip space)
-/// into frame `frame_index`'s buffer, which the GPU must be done with, and
-/// returns its device address.
-pub fn prepare(pass: *MeshPass, context: *const Context, allocator: *GpuAllocator, frame_index: usize, view_projection: Mat4) DynamicBuffer.Error!vk.DeviceAddress {
-    const buffer = &pass.scenes[frame_index];
-    const mapped = try buffer.reserve(context, allocator, @sizeOf(Scene));
-    const scene: Scene = .{ .view_projection = view_projection };
-    @memcpy(mapped[0..@sizeOf(Scene)], std.mem.asBytes(&scene));
-    return context.device.api().getBufferDeviceAddress(&.{ .buffer = buffer.handle });
-}
-
-/// Records every mesh in `list` with the scene at `scene` (from `prepare`),
+/// Records every mesh in `list` with the scene at `scene` (from `SceneConstants.write`),
 /// drawn into `viewport` and clipped to `scissor`. Destroyed meshes are
 /// skipped (logged once).
 pub fn record(
@@ -107,11 +85,14 @@ pub fn record(
             continue;
         };
         const constants: DrawConstants = .{ .model = draw.transform, .vertices = mesh.vertices, .scene = scene };
-        vkd.cmdPushConstants(command_buffer, pipeline.layout, .{ .vertex = true }, 0, @sizeOf(DrawConstants), &constants);
+        vkd.cmdPushConstants(command_buffer, pipeline.layout, push_constant_stages, 0, @sizeOf(DrawConstants), &constants);
         vkd.cmdBindIndexBuffer(command_buffer, mesh.buffer, mesh.index_offset, .uint32);
         vkd.cmdDrawIndexed(command_buffer, mesh.index_count, 1, 0, 0, 0);
     }
 }
+
+/// The fragment stage reads the scene's dynamic lights.
+const push_constant_stages: vk.ShaderStageFlags = .{ .vertex = true, .fragment = true };
 
 comptime {
     std.debug.assert(@offsetOf(DrawConstants, "vertices") == 64 and @sizeOf(DrawConstants) == 80);

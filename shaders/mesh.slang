@@ -44,6 +44,7 @@ VertexOutput vertexMain(uint vertex_index : SV_VulkanVertexID)
 float4 fragmentMain(VertexOutput input) : SV_Target
 {
     float3 n = normalize(input.normal);
-    float3 lit = input.color * sceneLight(n) * (1.0 - grid_strength * gridLine(input.world, n));
+    float3 light = sceneLight(n) + dynamicLight(draw.scene, input.world, n);
+    float3 lit = input.color * light * (1.0 - grid_strength * gridLine(input.world, n));
     return float4(lit, 1.0);
 }

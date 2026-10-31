@@ -113,6 +113,7 @@ const video = [_]Item{
     .{ .cvar = "content_scale_resolution" },
     .{ .cvar = "content_scale_filter" },
     .{ .cvar = "render_vsync" },
+    .{ .cvar = "render_dynamic_lights_max" },
 };
 
 const mouse = [_]Item{
@@ -167,6 +168,7 @@ const other = [_]Item{
     .{ .cvar = "sv_script_memory_max_megabytes" },
     .{ .cvar = "console_log_level" },
     .{ .cvar = "hud_stats" },
+    .{ .cvar = "render_debug_light" },
 };
 
 /// The lines a tab shows; empty for the tabs `Settings` builds itself
