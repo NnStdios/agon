@@ -20,6 +20,7 @@ Sections:
 13. Ousia: the engine split
 14. Combat extras
 15. Physics extras
+16. Audio extras
 
 ---
 
@@ -153,7 +154,6 @@ Dump new ideas here. When one grows, give it its own section above.
 - Map editor workflow improvements on top of Blender (export add-on, entity palette)
 - Tracy profiling via ztracy (add when it supports 0.17)
 - Backdrop effects such as blur behind menus: a new `DrawList.Backdrop.Effect` kind that splits the 2D batches at its `first_quad` and reads the frame drawn so far
-- Steam Audio HRTF for positional footstep audio (heavy integration on top of miniaudio)
 - Neural audio codecs (DAC, EnCodec, and other residual vector quantization designs) for sound files: not planned. They reconstruct plausible audio rather than the original, and DAC's 44.1 kHz decoder took 15.4 s of CPU per 10 s of audio with about 77 million parameters (about 300 MB), against a sound budget of well under a millisecond. Revisit only for a small, verifiably faithful decoder that runs on the CPU.
 - OAC (AOMedia's Open Audio Codec, the intended Opus successor) as another sound format beside Opus: revisit once it has a frozen bitstream, a published specification, and a stable file format. As of 2026-10 it is a work in progress based on libopus, its only tag is v0.0.0, and its README warns against distributing files made with its tools.
 - zgpu/Dawn evaluated: not planned. A WebGPU backend, if ever wanted, goes behind the renderer interface.
@@ -196,3 +196,17 @@ Dump new ideas here. When one grows, give it its own section above.
 ## 15. Physics extras
 
 - **Good ragdolls,** with ideas from the human's "Ragdoll Physics" notes.
+
+---
+
+## 16. Audio extras
+
+Beyond TODO Phase 8B, which covers the mix layer, HRTF, acoustic materials, occlusion, and baked reflections and pathing.
+
+- **Real-time reflections:** a high-quality option over the baked data, for moving geometry and destruction, if 8B.1 shows it fits a budget beside a high frame rate.
+- **Octave-band materials:** Steam Audio's 11-band mode instead of 3 bands, once it stops being experimental.
+- **GPU ray tracing for sound:** Steam Audio's own GPU paths are Windows-only OpenCL, but `IPL_SCENETYPE_CUSTOM` takes our own ray tracer, so a Vulkan ray query backend could sit behind that callback. As of 2026-10 no maintained FOSS Vulkan library for this exists. Massive found GPU rays nearly free for obstruction but not good enough for reverb, and still needed hand-placed volumes and doors.
+- **HRTF personalization:** generic HRTFs cause front/back confusion. Start with a listening test that picks the best of the shipped set; research on predicting a personal HRTF is moving fast (SONICOM has 200 subjects).
+- **DSP language:** Faust for writing effects, compiled at build time so nothing extra ships. Generated code takes the licence of its inputs, not the compiler's LGPL. The Cmajor engine is GPLv3 or commercial, though C++ generated from our own code is ours.
+- **Wave simulation:** low frequencies bend around corners in ways rays miss. As of 2026-10 there is nothing usable: Project Acoustics is archived and bakes on Azure, Planeverb is 2D, inactive, and carries patent caveats, and Wayverb and PFFDTD are offline tools. Revisit if a maintained FOSS baker appears; our baked format should allow one.
+- **Ruled out as of 2026-10:** FMOD and Wwise (not FOSS), Vercidium Audio (closed SDK, free only for non-commercial use), Resonance Audio (archived in 2022), OpenAL Soft (LGPL, and no geometry-based propagation found), Amplitude Audio SDK (beta, little beyond miniaudio), and Firewheel (good design, but Rust).

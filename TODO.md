@@ -583,6 +583,45 @@ Done right after Phase 7, once the world renderer is complete. The human sees th
 
 ---
 
+## Phase 8B: Spatial audio
+
+Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node graph, and the mix and effects are ours in Zig. No FOSS library covers what FMOD or Wwise do, and the research behind this plan (2026-10-31) found Steam Audio the only maintained FOSS option with HRTF, material occlusion, reflections, and pathing together. All of it stays client-side, behind `audio`.
+
+- [ ] **8B.1 Steam Audio evaluation** `ASK`
+  - Files: none in the repo; work in a scratch folder.
+  - Do: ask the human before starting, as this builds and runs downloaded code. Compile Steam Audio's `core` with `zig c++` on PFFFT, with Intel IPP (proprietary), Radeon Rays, and TrueAudio Next (Windows-only OpenCL) off, then link it into a small benchmark.
+  - Do: measure on Linux in a release build, in CPU per audio block: 64 binaural voices at 128 and 256 frames; occlusion and transmission on the test map; real-time reflections at a few ray counts. Check from the source and by test whether the effects are safe on the audio thread (no locks or allocation while processing), and how baked pathing behaves when a door moves.
+  - Do: if the numbers pass, ask the human to approve the exact dependency change: Steam Audio, PFFFT, flatbuffers (with `flatc`, or its generated headers), libmysofa, and zlib. If 64 voices cost too much, propose full HRTF for the most important voices and cheaper panning for the rest.
+  - Done when: the numbers are in the report and the human has decided.
+
+- [ ] **8B.2 Mix layer** `PLAN FIRST`
+  - Files: `src/audio/`, `doc/CVARS.md`.
+  - Do: our own buses on miniaudio's node graph, in Zig: effects, music, voice, UI, each with its own chain; a limiter on the master. Add a compressor and ducking, and voice priority so important sounds such as footsteps survive when `voices_max` is reached. No zaudio types outside `audio/`.
+  - Do: set the device period explicitly, aiming for 128 to 256 frames at 48 kHz, with a cvar. Steam Audio needs a fixed block size matching it.
+  - Do: emitters update while a sound plays, instead of being positioned once when it starts.
+  - Done when: a moving sound tracks its emitter, a loud burst does not clip, and ducking is audible, with block size and CPU cost in the report.
+
+- [ ] **8B.3 Binaural rendering** `PLAN FIRST`
+  - Files: `build.zig`, `build.zig.zon`, `src/audio/`, `doc/ARCHITECTURE.md`, `doc/CVARS.md`.
+  - Do: build Steam Audio with the Zig build, wrapped behind a small engine-owned interface in `audio`; no Steam Audio types outside it, and the current panner stays as the swappable fallback.
+  - Do: an HRTF node per spatial voice, air absorption, and SOFA HRTF loading through the VFS. Choose which few HRTFs to ship after confirming their licences (SONICOM's paper says MIT; check its download page, and check SADIE II too).
+  - Do: an output mode cvar: binaural for headphones, or plain panning for speakers, where HRTF is wrong.
+  - Done when: a sound circling the listener is clearly placed front, back, above, and below on headphones, and turning stays within the 8B.1 budget.
+
+- [ ] **8B.4 Acoustic materials and occlusion** `PLAN FIRST`
+  - Files: `src/core/material_format.zig`, `src/core/map_format.zig`, `tools/assetc/map_import.zig`, `src/audio/`, `doc/MAPS.md`.
+  - Do: acoustic data per map material: 3-band absorption, scattering, and 3-band transmission, from a set of named presets (concrete, metal, wood, glass, carpet, and so on) that a Blender custom property picks. This is how a surface changes sound; the sounds a surface makes, such as footsteps, are separate.
+  - Do: hand the map and mover geometry to Steam Audio on the worker thread and run occlusion and transmission on a simulation thread, never on the audio thread or in `sim`.
+  - Done when: a sound behind concrete, thin wood, and a gap in a wall each sound different, partly covered sounds fade smoothly, and movers occlude.
+
+- [ ] **8B.5 Baked reflections and pathing** `PLAN FIRST`
+  - Files: `tools/assetc/`, `build.zig`, `src/core/`, `src/audio/`, `doc/ARCHITECTURE.md`.
+  - Do: an `assetc` stage that places probes and bakes reflections and pathing per map, in a versioned file a map loads beside `.agmap`. Baking is optional: a map without it plays with occlusion alone, and another tool could write the same format.
+  - Do: hybrid reverb from the baked data, and pathing so sound around a corner arrives from the door it came through. Handle doors using what 8B.1 found.
+  - Done when: `maps/test_level.glb` bakes in the normal build at a reasonable time, a sound behind a corner is heard from the doorway, and rooms of different sizes and materials sound different, within budget at a full server's worth of sounds.
+
+---
+
 ## Phase 9: First-party game modules
 
 All of these are **modules** using only the public module API. If the API lacks something, extend the API properly (and document it); do not add a private hook. Module files live in `modules/<name>/`.
@@ -700,6 +739,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 - [ ] **10.4 Settings: audio**
   - Files: `src/client/menu/settings_tabs.zig`.
   - Do: an Audio tab in the settings screen (4B.4) for the volume cvars from 8.1 and 8.2, moving them off the Other tab.
+  - Do: the output mode and HRTF choice from 8B.3 on the same tab.
   - Done when: volume changes apply live and persist across restarts.
 
 - [ ] **10.5 Dedicated server configuration**
