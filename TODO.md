@@ -534,6 +534,24 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 
 ---
 
+## Phase 7B: Performance overhaul
+
+Done right after Phase 7, once the world renderer is complete. The human sees the frame rate fall from about 1500 to about 300 fps (0.7 ms to 3.3 ms a frame) when a menu with many elements opens, which is far too much for a UI.
+
+- [ ] **7B.1 Frame profiling** `PLAN FIRST`
+  - Files: `src/client/StatsOverlay.zig`, `src/renderer/` (GPU timestamps), `doc/ARCHITECTURE.md`.
+  - ASK: whether to use an external profiler (e.g. Tracy, optional, off by default) or only our own timers (propose options).
+  - Do: measure where a frame's time goes on CPU and GPU: input, ticks, UI declaration, Clay layout, text shaping and measuring, `clay_render`, 2D batching, buffer uploads, each render pass (GPU timestamp queries), present and its wait. Show the breakdown in the stats overlay behind a cvar.
+  - Done when: the breakdown shows with the main menu and settings screen open and closed in a release build, and the numbers are written down in the report.
+
+- [ ] **7B.2 UI and frame cost fixes** `PLAN FIRST`
+  - Files: from what 7B.1 finds.
+  - Do: fix the costs 7B.1 found, biggest first. Suspects to check, not to assume: text shaped or measured again every frame instead of hitting `ShapeCache`, per-frame allocations, batches broken by clip or texture changes, draw-list or vertex buffers re-uploaded or re-grown each frame, Clay doing more work than the visible elements need, and the frame waiting on the GPU or the swapchain.
+  - Do: also check the world pass, the mesh pass, and the frame loop for the same kinds of waste, and that the menu frame rate does not depend on the debug build of a C library.
+  - Done when: opening the main menu or the settings screen costs a small fraction of a millisecond of CPU a frame in a release build (before and after numbers in the report), with no change to how the UI looks or behaves.
+
+---
+
 ## Phase 8: Audio
 
 - [ ] **8.1 Audio basics**
