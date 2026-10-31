@@ -31,7 +31,7 @@ Living document. Update it when a decision changes. Keep it short.
 | Later (approved candidates) | ztracy, zjxl | Need a final ASK before use. |
 | Netcode | Own, in Zig | UDP, see below. No ENet. |
 
-Dependencies are declared in `build.zig.zon` by the human; agents only wire them in `build.zig`. Anything not in this table needs human approval before use. Resource handles (textures, sounds) use zpool if it builds on 0.17, otherwise a small own core/HandlePool (ask first); the ECS keeps its own entity handles.
+Dependencies live in `build.zig.zon`; agents change them only after the human explicitly approves the exact change (`AGENTS.md`, rule 4), then wire them in `build.zig`. Anything not in this table needs human approval before use. Resource handles (textures, sounds) use zpool if it builds on 0.17, otherwise a small own core/HandlePool (ask first); the ECS keeps its own entity handles.
 
 ## Layering
 

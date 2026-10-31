@@ -13,7 +13,7 @@ Markers:
 
 Tick-rate default is 128 Hz everywhere; always read it from config, never hard-code it.
 
-**Dependencies** are declared in `build.zig.zon` by the human (zig-sdl3, zaudio, zmath, zmesh, znoise, zstbi, zslang, zpool and others as listed in `doc/ARCHITECTURE.md`). You only wire them up in `build.zig`. Never add, remove, or change versions in `build.zig.zon`. If a declared dependency does not compile on Zig 0.17 or is missing, stop and report it.
+**Dependencies** live in `build.zig.zon` (zig-sdl3, zaudio, zmath, zmesh, znoise, zstbi, zslang, zpool and others as listed in `doc/ARCHITECTURE.md`). Add, remove, or change versions there only after the human explicitly approves that exact change (see `AGENTS.md`, rule 4); then make it yourself and wire it up in `build.zig`. If a declared dependency does not compile on Zig 0.17 or is missing, stop and report it.
 
 ---
 
