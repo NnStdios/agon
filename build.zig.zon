@@ -58,14 +58,6 @@
             .url = "git+https://github.com/natecraddock/ziglua#bf2fb9abc166864e5ddc77c76bf009471139f6a7",
             .hash = "zlua-0.1.0-hGRpC7KqBQCJQLGzzzGXersJaMRLXkiuRABoxD5zebHf",
         },
-        .bc7enc_rdo = .{
-            .url = "git+https://github.com/richgel999/bc7enc_rdo#b9438627eef73a1157e84201b6fa6eb2ffd6d9f0",
-            .hash = "N-V-__8AALSQbgIdSq9O0V6DSfv9wQUOuUabvbtDzkjUsDxL",
-        },
-        .zstd = .{
-            .url = "git+https://github.com/allyourcodebase/zstd#4ccb01e6fceae86fb9fe36c60b8a103cdc058155",
-            .hash = "zstd-1.5.7-2-KEItkAMwAADNhCbGaImKrjXjnSA51jcqEbGCA3RasVZ9",
-        },
         .basis_universal = .{
             .url = "git+https://github.com/BinomialLLC/basis_universal#073eb6a0a34a23d77e75e54f41dcd9653a52da83",
             .hash = "N-V-__8AAAPdGRNi1ufkwihaYD7kpbpHVa9y5sL6OlCQwPmW",
