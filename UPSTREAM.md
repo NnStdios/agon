@@ -53,3 +53,16 @@ Bugs found in dependencies, to report to their projects. Tick an item once it is
 ## zaudio
 
 - [ ] `DataSource.destroy` frees the handle, but `DataSource.create` allocates nothing: the handle is the caller's own `DataSourceBase`, so destroying a custom data source frees memory zaudio never allocated. We call `ma_data_source_uninit` directly in `src/audio/data_source.zig`.
+
+## Steam Audio (ValveSoftware/steam-audio)
+
+Found in v4.8.1 during the 8B.1 evaluation; each was reproduced in a scratch build, and each fix below was tested there.
+
+- [ ] `ArrayMath::multiplyAccumulate` in `array_math.cpp` (line 260) does an aligned `float4::load` of `outData` in its unaligned branch, so x86 builds without IPP crash in multi-channel convolution: row 1 of the wet spectrum array sits 8 bytes off alignment. Fix: `float4::loadu`.
+- [ ] `ReflectionState::impulseResponseUpdated` (`simulation_data.h` line 76) is never initialized, and `SimulationManager` reads it. UBSan panics on it. Fix: `{false}`.
+- [ ] `IPL_FLOAT8_ATTR` on the member function pointer `m_applyFloat8` (`iir.h` line 275) is rejected by Clang: "'target' attribute only applies to functions". Fix: drop the attribute there.
+- [ ] `Context` sets the SIMD level only under `IPL_ENABLE_IPP`, so without IPP the AVX paths in `iir.cpp` and `reverb_effect.cpp` never run, whatever `simdLevel` asks for. Measured gain from fixing it: about 1 percent, so it is harmless.
+- [ ] `iplReflectionEffectApply` with a mixer silently does nothing for `IPL_REFLECTIONEFFECTTYPE_HYBRID`, because `IndirectEffect::apply` only handles convolution there. The header documents the limit for parametric only. Workaround: no mixer for hybrid.
+- [ ] `Array::zero` calls `memset` on a null pointer for an empty array (`delay.cpp` line 46 through `Allpass`). UBSan panics on it; harmless otherwise.
+- [ ] MinGW does not build: `<Windows.h>` and `<delayimp.h>` assume MSVC (case, and no include guard), `float4.h` line 44 defines `__m128` operators Clang already has, the delay-load hooks in `library.cpp` need MSVC, and `Library::getFunction` returns `FARPROC` as `void*` without a cast. Fix: guard with `_MSC_VER`, cast the return, and build with `UNICODE` defined.
+

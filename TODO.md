@@ -606,18 +606,22 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
   - Do: build Steam Audio with the Zig build, wrapped behind a small engine-owned interface in `audio`; no Steam Audio types outside it, and the current panner stays as the swappable fallback.
   - Do: an HRTF node per spatial voice, air absorption, and SOFA HRTF loading through the VFS. Choose which few HRTFs to ship after confirming their licences (SONICOM's paper says MIT; check its download page, and check SADIE II too).
   - Do: an output mode cvar: binaural for headphones, or plain panning for speakers, where HRTF is wrong.
+  - Do: always build Steam Audio with ReleaseFast and no sanitizers, even in a Debug build: Debug runs it about 30 times slower, and UBSan stops on its code. Apply the fixes listed under Steam Audio in `UPSTREAM.md`.
+  - Do: use nearest HRTF interpolation by default and bilinear only for the most important voices; bilinear costs about 4 times as much. Load SOFA files on the worker thread, as they took up to 1.2 s here, and create effects there too, as creating one allocates.
   - Done when: a sound circling the listener is clearly placed front, back, above, and below on headphones, and turning stays within the 8B.1 budget.
 
 - [ ] **8B.4 Acoustic materials and occlusion** `PLAN FIRST`
   - Files: `src/core/material_format.zig`, `src/core/map_format.zig`, `tools/assetc/map_import.zig`, `src/audio/`, `doc/MAPS.md`.
   - Do: acoustic data per map material: 3-band absorption, scattering, and 3-band transmission, from a set of named presets (concrete, metal, wood, glass, carpet, and so on) that a Blender custom property picks. This is how a surface changes sound; the sounds a surface makes, such as footsteps, are separate.
   - Do: hand the map and mover geometry to Steam Audio on the worker thread and run occlusion and transmission on a simulation thread, never on the audio thread or in `sim`.
+  - Do: copy each source's simulation outputs on the simulation thread and pass them to the audio thread through our own lock-free handoff. `iplSourceGetOutputs` reads direct and pathing results with no synchronization. Never run `iplSceneCommit` or `iplSimulatorCommit` while a simulation runs.
   - Done when: a sound behind concrete, thin wood, and a gap in a wall each sound different, partly covered sounds fade smoothly, and movers occlude.
 
 - [ ] **8B.5 Baked reflections and pathing** `PLAN FIRST`
   - Files: `tools/assetc/`, `build.zig`, `src/core/`, `src/audio/`, `doc/ARCHITECTURE.md`.
   - Do: an `assetc` stage that places probes and bakes reflections and pathing per map, in a versioned file a map loads beside `.agmap`. Baking is optional: a map without it plays with occlusion alone, and another tool could write the same format.
-  - Do: hybrid reverb from the baked data, and pathing so sound around a corner arrives from the door it came through. Handle doors using what 8B.1 found.
+  - Do: hybrid reverb from the baked data, and pathing so sound around a corner arrives from the door it came through. Do not pass a mixer for hybrid: it silently outputs nothing. Keep convolution short, around 0.25 s: 1 s on 8 voices missed the deadline at p99.
+  - Do: handle doors with our own check: keep the baked path, and when it crosses a shut door, apply that door's transmission. Steam Audio's `enableValidation` alone changes nothing, and with `findAlternatePaths` each blocked source costs 44 to 146 ms per run with no caching, so use that only for a few important voices at a low rate.
   - Done when: `maps/test_level.glb` bakes in the normal build at a reasonable time, a sound behind a corner is heard from the doorway, and rooms of different sizes and materials sound different, within budget at a full server's worth of sounds.
 
 ---
