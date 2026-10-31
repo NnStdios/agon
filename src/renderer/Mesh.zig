@@ -5,7 +5,9 @@
 
 const std = @import("std");
 const zpool = @import("zpool");
-const Vec3 = @import("core").math.Vec3;
+const math = @import("core").math;
+const Vec2 = math.Vec2;
+const Vec3 = math.Vec3;
 
 /// Create with `Renderer.createMesh`, free with `Renderer.destroyMesh`.
 pub const Mesh = @This();
@@ -20,7 +22,7 @@ pub const generation_bits = 32 - index_bits;
 
 /// One corner of a triangle, in the mesh's own space (metres, +Y up).
 /// Faces with their own normal need their own vertices. Laid out as
-/// `Vertex` in `shaders/mesh.slang` reads it.
+/// `Vertex` in `shaders/scene.slang` reads it.
 pub const Vertex = extern struct {
     position: Vec3,
     /// sRGB-encoded RGBA bytes, as colour pickers show them; see `rgb`.
@@ -28,6 +30,8 @@ pub const Vertex = extern struct {
     /// Unit length, pointing out of the surface.
     normal: Vec3,
     padding: u32 = 0,
+    /// Texture coordinates, 0..1 across a texture from its top-left; repeats beyond.
+    uv: Vec2 = .{ .x = 0, .y = 0 },
 };
 
 /// What to create. Triangles are `indices` taken three at a time; one
@@ -48,8 +52,8 @@ pub fn rgb(hex: u24) [4]u8 {
 }
 
 comptime {
-    std.debug.assert(@sizeOf(Vertex) == 32);
-    std.debug.assert(@offsetOf(Vertex, "normal") == 16);
+    std.debug.assert(@sizeOf(Vertex) == 40);
+    std.debug.assert(@offsetOf(Vertex, "normal") == 16 and @offsetOf(Vertex, "uv") == 32);
 }
 
 test "rgb puts red first" {

@@ -1,12 +1,15 @@
 //! A glTF 2.0 map, as exported from Blender (`doc/MAPS.md`), to a packed
 //! `map_format.Map`. Every node's world transform is baked in: mesh nodes
 //! become the render and collision meshes, split by their custom
-//! properties, and nodes with a `class` property become entities. Import
-//! reflects into our frame as `gltf.zig` describes.
+//! properties, and nodes with a `class` property become entities. The
+//! render mesh is split into one surface per material and grid cell, so
+//! the game can skip surfaces out of view. Import reflects into our frame
+//! as `gltf.zig` describes.
 
 const std = @import("std");
 const core = @import("core");
 const gltf = @import("gltf.zig");
+const map_textures = @import("map_textures.zig");
 const cgltf = gltf.cgltf;
 const format = core.map_format;
 const Map = format.Map;
@@ -26,32 +29,51 @@ const no_collision_property = "no_collision";
 /// Custom property of a mesh collided with but not drawn.
 const no_render_property = "no_render";
 
+/// Render triangles are grouped into cubes this many metres wide, by their
+/// centre: smaller culls more finely, larger costs fewer draws.
+const cell_size = 16;
+
+/// A converted map and the images its materials use.
+pub const Imported = struct {
+    /// Owned by the allocator given to the import (`Map.deinit`).
+    map: Map,
+    /// Also owned by that allocator (`map_textures.free`).
+    textures: []map_textures.Texture,
+
+    pub fn deinit(imported: *Imported, allocator: std.mem.Allocator) void {
+        imported.map.deinit(allocator);
+        map_textures.free(allocator, imported.textures);
+    }
+};
+
 /// Imports the glTF map at `path`, whose external buffers are found beside
-/// it. Messages, including warnings for skipped data, go to `diagnostics`.
-/// The result's slices are owned by `allocator` (`Map.deinit`).
-pub fn importFile(allocator: std.mem.Allocator, path: [:0]const u8, diagnostics: *std.Io.Writer) Error!Map {
+/// it. Material textures get paths in `texture_folder`, relative to the
+/// map file's folder. Messages, including warnings for skipped data, go
+/// to `diagnostics`.
+pub fn importFile(allocator: std.mem.Allocator, path: [:0]const u8, texture_folder: []const u8, diagnostics: *std.Io.Writer) Error!Imported {
     const data = try gltf.parseFile(path, diagnostics);
     defer cgltf.free(data);
-    return importData(allocator, data, diagnostics);
+    return importData(allocator, data, texture_folder, diagnostics);
 }
 
 /// Like `importFile`, for a glTF or GLB held in memory whose buffers are
 /// embedded (GLB chunk or `data:` URIs).
-pub fn importBytes(allocator: std.mem.Allocator, bytes: []const u8, diagnostics: *std.Io.Writer) Error!Map {
+pub fn importBytes(allocator: std.mem.Allocator, bytes: []const u8, texture_folder: []const u8, diagnostics: *std.Io.Writer) Error!Imported {
     const data = try gltf.parseBytes(bytes, diagnostics);
     defer cgltf.free(data);
-    return importData(allocator, data, diagnostics);
+    return importData(allocator, data, texture_folder, diagnostics);
 }
 
-fn importData(allocator: std.mem.Allocator, data: *cgltf.Data, diagnostics: *std.Io.Writer) Error!Map {
-    var builder: Builder = try .init(allocator, data, diagnostics);
+fn importData(allocator: std.mem.Allocator, data: *cgltf.Data, texture_folder: []const u8, diagnostics: *std.Io.Writer) Error!Imported {
+    var builder: Builder = try .init(allocator, data, texture_folder, diagnostics);
     defer builder.deinit();
     try builder.addMaterials();
     for (slice(cgltf.Node, data.nodes, data.nodes_count)) |*node| try builder.addNode(node);
     if (builder.collision_triangles.items.len == 0) return fail(diagnostics, "the map has no collision mesh", .{});
-    const map = try builder.finish();
+    var map = try builder.finish();
+    errdefer map.deinit(allocator);
     std.debug.assert(format.validate(map));
-    return map;
+    return .{ .map = map, .textures = try builder.textures.finish() };
 }
 
 /// What a node's custom properties ask of the importer.
@@ -63,7 +85,7 @@ const Properties = struct {
 };
 
 /// A render mesh's triangles that share one material, gathered from every
-/// node before they are optimised into one surface.
+/// node before they are split by cell and optimised into surfaces.
 const SurfaceSource = struct {
     vertices: std.ArrayList(format.Vertex) = .empty,
     indices: std.ArrayList(u32) = .empty,
@@ -76,22 +98,26 @@ const Builder = struct {
     diagnostics: *std.Io.Writer,
     strings: std.ArrayList(u8) = .empty,
     materials: std.ArrayList(format.Material) = .empty,
+    textures: map_textures.Collector,
     /// One per glTF material, then one for triangles without a material.
     sources: []SurfaceSource,
     collision_vertices: std.ArrayList(Vec3) = .empty,
     collision_triangles: std.ArrayList([3]u32) = .empty,
     entities: std.ArrayList(format.Entity) = .empty,
 
-    fn init(allocator: std.mem.Allocator, data: *cgltf.Data, diagnostics: *std.Io.Writer) error{OutOfMemory}!Builder {
+    fn init(allocator: std.mem.Allocator, data: *cgltf.Data, texture_folder: []const u8, diagnostics: *std.Io.Writer) error{OutOfMemory}!Builder {
+        var textures: map_textures.Collector = try .init(allocator, data, texture_folder, diagnostics);
+        errdefer textures.deinit();
         const sources = try allocator.alloc(SurfaceSource, data.materials_count + 1);
         @memset(sources, .{});
-        return .{ .allocator = allocator, .data = data, .diagnostics = diagnostics, .sources = sources };
+        return .{ .allocator = allocator, .data = data, .diagnostics = diagnostics, .textures = textures, .sources = sources };
     }
 
     fn deinit(builder: *Builder) void {
         const allocator = builder.allocator;
         builder.strings.deinit(allocator);
         builder.materials.deinit(allocator);
+        builder.textures.deinit();
         for (builder.sources) |*source| {
             source.vertices.deinit(allocator);
             source.indices.deinit(allocator);
@@ -102,8 +128,8 @@ const Builder = struct {
         builder.entities.deinit(allocator);
     }
 
-    /// Optimises each material's triangles into one surface and welds the
-    /// collision mesh.
+    /// Optimises each material's triangles in each cell into one surface
+    /// and welds the collision mesh.
     fn finish(builder: *Builder) Error!Map {
         const allocator = builder.allocator;
         var vertices: std.ArrayList(format.Vertex) = .empty;
@@ -112,18 +138,28 @@ const Builder = struct {
         defer indices.deinit(allocator);
         var surfaces: std.ArrayList(format.Surface) = .empty;
         defer surfaces.deinit(allocator);
+        var cell_vertices: std.ArrayList(format.Vertex) = .empty;
+        defer cell_vertices.deinit(allocator);
         for (builder.sources, 0..) |source, material| {
             if (source.indices.items.len == 0) continue;
-            const optimized = try gltf.optimize(format.Vertex, allocator, source.vertices.items, source.indices.items);
-            defer optimized.deinit(allocator);
-            const first_vertex = try builder.count(vertices.items.len);
-            try surfaces.append(allocator, .{
-                .first_index = try builder.count(indices.items.len),
-                .index_count = try builder.count(optimized.indices.len),
-                .material = if (material < builder.materials.items.len) @intCast(material) else format.none,
-            });
-            for (optimized.indices) |index| try indices.append(allocator, first_vertex + index);
-            try vertices.appendSlice(allocator, optimized.vertices);
+            var cells = try splitByCell(allocator, source);
+            defer {
+                for (cells.values()) |*cell| cell.deinit(allocator);
+                cells.deinit(allocator);
+            }
+            for (cells.values()) |cell_indices| {
+                try compactVertices(allocator, source.vertices.items, cell_indices.items, &cell_vertices);
+                const optimized = try gltf.optimize(format.Vertex, allocator, cell_vertices.items, cell_indices.items);
+                defer optimized.deinit(allocator);
+                const first_vertex = try builder.count(vertices.items.len);
+                try surfaces.append(allocator, .{
+                    .first_index = try builder.count(indices.items.len),
+                    .index_count = try builder.count(optimized.indices.len),
+                    .material = if (material < builder.materials.items.len) @intCast(material) else format.none,
+                });
+                for (optimized.indices) |index| try indices.append(allocator, first_vertex + index);
+                try vertices.appendSlice(allocator, optimized.vertices);
+            }
         }
         _ = try builder.count(vertices.items.len);
         _ = try builder.count(builder.collision_vertices.items.len);
@@ -157,7 +193,9 @@ const Builder = struct {
             if (material.has_pbr_metallic_roughness != 0) {
                 const pbr = material.pbr_metallic_roughness;
                 packed_material.base_color = pbr.base_color_factor;
-                packed_material.base_color_texture = try builder.string(std.mem.span(gltf.imagePath(pbr.base_color_texture) orelse ""));
+                if (try builder.textures.pathOf(pbr.base_color_texture)) |path| {
+                    packed_material.base_color_texture = try builder.string(path);
+                }
             }
             try builder.materials.append(builder.allocator, packed_material);
         }
@@ -232,6 +270,54 @@ const Builder = struct {
         }
     }
 };
+
+/// Which `cell_size` cube holds a point.
+const Cell = [3]i32;
+
+/// `source`'s triangles grouped by the cell holding their centre, as
+/// indices into `source.vertices`, in order of each cell's first triangle.
+fn splitByCell(allocator: std.mem.Allocator, source: SurfaceSource) error{OutOfMemory}!std.AutoArrayHashMapUnmanaged(Cell, std.ArrayList(u32)) {
+    var cells: std.AutoArrayHashMapUnmanaged(Cell, std.ArrayList(u32)) = .empty;
+    errdefer {
+        for (cells.values()) |*cell| cell.deinit(allocator);
+        cells.deinit(allocator);
+    }
+    const triangles = std.mem.bytesAsSlice([3]u32, std.mem.sliceAsBytes(source.indices.items));
+    for (triangles) |triangle| {
+        const v = source.vertices.items;
+        const centre = v[triangle[0]].position.add(v[triangle[1]].position).add(v[triangle[2]].position).scale(1.0 / 3.0);
+        const entry = try cells.getOrPut(allocator, cellOf(centre));
+        if (!entry.found_existing) entry.value_ptr.* = .empty;
+        try entry.value_ptr.appendSlice(allocator, &triangle);
+    }
+    return cells;
+}
+
+fn cellOf(point: Vec3) Cell {
+    return .{ cellCoordinate(point.x), cellCoordinate(point.y), cellCoordinate(point.z) };
+}
+
+fn cellCoordinate(metres: f32) i32 {
+    // Far past any real map, and safely inside i32.
+    const cell_max = 1e9;
+    return @intFromFloat(std.math.clamp(@floor(metres / cell_size), -cell_max, cell_max));
+}
+
+/// Copies the vertices `indices` use into `out`, in order of first use,
+/// and points `indices` at the copies.
+fn compactVertices(allocator: std.mem.Allocator, vertices: []const format.Vertex, indices: []u32, out: *std.ArrayList(format.Vertex)) error{OutOfMemory}!void {
+    out.clearRetainingCapacity();
+    var copies: std.AutoHashMapUnmanaged(u32, u32) = .empty;
+    defer copies.deinit(allocator);
+    for (indices) |*index| {
+        const entry = try copies.getOrPut(allocator, index.*);
+        if (!entry.found_existing) {
+            entry.value_ptr.* = @intCast(out.items.len);
+            try out.append(allocator, vertices[index.*]);
+        }
+        index.* = entry.value_ptr.*;
+    }
+}
 
 /// A mesh node's world transform, already in our frame.
 const Transform = struct {
@@ -344,9 +430,12 @@ fn unormByte(value: f32) u8 {
 
 const testing = std.testing;
 
+const test_texture_folder = "test_map";
+
 /// A glTF whose one mesh is a triangle facing +Z, `(0,0,0) (1,0,0) (0,1,0)`,
-/// coloured linear `(0.2, 0, 1)`, with `nodes` as its node list.
-fn testGltf(allocator: std.mem.Allocator, nodes: []const u8) ![]u8 {
+/// coloured linear `(0.2, 0, 1)`, with `nodes` as its node list. Non-empty
+/// `images` (a JSON list) gives its material a base colour texture of the first.
+fn testGltf(allocator: std.mem.Allocator, nodes: []const u8, images: []const u8) ![]u8 {
     var buffer: std.Io.Writer.Allocating = .init(allocator);
     defer buffer.deinit();
     const w = &buffer.writer;
@@ -366,6 +455,8 @@ fn testGltf(allocator: std.mem.Allocator, nodes: []const u8) ![]u8 {
     defer allocator.free(base64);
     _ = encoder.encode(base64, bin);
 
+    const texture = if (images.len == 0) "" else ",\"baseColorTexture\":{\"index\":0}";
+    const textures = if (images.len == 0) "" else "\"textures\":[{\"source\":0}],\"images\":";
     return std.fmt.allocPrint(allocator,
         \\{{"asset":{{"version":"2.0"}},
         \\"buffers":[{{"byteLength":{d},"uri":"data:application/octet-stream;base64,{s}"}}],
@@ -375,19 +466,22 @@ fn testGltf(allocator: std.mem.Allocator, nodes: []const u8) ![]u8 {
         \\ {{"bufferView":0,"byteOffset":36,"componentType":5126,"count":3,"type":"VEC3"}},
         \\ {{"bufferView":0,"byteOffset":72,"componentType":5126,"count":3,"type":"VEC3"}},
         \\ {{"bufferView":0,"byteOffset":108,"componentType":5123,"count":3,"type":"SCALAR"}}],
-        \\"materials":[{{"name":"paint","pbrMetallicRoughness":{{"baseColorFactor":[1,0.5,0.25,1]}}}}],
+        \\"materials":[{{"name":"paint","pbrMetallicRoughness":{{"baseColorFactor":[1,0.5,0.25,1]{s}}}}}],
         \\"meshes":[{{"name":"tri","primitives":[{{"attributes":{{"POSITION":0,"NORMAL":1,"COLOR_0":2}},"indices":3,"material":0}}]}}],
+        \\{s}{s}{s}
         \\"nodes":[{s}]}}
-    , .{ bin.len, base64, bin.len, nodes });
+    , .{ bin.len, base64, bin.len, texture, textures, images, if (images.len == 0) "" else ",", nodes });
 }
 
 fn importTestMap(nodes: []const u8, diagnostics: *std.Io.Writer.Allocating) !Map {
-    const text = try testGltf(testing.allocator, nodes);
+    const text = try testGltf(testing.allocator, nodes, "");
     defer testing.allocator.free(text);
-    return importBytes(testing.allocator, text, &diagnostics.writer) catch |err| {
+    const imported = importBytes(testing.allocator, text, test_texture_folder, &diagnostics.writer) catch |err| {
         std.debug.print("{s}", .{diagnostics.written()});
         return err;
     };
+    map_textures.free(testing.allocator, imported.textures);
+    return imported.map;
 }
 
 /// Fails unless every triangle of `map`'s render mesh winds to face its vertices' normal.
@@ -528,9 +622,9 @@ test "misused custom properties are refused or warned about" {
         \\{"name":"spawn","extras":{"class":7}},{"name":"floor","mesh":0}
     }) |nodes| {
         diagnostics.clearRetainingCapacity();
-        const text = try testGltf(testing.allocator, nodes);
+        const text = try testGltf(testing.allocator, nodes, "");
         defer testing.allocator.free(text);
-        try testing.expectError(error.InvalidGltf, importBytes(testing.allocator, text, &diagnostics.writer));
+        try testing.expectError(error.InvalidGltf, importBytes(testing.allocator, text, test_texture_folder, &diagnostics.writer));
         try testing.expect(std.mem.indexOf(u8, diagnostics.written(), "must be") != null);
     }
 }
@@ -538,11 +632,11 @@ test "misused custom properties are refused or warned about" {
 test "a map without collision is refused" {
     const text = try testGltf(testing.allocator,
         \\{"name":"grass","mesh":0,"extras":{"no_collision":true}}
-    );
+    , "");
     defer testing.allocator.free(text);
     var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
     defer diagnostics.deinit();
-    try testing.expectError(error.InvalidGltf, importBytes(testing.allocator, text, &diagnostics.writer));
+    try testing.expectError(error.InvalidGltf, importBytes(testing.allocator, text, test_texture_folder, &diagnostics.writer));
 }
 
 test "an imported map encodes and decodes" {
@@ -558,4 +652,61 @@ test "an imported map encodes and decodes" {
     defer decoded.deinit(testing.allocator);
     try testing.expectEqual(map.vertices.len, decoded.vertices.len);
     try testing.expectEqual(1, decoded.entities.len);
+}
+
+test "triangles are split into surfaces by cell, none lost or repeated" {
+    var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer diagnostics.deinit();
+    // After reflection a and b lie in X -3 to 0, one cell; c in -21 to -20,
+    // the next; d spans -16.8 to -15.8, across the border at -16, with its
+    // centre in c's cell.
+    var map = try importTestMap(
+        \\{"name":"a","mesh":0},{"name":"b","mesh":0,"translation":[2,0,0]},
+        \\{"name":"c","mesh":0,"translation":[20,0,0]},{"name":"d","mesh":0,"translation":[15.8,0,0]}
+    , &diagnostics);
+    defer map.deinit(testing.allocator);
+    try testing.expectEqual(2, map.surfaces.len);
+    try testing.expectEqual(12, map.indices.len);
+    var first: usize = 0;
+    for (map.surfaces) |surface| {
+        try testing.expectEqual(first, surface.first_index);
+        try testing.expectEqual(6, surface.index_count);
+        try testing.expectEqual(0, surface.material);
+        const near_origin = map.vertices[map.indices[first]].position.x >= -3;
+        for (map.indices[first..][0..surface.index_count]) |index| {
+            const x = map.vertices[index].position.x;
+            try testing.expect(if (near_origin) x >= -3 else (x <= -15.8 + 1e-5 and x >= -21));
+        }
+        first += surface.index_count;
+    }
+    try expectFacesOut(map);
+}
+
+test "a material's embedded or file image becomes a texture in the map's folder" {
+    for ([_]struct { images: []const u8, source: map_textures.Source }{
+        .{ .images = "[{\"name\":\"Brick wall\",\"bufferView\":0,\"mimeType\":\"image/png\"}]", .source = .{ .embedded = "" } },
+        .{ .images = "[{\"uri\":\"tex/My%20Floor.png\"}]", .source = .{ .file = "tex/My Floor.png" } },
+    }) |case| {
+        const text = try testGltf(testing.allocator,
+            \\{"name":"tri","mesh":0}
+        , case.images);
+        defer testing.allocator.free(text);
+        var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer diagnostics.deinit();
+        var imported = try importBytes(testing.allocator, text, test_texture_folder, &diagnostics.writer);
+        defer imported.deinit(testing.allocator);
+        try testing.expectEqual(1, imported.textures.len);
+        const texture = imported.textures[0];
+        try testing.expectEqualStrings(texture.path, imported.map.string(imported.map.materials[0].base_color_texture));
+        switch (case.source) {
+            .embedded => {
+                try testing.expectEqualStrings("test_map/Brick_wall.ktx2", texture.path);
+                try testing.expect(texture.source.embedded.len > 0);
+            },
+            .file => |file| {
+                try testing.expectEqualStrings("test_map/My_Floor.ktx2", texture.path);
+                try testing.expectEqualStrings(file, texture.source.file);
+            },
+        }
+    }
 }

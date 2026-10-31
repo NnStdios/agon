@@ -15,7 +15,7 @@ const Quat = math.Quat;
 pub const magic = "AGMP".*;
 
 /// Bumped whenever the layout changes; `decode` refuses any other version.
-pub const version: u16 = 1;
+pub const version: u16 = 2;
 
 /// File extension of packed maps.
 pub const extension = ".agmap";
@@ -50,7 +50,8 @@ pub const Material = extern struct {
     name: Str = .empty,
     /// Linear RGBA multiplier.
     base_color: [4]f32 = @splat(1),
-    /// The source image's path, empty when untextured.
+    /// The KTX2 texture's path relative to the map file's folder, empty
+    /// when untextured.
     base_color_texture: Str = .empty,
 };
 

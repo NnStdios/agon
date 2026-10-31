@@ -2,6 +2,8 @@
 //! of all of them, and a texture's handle index is its slot in that array,
 //! so shaders pick a texture by index and nothing rebinds per texture.
 //! Slot 0 is always a 1x1 white texture, which solid quads sample.
+//! Two samplers sit beside the array: one clamping for 2D, one repeating
+//! with anisotropic filtering for the world.
 //! Uploads are recorded into the next frame (`record`), and a destroyed
 //! texture is freed once no frame in flight can still sample it (`collect`),
 //! so nothing here waits for the GPU.
@@ -48,12 +50,17 @@ const Slots = zpool.Pool(Texture.index_bits, Texture.generation_bits, Texture, S
 const textures_binding = 0;
 /// The sampler binding in the set; must match `shaders/quad.slang`.
 const sampler_binding = 1;
+/// The repeating sampler's binding in the set; must match `shaders/world.slang`.
+const repeat_sampler_binding = 2;
+/// The most anisotropic filtering used; GPUs cap it at 16 anyway.
+const anisotropy_max = 16;
 
 slots: Slots,
 uploads: UploadQueue,
 /// Destroyed textures not freed yet, so `collect` skips its scan when none are.
 dying_count: u32 = 0,
 sampler: vk.Sampler,
+repeat_sampler: vk.Sampler,
 set_layout: vk.DescriptorSetLayout,
 descriptor_pool: vk.DescriptorPool,
 /// Bound once per frame; every texture is in it.
@@ -69,30 +76,17 @@ pub fn init(gpa: std.mem.Allocator, context: *const Context, allocator: *GpuAllo
     var uploads: UploadQueue = .init(gpa);
     errdefer uploads.deinit(context, allocator);
 
-    const sampler = vkd.createSampler(&.{
-        .mag_filter = .linear,
-        .min_filter = .linear,
-        .mipmap_mode = .linear,
-        .address_mode_u = .clamp_to_edge,
-        .address_mode_v = .clamp_to_edge,
-        .address_mode_w = .clamp_to_edge,
-        .mip_lod_bias = 0,
-        .anisotropy_enable = .false,
-        .max_anisotropy = 1,
-        .compare_enable = .false,
-        .compare_op = .always,
-        .min_lod = 0,
-        .max_lod = vk.LOD_CLAMP_NONE,
-        .border_color = .float_transparent_black,
-        .unnormalized_coordinates = .false,
-    }, null) catch |err| return failed("creating the texture sampler", err);
+    const sampler = try createSampler(vkd, .clamp_to_edge, 1);
     errdefer vkd.destroySampler(sampler, null);
+    const anisotropy = @min(anisotropy_max, context.gpu.properties.limits.max_sampler_anisotropy);
+    const repeat_sampler = try createSampler(vkd, .repeat, anisotropy);
+    errdefer vkd.destroySampler(repeat_sampler, null);
 
-    const set_layout = try createSetLayout(vkd, &sampler);
+    const set_layout = try createSetLayout(vkd, &sampler, &repeat_sampler);
     errdefer vkd.destroyDescriptorSetLayout(set_layout, null);
     const pool_sizes = [_]vk.DescriptorPoolSize{
         .{ .type = .sampled_image, .descriptor_count = Texture.max_count },
-        .{ .type = .sampler, .descriptor_count = 1 },
+        .{ .type = .sampler, .descriptor_count = 2 },
     };
     const descriptor_pool = vkd.createDescriptorPool(&.{
         .flags = .{ .update_after_bind = true },
@@ -112,6 +106,7 @@ pub fn init(gpa: std.mem.Allocator, context: *const Context, allocator: *GpuAllo
         .slots = slots,
         .uploads = uploads,
         .sampler = sampler,
+        .repeat_sampler = repeat_sampler,
         .set_layout = set_layout,
         .descriptor_pool = descriptor_pool,
         .set = set,
@@ -130,7 +125,7 @@ pub fn init(gpa: std.mem.Allocator, context: *const Context, allocator: *GpuAllo
 }
 
 /// Destroys every texture, dying ones included, then the descriptor set,
-/// sampler, and upload queue. The GPU must be idle.
+/// samplers, and upload queue. The GPU must be idle.
 pub fn deinit(textures: *Textures, context: *const Context, allocator: *GpuAllocator) void {
     const vkd = context.device.api();
     var live = textures.slots.liveHandles();
@@ -139,6 +134,7 @@ pub fn deinit(textures: *Textures, context: *const Context, allocator: *GpuAlloc
     vkd.destroyDescriptorPool(textures.descriptor_pool, null);
     vkd.destroyDescriptorSetLayout(textures.set_layout, null);
     vkd.destroySampler(textures.sampler, null);
+    vkd.destroySampler(textures.repeat_sampler, null);
     textures.uploads.deinit(context, allocator);
 }
 
@@ -298,7 +294,28 @@ fn writeDescriptor(textures: *const Textures, vkd: vk.DeviceProxy, index: u32, v
     }}, null);
 }
 
-fn createSetLayout(vkd: vk.DeviceProxy, sampler: *const vk.Sampler) Error!vk.DescriptorSetLayout {
+/// A trilinear sampler, anisotropic when `anisotropy` is over 1.
+fn createSampler(vkd: vk.DeviceProxy, address_mode: vk.SamplerAddressMode, anisotropy: f32) Error!vk.Sampler {
+    return vkd.createSampler(&.{
+        .mag_filter = .linear,
+        .min_filter = .linear,
+        .mipmap_mode = .linear,
+        .address_mode_u = address_mode,
+        .address_mode_v = address_mode,
+        .address_mode_w = address_mode,
+        .mip_lod_bias = 0,
+        .anisotropy_enable = if (anisotropy > 1) .true else .false,
+        .max_anisotropy = anisotropy,
+        .compare_enable = .false,
+        .compare_op = .always,
+        .min_lod = 0,
+        .max_lod = vk.LOD_CLAMP_NONE,
+        .border_color = .float_transparent_black,
+        .unnormalized_coordinates = .false,
+    }, null) catch |err| return failed("creating a texture sampler", err);
+}
+
+fn createSetLayout(vkd: vk.DeviceProxy, sampler: *const vk.Sampler, repeat_sampler: *const vk.Sampler) Error!vk.DescriptorSetLayout {
     const bindings = [_]vk.DescriptorSetLayoutBinding{
         .{
             .binding = textures_binding,
@@ -313,11 +330,19 @@ fn createSetLayout(vkd: vk.DeviceProxy, sampler: *const vk.Sampler) Error!vk.Des
             .stage_flags = .{ .fragment = true },
             .p_immutable_samplers = @ptrCast(sampler),
         },
+        .{
+            .binding = repeat_sampler_binding,
+            .descriptor_type = .sampler,
+            .descriptor_count = 1,
+            .stage_flags = .{ .fragment = true },
+            .p_immutable_samplers = @ptrCast(repeat_sampler),
+        },
     };
     // Slots are written while frames that sample other slots are in flight,
     // and slots never written are never sampled.
     const binding_flags = [_]vk.DescriptorBindingFlags{
         .{ .update_after_bind = true, .update_unused_while_pending = true, .partially_bound = true },
+        .{},
         .{},
     };
     const flags_info: vk.DescriptorSetLayoutBindingFlagsCreateInfo = .{

@@ -16,6 +16,8 @@ pub const Texture = @import("Texture.zig");
 pub const Mesh = @import("Mesh.zig");
 /// KTX2 textures from `assetc`, transcoded to BC7 on any thread.
 pub const ktx2 = @import("ktx2.zig");
+/// What a camera sees, for culling boxes.
+pub const Frustum = @import("Frustum.zig");
 /// Content size and scale modes: how the game's content maps onto the window.
 pub const scaling = @import("scaling.zig");
 
@@ -32,10 +34,12 @@ test {
     _ = &Texture;
     _ = &Mesh;
     _ = @import("vulkan/Meshes.zig");
+    _ = @import("vulkan/WorldPass.zig");
     _ = @import("vulkan/BufferUploads.zig");
     _ = @import("Batcher2d.zig");
     _ = &scaling;
     _ = &ktx2;
+    _ = &Frustum;
 }
 
 test "zpool compiles on this Zig version" {

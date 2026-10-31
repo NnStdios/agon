@@ -1,7 +1,7 @@
 //! GPU selection: the first discrete GPU (else integrated, else any) that
 //! has Vulkan 1.3, dynamic rendering, synchronization2, bindless textures,
-//! buffer device addresses, BC textures, swapchains, and queues for graphics
-//! and presenting.
+//! buffer device addresses, BC textures, anisotropic filtering, swapchains,
+//! and queues for graphics and presenting.
 
 const std = @import("std");
 const core = @import("core");
@@ -34,6 +34,8 @@ pub const Candidate = struct {
     buffer_device_address: bool,
     /// BC1-7 textures, which every desktop GPU has.
     texture_compression_bc: bool,
+    /// Anisotropic texture filtering, which every desktop GPU has.
+    sampler_anisotropy: bool,
     swapchain: bool,
     families: []const Family,
 
@@ -52,6 +54,7 @@ pub const Rejection = enum {
     no_bindless,
     no_buffer_device_address,
     no_texture_compression_bc,
+    no_sampler_anisotropy,
     no_swapchain,
     no_graphics_queue,
     no_present_queue,
@@ -65,6 +68,7 @@ pub const Rejection = enum {
             .no_bindless => "no descriptor indexing for bindless textures",
             .no_buffer_device_address => "no buffer device addresses",
             .no_texture_compression_bc => "no BC texture compression",
+            .no_sampler_anisotropy => "no anisotropic filtering",
             .no_swapchain => "no VK_KHR_swapchain",
             .no_graphics_queue => "no graphics queue",
             .no_present_queue => "no queue can present to the window",
@@ -131,6 +135,7 @@ pub fn evaluate(candidate: Candidate) Verdict {
     if (!candidate.bindless) return .{ .rejected = .no_bindless };
     if (!candidate.buffer_device_address) return .{ .rejected = .no_buffer_device_address };
     if (!candidate.texture_compression_bc) return .{ .rejected = .no_texture_compression_bc };
+    if (!candidate.sampler_anisotropy) return .{ .rejected = .no_sampler_anisotropy };
     if (!candidate.swapchain) return .{ .rejected = .no_swapchain };
 
     var graphics: ?u32 = null;
@@ -204,6 +209,7 @@ fn describe(
         .bindless = hasBindless(descriptor_indexing),
         .buffer_device_address = buffer_device_address.buffer_device_address == .true,
         .texture_compression_bc = features.features.texture_compression_bc == .true,
+        .sampler_anisotropy = features.features.sampler_anisotropy == .true,
         .swapchain = swapchain,
         .families = families,
     };
@@ -245,6 +251,7 @@ fn testCandidate(kind: vk.PhysicalDeviceType, families: []const Candidate.Family
         .bindless = true,
         .buffer_device_address = true,
         .texture_compression_bc = true,
+        .sampler_anisotropy = true,
         .swapchain = true,
         .families = families,
     };

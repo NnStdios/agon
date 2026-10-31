@@ -23,6 +23,8 @@ const RenderTarget = @import("RenderTarget.zig");
 const DepthBuffer = @import("DepthBuffer.zig");
 const Meshes = @import("Meshes.zig");
 const MeshPass = @import("MeshPass.zig");
+const WorldPass = @import("WorldPass.zig");
+const Frustum = @import("../Frustum.zig");
 const barrier = @import("barrier.zig");
 const Batcher2d = @import("../Batcher2d.zig");
 const DrawList = @import("../DrawList.zig");
@@ -74,6 +76,7 @@ gpu_allocator: GpuAllocator,
 textures: Textures,
 meshes: Meshes,
 mesh_pass: MeshPass = .{},
+world_pass: WorldPass = .{},
 batcher: Batcher2d,
 /// One per frame in flight, so the CPU never writes vertices the GPU is still reading.
 vertex_buffers: [FrameSync.frames_in_flight]DynamicBuffer = @splat(.init(.{ .vertex_buffer = true })),
@@ -143,6 +146,7 @@ pub fn destroy(backend: *Backend) void {
     if (backend.storage.dir) |dir| backend.pipeline_cache.save(backend.gpa, backend.storage.io, device, dir);
     if (backend.quad_pipeline) |*pipeline| pipeline.deinit(device);
     backend.mesh_pass.deinit(context, &backend.gpu_allocator);
+    backend.world_pass.deinit(device);
     if (backend.depth) |*depth| depth.deinit(context, &backend.gpu_allocator);
     if (backend.target) |*target| target.deinit(context, &backend.gpu_allocator);
     for (&backend.vertex_buffers) |*buffer| buffer.deinit(context, &backend.gpu_allocator);
@@ -358,16 +362,27 @@ fn readyTarget(backend: *Backend, extent: vk.Extent2D, format: vk.Format) DrawEr
 const Prepared = struct {
     list: *const DrawList,
     vertex_buffer: vk.Buffer,
-    /// The scene constants' device address; null when the list has no camera.
-    scene: ?vk.DeviceAddress,
+    /// Null when the list has no camera.
+    scene: ?Scene,
+};
+
+/// The camera's view of one frame's 3D scene.
+const Scene = struct {
+    /// The scene constants' device address.
+    constants: vk.DeviceAddress,
+    frustum: Frustum,
 };
 
 /// Writes the scene constants for `list`'s camera into this frame's buffer,
 /// which the GPU must be done with; null when there is no camera.
-fn prepareScene(backend: *Backend, list: *const DrawList, content: scaling.Size) DrawError!?vk.DeviceAddress {
+fn prepareScene(backend: *Backend, list: *const DrawList, content: scaling.Size) DrawError!?Scene {
     const camera = list.camera orelse return null;
     const aspect = @as(f32, @floatFromInt(content.width)) / @as(f32, @floatFromInt(content.height));
-    return try backend.mesh_pass.prepare(backend.context, &backend.gpu_allocator, backend.frames.index, camera, aspect);
+    const view_projection = camera.view.mul(.perspective(camera.fov_y, aspect, camera.near));
+    return .{
+        .constants = try backend.mesh_pass.prepare(backend.context, &backend.gpu_allocator, backend.frames.index, view_projection),
+        .frustum = .fromViewProjection(view_projection),
+    };
 }
 
 /// Makes the depth buffer match `extent`, rebuilding it after a GPU wait
@@ -423,6 +438,7 @@ fn rebuildSwapchain(backend: *Backend, extent: vk.Extent2D) DrawError!void {
     backend.blit_filter = if (fresh.transfer_dst) RenderTarget.blitFilter(context, fresh.format) else null;
     try backend.matchPipelines(fresh.format);
     try backend.mesh_pass.matchFormat(&context.device, backend.pipeline_cache.handle, fresh.format);
+    try backend.world_pass.matchFormat(&context.device, backend.pipeline_cache.handle, fresh.format, backend.textures.set_layout);
 }
 
 /// (Re)builds the pipelines when there are none yet or the swapchain format changed.
@@ -668,7 +684,11 @@ fn recordScene(backend: *Backend, command_buffer: vk.CommandBuffer, prepared: Pr
         .min_depth = 0,
         .max_depth = 1,
     };
-    backend.mesh_pass.record(backend.context.device.api(), command_buffer, &backend.meshes, prepared.list, scene, viewport, rect2d(dst));
+    const vkd = backend.context.device.api();
+    if (prepared.list.world) |world| {
+        backend.world_pass.record(vkd, command_buffer, &backend.meshes, &backend.textures, world, scene.constants, scene.frustum, viewport, rect2d(dst));
+    }
+    backend.mesh_pass.record(vkd, command_buffer, &backend.meshes, prepared.list, scene.constants, viewport, rect2d(dst));
 }
 
 /// Records the batched quads with `placed.src` (content pixels) spread over

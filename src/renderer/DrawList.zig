@@ -4,7 +4,9 @@
 //! frames allocate nothing.
 
 const std = @import("std");
-const Mat4 = @import("core").math.Mat4;
+const math = @import("core").math;
+const Aabb = math.Aabb;
+const Mat4 = math.Mat4;
 const Mesh = @import("Mesh.zig");
 const Texture = @import("Texture.zig");
 
@@ -95,9 +97,34 @@ pub const MeshDraw = struct {
     transform: Mat4 = .identity,
 };
 
+/// The static world: one mesh in world space, drawn in surfaces, each
+/// with its own material, and skipped when outside the view.
+pub const World = struct {
+    mesh: Mesh,
+    /// Must stay alive until the list is drawn.
+    surfaces: []const Surface,
+
+    /// Triangles of `mesh` drawn with one material.
+    pub const Surface = struct {
+        /// The mesh's indices `first_index..first_index + index_count`, a
+        /// whole number of triangles inside the mesh.
+        first_index: u32,
+        index_count: u32,
+        /// World-space box holding every triangle; used for culling.
+        bounds: Aabb,
+        /// Sampled with the mesh's `uv`, repeating; null is untextured,
+        /// shown plain with a 1 m grid.
+        texture: ?Texture = null,
+        /// Multiplies the texture and the vertex colours.
+        color: Color = .{ 1, 1, 1, 1 },
+    };
+};
+
 gpa: std.mem.Allocator,
-/// Null draws no 3D scene, and `meshes` is ignored.
+/// Null draws no 3D scene, and `world` and `meshes` are ignored.
 camera: ?Camera = null,
+/// Drawn in the 3D scene with `meshes`; nothing when null.
+world: ?World = null,
 /// The 3D scene, depth-tested, so their order does not matter.
 meshes: std.ArrayList(MeshDraw) = .empty,
 /// The colour the window is cleared to before anything is drawn.
@@ -119,10 +146,11 @@ pub fn deinit(list: *DrawList) void {
 }
 
 /// Empties the list for a new frame cleared to `clear_color`, with no
-/// camera, keeping its memory.
+/// camera or world, keeping its memory.
 pub fn reset(list: *DrawList, clear_color: Color) void {
     list.clear_color = clear_color;
     list.camera = null;
+    list.world = null;
     list.clip = null;
     list.quads.clearRetainingCapacity();
     list.meshes.clearRetainingCapacity();

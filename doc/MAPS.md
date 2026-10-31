@@ -7,9 +7,9 @@ Maps are made in Blender with nothing but its built-in tools: no add-ons. Everyt
 1. Build the map in Blender and save the `.blend` as `maps/<name>.blend`.
 2. Export it with **File > Export > glTF 2.0** as `maps/<name>.glb`, beside the `.blend` (settings below).
 3. List `maps/<name>.glb` in `map_sources` in `build.zig` once.
-4. `zig build` converts it with `assetc map` into `zig-out/data/maps/<name>.agmap`, printing any warnings, and the game loads it as the map `<name>`.
+4. `zig build` converts it with `assetc map` into `zig-out/data/maps/<name>.agmap`, and the textures it uses into `zig-out/data/maps/<name>/`, printing any warnings, and the game loads it as the map `<name>`.
 
-Commit both the `.blend` (what you edit) and the `.glb` (what the build reads), so building never needs Blender. Re-export after every edit. To convert by hand: `assetc map maps/<name>.glb out.agmap`.
+Commit both the `.blend` (what you edit) and the `.glb` (what the build reads), so building never needs Blender. Re-export after every edit. To convert by hand: `assetc map maps/<name>.glb <output folder>`.
 
 ### Export settings
 
@@ -23,6 +23,7 @@ Start from the exporter's defaults and check these:
 | Data > Mesh > Apply Modifiers | on | The game sees what the viewport shows. |
 | Data > Mesh > Normals | on (default) | Lighting and winding need them. |
 | Data > Mesh > Vertex Colors > Use Vertex Color | Material (default) or Active | Exports the colour attribute. |
+| Data > Mesh > UVs | on (default) | Textures need them. |
 | Data > Compression, Data > Meshopt Compression | off (default) | Compressed meshes are not supported. |
 
 ## Axes and scale
@@ -37,7 +38,11 @@ Faces are one-sided for both drawing and collision, so normals must point out of
 
 ### Colours and materials
 
-Until the world renderer arrives, the game draws a map in its vertex colours: add a **Color Attribute** to a mesh and feed it into the material's Base Color through a **Color Attribute** node (what Blender's Vertex Paint mode shows). Each material's name, base colour, and base colour image are kept for the world renderer.
+A surface's colour is its material's base colour times its base colour image times its vertex colours, each optional.
+
+- **Image:** add an **Image Texture** node (PNG or JPEG) and feed it into the Principled BSDF's Base Color. The GLB embeds the image; the build converts it to `<name>/<image name>.ktx2` (characters other than letters, digits, `-`, `_`, and `.` become `_`), so two images in one map need different names. Textures repeat, so UVs may run past 0..1; give every textured mesh a UV map.
+- **Vertex colours:** add a **Color Attribute** to a mesh and feed it into Base Color through a **Color Attribute** node (what Blender's Vertex Paint mode shows). To use both, join them with a **Mix** node (Color, Multiply, factor 1): the exporter writes that as the image with vertex colours.
+- Untextured surfaces show a 1 m grid, for judging distance and speed.
 
 ### Collision properties
 

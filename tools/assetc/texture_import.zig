@@ -40,13 +40,30 @@ pub const Error = error{
 pub fn importFile(allocator: std.mem.Allocator, io: std.Io, path: [:0]const u8, options: Options, diagnostics: *std.Io.Writer) (Error || error{ImageLoadFailed})![]u8 {
     zstbi.init(io, allocator);
     defer zstbi.deinit();
-    var image = zstbi.Image.loadFromFile(path, 4) catch {
+    const image = zstbi.Image.loadFromFile(path, 4) catch {
         diagnostics.print("{s}: not a PNG or JPEG zstbi can decode\n", .{path}) catch {};
         return error.ImageLoadFailed;
     };
+    return convertImage(allocator, image, path, options, diagnostics);
+}
+
+/// Like `importFile`, for an encoded PNG or JPEG in memory; `name` is for messages.
+pub fn importBytes(allocator: std.mem.Allocator, io: std.Io, bytes: []const u8, name: []const u8, options: Options, diagnostics: *std.Io.Writer) (Error || error{ImageLoadFailed})![]u8 {
+    zstbi.init(io, allocator);
+    defer zstbi.deinit();
+    const image = zstbi.Image.loadFromMemory(bytes, 4) catch {
+        diagnostics.print("{s}: not a PNG or JPEG zstbi can decode\n", .{name}) catch {};
+        return error.ImageLoadFailed;
+    };
+    return convertImage(allocator, image, name, options, diagnostics);
+}
+
+/// Converts and frees `image`, decoded as RGBA.
+fn convertImage(allocator: std.mem.Allocator, decoded: zstbi.Image, name: []const u8, options: Options, diagnostics: *std.Io.Writer) Error![]u8 {
+    var image = decoded;
     defer image.deinit();
     if (image.is_hdr or image.bytes_per_component != 1) {
-        diagnostics.print("{s}: HDR and 16-bit images are not supported\n", .{path}) catch {};
+        diagnostics.print("{s}: HDR and 16-bit images are not supported\n", .{name}) catch {};
         return error.UnsupportedImage;
     }
     return convert(allocator, image.data, image.width, image.height, options);

@@ -24,7 +24,7 @@ const Mat4 = core.math.Mat4;
 /// GPU is done with them. Main thread only.
 pub const MeshPass = @This();
 
-/// Must match `Scene` in `shaders/mesh.slang`.
+/// Must match `Scene` in `shaders/scene.slang`.
 const Scene = extern struct {
     view_projection: Mat4,
 };
@@ -70,13 +70,13 @@ pub fn matchFormat(pass: *MeshPass, device: *const Device, cache: vk.PipelineCac
     pass.pipeline = fresh;
 }
 
-/// Writes `camera`'s scene constants, for content `aspect` (width over
-/// height) wide, into frame `frame_index`'s buffer, which the GPU must be
-/// done with, and returns its device address.
-pub fn prepare(pass: *MeshPass, context: *const Context, allocator: *GpuAllocator, frame_index: usize, camera: DrawList.Camera, aspect: f32) DynamicBuffer.Error!vk.DeviceAddress {
+/// Writes the scene constants for `view_projection` (world to clip space)
+/// into frame `frame_index`'s buffer, which the GPU must be done with, and
+/// returns its device address.
+pub fn prepare(pass: *MeshPass, context: *const Context, allocator: *GpuAllocator, frame_index: usize, view_projection: Mat4) DynamicBuffer.Error!vk.DeviceAddress {
     const buffer = &pass.scenes[frame_index];
     const mapped = try buffer.reserve(context, allocator, @sizeOf(Scene));
-    const scene: Scene = .{ .view_projection = camera.view.mul(.perspective(camera.fov_y, aspect, camera.near)) };
+    const scene: Scene = .{ .view_projection = view_projection };
     @memcpy(mapped[0..@sizeOf(Scene)], std.mem.asBytes(&scene));
     return context.device.api().getBufferDeviceAddress(&.{ .buffer = buffer.handle });
 }

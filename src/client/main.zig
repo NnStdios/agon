@@ -22,7 +22,7 @@ const Settings = @import("menu/Settings.zig");
 const settings_tabs = @import("menu/settings_tabs.zig");
 const console_keys = @import("console_keys.zig");
 const user_config = @import("user_config.zig");
-const TextureLoader = @import("TextureLoader.zig");
+const MapView = @import("MapView.zig");
 
 // The client wires every layer; keep each root in the compilation so a layer
 // is never silently pruned (which would also drop its link requirements).
@@ -150,8 +150,12 @@ pub fn main(init: std.process.Init) u8 {
     };
     defer map.deinit();
     const spawn = map.spawn();
-    const map_mesh = createMapMesh(gpa, &gfx, map.data) catch return 1;
-    defer gfx.destroyMesh(map_mesh);
+    var map_view: MapView = undefined;
+    map_view.init(gpa, io, &vfs, &gfx, map.data) catch |err| {
+        core.log.err(.client, "drawing the map failed: {t}", .{err});
+        return 1;
+    };
+    defer map_view.deinit(&gfx);
     const player_mesh = player_model.createMesh(&gfx) catch return 1;
     defer gfx.destroyMesh(player_mesh);
     const test_model = model_mesh.load(gpa, &gfx, &vfs, test_model_path) catch null;
@@ -272,7 +276,8 @@ pub fn main(init: std.process.Init) u8 {
         console.update(dt) catch return outOfMemory();
         draw_list.reset(clear_color);
         draw_list.camera = camera.view(eyePosition(&session, spawn.position, step.alpha));
-        draw_list.drawMesh(map_mesh, .identity) catch return outOfMemory();
+        map_view.update(&gfx);
+        draw_list.world = map_view.world();
         if (test_model) |mesh| draw_list.drawMesh(mesh, .fromTranslation(test_model_position)) catch return outOfMemory();
         drawOtherPlayers(&draw_list, &session, player_mesh) catch return outOfMemory();
         glyphs.beginFrame();
@@ -374,14 +379,6 @@ fn sessionParams(cvars: *const core.CvarRegistry) net.ServerSession.Params {
         .input_lead = net.net_cvars.inputLeadParams(cvars) catch unreachable,
         .interpolation = net.net_cvars.interpolationParams(cvars) catch unreachable,
     };
-}
-
-/// Uploads the map's render mesh as one mesh coloured by its vertices.
-fn createMapMesh(gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: core.map_format.Map) !renderer.Mesh {
-    const vertices = try gpa.alloc(renderer.Mesh.Vertex, map.vertices.len);
-    defer gpa.free(vertices);
-    for (map.vertices, vertices) |from, *to| to.* = .{ .position = from.position, .color = from.color, .normal = from.normal };
-    return gfx.createMesh(.{ .vertices = vertices, .indices = map.indices, .name = "map" });
 }
 
 /// Mounts the game tree at "/", the built data over it so converted assets
@@ -694,7 +691,8 @@ test {
     _ = settings_tabs;
     _ = @import("menu/cvar_row.zig");
     _ = user_config;
-    _ = TextureLoader;
+    _ = MapView;
+    _ = @import("TextureLoader.zig");
 }
 
 test "the window opens in the saved mode and size, and keeps defaults for bad or missing values" {

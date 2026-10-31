@@ -497,7 +497,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: add BC7 formats to `Texture.Format`, replace the client's zstbi PNG loading (`loadPngTexture` in `src/client/main.zig`) with KTX2 loading, and drop zstbi from the client module in `build.zig`. JPEG XL sources are deferred (see `ROADMAP.md`); keep the importer interface open for a later decoder.
   - Done when: a PNG source becomes KTX2 and displays in-game.
 
-- [ ] **7.5 World rendering: static pass** `PLAN FIRST`
+- [x] **7.5 World rendering: static pass** `PLAN FIRST`
   - Files: `src/renderer/WorldPass.zig`, `src/renderer/Frustum.zig`.
   - Do: render the static world mesh with textures, frustum culling, and chunking if the map needs it.
   - Do: draw the map's `map_format` surfaces with their materials, replacing `createMapMesh` in `src/client/main.zig`.
@@ -507,6 +507,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 - [ ] **7.6 World rendering: lightmaps**
   - Files: `src/renderer/Lightmap.zig`, shader updates, `tools/assetc` lightmap packing.
   - Do: a lightmap atlas from the map pipeline, sampled in the world shader.
+  - Do: make image files a map references (glTF Separate exports) build inputs of its `assetc map` run, e.g. with a dependency file like `tools/shaderc` writes, so editing one reconverts the map; embedded GLB images already are.
   - Done when: a map with baked lighting renders with lightmaps applied.
 
 - [ ] **7.7 Dynamic lights**

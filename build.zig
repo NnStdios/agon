@@ -27,14 +27,16 @@ const layers = [_]LayerSpec{
 /// Every shader in `shaders/`, by file name without `.slang`. Each one is
 /// compiled to SPIR-V at build time and reaches the renderer as
 /// `@import("shaders").<name>`.
-const shader_names = [_][]const u8{ "quad", "mesh" };
+const shader_names = [_][]const u8{ "quad", "mesh", "world" };
 
 /// Every source model, converted by `assetc` at build time and installed
 /// under `built_data_dir` at the same path with the packed extension.
 const model_sources = [_][]const u8{"assets/dev/test_model.glb"};
 
 /// Every source map, converted and installed like `model_sources`
-/// (`maps/test_level.glb` -> `data/maps/test_level.agmap`).
+/// (`maps/test_level.glb` -> `data/maps/test_level.agmap`), with the
+/// textures its materials use in a folder named after it
+/// (`data/maps/test_level/`).
 const map_sources = [_][]const u8{test_map_source};
 
 /// Every source image, converted to KTX2 and installed like `model_sources`
@@ -160,7 +162,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&shaderc.run(b, shaderc_tests).step);
 
     for (model_sources) |source| installConverted(b, assetc, .model, source);
-    for (map_sources) |source| installConverted(b, assetc, .map, source);
+    for (map_sources) |source| installMap(b, assetc, source);
     for (texture_sources) |source| installConverted(b, assetc, .texture, source);
     addBenchmark(b, target, optimize, &layer_mods, assetc);
     const assetc_tests = b.addTest(.{ .root_module = assetc.root_module });
@@ -180,7 +182,7 @@ fn addBenchmark(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     }
     const bench = b.addExecutable(.{ .name = "bench_line_of_sight", .root_module = module });
     const run = b.addRunArtifact(bench);
-    run.addFileArg2(convert(b, assetc, .map, test_map_source), .{});
+    run.addFileArg2(convertMap(b, assetc, test_map_source).path(b, b.fmt("{s}.agmap", .{std.fs.path.stem(test_map_source)})), .{});
     b.step("bench", "Time net.LineOfSight with 32 players (use -Doptimize=ReleaseFast)").dependOn(&run.step);
 }
 
@@ -292,16 +294,14 @@ const basis_encoder_sources = [_][]const u8{
     "transcoder/basisu_transcoder.cpp",
 };
 
-/// What `assetc` converts a source into, and the packed file's extension.
+/// What `assetc` converts a single-file source into, and the packed file's extension.
 const AssetKind = enum {
     model,
-    map,
     texture,
 
     fn extension(kind: AssetKind) []const u8 {
         return switch (kind) {
             .model => ".agm",
-            .map => ".agmap",
             .texture => ".ktx2",
         };
     }
@@ -313,6 +313,26 @@ fn installConverted(b: *std.Build, assetc: *std.Build.Step.Compile, kind: AssetK
     const packed_path = b.fmt("{s}{s}", .{ source[0 .. source.len - std.fs.path.extension(source).len], kind.extension() });
     const output = convert(b, assetc, kind, source);
     b.getInstallStep().dependOn(&b.addInstallFileWithDir(output, .prefix, b.fmt("{s}/{s}", .{ built_data_dir, packed_path })).step);
+}
+
+/// Converts the map `source` and installs the map and its texture folder
+/// under `built_data_dir`, beside where the source sits.
+fn installMap(b: *std.Build, assetc: *std.Build.Step.Compile, source: []const u8) void {
+    const install = b.addInstallDirectory(.{
+        .source_dir = convertMap(b, assetc, source),
+        .install_dir = .prefix,
+        .install_subdir = b.fmt("{s}/{s}", .{ built_data_dir, std.fs.path.dirname(source) orelse "" }),
+    });
+    b.getInstallStep().dependOn(&install.step);
+}
+
+/// Runs `assetc` on the map `source` and returns the folder holding
+/// `<name>.agmap` and its textures' `<name>/` folder.
+fn convertMap(b: *std.Build, assetc: *std.Build.Step.Compile, source: []const u8) std.Build.LazyPath {
+    const run = b.addRunArtifact(assetc);
+    run.addArg("map");
+    run.addFileArg2(b.path(source), .{});
+    return run.addOutputDirectoryArg2(std.fs.path.stem(source), .{});
 }
 
 /// Runs `assetc` on `source` and returns the packed file.

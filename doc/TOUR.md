@@ -224,8 +224,8 @@ tick-loop design (the registries are not thread-safe).
   a destroyed texture stops drawing at once but is freed only after the
   frames in flight. Textures ship as KTX2 (Basis Universal XUBC7) that
   `assetc` writes; `renderer.ktx2` transcodes them to BC7 off the main
-  thread (`client/TextureLoader`), and nothing uses that loader until the
-  world pass (7.5).
+  thread (`client/TextureLoader`), which `client/MapView` uses for the
+  map's material textures.
   The window switches between windowed, borderless, and exclusive
   fullscreen at runtime from `window_mode`, `window_width`, and `window_height`
   (exclusive keeps the desktop resolution; Wayland falls back to
