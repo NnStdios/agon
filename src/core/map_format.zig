@@ -1,6 +1,6 @@
 //! The packed map format the game loads: a render mesh, a separate
 //! collision mesh, entities, lights, lightmap references, and light
-//! probes for what moves through the map, already in
+//! probes for what moves through the map, and movers, already in
 //! our left-handed world frame. The layout is `packed_sections`'s, one
 //! section per `Map` field; references between sections are indices, so
 //! the data is pointer-free, and `decode` checks every one.
@@ -11,12 +11,13 @@ const packed_sections = @import("packed_sections.zig");
 const Vec2 = math.Vec2;
 const Vec3 = math.Vec3;
 const Quat = math.Quat;
+const Pose = math.Pose;
 
 /// The first four bytes of every packed map.
 pub const magic = "AGMP".*;
 
 /// Bumped whenever the layout changes; `decode` refuses any other version.
-pub const version: u16 = 4;
+pub const version: u16 = 5;
 
 /// File extension of packed maps.
 pub const extension = ".agmap";
@@ -69,6 +70,48 @@ pub const Entity = extern struct {
     rotation: Quat = .{ .x = 0, .y = 0, .z = 0, .w = 1 },
     /// Its custom properties as a JSON object, empty when it has none.
     properties: Str = .empty,
+};
+
+/// What sets a mover going.
+pub const MoverKind = enum(u32) {
+    /// A player's use goes there, and it comes back after `wait_seconds`.
+    door,
+    /// A player's use takes it to its other end, where it stays.
+    elevator,
+    /// Goes back and forth from the start, waiting `wait_seconds` at each end.
+    platform,
+    /// Stays put until broken.
+    breakable,
+};
+
+/// What a mover does when a player stops it moving.
+pub const MoverBlocked = enum(u32) { reverse, stop };
+
+/// A piece of the map that moves. Its mesh is in its own space, whose origin
+/// is at `start` when at rest: `Map.mover_vertices` and `mover_indices` to
+/// draw, `mover_collision_vertices` and `mover_collision_triangles` to hit.
+/// Each mover's indices count from its own first vertex.
+pub const Mover = extern struct {
+    kind: MoverKind,
+    blocked: MoverBlocked = .reverse,
+    /// Its object's name in the map, for scripts.
+    name: Str = .empty,
+    start: Pose = .{},
+    end: Pose = .{},
+    /// Farthest any part of its collision mesh is from its origin, m.
+    reach: f32 = 0,
+    /// Time from one end to the other, s. Positive.
+    travel_seconds: f32 = 1,
+    /// Time waited at the far end, s; negative stays there.
+    wait_seconds: f32 = 0,
+    first_vertex: u32 = 0,
+    vertex_count: u32 = 0,
+    first_index: u32 = 0,
+    index_count: u32 = 0,
+    first_collision_vertex: u32 = 0,
+    collision_vertex_count: u32 = 0,
+    first_collision_triangle: u32 = 0,
+    collision_triangle_count: u32 = 0,
 };
 
 pub const LightKind = enum(u32) { point, spot, directional };
@@ -147,6 +190,11 @@ pub const Map = struct {
     /// None, or one grid for `probes`.
     probe_grids: []const ProbeGrid = &.{},
     probes: []const Probe = &.{},
+    movers: []const Mover = &.{},
+    mover_vertices: []const Vertex = &.{},
+    mover_indices: []const u32 = &.{},
+    mover_collision_vertices: []const Vec3 = &.{},
+    mover_collision_triangles: []const [3]u32 = &.{},
 
     /// Frees every slice; only for maps whose slices all came from `allocator`.
     pub fn deinit(map: *Map, allocator: std.mem.Allocator) void {
@@ -200,7 +248,25 @@ pub fn validate(map: Map) bool {
         if (!strInRange(map, entity.class) or !strInRange(map, entity.properties)) return false;
     }
     for (map.lights) |light| if (light.mode == .dynamic and light.kind == .directional) return false;
+    if (map.movers.len > std.math.maxInt(u16)) return false;
+    for (map.movers) |mover| if (!validMover(map, mover)) return false;
     return validProbes(map);
+}
+
+fn validMover(map: Map, mover: Mover) bool {
+    if (!strInRange(map, mover.name) or !(mover.travel_seconds > 0)) return false;
+    if (std.enums.tagName(MoverKind, mover.kind) == null or std.enums.tagName(MoverBlocked, mover.blocked) == null) return false;
+    if (!inRange(mover.first_vertex, mover.vertex_count, map.mover_vertices.len)) return false;
+    if (!inRange(mover.first_index, mover.index_count, map.mover_indices.len)) return false;
+    if (!inRange(mover.first_collision_vertex, mover.collision_vertex_count, map.mover_collision_vertices.len)) return false;
+    if (!inRange(mover.first_collision_triangle, mover.collision_triangle_count, map.mover_collision_triangles.len)) return false;
+    for (map.mover_indices[mover.first_index..][0..mover.index_count]) |index| {
+        if (index >= mover.vertex_count) return false;
+    }
+    for (map.mover_collision_triangles[mover.first_collision_triangle..][0..mover.collision_triangle_count]) |triangle| {
+        for (triangle) |index| if (index >= mover.collision_vertex_count) return false;
+    }
+    return true;
 }
 
 fn validProbes(map: Map) bool {
@@ -289,6 +355,41 @@ test "trailing bytes after a map are refused" {
     const longer = try std.mem.concat(testing.allocator, u8, &.{ bytes, "x" });
     defer testing.allocator.free(longer);
     try testing.expectError(error.Truncated, decode(testing.allocator, longer));
+}
+
+test "a mover survives the round trip, and one reaching out of its mesh is refused" {
+    const mover: Mover = .{
+        .kind = .elevator,
+        .blocked = .stop,
+        .end = .{ .position = .{ .x = 0, .y = 4, .z = 0 } },
+        .travel_seconds = 2,
+        .wait_seconds = -1,
+        .vertex_count = 3,
+        .index_count = 3,
+        .collision_vertex_count = 3,
+        .collision_triangle_count = 1,
+    };
+    const corners = [_]Vec3{ .{ .x = 0, .y = 0, .z = 0 }, .{ .x = 1, .y = 0, .z = 0 }, .{ .x = 0, .y = 0, .z = 1 } };
+    const vertex: Vertex = .{ .position = corners[0], .normal = .{ .x = 0, .y = 1, .z = 0 }, .uv = .{ .x = 0, .y = 0 } };
+    var map: Map = .{
+        .movers = &.{mover},
+        .mover_vertices = &.{ vertex, vertex, vertex },
+        .mover_indices = &.{ 0, 1, 2 },
+        .mover_collision_vertices = &corners,
+        .mover_collision_triangles = &.{.{ 0, 2, 1 }},
+    };
+    const bytes = try encode(testing.allocator, map);
+    defer testing.allocator.free(bytes);
+    var decoded = try decode(testing.allocator, bytes);
+    defer decoded.deinit(testing.allocator);
+    try testing.expectEqual(mover, decoded.movers[0]);
+    try testing.expectEqualSlices([3]u32, map.mover_collision_triangles, decoded.mover_collision_triangles);
+
+    map.mover_indices = &.{ 0, 1, 3 };
+    try testing.expect(!validate(map));
+    map.mover_indices = &.{ 0, 1, 2 };
+    map.mover_collision_triangles = &.{.{ 0, 2, 3 }};
+    try testing.expect(!validate(map));
 }
 
 test "a map with the wrong magic or version is refused" {

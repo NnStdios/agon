@@ -10,6 +10,8 @@ pub const Event = union(enum) {
     player_joined: struct { player: PlayerId, entity: Entity },
     /// A player's slot was freed; its entity is already destroyed.
     player_left: struct { player: PlayerId },
+    /// A player stopped a mover, whose index in the map is `mover`, moving.
+    mover_blocked: struct { mover: u16, player: PlayerId },
 };
 
 /// An event and the tick it happened before or during: the `World.tick_count`

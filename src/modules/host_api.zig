@@ -64,6 +64,9 @@ pub const Event = enum {
     player_joined,
     /// A player left and their entity is destroyed; argument: the slot (`integer`).
     player_left,
+    /// A player stopped a mover moving; arguments: the mover (`integer`) and
+    /// the player's slot (`integer`).
+    mover_blocked,
 };
 
 /// Every way a host function can refuse a call; a runtime raises it as a
@@ -77,6 +80,7 @@ pub const Error = error{
     PlayerEntity,
     UnknownCvar,
     UnknownEvent,
+    UnknownMover,
     InvalidTimerDelay,
 };
 
@@ -89,6 +93,7 @@ pub fn errorMessage(err: Error) []const u8 {
         error.PlayerEntity => "a player's entity cannot be destroyed",
         error.UnknownCvar => "no cvar has that name",
         error.UnknownEvent => "no event has that name",
+        error.UnknownMover => "the map has no such mover",
         error.InvalidTimerDelay => "the timer delay must be a number of seconds from 0 to a day",
     };
 }
@@ -145,6 +150,27 @@ pub const functions = [_]Function{
         .params = &.{.{ .name = "name", .type = .string }},
         .result = .any,
         .impl = cvarGet,
+    },
+    .{
+        .name = "mover_find",
+        .doc = "The mover with this object name in the map; nil if there is none.",
+        .params = &.{.{ .name = "name", .type = .string }},
+        .result = .integer,
+        .impl = moverFind,
+    },
+    .{
+        .name = "mover_activate",
+        .doc = "Sets a door or elevator going, as a player's use does; returns whether it started.",
+        .params = &.{.{ .name = "mover", .type = .integer }},
+        .result = .boolean,
+        .impl = moverActivate,
+    },
+    .{
+        .name = "mover_break",
+        .doc = "Takes a mover out of the world for good.",
+        .params = &.{.{ .name = "mover", .type = .integer }},
+        .result = null,
+        .impl = moverBreak,
     },
     .{
         .name = "entity_create",
@@ -286,6 +312,34 @@ fn entityDestroy(host: *Host, caller: Caller, args: []const Value) Error!?Value 
 fn entityAlive(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     return .{ .boolean = host.world.ecs.isAlive(args[0].entity) };
+}
+
+/// The movers and the checked index argument.
+fn moverArgument(host: *Host, argument: Value) Error!struct { movers: *sim.Movers, index: usize } {
+    const movers = if (host.world.movers) |*movers| movers else return error.UnknownMover;
+    const index = std.math.cast(usize, argument.integer) orelse return error.UnknownMover;
+    if (index >= movers.states.len) return error.UnknownMover;
+    return .{ .movers = movers, .index = index };
+}
+
+fn moverFind(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const movers = if (host.world.movers) |*movers| movers else return null;
+    const index = movers.find(args[0].string) orelse return null;
+    return .{ .integer = @intCast(index) };
+}
+
+fn moverActivate(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const mover = try moverArgument(host, args[0]);
+    return .{ .boolean = mover.movers.activate(mover.index, host.world.tick_count) };
+}
+
+fn moverBreak(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const mover = try moverArgument(host, args[0]);
+    mover.movers.breakMover(mover.index);
+    return null;
 }
 
 fn entityPosition(host: *Host, caller: Caller, args: []const Value) Error!?Value {

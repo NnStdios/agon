@@ -15,6 +15,8 @@ const v = geometry.v;
 const ground = @import("ground.zig");
 const jump = @import("jump.zig");
 const PlayerState = @import("PlayerState.zig").PlayerState;
+const Movers = @import("../Movers.zig");
+const riding = @import("riding.zig");
 const slide = @import("slide.zig");
 const step_up = @import("step.zig");
 const TickLimit = @import("TickLimit.zig");
@@ -28,6 +30,8 @@ params: *const MovementParams,
 collision: *const CollisionWorld,
 /// Length of one tick, s.
 tick_seconds: f32,
+/// The map's movers, or null for none. `placeFor` must run before `step`.
+movers: ?*const Movers = null,
 
 /// `state` one tick later under `cmd`. A jump fires first, so a jump on
 /// the landing tick, or within `landing_grace_seconds` of landing, skips friction
@@ -37,12 +41,16 @@ tick_seconds: f32,
 /// falling speed. On the ground the player accelerates toward the wished velocity after friction;
 /// in the air under gravity with air acceleration. Ground moves step up
 /// and down ledges up to `step_height_max` and treat too-steep slopes as walls.
+/// Before all that, movers carry and push the player over `cmd.tick`.
 pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerState {
     const params = mover.params;
     const seconds = mover.tick_seconds;
     const half_gravity = params.gravity * seconds / 2;
 
     var next = state;
+    if (mover.movers) |movers| {
+        next.position = riding.ride(mover.collision, movers, crouch.box(params, state.crouch_amount), state, cmd.tick).position;
+    }
     crouch.update(&next, cmd.buttons.crouch or cmd.presses.crouch > 0, mover.collision, params, seconds);
     if (state.on_ground and !next.on_ground) skipLanding(&next);
     const wish = wishVelocity(cmd, params, crouch.speedScale(params, next.crouch_amount));
@@ -88,6 +96,7 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
 
     const airborne = !next.on_ground;
     next.on_ground = false;
+    next.ground_mover = 0;
     if (airborne) next.velocity.y -= half_gravity;
     if (!airborne or next.velocity.y <= 0) {
         // Walking off a step lowers the player onto the one below, as CS:GO and CS2 do, instead of falling.
@@ -96,16 +105,36 @@ pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerSta
             next.position = found.position;
             next.velocity.y = 0;
             next.on_ground = true;
+            next.ground_mover = riding.moverSlot(found.body);
             // The move clips velocity against the floor it lands on, so the unclipped velocity is the impact speed.
             const falling_speed = if (next.crouch_soft_landing_ticks_left > 0) 0 else half_gravity - velocity.y;
             if (airborne) land(&next, params, falling_speed, seconds);
         }
     }
     if (!airborne and !next.on_ground) next.jump_off_edge_ticks_left = MovementParams.ticks(params.jump_off_edge_window_seconds, seconds);
+    if (mover.movers) |movers| next.velocity = mover.keepMoverVelocity(movers, state, next, cmd.tick);
     next.jump_buffer.advance();
     next.crouch_soft_landing_ticks_left -|= 1;
     next.last_yaw = cmd.yaw;
     return next;
+}
+
+/// Puts the movers where `step` needs them for a command of `tick`. Call it
+/// first whenever something else may have placed them, once per tick for
+/// any number of players.
+pub fn placeFor(mover: PlayerMover, tick: u32) void {
+    if (mover.movers) |movers| movers.place(tick +% 1);
+}
+
+/// `next.velocity`, relative to what `next` stands on rather than what `state`
+/// did.
+fn keepMoverVelocity(mover: PlayerMover, movers: *const Movers, state: PlayerState, next: PlayerState, tick: u32) Vec3 {
+    if (state.ground_mover == next.ground_mover) return next.velocity;
+    const left = riding.velocityOf(movers, state.ground_mover, state.position, tick, mover.tick_seconds);
+    const reached = riding.velocityOf(movers, next.ground_mover, next.position, tick, mover.tick_seconds);
+    var velocity = next.velocity.add(left.sub(reached).scale(mover.params.mover_velocity_kept_multiplier));
+    if (next.on_ground) velocity.y = 0;
+    return clampComponents(velocity, mover.params.velocity_max);
 }
 
 /// `radians` in [0, 2 pi) as the same turn the short way round, in [-pi, pi).

@@ -31,6 +31,12 @@ pub const PlayerMover = @import("movement/PlayerMover.zig");
 /// Crouching: the crouch state machine and the collision box and eye height it sets.
 pub const crouch = @import("movement/crouch.zig");
 
+/// The map's moving geometry: where each mover is at any tick.
+pub const Movers = @import("Movers.zig");
+
+/// One mover's replicated state.
+pub const MoverState = @import("MoverState.zig").MoverState;
+
 /// Every player's hitbox over recent ticks, for lag compensation.
 pub const HitboxHistory = @import("HitboxHistory.zig").HitboxHistory;
 
@@ -50,6 +56,7 @@ test {
     _ = @import("World.zig");
     _ = @import("TestLevel.zig");
     _ = @import("Map.zig");
+    _ = @import("Movers.zig");
     _ = @import("Animation.zig");
     _ = @import("InputCommand.zig");
     _ = @import("HitboxHistory.zig");
@@ -63,6 +70,8 @@ test {
     _ = @import("movement/crouch.zig");
     _ = @import("movement/slide.zig");
     _ = @import("movement/step.zig");
+    _ = @import("movement/riding.zig");
+    _ = @import("movement/mover_tests.zig");
     _ = @import("movement/tick_rate_tests.zig");
     _ = @import("movement/TickLimit.zig");
     _ = @import("ecs/sparse_set.zig");

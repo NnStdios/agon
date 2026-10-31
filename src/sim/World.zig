@@ -9,6 +9,10 @@ const Event = @import("events.zig").Event;
 const EventRecord = @import("events.zig").Record;
 const CollisionWorld = @import("physics").CollisionWorld;
 const MovementParams = @import("MovementParams.zig");
+const Movers = @import("Movers.zig");
+const crouch = @import("movement/crouch.zig");
+const riding = @import("movement/riding.zig");
+const core = @import("core");
 const PlayerMover = @import("movement/PlayerMover.zig");
 
 /// Owns its ECS and player slots; free with `deinit`. Never reads
@@ -28,6 +32,8 @@ pub const Config = struct {
     max_players: u16 = 32,
     /// Movement rules for every player.
     movement: MovementParams = .{},
+    /// The map's movers, or null when it has none.
+    movers: ?Movers.Source = null,
 };
 
 /// The most player slots a world can have, set by the width of `PlayerId`.
@@ -51,6 +57,10 @@ tick_rate_hz: u32,
 movement: MovementParams,
 /// One entry per slot, indexed by `PlayerId`; null when the slot is free.
 players: []?Player,
+/// The map's movers, or null when it has none.
+movers: ?Movers = null,
+/// The entity replicating each mover's state, indexed like `Movers.states`.
+mover_entities: []Entity = &.{},
 /// What happened since the last `clearEvents`, oldest first. Its capacity
 /// always covers one `player_left` per player present, so `removePlayer`
 /// cannot fail.
@@ -58,6 +68,22 @@ events: std.ArrayList(EventRecord) = .empty,
 
 /// An empty world with `config.max_players` free slots.
 pub fn init(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!World {
+    var world = try initPlayers(gpa, config);
+    errdefer world.deinit();
+    const source = config.movers orelse return world;
+    world.movers = try .init(gpa, source, world.tickSeconds());
+    world.mover_entities = try gpa.alloc(Entity, source.definitions.len);
+    for (world.mover_entities, world.movers.?.states) |*entity, state| {
+        entity.* = world.ecs.create() catch return error.OutOfMemory;
+        world.ecs.add(entity.*, .mover, state) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.StaleEntity => unreachable, // just created
+        };
+    }
+    return world;
+}
+
+fn initPlayers(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!World {
     std.debug.assert(config.tick_rate_hz > 0);
     std.debug.assert(config.max_players > 0 and config.max_players <= max_player_limit);
     const players = try gpa.alloc(?Player, config.max_players);
@@ -72,6 +98,8 @@ pub fn init(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!Worl
 }
 
 pub fn deinit(world: *World) void {
+    if (world.movers) |*movers| movers.deinit();
+    world.gpa.free(world.mover_entities);
     world.ecs.deinit();
     world.gpa.free(world.players);
     world.events.deinit(world.gpa);
@@ -125,23 +153,90 @@ fn record(world: *World, event: Event) void {
     world.events.appendAssumeCapacity(.{ .tick = world.tick_count, .event = event });
 }
 
+/// Appends an event that `addPlayer`'s room does not cover, keeping that
+/// room; out of memory drops it, since `tick` cannot fail.
+fn recordExtra(world: *World, event: Event) void {
+    world.events.ensureUnusedCapacity(world.gpa, world.playerCount() + 1) catch {
+        core.log.warn(.sim, "out of memory: dropped an event", .{});
+        return;
+    };
+    world.record(event);
+}
+
 /// Advances one fixed step. `inputs[id]` is player `id`'s command for this
 /// tick, or null when none arrived; its length must equal `players.len`.
 /// A player without a command keeps holding the previous command's buttons
 /// and axes, but its presses are not repeated. Inputs for free slots are
-/// ignored. Players move against `collision`, the map's static geometry.
+/// ignored. Players move against `collision`, the map's geometry. A player
+/// that newly holds use sets off the door or elevator in reach or underfoot,
+/// and a mover that would crush a player against something is blocked first.
 pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const CollisionWorld) void {
     std.debug.assert(inputs.len == world.players.len);
-    const mover: PlayerMover = .{ .params = &world.movement, .collision = collision, .tick_seconds = world.tickSeconds() };
+    const mover: PlayerMover = .{
+        .params = &world.movement,
+        .collision = collision,
+        .tick_seconds = world.tickSeconds(),
+        .movers = if (world.movers) |*movers| movers else null,
+    };
+    if (world.movers) |*movers| {
+        movers.advance(world.tick_count);
+        movers.place(world.tick_count);
+    }
     for (world.players, inputs) |*slot, input| {
         if (slot.*) |*player| {
+            const was_using = player.input.buttons.use;
             player.input = input orelse repeated(player.input);
             player.input.tick = world.tick_count;
+            if (player.input.buttons.use and !was_using) world.use(player.*, collision);
+        }
+    }
+    mover.placeFor(world.tick_count);
+    if (world.movers != null) world.blockMovers(mover);
+    for (world.players) |slot| {
+        if (slot) |player| {
             const state = world.ecs.get(player.entity, .player_state).?; // `addPlayer` always adds it
             state.* = mover.step(state.*, player.input);
         }
     }
+    world.syncMovers();
     world.tick_count +%= 1;
+}
+
+/// Sets off the mover `player` looks at within reach, or else the one underfoot.
+fn use(world: *World, player: Player, collision: *const CollisionWorld) void {
+    const movers = if (world.movers) |*movers| movers else return;
+    const state = world.ecs.get(player.entity, .player_state).?; // `addPlayer` always adds it
+    const eye = state.position.add(.{ .x = 0, .y = crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
+    const reach = player.input.viewDirection().scale(world.movement.mover_use_distance_max);
+    if (collision.castRay(eye, reach)) |hit| {
+        if (hit.body) |body| {
+            if (movers.activate(body.index(), world.tick_count)) return;
+        }
+    }
+    if (riding.moverIndex(movers, state.ground_mover)) |index| _ = movers.activate(index, world.tick_count);
+}
+
+/// Stops each mover that would crush a player this tick, before anyone moves.
+fn blockMovers(world: *World, mover: PlayerMover) void {
+    const movers = &world.movers.?;
+    if (!movers.anyRunning()) return;
+    for (world.players, 0..) |slot, id| {
+        const player = slot orelse continue;
+        const state = world.ecs.get(player.entity, .player_state).?.*; // `addPlayer` always adds it
+        const box = crouch.box(&world.movement, state.crouch_amount);
+        const body = riding.ride(mover.collision, movers, box, state, world.tick_count).crushed_by orelse continue;
+        movers.block(body.index(), world.tick_count);
+        mover.placeFor(world.tick_count);
+        world.recordExtra(.{ .mover_blocked = .{ .mover = body.index(), .player = @intCast(id) } });
+    }
+}
+
+/// Copies changed mover states to their replicated components.
+fn syncMovers(world: *World) void {
+    const movers = if (world.movers) |*movers| movers else return;
+    for (world.mover_entities, movers.states) |entity, state| {
+        world.ecs.get(entity, .mover).?.* = state; // `init` adds it
+    }
 }
 
 fn repeated(previous: InputCommand) InputCommand {

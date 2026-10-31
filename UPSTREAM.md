@@ -42,4 +42,5 @@ Bugs found in dependencies, to report to their projects. Tick an item once it is
       _ = probe(.{ .a = 1, .b = 1, .c = 1 }, .{ .x = 0, .y = 3, .z = 0 }, null, .{ .x = 0, .y = 3, .z = 0 }, .{ .cat = 1, .mask = 2, .id = 3, .name = null });
   }
   ```
+  `b3Body_OverlapShape` has the same argument shape; `src/physics/body_cast.zig` works around both.
   Zig's IR declares `probe(ptr sret(...), i64, <2 x float>, float, ptr readonly align 1, <2 x float> noundef, float noundef, ptr)`; clang's has `ptr noundef readonly byval(%struct.Filter) align 8` last.

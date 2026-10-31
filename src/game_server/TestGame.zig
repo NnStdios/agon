@@ -4,6 +4,7 @@
 //! client frame loop at the tick rate would.
 
 const std = @import("std");
+const core = @import("core");
 const sim = @import("sim");
 const net = @import("net");
 const Server = @import("Server.zig");
@@ -21,6 +22,8 @@ loopback: net.LoopbackTransport,
 server_end: *net.LoopbackTransport.Endpoint,
 server_lossy: net.LossyTransport,
 level: sim.TestLevel,
+/// What `initWithLift` makes.
+lift: [1]core.map_format.Mover,
 server: Server,
 clients: [clients_max]Client,
 client_count: usize,
@@ -52,6 +55,21 @@ pub const Client = struct {
 };
 
 pub fn init(game: *TestGame, tick_rate: u16, client_count: usize, network: net.LossyTransport.Options) !void {
+    return game.initGame(tick_rate, client_count, network, false);
+}
+
+/// How far `initWithLift`'s lift rises, m.
+pub const lift_rise = 3;
+/// How far above the spawn floor `initWithLift`'s lift starts, m.
+pub const lift_start_height = 0.2;
+
+/// `init` with mover 0, "lift", an elevator under the spawn point: a flat
+/// square taking 2 s to rise `lift_rise`.
+pub fn initWithLift(game: *TestGame, tick_rate: u16, client_count: usize, network: net.LossyTransport.Options) !void {
+    return game.initGame(tick_rate, client_count, network, true);
+}
+
+fn initGame(game: *TestGame, tick_rate: u16, client_count: usize, network: net.LossyTransport.Options, with_lift: bool) !void {
     std.debug.assert(client_count <= clients_max);
     game.* = .{
         .tick_rate = tick_rate,
@@ -59,6 +77,7 @@ pub fn init(game: *TestGame, tick_rate: u16, client_count: usize, network: net.L
         .server_end = undefined,
         .server_lossy = undefined,
         .level = undefined,
+        .lift = undefined,
         .server = undefined,
         .clients = undefined,
         .client_count = 0,
@@ -68,11 +87,13 @@ pub fn init(game: *TestGame, tick_rate: u16, client_count: usize, network: net.L
     server_network.seed +%= 1;
     game.server_lossy = try .init(testing.allocator, game.server_end.transport(), server_network);
     game.level = try .init(testing.allocator);
+    const movers: ?sim.Movers.Source = if (with_lift) try game.addLift() else null;
     game.server = try .init(testing.allocator, testing.io, game.server_lossy.transport(), .generate(testing.io), &game.level.collision, .zero, .{
         .tick_rate_hz = tick_rate,
         .players_max = clients_max,
         .map_name = "test_level",
         .spawn_position = sim.TestLevel.spawn_position,
+        .movers = movers,
     });
     for (game.clients[0..client_count], 0..) |*client, i| {
         var client_network = network;
@@ -80,8 +101,29 @@ pub fn init(game: *TestGame, tick_rate: u16, client_count: usize, network: net.L
         const end = try game.loopback.open();
         client.* = .{ .end = end, .lossy = try .init(testing.allocator, end.transport(), client_network), .session = undefined };
         client.session = try .init(testing.allocator, testing.io, client.lossy.transport(), game.server_end.address, game.server.listener.identity.public_key, &game.level.collision, .zero, .{});
+        client.session.mover_source = movers;
         game.client_count += 1;
     }
+}
+
+fn addLift(game: *TestGame) !sim.Movers.Source {
+    const half = 3;
+    const corners = [_]core.math.Vec3{
+        .{ .x = -half, .y = 0, .z = -half }, .{ .x = half, .y = 0, .z = -half },
+        .{ .x = half, .y = 0, .z = half },   .{ .x = -half, .y = 0, .z = half },
+    };
+    const triangles = [_][3]u32{ .{ 0, 2, 1 }, .{ 0, 3, 2 } };
+    const start = sim.TestLevel.spawn_position.add(.{ .x = 0, .y = lift_start_height, .z = 0 });
+    _ = try game.level.collision.addBody(&corners, &triangles, .{ .position = start });
+    game.lift = .{.{
+        .kind = .elevator,
+        .name = .{ .offset = 0, .len = 4 },
+        .start = .{ .position = start },
+        .end = .{ .position = start.add(.{ .x = 0, .y = lift_rise, .z = 0 }) },
+        .travel_seconds = 2,
+        .wait_seconds = -1,
+    }};
+    return .{ .collision = &game.level.collision, .definitions = &game.lift, .strings = "lift" };
 }
 
 pub fn deinit(game: *TestGame) void {

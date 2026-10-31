@@ -26,6 +26,7 @@ const settings_tabs = @import("menu/settings_tabs.zig");
 const console_keys = @import("console_keys.zig");
 const user_config = @import("user_config.zig");
 const MapView = @import("MapView.zig");
+const MapMovers = @import("MapMovers.zig");
 
 // The client wires every layer; keep each root in the compilation so a layer
 // is never silently pruned (which would also drop its link requirements).
@@ -168,6 +169,11 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer map_view.deinit(&gfx);
+    var map_movers = MapMovers.init(gpa, &gfx, map.data) catch |err| {
+        core.log.err(.client, "drawing the map's movers failed: {t}", .{err});
+        return 1;
+    };
+    defer map_movers.deinit(&gfx);
     const player_mesh = player_model.createMesh(&gfx) catch return 1;
     defer gfx.destroyMesh(player_mesh);
     var test_model = AnimatedModel.load(gpa, &gfx, &vfs, test_model_path) catch null;
@@ -227,6 +233,7 @@ pub fn main(init: std.process.Init) u8 {
     ) catch return outOfMemory();
     defer session.deinit();
     session.module_check = module_loader.check();
+    session.mover_source = map.moverSource();
     var close_reported = false;
 
     var accumulator = TickAccumulator.init(tickRate(&session, &local_server), catch_up_ns_max);
@@ -306,6 +313,7 @@ pub fn main(init: std.process.Init) u8 {
         map_view.update(&gfx);
         draw_list.world = map_view.world();
         map_view.addLights(&draw_list) catch return outOfMemory();
+        drawMovers(&draw_list, &session, &map_movers, &map_view, step.alpha) catch return outOfMemory();
         if (test_model) |*model| {
             model.update(dt);
             model.draw(&draw_list, .fromTranslation(test_model_position), modelLight(&map_view, test_model_position)) catch return outOfMemory();
@@ -425,6 +433,19 @@ fn drawOtherPlayers(list: *renderer.DrawList, session: *const net.ServerSession,
         if (id == own) continue;
         const state = (interpolation.sample(entry.entity) orelse continue).player_state orelse continue;
         try list.drawMesh(mesh, player_model.transform(&session.movement, state), modelLight(map_view, state.position));
+    }
+}
+
+/// Draws the map's movers where they are on the player's predicted tick, so
+/// one being ridden keeps still under the camera.
+fn drawMovers(list: *renderer.DrawList, session: *const net.ServerSession, map_movers: *const MapMovers, map_view: *const MapView, alpha: f32) std.mem.Allocator.Error!void {
+    const movers = if (session.movers) |*movers| movers else return;
+    const tick = if (session.prediction) |*prediction| prediction.next_tick else return;
+    for (map_movers.meshes, movers.states, 0..) |mesh, state, i| {
+        if (state.broken) continue;
+        const pose = sim.Movers.blend(movers.pose(i, tick -% 1), movers.pose(i, tick), alpha);
+        const drawn = mesh orelse continue;
+        try list.drawMesh(drawn, MapMovers.transform(pose), modelLight(map_view, pose.position));
     }
 }
 

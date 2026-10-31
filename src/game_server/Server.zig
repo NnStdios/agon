@@ -71,6 +71,8 @@ pub const Config = struct {
     /// `sim.HitboxHistory.rewind_max_milliseconds_limit`.
     lag_compensation_max_milliseconds: u16 = sim.HitboxHistory.rewind_max_milliseconds_default,
     interest: net.LineOfSight.Params = .{},
+    /// The map's movers, or null when it has none.
+    movers: ?sim.Movers.Source = null,
 };
 
 /// A connected client and the player it controls.
@@ -93,7 +95,7 @@ const Client = struct {
 pub const InitError = std.mem.Allocator.Error || net.handshake.Welcome.EncodeError;
 
 /// Starts an empty game on `transport`, answering connects as `identity`.
-/// `collision` is the map's static geometry and must outlive the server.
+/// `collision` is the map's geometry and must outlive the server.
 pub fn init(
     gpa: std.mem.Allocator,
     io: std.Io,
@@ -109,7 +111,7 @@ pub fn init(
     const map_name = try gpa.dupe(u8, config.map_name);
     errdefer gpa.free(map_name);
 
-    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement };
+    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .movers = config.movers };
     var world: sim.World = try .init(gpa, world_config);
     errdefer world.deinit();
     std.debug.assert(config.lag_compensation_max_milliseconds <= sim.HitboxHistory.rewind_max_milliseconds_limit);

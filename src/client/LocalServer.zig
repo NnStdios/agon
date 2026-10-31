@@ -40,7 +40,7 @@ pub fn init(
     local: *LocalServer,
     gpa: std.mem.Allocator,
     io: std.Io,
-    map: *const sim.Map,
+    map: *sim.Map,
     now: Timestamp,
     cvars: *const core.CvarRegistry,
     module_folders: []const modules.ServerScripts.Folder,
@@ -59,6 +59,7 @@ pub fn init(
         .spawn_position = map.spawn().position,
         .movement = try sim.MovementParams.fromCvars(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),
+        .movers = map.moverSource(),
     });
     errdefer local.server.deinit();
     local.vfs = .init(gpa);

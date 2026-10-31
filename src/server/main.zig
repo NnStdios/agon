@@ -137,6 +137,7 @@ fn run(
         .interpolation = try net.net_cvars.interpolationBounds(cvars),
         .lag_compensation_max_milliseconds = try net.net_cvars.lagCompensationMaxMilliseconds(cvars),
         .interest = try net.net_cvars.interestParams(cvars),
+        .movers = map.moverSource(),
     });
     defer server.deinit();
     var scripts: modules.ServerScripts = undefined;

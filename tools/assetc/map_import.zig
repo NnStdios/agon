@@ -27,6 +27,16 @@ const indexOf = gltf.indexOf;
 const class_property = "class";
 /// Custom property of a mesh drawn but not collided with.
 const no_collision_property = "no_collision";
+/// Custom properties of movers; see `doc/MAPS.md`.
+const mover_move_property = "move";
+const mover_turn_property = "turn_degrees";
+const mover_travel_property = "travel_seconds";
+const mover_wait_property = "wait_seconds";
+const mover_blocked_property = "blocked";
+/// How long a door stays open by default, s.
+const mover_door_wait_seconds = 3;
+/// How long a platform waits at each end by default, s.
+const mover_platform_wait_seconds = 1;
 /// Custom property of a mesh collided with but not drawn.
 const no_render_property = "no_render";
 const dynamic_property = "dynamic";
@@ -125,6 +135,11 @@ const Builder = struct {
     collision_triangles: std.ArrayList([3]u32) = .empty,
     entities: std.ArrayList(format.Entity) = .empty,
     lights: std.ArrayList(format.Light) = .empty,
+    movers: std.ArrayList(format.Mover) = .empty,
+    mover_vertices: std.ArrayList(format.Vertex) = .empty,
+    mover_indices: std.ArrayList(u32) = .empty,
+    mover_collision_vertices: std.ArrayList(Vec3) = .empty,
+    mover_collision_triangles: std.ArrayList([3]u32) = .empty,
     render_primitives: usize = 0,
     render_primitives_with_uv2: usize = 0,
 
@@ -150,6 +165,11 @@ const Builder = struct {
         builder.collision_triangles.deinit(allocator);
         builder.entities.deinit(allocator);
         builder.lights.deinit(allocator);
+        builder.movers.deinit(allocator);
+        builder.mover_vertices.deinit(allocator);
+        builder.mover_indices.deinit(allocator);
+        builder.mover_collision_vertices.deinit(allocator);
+        builder.mover_collision_triangles.deinit(allocator);
     }
 
     /// Optimises each material's triangles in each cell into one surface
@@ -199,6 +219,11 @@ const Builder = struct {
         map.materials = try builder.materials.toOwnedSlice(allocator);
         map.entities = try builder.entities.toOwnedSlice(allocator);
         map.lights = try builder.lights.toOwnedSlice(allocator);
+        map.movers = try builder.movers.toOwnedSlice(allocator);
+        map.mover_vertices = try builder.mover_vertices.toOwnedSlice(allocator);
+        map.mover_indices = try builder.mover_indices.toOwnedSlice(allocator);
+        map.mover_collision_vertices = try builder.mover_collision_vertices.toOwnedSlice(allocator);
+        map.mover_collision_triangles = try builder.mover_collision_triangles.toOwnedSlice(allocator);
         return map;
     }
 
@@ -234,6 +259,7 @@ const Builder = struct {
         const properties = try readProperties(name, if (parsed) |p| p.value else null, node.mesh != null, builder.diagnostics);
 
         if (properties.class) |class| {
+            if (std.meta.stringToEnum(format.MoverKind, class)) |kind| return builder.addMover(node, name, kind, parsed.?.value);
             if (node.mesh != null) try builder.diagnostics.print("node '{s}': an entity's mesh is not part of the map and was dropped\n", .{name});
             return builder.addEntity(node, name, class, extras);
         }
@@ -269,6 +295,56 @@ const Builder = struct {
             .rotation = rotation.normalized(),
             .properties = try builder.string(extras),
         });
+    }
+
+    /// A mesh node of a mover's class: its triangles go in the movers' own
+    /// sections, in the space of its origin, away from the baked world.
+    fn addMover(builder: *Builder, node: *const cgltf.Node, name: []const u8, kind: format.MoverKind, properties: std.json.Value) Error!void {
+        const allocator = builder.allocator;
+        const mesh = node.mesh orelse return fail(builder.diagnostics, "node '{s}': a mover needs a mesh", .{name});
+        const transform: Transform = try .ofNode(node, name, builder.diagnostics);
+        const origin = gltf.reflectPoint(node.transformWorld()[12..15].*);
+        var mover = try readMover(name, kind, properties, origin, builder.diagnostics);
+        mover.name = try builder.string(name);
+        mover.first_vertex = try builder.count(builder.mover_vertices.items.len);
+        mover.first_index = try builder.count(builder.mover_indices.items.len);
+        mover.first_collision_vertex = try builder.count(builder.mover_collision_vertices.items.len);
+        mover.first_collision_triangle = try builder.count(builder.mover_collision_triangles.items.len);
+        for (mesh.primitives[0..mesh.primitives_count]) |*primitive| {
+            try gltf.checkPrimitive(name, primitive, builder.diagnostics);
+            const attributes = try gltf.Attributes.find(name, primitive, builder.diagnostics);
+            const indices = try gltf.readIndices(allocator, name, primitive, attributes.position.count, builder.diagnostics);
+            defer allocator.free(indices);
+            if (!transform.mirrored) gltf.reverseWinding(indices);
+            const tint = builder.materialTint(primitive.material);
+            const first_vertex = try builder.count(builder.mover_vertices.items.len - mover.first_vertex);
+            for (0..attributes.position.count) |i| {
+                var vertex = readVertex(attributes, transform, i);
+                vertex.position = vertex.position.sub(origin);
+                for (&vertex.color, tint) |*channel, tint_channel| channel.* = @intCast(@as(u16, channel.*) * tint_channel / 255);
+                mover.reach = @max(mover.reach, vertex.position.length());
+                try builder.mover_vertices.append(allocator, vertex);
+                try builder.mover_collision_vertices.append(allocator, vertex.position);
+            }
+            for (indices) |index| try builder.mover_indices.append(allocator, first_vertex + index);
+            for (std.mem.bytesAsSlice([3]u32, std.mem.sliceAsBytes(indices))) |triangle| {
+                try builder.mover_collision_triangles.append(allocator, .{ first_vertex + triangle[0], first_vertex + triangle[1], first_vertex + triangle[2] });
+            }
+        }
+        mover.vertex_count = try builder.count(builder.mover_vertices.items.len - mover.first_vertex);
+        mover.index_count = try builder.count(builder.mover_indices.items.len - mover.first_index);
+        mover.collision_vertex_count = mover.vertex_count;
+        mover.collision_triangle_count = mover.index_count / 3;
+        if (mover.index_count == 0) return fail(builder.diagnostics, "node '{s}': a mover needs triangles", .{name});
+        try builder.movers.append(allocator, mover);
+    }
+
+    /// `material`'s colour as sRGB bytes, which movers bake into their
+    /// vertices because models draw without materials.
+    fn materialTint(builder: *const Builder, material: ?*cgltf.Material) [4]u8 {
+        const index = materialIndex(builder.data, material) orelse return @splat(255);
+        const color = builder.materials.items[index].base_color;
+        return .{ srgbByte(color[0]), srgbByte(color[1]), srgbByte(color[2]), unormByte(color[3]) };
     }
 
     fn addLight(builder: *Builder, node: *const cgltf.Node, name: []const u8, light: *const cgltf.Light, dynamic: bool) Error!void {
@@ -428,6 +504,56 @@ fn parseExtras(allocator: std.mem.Allocator, name: []const u8, extras: []const u
         error.OutOfMemory => error.OutOfMemory,
         else => fail(diagnostics, "node '{s}': its custom properties are not valid JSON", .{name}),
     };
+}
+
+/// A mover's motion from its custom properties, whose names `doc/MAPS.md`
+/// lists: `move` and `turn_degrees` are in Blender's axes.
+fn readMover(name: []const u8, kind: format.MoverKind, properties: std.json.Value, origin: Vec3, diagnostics: *std.Io.Writer) Error!format.Mover {
+    const object = properties.object;
+    var mover: format.Mover = .{
+        .kind = kind,
+        .start = .{ .position = origin },
+        .end = .{ .position = origin },
+        .wait_seconds = switch (kind) {
+            .door => mover_door_wait_seconds,
+            .elevator => -1,
+            .platform => mover_platform_wait_seconds,
+            .breakable => 0,
+        },
+    };
+    if (object.get(mover_move_property)) |value| {
+        const blender = try vector3(name, value, diagnostics);
+        // Blender's Z is up and its Y points into the screen; glTF's Y is up and its Z out of it.
+        mover.end.position = origin.add(gltf.reflectPoint(.{ blender[0], blender[2], -blender[1] }));
+    }
+    if (object.get(mover_turn_property)) |value| {
+        const half_turn = std.math.degreesToRadians(try moverNumber(name, mover_turn_property, value, diagnostics)) / 2;
+        mover.end.rotation = gltf.reflectQuat(.{ 0, @sin(half_turn), 0, @cos(half_turn) });
+    }
+    if (object.get(mover_travel_property)) |value| mover.travel_seconds = try moverNumber(name, mover_travel_property, value, diagnostics);
+    if (!(mover.travel_seconds > 0)) return fail(diagnostics, "node '{s}': '" ++ mover_travel_property ++ "' must be above 0", .{name});
+    if (object.get(mover_wait_property)) |value| mover.wait_seconds = try moverNumber(name, mover_wait_property, value, diagnostics);
+    if (object.get(mover_blocked_property)) |value| {
+        const text = if (value == .string) value.string else "";
+        mover.blocked = std.meta.stringToEnum(format.MoverBlocked, text) orelse
+            return fail(diagnostics, "node '{s}': '" ++ mover_blocked_property ++ "' must be 'reverse' or 'stop'", .{name});
+    }
+    return mover;
+}
+
+fn moverNumber(name: []const u8, key: []const u8, value: std.json.Value, diagnostics: *std.Io.Writer) Error!f32 {
+    return switch (value) {
+        .integer => |n| @floatFromInt(n),
+        .float => |n| @floatCast(n),
+        else => fail(diagnostics, "node '{s}': '{s}' must be a number", .{ name, key }),
+    };
+}
+
+fn vector3(name: []const u8, value: std.json.Value, diagnostics: *std.Io.Writer) Error![3]f32 {
+    if (value != .array or value.array.items.len != 3) return fail(diagnostics, "node '{s}': '" ++ mover_move_property ++ "' must be three numbers", .{name});
+    var result: [3]f32 = undefined;
+    for (&result, value.array.items) |*axis, item| axis.* = try moverNumber(name, mover_move_property, item, diagnostics);
+    return result;
 }
 
 /// Reads the properties the importer knows. On a mesh node it warns about
@@ -641,6 +767,56 @@ fn expectVec3(expected: Vec3, actual: Vec3) !void {
     try testing.expectApproxEqAbs(expected.x, actual.x, 1e-5);
     try testing.expectApproxEqAbs(expected.y, actual.y, 1e-5);
     try testing.expectApproxEqAbs(expected.z, actual.z, 1e-5);
+}
+
+test "a mesh node of a mover's class leaves the world and moves in its own space" {
+    var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer diagnostics.deinit();
+    var map = try importTestMap(
+        \\{"name":"floor","mesh":0},
+        \\{"name":"lift","mesh":0,"translation":[1,2,3],"extras":{"class":"elevator","move":[0,0,4],"travel_seconds":2,"blocked":"stop"}},
+        \\{"name":"gate","mesh":0,"extras":{"class":"door","turn_degrees":90}}
+    , &diagnostics);
+    defer map.deinit(testing.allocator);
+
+    try testing.expectEqual(1, map.collision_triangles.len);
+    try testing.expectEqual(2, map.movers.len);
+    const lift = map.movers[0];
+    try testing.expectEqual(.elevator, lift.kind);
+    try testing.expectEqual(.stop, lift.blocked);
+    try testing.expectEqualStrings("lift", map.string(lift.name));
+    try expectVec3(.{ .x = -1, .y = 2, .z = 3 }, lift.start.position);
+    try expectVec3(.{ .x = -1, .y = 6, .z = 3 }, lift.end.position);
+    try testing.expectEqual(2, lift.travel_seconds);
+    try testing.expect(lift.wait_seconds < 0);
+    try testing.expectEqual(3, lift.collision_vertex_count);
+    try testing.expectEqual(1, lift.collision_triangle_count);
+    try testing.expectEqual(3, lift.index_count);
+    try testing.expect(lift.reach > 0);
+    const local = map.mover_collision_vertices[lift.first_collision_vertex];
+    try expectVec3(gltf.reflectPoint(.{ 0, 0, 0 }), map.collision_vertices[0].sub(local));
+
+    const gate = map.movers[1];
+    try testing.expectEqual(mover_door_wait_seconds, gate.wait_seconds);
+    try testing.expectEqual(3, gate.first_vertex);
+    // Blender's +90 deg about Z takes its +X to its +Y: our -X to our -Z.
+    try expectVec3(.{ .x = 0, .y = 0, .z = -1 }, gate.end.rotation.rotate(.{ .x = -1, .y = 0, .z = 0 }));
+    try testing.expect(format.validate(map));
+}
+
+test "a mover without a mesh or with a bad blocked property is refused" {
+    const bad_nodes = [_][]const u8{
+        \\{"name":"floor","mesh":0},{"name":"lift","extras":{"class":"elevator"}}
+        ,
+        \\{"name":"floor","mesh":0},{"name":"lift","mesh":0,"extras":{"class":"door","blocked":"explode"}}
+    };
+    for (bad_nodes) |nodes| {
+        var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer diagnostics.deinit();
+        const text = try testGltf(testing.allocator, nodes, "");
+        defer testing.allocator.free(text);
+        try testing.expectError(error.InvalidGltf, importBytes(testing.allocator, text, test_texture_folder, &diagnostics.writer));
+    }
 }
 
 test "a mesh node's world transform is baked in and reflected" {

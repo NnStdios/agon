@@ -5,6 +5,7 @@ const std = @import("std");
 pub const Vec2 = @import("math/Vec2.zig").Vec2;
 pub const Vec3 = @import("math/Vec3.zig").Vec3;
 pub const Quat = @import("math/Quat.zig").Quat;
+pub const Pose = @import("math/Pose.zig").Pose;
 pub const Mat4 = @import("math/Mat4.zig").Mat4;
 pub const Plane = @import("math/Plane.zig").Plane;
 pub const Aabb = @import("math/Aabb.zig").Aabb;
@@ -15,6 +16,7 @@ test {
     _ = &Vec2;
     _ = &Vec3;
     _ = &Quat;
+    _ = &Pose;
     _ = &Mat4;
     _ = &Plane;
     _ = &Aabb;

@@ -1,7 +1,8 @@
 //! Conversions between engine math types and Box3D's. Internal to `physics`.
 
 const b3 = @import("box3d");
-const Vec3 = @import("core").math.Vec3;
+const math = @import("core").math;
+const Vec3 = math.Vec3;
 
 /// An engine vector as a Box3D vector.
 pub fn toB3(v: Vec3) b3.Vec3 {
@@ -11,6 +12,11 @@ pub fn toB3(v: Vec3) b3.Vec3 {
 /// A Box3D vector as an engine vector.
 pub fn fromB3(v: b3.Vec3) Vec3 {
     return .{ .x = v.x, .y = v.y, .z = v.z };
+}
+
+/// An engine rotation as a Box3D rotation.
+pub fn quatToB3(q: math.Quat) b3.Quat {
+    return .{ .v = .init(q.x, q.y, q.z), .s = q.w };
 }
 
 /// A world point as a Box3D position, which may be double precision.

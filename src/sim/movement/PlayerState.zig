@@ -12,6 +12,9 @@ pub const PlayerState = extern struct {
     velocity: Vec3 = .zero,
     /// Standing on walkable ground, as found at the end of the last step.
     on_ground: bool = false,
+    /// One past the index of the mover stood on, or 0 for none. `velocity`
+    /// is relative to it.
+    ground_mover: u16 = 0,
     /// Share of speed the last landing will take off, 0..1, waiting out
     /// `landing_grace_ticks_left`; a jump or crouch tap first drops it.
     landing_slowdown_pending: f32 = 0,

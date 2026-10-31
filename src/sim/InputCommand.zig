@@ -6,6 +6,7 @@ const testing = std.testing;
 const core = @import("core");
 const BitWriter = core.BitWriter;
 const BitReader = core.BitReader;
+const Vec3 = core.math.Vec3;
 
 /// Plain data; the client builds one per tick and the server applies it on
 /// `tick`. Angles and axes are stored already quantized, so a command reads
@@ -98,6 +99,14 @@ pub const InputCommand = extern struct {
     /// Pitch units for `radians`, which should lie within +/-pi/2.
     pub fn pitchFromRadians(radians: f32) i16 {
         return angleUnits(radians);
+    }
+
+    /// The unit direction the view looks along, with yaw 0 facing +Z and
+    /// positive pitch facing up.
+    pub fn viewDirection(cmd: InputCommand) Vec3 {
+        const yaw = yawToRadians(cmd.yaw);
+        const pitch = pitchToRadians(cmd.pitch);
+        return .{ .x = @sin(yaw) * @cos(pitch), .y = @sin(pitch), .z = @cos(yaw) * @cos(pitch) };
     }
 
     /// `pitch` in [-pi, pi).

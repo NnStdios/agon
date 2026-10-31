@@ -44,6 +44,8 @@ with them, never its own.
 | `sv_ground_speed` | 6.4 | Ground speed before walk, crouch, or weapon multipliers, m/s |
 | `sv_move_speed_max` | 8 | Cap on the speed the movement keys ask for, after every multiplier, m/s |
 | `sv_velocity_max` | 50 | Cap on each velocity component, m/s |
+| `sv_mover_velocity_kept_multiplier` | 1 | Share of a mover's velocity kept on leaving it, and lost on landing on it; 0 stops dead in the air, as CS does sideways |
+| `sv_mover_use_distance_max` | 1.6 | Farthest a player reaches to use a door or elevator, m |
 | `sv_walk_speed_multiplier` | 0.5 | Multiplies ground speed while walking |
 | `sv_crouch_speed_multiplier` | 0.333 | Multiplies ground speed while crouched |
 | `sv_ground_acceleration` | 5 | Ground acceleration, in wish speeds per second |
@@ -179,6 +181,7 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `+move_forward` `+move_back` | Move forward or back while held |
 | `+move_left` `+move_right` | Strafe while held |
 | `+jump` | Jump; a mouse-wheel bind gives one press per notch |
+| `+use` | Use the door or elevator looked at within reach, or else the one stood on (bound to E) |
 | `+crouch` | Crouch while held; one wheel notch is a crouch tap |
 | `+walk` | Walk slowly and quietly while held |
 

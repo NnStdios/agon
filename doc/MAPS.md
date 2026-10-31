@@ -60,11 +60,32 @@ A new property starts as the number 1.0; a non-zero number counts as ticked, so 
 
 ## Entities
 
-An entity is an **Empty** with a String custom property **`class`**. Its position, and its rotation about Blender's Z, are where and which way it faces: an entity faces its local **-Y**, so an unrotated empty faces the map's forward. Every custom property, `class` included, goes to the entity as JSON for modules to read. A mesh object given a `class` becomes an entity and its mesh is dropped.
+An entity is an **Empty** with a String custom property **`class`**. Its position, and its rotation about Blender's Z, are where and which way it faces: an entity faces its local **-Y**, so an unrotated empty faces the map's forward. Every custom property, `class` included, goes to the entity as JSON for modules to read. A mesh object given a `class` becomes an entity and its mesh is dropped, unless the class is a mover's (see Movers).
 
 | Class | Meaning |
 |---|---|
 | `player_spawn` | Where players spawn; the first one is used. |
+
+## Movers
+
+A mesh object with one of these `class` values moves in game. Its mesh stays with it, solid and drawn, and its object origin is what it moves and turns about, so put a door's origin on its hinge. Movers are not in the lightmap: they are lit by the light probes like models, and cast no baked shadow. Until models get materials (TODO 7.11) they show their material's colour, not its texture.
+
+| Class | Behaviour |
+|---|---|
+| `door` | A player's use sends it to its far end; it comes back after `wait_seconds` |
+| `elevator` | A player's use sends it to its other end, where it stays until used again; players can use it while standing on it |
+| `platform` | Goes back and forth from the start of the map, waiting `wait_seconds` at each end |
+| `breakable` | Stays put until broken (a script calls `mover_break`) |
+
+| Property | Type | Default | Meaning |
+|---|---|---|---|
+| `move` | Float Array of 3 | 0, 0, 0 | From the object's place to its far end, m, in Blender's axes |
+| `turn_degrees` | Float | 0 | Its turn at the far end about Blender's Z, degrees; positive is counter-clockwise from above |
+| `travel_seconds` | Float | 1 | Time from one end to the other, s |
+| `wait_seconds` | Float | door 3, elevator -1, platform 1 | Time waited at the far end, s; negative stays there |
+| `blocked` | String | `reverse` | What it does when a player stops it: `reverse` goes back, `stop` keeps pressing |
+
+Players standing on a mover ride it; movers push players out of the way, and one that would crush a player against something is blocked instead. Scripts find a mover by its object's name (`mover_find`).
 
 ## Lighting
 

@@ -528,7 +528,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: billboard sprites and a simple particle system (particles are not ECS entities). znoise may be used for visual variation (jitter, screen shake). Anything that affects simulation must be deterministic and seeded identically on client and server.
   - Done when: a muzzle-flash sprite and an explosion particle effect render.
 
-- [ ] **7.10 Moving map geometry** `PLAN FIRST`
+- [x] **7.10 Moving map geometry** `PLAN FIRST`
   - Files: `src/physics/CollisionWorld.zig`, `src/sim/movement/PlayerMover.zig`, the map format's entity list.
   - Do: doors, elevators, moving platforms, and breakables as map entities, each its own Box3D body with its own pose per tick (plain, replicated data). The static map stays one body.
   - Do: `castBox` first asks Box3D for the bodies whose bounds the sweep reaches, then runs the per-body encroaching cast on those only, so cost grows with what is near the player, not with how many movers the map has.
@@ -538,6 +538,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 - [ ] **7.11 Textured models**
   - Files: `tools/assetc/gltf_import.zig`, `src/client/model_mesh.zig`, `src/renderer/vulkan/MeshPass.zig`, `src/renderer/vulkan/SkinnedPass.zig`, shader updates.
   - Do: use the materials Blender exports in glTF on models, static and skinned: base colour texture and factor first, as `map_textures.zig` does for maps (image to KTX2, loaded by `client/TextureLoader.zig`), instead of the flat vertex colours in `model_mesh.zig`. Each material becomes a draw, or sorted draws, over one mesh, so a model with several materials stays cheap.
+  - Do: draw the map's movers (`src/client/MapMovers.zig`) with their materials too, and drop the base colour `map_import.zig` bakes into their vertices.
   - Do: list what else Blender's export carries that is worth using (normal, metallic/roughness, emissive, alpha mask) and ask the human which to support. Only Principled BSDF inputs survive glTF export; procedural node setups need baking to a texture first, which belongs in `doc/MAPS.md` or a model authoring doc.
   - Done when: a textured Blender model, static and skinned, shows its material in game.
 
@@ -588,6 +589,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 
 - [ ] **9.2 Weapons module: firing**
   - Files: `modules/weapons/scripts/fire.lua`.
+  - Do: damage breakables: a hit on a `breakable` mover counts toward a health value per mover, then `mover_break`. `Hit.body` says which mover a ray hit.
   - Do: firing logic honoring fire rate, spread, and recoil, using the engine hitscan with lag compensation; hit results are events.
   - Do: fire through `game_server.Server.hitscan`, from the shooter's eye on the server, in the tick that runs the firing command: it judges the shooter's latest command's view time.
   - Do: play a muzzle flash on the client when a weapon fires: a `Particles.Emitter` list like `muzzleFlash` in `src/client/DebugEffects.zig`, reachable from modules the same way community modules would reach it.
@@ -601,6 +603,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 - [ ] **9.4 Health, damage, respawn module**
   - Files: `modules/health/`.
   - Do: health, damage events, death, and respawn at spawn entities defined by the map.
+  - Do: hurt a player on the `mover_blocked` event, by a damage value per mover read from the map.
   - Do: add the damage and death events other modules subscribe to (a host API way for one module to raise an event others handle), with their arguments in `doc/HOST_API.md`.
   - Done when: a death-and-respawn loop works for multiple players.
 
@@ -608,6 +611,7 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Files: `modules/grenades/`, a host API addition for spawning physics bodies (documented).
   - Do: thrown grenades as Box3D dynamic bodies with fuse timers. Create the `PhysicsWorld` with `gravity` from `MovementParams.gravity`, so grenades and players fall alike.
   - Do: load the map's collision meshes into the `PhysicsWorld` as well; it is a separate Box3D world from `CollisionWorld`, so grenades would otherwise fall through the map.
+  - Do: make grenades collide with movers: Box3D builds no contacts for kinematic mesh bodies, so give each mover hull shapes in the `PhysicsWorld`, posed each tick from `Movers.pose`.
   - Done when: grenades are thrown, bounce, and replicate to clients.
 
 - [ ] **9.6 Explosions**

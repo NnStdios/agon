@@ -1,5 +1,5 @@
-//! `b3Body_CastShape` called so that its arguments reach Box3D intact.
-//! Internal to `physics`.
+//! `b3Body_CastShape` and `b3Body_OverlapShape` called so that their
+//! arguments reach Box3D intact. Internal to `physics`.
 //!
 //! Zig 0.17.0's LLVM backend (every release mode) drops the `byval` of the
 //! by-memory struct arguments of this call on x86_64 System V: the query
@@ -51,4 +51,19 @@ pub fn castShape(
         can_encroach,
         body_transform,
     );
+}
+
+/// `body.overlapShape`, with the same arguments and result.
+pub fn overlapShape(body: b3.Body, origin: b3.Pos, proxy: *const b3.ShapeProxy, filter: b3.QueryFilter, body_transform: b3.WorldTransform) bool {
+    if (!affected) return body.overlapShape(origin, proxy, filter, body_transform);
+    if (b3.double_precision) @compileError("the System V cast workaround assumes single-precision positions");
+    const overlap = @extern(*const fn (
+        body: b3.Body,
+        origin_xy: @Vector(2, f32),
+        origin_z: f32,
+        proxy: *const b3.ShapeProxy,
+        filter: b3.QueryFilter,
+        body_transform: b3.WorldTransform,
+    ) callconv(.c) bool, .{ .name = "b3Body_OverlapShape" });
+    return overlap(body, .{ origin.x, origin.y }, origin.z, proxy, filter, body_transform);
 }

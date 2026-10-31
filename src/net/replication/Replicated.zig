@@ -13,6 +13,7 @@ pub const Replicated = @This();
 
 player: ?sim.PlayerId = null,
 player_state: ?sim.PlayerState = null,
+mover: ?sim.MoverState = null,
 
 /// Part of the protocol: bump `net.protocol_version` on any change here or
 /// to a replicated component's fields.
@@ -22,6 +23,7 @@ const encodings: Encodings = .{
         .position = .{ .x = position_axis, .y = position_axis, .z = position_axis },
         .velocity = .{ .x = velocity_axis, .y = velocity_axis, .z = velocity_axis },
         .on_ground = .exact,
+        .ground_mover = .exact,
         .landing_slowdown_pending = share,
         .landing_grace_ticks_left = .exact,
         .jump_off_edge_ticks_left = .exact,
@@ -33,6 +35,7 @@ const encodings: Encodings = .{
         .crouch_soft_landing_ticks_left = .exact,
         .last_yaw = .exact,
     },
+    .mover = .{ .index = .exact, .anchor_tick = .exact, .at_end = .exact, .running = .exact, .broken = .exact },
 };
 
 /// Steps of 1/1024 m (about 1 mm) out to 4096 m from the origin.
@@ -450,7 +453,7 @@ test "a delta sends only the fields that changed and rebuilds the rest from the 
     moved.player_state.?.position.y = 2.5;
     const back, const moved_bits = try deltaRoundTrip(moved, base);
     try testing.expectEqual(moved, back);
-    const leaf_count = 17;
+    const leaf_count = 18;
     try testing.expectEqual(presence_bits + 1 + leaf_count + 23, moved_bits);
 }
 

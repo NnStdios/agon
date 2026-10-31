@@ -30,6 +30,9 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `log_info` | `message: string` | - | Logs a message, tagged with the module id. |
 | `log_warn` | `message: string` | - | Logs a warning, tagged with the module id. |
 | `cvar_get` | `name: string` | `any` | The current value of the named cvar. An unknown name is an error. |
+| `mover_find` | `name: string` | `integer` or nil | The mover with this object name in the map; nil if there is none. |
+| `mover_activate` | `mover: integer` | `boolean` | Sets a door or elevator going, as a player's use does; returns whether it started. An unknown mover is an error. |
+| `mover_break` | `mover: integer` | - | Takes a mover out of the world for good. An unknown mover is an error. |
 | `entity_create` | - | `entity` | A new entity with no components. |
 | `entity_destroy` | `entity: entity` | - | Destroys an entity and its components. A stale entity is left alone; a player's entity is refused (the engine removes it when the player leaves). |
 | `entity_alive` | `entity: entity` | `boolean` | Whether the entity exists. |
@@ -49,6 +52,7 @@ Positions and velocities are those of the `player_state` component, the only com
 |-------|-----------|------|
 | `player_joined` | `player: integer`, `entity: entity` | A player took slot `player`; `entity` is theirs and already stands at the spawn point. |
 | `player_left` | `player: integer` | The player in slot `player` left; their entity is already destroyed. |
+| `mover_blocked` | `mover: integer`, `player: integer` | The player in slot `player` stopped `mover` moving; a game mode can hurt them. |
 | `tick` | - | Once per server tick, after the timers due on that tick. |
 
 Each server tick runs scripts after the world has moved: first the `player_joined` and `player_left` events since the last tick, in the order they happened, then the timers due, then `tick`. What scripts change on a tick goes out in that tick's snapshot, so an entity created in a handler reaches clients at once. Handlers run in the order they subscribed. A handler that raises an error is logged and skipped; the other handlers still run.

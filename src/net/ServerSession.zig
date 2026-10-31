@@ -52,6 +52,11 @@ movement: sim.MovementParams = .{},
 /// starts; the session leaves when one is missing or differs. Null joins
 /// without checking.
 module_check: ?module_sync.Check = null,
+/// The map's movers to predict with; set before connecting, null for none.
+mover_source: ?sim.Movers.Source = null,
+/// Created from the welcome, which gives the tick rate; each snapshot updates
+/// their states.
+movers: ?sim.Movers = null,
 buffer: [Transport.max_packet_size]u8 = undefined,
 
 /// Snapshots in and commands out, sized in ticks of the server's rate.
@@ -96,6 +101,7 @@ pub fn deinit(session: *ServerSession) void {
     if (session.prediction) |*prediction| prediction.deinit(session.gpa);
     if (session.interpolation) |*interpolation| interpolation.deinit();
     if (session.stream) |*stream| stream.reader.deinit();
+    if (session.movers) |*movers| movers.deinit();
     session.connection.deinit();
 }
 
@@ -125,6 +131,7 @@ pub fn receive(session: *ServerSession, now: Timestamp) ReceiveError!void {
             }
             session.stream = try .init(session.gpa, session.params, welcome.tick_rate);
             session.movement = welcome.movement;
+            if (session.mover_source) |source| session.movers = try .init(session.gpa, source, 1 / @as(f32, @floatFromInt(welcome.tick_rate)));
         }
         try session.takeMessages();
         if (session.connection.connection.?.closed != null) return;
@@ -185,7 +192,12 @@ pub fn tickSeconds(session: *const ServerSession) ?f32 {
 
 /// Moves the client's own player under the server's rules.
 pub fn mover(session: *const ServerSession) sim.PlayerMover {
-    return .{ .params = &session.movement, .collision = session.collision, .tick_seconds = session.tickSeconds().? };
+    return .{
+        .params = &session.movement,
+        .collision = session.collision,
+        .tick_seconds = session.tickSeconds().?,
+        .movers = if (session.movers) |*movers| movers else null,
+    };
 }
 
 /// `command` stamped with when the world it was aimed at was: the newest
@@ -217,6 +229,12 @@ fn takeSnapshot(session: *ServerSession, snapshot: *const Snapshot) std.mem.Allo
         session.interpolation = try .init(session.gpa, session.params.interpolation, welcome.interpolation, welcome.tick_rate);
     }
     try session.interpolation.?.observe(snapshot, rtt);
+    if (session.movers) |*movers| {
+        for (snapshot.entries.items) |entry| {
+            const state = entry.components.mover orelse continue;
+            if (state.index < movers.states.len) movers.states[state.index] = state;
+        }
+    }
 
     const state = for (snapshot.entries.items) |entry| {
         if (entry.components.player == welcome.player_id) break entry.components.player_state orelse return;

@@ -21,6 +21,45 @@ const marker_script =
     \\end)
 ;
 
+const lift_manifest =
+    \\.{ .manifest_version = 1, .id = "lifter", .version = "1.0.0", .engine_api_version = 1, .entry = "main.lua" }
+;
+
+/// Sends the lift up on the first tick, unless a mover that is not there is found.
+const lift_script =
+    \\local started = false
+    \\agon.event_subscribe("tick", function()
+    \\  if started or agon.mover_find("nothing") then return end
+    \\  started = agon.mover_activate(agon.mover_find("lift"))
+    \\end)
+;
+
+test "a module finds a mover by name and sets it going" {
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "modules/lifter");
+    try tmp.dir.writeFile(io, .{ .sub_path = "modules/lifter/module.zon", .data = lift_manifest });
+    try tmp.dir.writeFile(io, .{ .sub_path = "modules/lifter/main.lua", .data = lift_script });
+
+    var cvars = core.CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try modules.ServerScripts.registerCvars(&cvars);
+    try cvars.setFromString("sv_modules", "lifter");
+
+    var game: TestGame = undefined;
+    try game.initWithLift(128, 0, .{});
+    defer game.deinit();
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var scripts: modules.ServerScripts = undefined;
+    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars);
+    defer scripts.deinit();
+    try game.server.useScripts(&scripts);
+
+    try game.runTicks(16);
+    try testing.expect(game.server.world.movers.?.states[0].running);
+}
+
 test "a module reacts to a player joining by spawning an entity the client receives" {
     var tmp = testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();

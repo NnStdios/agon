@@ -33,6 +33,11 @@ pub const Quat = extern struct {
         return fromF32x4(zm.normalize4(q.toF32x4()));
     }
 
+    /// The opposite rotation of a unit quaternion.
+    pub fn conjugate(q: Quat) Quat {
+        return .{ .x = -q.x, .y = -q.y, .z = -q.z, .w = q.w };
+    }
+
     /// Rotation applied to `v`.
     pub fn rotate(q: Quat, v: Vec3) Vec3 {
         return Vec3.fromF32x4(zm.rotate(q.toF32x4(), v.toF32x4()));

@@ -69,6 +69,8 @@ pub const Ground = struct {
     normal: Vec3,
     /// The point the player rests on.
     contact: Vec3,
+    /// The moving body underfoot, or null for the static map.
+    body: ?CollisionWorld.BodyId,
 };
 
 /// The walkable ground within a few centimetres under `box` at `position`
@@ -84,7 +86,7 @@ pub fn findWithin(collision: *const CollisionWorld, box: CollisionWorld.Box, pos
     const drop: Vec3 = .{ .x = 0, .y = -distance, .z = 0 };
     const hit = collision.castBox(box, position, drop) orelse return null;
     if (hit.normal.y < walkableNormalY(params)) return null;
-    return .{ .position = position.add(drop.scale(hit.fraction)), .normal = hit.normal, .contact = hit.point };
+    return .{ .position = position.add(drop.scale(hit.fraction)), .normal = hit.normal, .contact = hit.point, .body = hit.body };
 }
 
 /// The smallest normal y of walkable ground, from `slope_degrees_max`.

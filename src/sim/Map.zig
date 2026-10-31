@@ -1,12 +1,14 @@
 const std = @import("std");
 const core = @import("core");
 const physics = @import("physics");
+const Movers = @import("Movers.zig");
 
 const format = core.map_format;
 const Vec3 = core.math.Vec3;
 
 /// A map loaded for play: its packed data and the collision world built
-/// from its collision mesh. Owns both; free with `deinit`. Not thread-safe.
+/// from its collision mesh and movers. Owns both; free with `deinit`. Not
+/// thread-safe.
 pub const Map = @This();
 
 /// The VFS folder maps load from.
@@ -59,7 +61,20 @@ pub fn fromData(gpa: std.mem.Allocator, data: format.Map) error{ OutOfMemory, Ba
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidMesh => return error.BadMap,
     };
+    for (data.movers) |mover| {
+        const vertices = data.mover_collision_vertices[mover.first_collision_vertex..][0..mover.collision_vertex_count];
+        const triangles = data.mover_collision_triangles[mover.first_collision_triangle..][0..mover.collision_triangle_count];
+        _ = map.collision.addBody(vertices, triangles, mover.start) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.InvalidMesh => return error.BadMap,
+        };
+    }
     return map;
+}
+
+/// What a `Movers` needs of this map; valid while the map is.
+pub fn moverSource(map: *Map) Movers.Source {
+    return .{ .collision = &map.collision, .definitions = map.data.movers, .strings = map.data.strings };
 }
 
 /// A flat square floor reaching `half_size` m from the origin each way,
@@ -134,6 +149,24 @@ test "a loaded map collides with its collision mesh and finds its spawn" {
     const found = map.spawn();
     try testing.expectEqual(Vec3{ .x = 1, .y = 0, .z = 2 }, found.position);
     try testing.expectApproxEqAbs(std.math.pi / 2.0, found.yaw, 1e-5);
+}
+
+test "each mover gets a body of its own at its start pose" {
+    var data = try testData(testing.allocator, .{ .x = 0, .y = 0, .z = 0, .w = 1 });
+    data.movers = try testing.allocator.dupe(format.Mover, &.{.{
+        .kind = .platform,
+        .start = .{ .position = .{ .x = 10, .y = 2, .z = 0 } },
+        .collision_vertex_count = 4,
+        .collision_triangle_count = 2,
+    }});
+    data.mover_collision_vertices = try testing.allocator.dupe(Vec3, data.collision_vertices);
+    data.mover_collision_triangles = try testing.allocator.dupe([3]u32, data.collision_triangles);
+    var map = try fromData(testing.allocator, data);
+    defer map.deinit();
+    const down: Vec3 = .{ .x = 0, .y = -2, .z = 0 };
+    const hit = map.collision.castRay(.{ .x = 10, .y = 3, .z = 0 }, down) orelse return error.TestExpectedHit;
+    try testing.expectEqual(0, hit.body.?.index());
+    try testing.expectEqual(null, map.collision.castRay(.{ .x = 0, .y = 1, .z = 0 }, down).?.body);
 }
 
 test "a missing map fails to load" {

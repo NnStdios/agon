@@ -13,7 +13,7 @@ const InputCommand = sim.InputCommand;
 pub const PlayerInput = @This();
 
 /// A button a `+name`/`-name` command pair holds; the tag is the name.
-pub const Action = enum { move_forward, move_back, move_left, move_right, jump, crouch, walk };
+pub const Action = enum { move_forward, move_back, move_left, move_right, jump, crouch, walk, use };
 
 /// What each action does, in lower case, for help text and menus.
 pub const descriptions: std.enums.EnumFieldStruct(Action, []const u8, null) = .{
@@ -24,6 +24,7 @@ pub const descriptions: std.enums.EnumFieldStruct(Action, []const u8, null) = .{
     .jump = "jump",
     .crouch = "crouch",
     .walk = "walk slowly and quietly",
+    .use = "use doors and elevators",
 };
 
 const Button = struct {
@@ -74,7 +75,7 @@ pub fn takeCommand(input: *PlayerInput, yaw: f32, pitch: f32) InputCommand {
         .side = InputCommand.axisFromFloat(input.axis(.move_right, .move_left)),
         .yaw = InputCommand.yawFromRadians(yaw),
         .pitch = InputCommand.pitchFromRadians(pitch),
-        .buttons = .{ .jump = input.isHeld(.jump), .crouch = input.isHeld(.crouch), .walk = input.isHeld(.walk) },
+        .buttons = .{ .jump = input.isHeld(.jump), .crouch = input.isHeld(.crouch), .walk = input.isHeld(.walk), .use = input.isHeld(.use) },
         .presses = .{ .jump = input.buttons.get(.jump).presses, .crouch = input.buttons.get(.crouch).presses },
     };
 }

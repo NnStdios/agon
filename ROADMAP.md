@@ -181,6 +181,8 @@ Dump new ideas here. When one grows, give it its own section above.
 - **Wallbangs:** a balance of the CS games, but logical first. Damage depends on the thickness of the wall the bullet passes through, its material, and the bullet. Needs per-surface materials (section 10) and the hitscan from TODO 5.13.
 - **Throw strength:** press and hold G to throw a weapon harder or softer. The strengths are configurable per server.
 - **Rocket launcher:** possibly with rockets a player can ride. Not decided; TODO 7.10 keeps riding moving things possible.
+- **Mover paths:** multi-stop elevators and curved paths for moving platforms; movers run between two poses today.
+- **Lag-compensated doors:** shots are judged against movers where they are on the server, not where the shooter saw them.
 
 ---
 

@@ -99,6 +99,7 @@ fn run(prediction: *Prediction, mover: sim.PlayerMover, command: InputCommand) v
     var cmd = command;
     cmd.tick = prediction.next_tick;
     prediction.previous = prediction.current;
+    mover.placeFor(cmd.tick);
     prediction.current = mover.step(prediction.current, cmd);
     prediction.history[cmd.tick % prediction.historyTicks()] = .{ .command = cmd, .after = prediction.current };
     prediction.last_command = cmd;
@@ -153,6 +154,7 @@ fn replayFrom(prediction: *Prediction, mover: sim.PlayerMover, tick_count: u32) 
     while (t != prediction.next_tick) : (t +%= 1) {
         const entry = &prediction.history[t % prediction.historyTicks()];
         prediction.previous = state;
+        mover.placeFor(entry.command.tick);
         state = mover.step(state, entry.command);
         entry.after = state;
     }

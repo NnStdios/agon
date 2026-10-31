@@ -15,4 +15,5 @@ test {
     _ = @import("interpolation_tests.zig");
     _ = @import("lag_compensation_tests.zig");
     _ = @import("module_tests.zig");
+    _ = @import("mover_tests.zig");
 }
