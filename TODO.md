@@ -587,7 +587,7 @@ Done right after Phase 7, once the world renderer is complete. The human sees th
 
 Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node graph, and the mix and effects are ours in Zig. No FOSS library covers what FMOD or Wwise do, and the research behind this plan (2026-10-31) found Steam Audio the only maintained FOSS option with HRTF, material occlusion, reflections, and pathing together. All of it stays client-side, behind `audio`.
 
-- [ ] **8B.1 Steam Audio evaluation** `ASK`
+- [x] **8B.1 Steam Audio evaluation** `ASK`
   - Files: none in the repo; work in a scratch folder.
   - Do: ask the human before starting, as this builds and runs downloaded code. Compile Steam Audio's `core` with `zig c++` on PFFFT, with Intel IPP (proprietary), Radeon Rays, and TrueAudio Next (Windows-only OpenCL) off, then link it into a small benchmark.
   - Do: measure on Linux in a release build, in CPU per audio block: 64 binaural voices at 128 and 256 frames; occlusion and transmission on the test map; real-time reflections at a few ray counts. Check from the source and by test whether the effects are safe on the audio thread (no locks or allocation while processing), and how baked pathing behaves when a door moves.
