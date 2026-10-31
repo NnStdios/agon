@@ -19,6 +19,7 @@ const Shaper = @import("font/Shaper.zig");
 const TextMeasure = @import("font/TextMeasure.zig");
 const LineEdit = @import("LineEdit.zig");
 const ClippedText = @import("ClippedText.zig");
+const CustomElement = @import("CustomElement.zig").CustomElement;
 const Theme = @import("Theme.zig");
 const clay_render = @import("clay_render.zig");
 
@@ -121,7 +122,7 @@ text_scroll_seconds: f32 = 0,
 text_scroll_seen: bool = false,
 frame_text: [frame_text_size]u8 = undefined,
 frame_text_used: usize = 0,
-clipped_texts: [clipped_texts_max]ClippedText = undefined,
+clipped_texts: [clipped_texts_max]CustomElement = undefined,
 clipped_texts_used: usize = 0,
 
 /// A layout instance that measures and draws text through `shaper`, which
@@ -290,17 +291,15 @@ pub fn print(ui: *Ui, comptime format: []const u8, args: anytype) []const u8 {
 
 /// A copy of `text` in memory that lasts until the next `begin`, for a
 /// Clay custom element to point at; null when the frame's room is used up.
-pub fn clippedText(ui: *Ui, text: ClippedText) ?*const ClippedText {
+pub fn clippedText(ui: *Ui, text: ClippedText) ?*const CustomElement {
     if (ui.clipped_texts_used == clipped_texts_max) return null;
     const slot = &ui.clipped_texts[ui.clipped_texts_used];
-    slot.* = text;
+    slot.* = .{ .clipped_text = text };
     ui.clipped_texts_used += 1;
     return slot;
 }
 
 fn measureText(utf8: []const u8, config: *zclay.TextElementConfig, ui: *Ui) zclay.Dimensions {
-    const started = ui.probe.start();
-    defer ui.probe.stop(.text_measure, started);
     const size = ui.measure.measure(@fromBackingInt(config.font_id), config.font_size, utf8);
     return .{ .w = size.width, .h = size.height };
 }

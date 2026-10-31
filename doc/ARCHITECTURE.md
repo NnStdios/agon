@@ -205,6 +205,7 @@ Lua 5.5 (built from source through the `zlua` binding) is the first implementati
 - Game code submits scenes and draw lists, never Vulkan objects. The backend is replaceable by rewriting one module.
 - Shaders are written in Slang and compiled to SPIR-V at build time by `tools/shaderc` (listed in `shader_names` in `build.zig`, embedded in the binary). A pipeline cache is persisted to the user data folder.
 - Validation layers (including sync validation) are on in debug builds.
+- 2D is one instance per quad. A backdrop (`DrawList.Backdrop`) is a step in the 2D order, not a quad: blending across the window was the biggest cost of a menu, so a dim is applied as what lies under it is drawn, and effects that read the frame get their own pass there.
 
 ## Tooling
 

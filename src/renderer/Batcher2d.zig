@@ -1,59 +1,50 @@
-//! Turns a draw list into one vertex array and the few draw calls that
+//! Turns a draw list into one instance array and the few draw calls that
 //! cover it. Every texture is reachable from one shader (bindless), so a
 //! new batch starts only where the clip rectangle changes. CPU only: the
-//! backend copies `vertices` to the GPU and records one draw per batch.
+//! backend copies `instances` to the GPU and records one draw per batch.
 
 const std = @import("std");
 const DrawList = @import("DrawList.zig");
 const Texture = @import("Texture.zig");
 
-/// Owns its vertex and batch storage; free with `deinit`. Reuse it across
+/// Owns its instance and batch storage; free with `deinit`. Reuse it across
 /// frames, so steady frames allocate nothing. One thread at a time.
 pub const Batcher2d = @This();
 
-/// One corner of a quad; must match `VertexInput` in `shaders/quad.slang`.
-pub const Vertex = extern struct {
+/// One quad; must match `InstanceInput` in `shaders/quad.slang`.
+pub const Instance = extern struct {
     /// Content pixels, origin top-left, +Y down.
     position: [2]f32,
-    uv: [2]f32,
+    size: [2]f32,
+    uv_position: [2]f32,
+    uv_size: [2]f32,
     color: DrawList.Color,
     /// The texture's descriptor slot.
     texture: u32,
-    /// Content pixels from the quad's centre, for the shader's corner and border shape.
-    local: [2]f32,
-    /// Half the quad's width and height, in content pixels.
-    half_size: [2]f32,
-    /// Top-left, top-right, bottom-right, bottom-left; each at most the
-    /// smaller of `half_size`.
-    corner_radius: [4]f32,
     /// `DrawList.CornerRadius.power`, clamped to its range.
     corner_power: f32,
+    /// Top-left, top-right, bottom-right, bottom-left; each at most half
+    /// the shorter side.
+    corner_radius: [4]f32,
     /// Left, right, top, bottom outline widths; all zero fills the shape.
     border: [4]f32,
 };
 
-/// Consecutive vertices drawn with the same clip.
+/// Consecutive quads drawn with the same clip.
 pub const Batch = struct {
-    first_vertex: u32,
-    vertex_count: u32,
+    first_instance: u32,
+    instance_count: u32,
     /// Content pixels; null draws anywhere.
     clip: ?DrawList.Rect,
 };
 
-/// Two triangles, no index buffer.
+/// Two triangles, no index buffer; the shader places each quad's corners.
 pub const vertices_per_quad = 6;
 
-/// Quad corners as fractions of the rectangle, in drawing order. Both
-/// triangles wind counter-clockwise on screen, so back-face culling keeps them.
-const corners = [vertices_per_quad][2]f32{
-    .{ 0, 0 }, .{ 0, 1 }, .{ 1, 1 },
-    .{ 0, 0 }, .{ 1, 1 }, .{ 1, 0 },
-};
-
 gpa: std.mem.Allocator,
-/// The last `build`'s vertices, in draw-list order.
-vertices: std.ArrayList(Vertex) = .empty,
-/// The last `build`'s batches, in drawing order; together they cover `vertices`.
+/// The last `build`'s quads, in draw-list order.
+instances: std.ArrayList(Instance) = .empty,
+/// The last `build`'s batches, in drawing order; together they cover `instances`.
 batches: std.ArrayList(Batch) = .empty,
 
 /// An empty batcher.
@@ -61,38 +52,42 @@ pub fn init(gpa: std.mem.Allocator) Batcher2d {
     return .{ .gpa = gpa };
 }
 
-/// Frees the vertex and batch storage.
+/// Frees the instance and batch storage.
 pub fn deinit(batcher: *Batcher2d) void {
-    batcher.vertices.deinit(batcher.gpa);
+    batcher.instances.deinit(batcher.gpa);
     batcher.batches.deinit(batcher.gpa);
 }
 
-/// Replaces `vertices` and `batches` with `list`'s quads. `slots` maps a
-/// quad's texture to its descriptor slot: it needs a method
+/// Replaces `instances` and `batches` with `list`'s quads, under its backdrops.
+/// `slots` maps a quad's texture to its descriptor slot: it needs a method
 /// `textureIndex(slots, ?Texture) u32` (null is the white texture).
 pub fn build(batcher: *Batcher2d, list: *const DrawList, slots: anytype) std.mem.Allocator.Error!void {
-    batcher.vertices.clearRetainingCapacity();
+    batcher.instances.clearRetainingCapacity();
     batcher.batches.clearRetainingCapacity();
-    try batcher.vertices.ensureTotalCapacity(batcher.gpa, list.quads.items.len * vertices_per_quad);
+    try batcher.instances.ensureTotalCapacity(batcher.gpa, list.quads.items.len);
     for (list.quads.items) |quad| {
         try batcher.extendBatch(quad.clip);
-        const texture = slots.textureIndex(quad.texture);
         const half_size: [2]f32 = .{ @abs(quad.rect.width) / 2, @abs(quad.rect.height) / 2 };
-        const radius = cornerRadius(quad.corner_radius, half_size);
-        const border = borderWidths(quad.border);
-        for (corners) |corner| {
-            batcher.vertices.appendAssumeCapacity(.{
-                .position = .{ quad.rect.x + corner[0] * quad.rect.width, quad.rect.y + corner[1] * quad.rect.height },
-                .uv = .{ quad.uv.x + corner[0] * quad.uv.width, quad.uv.y + corner[1] * quad.uv.height },
-                .color = quad.color,
-                .texture = texture,
-                .local = .{ (corner[0] - 0.5) * quad.rect.width, (corner[1] - 0.5) * quad.rect.height },
-                .half_size = half_size,
-                .corner_radius = radius,
-                .corner_power = std.math.clamp(quad.corner_radius.power, DrawList.CornerRadius.power_min, DrawList.CornerRadius.power_max),
-                .border = border,
-            });
-        }
+        batcher.instances.appendAssumeCapacity(.{
+            .position = .{ quad.rect.x, quad.rect.y },
+            .size = .{ quad.rect.width, quad.rect.height },
+            .uv_position = .{ quad.uv.x, quad.uv.y },
+            .uv_size = .{ quad.uv.width, quad.uv.height },
+            .color = quad.color,
+            .texture = slots.textureIndex(quad.texture),
+            .corner_power = std.math.clamp(quad.corner_radius.power, DrawList.CornerRadius.power_min, DrawList.CornerRadius.power_max),
+            .corner_radius = cornerRadius(quad.corner_radius, half_size),
+            .border = borderWidths(quad.border),
+        });
+    }
+    for (list.backdrops.items) |backdrop| batcher.applyBackdrop(backdrop);
+}
+
+fn applyBackdrop(batcher: *Batcher2d, backdrop: DrawList.Backdrop) void {
+    switch (backdrop.effect) {
+        .dim => |strength| for (batcher.instances.items[0..backdrop.first_quad]) |*instance| {
+            for (instance.color[0..3]) |*channel| channel.* *= 1 - strength;
+        },
     }
 }
 
@@ -109,18 +104,18 @@ fn borderWidths(border: ?DrawList.BorderWidth) [4]f32 {
     return .{ @max(width.left, 0), @max(width.right, 0), @max(width.top, 0), @max(width.bottom, 0) };
 }
 
-/// Adds one quad's vertices to the last batch, or starts a batch when the clip changes.
+/// Counts one more quad in the last batch, or starts a batch when the clip changes.
 fn extendBatch(batcher: *Batcher2d, clip: ?DrawList.Rect) std.mem.Allocator.Error!void {
     if (batcher.batches.items.len > 0) {
         const last = &batcher.batches.items[batcher.batches.items.len - 1];
         if (sameClip(last.clip, clip)) {
-            last.vertex_count += vertices_per_quad;
+            last.instance_count += 1;
             return;
         }
     }
     try batcher.batches.append(batcher.gpa, .{
-        .first_vertex = @intCast(batcher.vertices.items.len),
-        .vertex_count = vertices_per_quad,
+        .first_instance = @intCast(batcher.instances.items.len),
+        .instance_count = 1,
         .clip = clip,
     });
 }
@@ -140,13 +135,13 @@ const TestSlots = struct {
 
 const test_texture: Texture = .{ .handle = .{ .id = 1 } };
 
-test "an empty list builds no vertices and no batches" {
+test "an empty list builds no instances and no batches" {
     var list = DrawList.init(std.testing.allocator);
     defer list.deinit();
     var batcher = init(std.testing.allocator);
     defer batcher.deinit();
     try batcher.build(&list, TestSlots{});
-    try std.testing.expectEqual(0, batcher.vertices.items.len);
+    try std.testing.expectEqual(0, batcher.instances.items.len);
     try std.testing.expectEqual(0, batcher.batches.items.len);
 }
 
@@ -160,17 +155,15 @@ test "solid and textured quads share one batch when the clip does not change" {
     try batcher.build(&list, TestSlots{});
 
     try std.testing.expectEqual(1, batcher.batches.items.len);
-    try std.testing.expectEqual(Batch{ .first_vertex = 0, .vertex_count = 12, .clip = null }, batcher.batches.items[0]);
-    const v = batcher.vertices.items;
-    try std.testing.expectEqual(12, v.len);
+    try std.testing.expectEqual(Batch{ .first_instance = 0, .instance_count = 2, .clip = null }, batcher.batches.items[0]);
+    const v = batcher.instances.items;
+    try std.testing.expectEqual(2, v.len);
     try std.testing.expectEqual([2]f32{ 10, 20 }, v[0].position);
-    try std.testing.expectEqual([2]f32{ 10, 60 }, v[1].position);
-    try std.testing.expectEqual([2]f32{ 40, 60 }, v[2].position);
-    try std.testing.expectEqual([2]f32{ 40, 20 }, v[5].position);
+    try std.testing.expectEqual([2]f32{ 30, 40 }, v[0].size);
     try std.testing.expectEqual(0, v[0].texture);
-    try std.testing.expectEqual(7, v[6].texture);
-    try std.testing.expectEqual([2]f32{ 0.5, 0 }, v[6].uv);
-    try std.testing.expectEqual([2]f32{ 1, 0.25 }, v[8].uv);
+    try std.testing.expectEqual(7, v[1].texture);
+    try std.testing.expectEqual([2]f32{ 0.5, 0 }, v[1].uv_position);
+    try std.testing.expectEqual([2]f32{ 0.5, 0.25 }, v[1].uv_size);
 }
 
 test "a new batch starts at every clip change and only there" {
@@ -195,14 +188,14 @@ test "a new batch starts at every clip change and only there" {
     defer batcher.deinit();
     try batcher.build(&list, TestSlots{});
     const want = [_]Batch{
-        .{ .first_vertex = 0, .vertex_count = 6, .clip = null },
-        .{ .first_vertex = 6, .vertex_count = 12, .clip = a },
-        .{ .first_vertex = 18, .vertex_count = 6, .clip = b },
-        .{ .first_vertex = 24, .vertex_count = 6, .clip = a },
-        .{ .first_vertex = 30, .vertex_count = 12, .clip = null },
+        .{ .first_instance = 0, .instance_count = 1, .clip = null },
+        .{ .first_instance = 1, .instance_count = 2, .clip = a },
+        .{ .first_instance = 3, .instance_count = 1, .clip = b },
+        .{ .first_instance = 4, .instance_count = 1, .clip = a },
+        .{ .first_instance = 5, .instance_count = 2, .clip = null },
     };
     try std.testing.expectEqualSlices(Batch, &want, batcher.batches.items);
-    try std.testing.expectEqual(42, batcher.vertices.items.len);
+    try std.testing.expectEqual(7, batcher.instances.items.len);
 }
 
 test "building again replaces the previous frame and keeps its memory" {
@@ -213,15 +206,15 @@ test "building again replaces the previous frame and keeps its memory" {
     var batcher = init(std.testing.allocator);
     defer batcher.deinit();
     try batcher.build(&list, TestSlots{});
-    const capacity = batcher.vertices.capacity;
+    const capacity = batcher.instances.capacity;
 
     list.reset(.{ 0, 0, 0, 1 });
     try list.quad(r, .{ 1, 1, 1, 1 });
     try batcher.build(&list, TestSlots{});
-    try std.testing.expectEqual(6, batcher.vertices.items.len);
+    try std.testing.expectEqual(1, batcher.instances.items.len);
     try std.testing.expectEqual(1, batcher.batches.items.len);
-    try std.testing.expectEqual(6, batcher.batches.items[0].vertex_count);
-    try std.testing.expectEqual(capacity, batcher.vertices.capacity);
+    try std.testing.expectEqual(1, batcher.batches.items[0].instance_count);
+    try std.testing.expectEqual(capacity, batcher.instances.capacity);
 }
 
 test "rounded quads and borders carry their shape, radii reduced to fit" {
@@ -237,25 +230,49 @@ test "rounded quads and borders carry their shape, radii reduced to fit" {
     defer batcher.deinit();
     try batcher.build(&list, TestSlots{});
 
-    const v = batcher.vertices.items;
-    try std.testing.expectEqual(3 * vertices_per_quad, v.len);
-    for (v[0..vertices_per_quad]) |vertex| {
-        try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, vertex.corner_radius);
-        try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, vertex.border);
-    }
-    const rounded = v[vertices_per_quad .. 2 * vertices_per_quad];
-    try std.testing.expectEqual([2]f32{ 50, 15 }, rounded[0].half_size);
-    try std.testing.expectEqual([4]f32{ 4, 15, 0, 15 }, rounded[0].corner_radius);
-    try std.testing.expectEqual(2, rounded[0].corner_power);
-    try std.testing.expectEqual([2]f32{ -50, -15 }, rounded[0].local);
-    try std.testing.expectEqual([2]f32{ -50, 15 }, rounded[1].local);
-    try std.testing.expectEqual([2]f32{ 50, 15 }, rounded[2].local);
-    try std.testing.expectEqual([2]f32{ 50, -15 }, rounded[5].local);
-    const outline = v[2 * vertices_per_quad ..];
-    try std.testing.expectEqual([4]f32{ 1, 2, 3, 4 }, outline[0].border);
-    try std.testing.expectEqual([4]f32{ 6, 6, 6, 6 }, outline[0].corner_radius);
-    try std.testing.expectEqual(DrawList.CornerRadius.power_max, outline[0].corner_power);
+    const v = batcher.instances.items;
+    try std.testing.expectEqual(3, v.len);
+    try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, v[0].corner_radius);
+    try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, v[0].border);
+    try std.testing.expectEqual([4]f32{ 4, 15, 0, 15 }, v[1].corner_radius);
+    try std.testing.expectEqual(2, v[1].corner_power);
+    try std.testing.expectEqual([4]f32{ 1, 2, 3, 4 }, v[2].border);
+    try std.testing.expectEqual([4]f32{ 6, 6, 6, 6 }, v[2].corner_radius);
+    try std.testing.expectEqual(DrawList.CornerRadius.power_max, v[2].corner_power);
     try std.testing.expectEqual(1, batcher.batches.items.len);
+}
+
+test "a dim darkens the quads before it and leaves their alpha and the quads after it" {
+    var list = DrawList.init(std.testing.allocator);
+    defer list.deinit();
+    const r: DrawList.Rect = .{ .x = 0, .y = 0, .width = 1, .height = 1 };
+    try list.quad(r, .{ 1, 0.5, 0, 0.25 });
+    try list.backdrop(.{ .dim = 0.5 });
+    try list.quad(r, .{ 1, 1, 1, 1 });
+    var batcher = init(std.testing.allocator);
+    defer batcher.deinit();
+    try batcher.build(&list, TestSlots{});
+
+    try std.testing.expectEqual(DrawList.Color{ 0.5, 0.25, 0, 0.25 }, batcher.instances.items[0].color);
+    try std.testing.expectEqual(DrawList.Color{ 1, 1, 1, 1 }, batcher.instances.items[1].color);
+    try std.testing.expectEqual(1, batcher.batches.items.len);
+}
+
+test "dims in a row multiply, on quads and on the scene" {
+    var list = DrawList.init(std.testing.allocator);
+    defer list.deinit();
+    const r: DrawList.Rect = .{ .x = 0, .y = 0, .width = 1, .height = 1 };
+    list.clear_color = .{ 1, 1, 1, 1 };
+    try list.quad(r, .{ 1, 1, 1, 1 });
+    try list.backdrop(.{ .dim = 0.5 });
+    try list.backdrop(.{ .dim = 0.5 });
+    var batcher = init(std.testing.allocator);
+    defer batcher.deinit();
+    try batcher.build(&list, TestSlots{});
+
+    try std.testing.expectEqual(0.25, batcher.instances.items[0].color[0]);
+    try std.testing.expectEqual(0.25, list.sceneBrightness());
+    try std.testing.expectEqual(DrawList.Color{ 0.25, 0.25, 0.25, 1 }, list.dimmedClearColor());
 }
 
 test "reset stops clipping" {

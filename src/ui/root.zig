@@ -20,6 +20,9 @@ pub const GlyphAtlas = @import("font/GlyphAtlas.zig");
 pub const text = @import("font/text.zig");
 /// One Clay layout instance: per-frame input, layout, and drawing.
 pub const Ui = @import("Ui.zig");
+
+/// What a Clay custom element stands for, such as a backdrop effect.
+pub const CustomElement = @import("CustomElement.zig").CustomElement;
 /// Turns Clay render commands into draw-list quads.
 pub const clay_render = @import("clay_render.zig");
 /// Every colour, size, and timing the widgets use.

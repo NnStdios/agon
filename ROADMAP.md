@@ -152,6 +152,7 @@ Dump new ideas here. When one grows, give it its own section above.
 
 - Map editor workflow improvements on top of Blender (export add-on, entity palette)
 - Tracy profiling via ztracy (add when it supports 0.17)
+- Backdrop effects such as blur behind menus: a new `DrawList.Backdrop.Effect` kind that splits the 2D batches at its `first_quad` and reads the frame drawn so far
 - Steam Audio HRTF for positional footstep audio (heavy integration on top of miniaudio)
 - zgpu/Dawn evaluated: not planned. A WebGPU backend, if ever wanted, goes behind the renderer interface.
 - Localization system

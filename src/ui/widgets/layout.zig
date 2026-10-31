@@ -5,6 +5,7 @@ const zclay = @import("zclay");
 const renderer = @import("renderer");
 const Ui = @import("../Ui.zig");
 const Theme = @import("../Theme.zig");
+const CustomElement = @import("../CustomElement.zig").CustomElement;
 
 const Color = renderer.DrawList.Color;
 
@@ -43,6 +44,8 @@ pub const Box = struct {
     corner_radius: f32 = 0,
     border_color: Color = .{ 0, 0, 0, 0 },
     border_width: u16 = 0,
+    /// Applied behind the box's children, over the whole window. Must stay valid until `Ui.end`.
+    backdrop: ?*const CustomElement = null,
     /// Lifts the box out of its parent's layout and pins it to the screen;
     /// null lays it out in its parent.
     floating: ?Floating = null,
@@ -82,6 +85,7 @@ pub fn declaration(options: Box) zclay.ElementDeclaration {
         .border = .{ .color = options.border_color, .width = .outside(options.border_width) },
     };
     if (options.id) |id| result.id = id.element();
+    if (options.backdrop) |backdrop| result.custom = .{ .custom_data = @constCast(backdrop) };
     if (options.floating) |floating| result.floating = .{
         .attach_to = .to_root,
         .attach_points = .{ .element = floating.anchor, .parent = floating.anchor },
@@ -135,11 +139,13 @@ pub fn coloredText(ui: *const Ui, utf8: []const u8, size: u16, color: Color) voi
 /// unique on screen; `utf8` must stay valid until `end`.
 pub fn scrollingText(ui: *Ui, element: zclay.ElementId, utf8: []const u8, size: u16, color: Color, sliding: bool) void {
     const room = zclay.getElementData(element);
-    const overflow = if (room.found) ui.measure.measure(ui.face, size, utf8).width - room.bounding_box.width else 0;
     var offset: f32 = 0;
-    if (sliding and overflow > 0) {
-        if (ui.textScrollSeconds(element)) |seconds| {
-            offset = slideOffset(overflow, seconds, ui.theme.text_scroll_speed, ui.theme.text_scroll_pause_seconds);
+    if (sliding and room.found) {
+        const overflow = ui.measure.measure(ui.face, size, utf8).width - room.bounding_box.width;
+        if (overflow > 0) {
+            if (ui.textScrollSeconds(element)) |seconds| {
+                offset = slideOffset(overflow, seconds, ui.theme.text_scroll_speed, ui.theme.text_scroll_pause_seconds);
+            }
         }
     }
     clippedText(ui, element, utf8, size, color, offset);
@@ -149,7 +155,7 @@ pub fn scrollingText(ui: *Ui, element: zclay.ElementId, utf8: []const u8, size: 
 /// slid `offset` pixels left. `element` names the box; `utf8` must stay
 /// valid until `end`.
 pub fn clippedText(ui: *Ui, element: zclay.ElementId, utf8: []const u8, size: u16, color: Color, offset: f32) void {
-    const height = ui.measure.measure(ui.face, size, utf8).height;
+    const height = ui.measure.height(ui.face, size, utf8);
     const data = ui.clippedText(.{ .text = utf8, .face = ui.face, .size = size, .color = color, .offset = offset });
     zclay.UI()(.{
         .id = element,

@@ -59,7 +59,7 @@ VertexOutput vertexMain(uint vertex_index : SV_VulkanVertexID, uint instance_ind
     float3 world = sprite.position + right * turned.x + up * turned.y;
     VertexOutput output;
     output.position = mul(float4(world, 1.0), draw.scene.view_projection);
-    output.color = sprite.color;
+    output.color = float4(sprite.color.rgb * draw.scene.brightness, sprite.color.a);
     output.uv = sprite.uv.xy + float2(corner.x * 0.5 + 0.5, 0.5 - corner.y * 0.5) * sprite.uv.zw;
     output.texture = sprite.texture;
     return output;

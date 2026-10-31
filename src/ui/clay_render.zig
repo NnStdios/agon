@@ -8,6 +8,7 @@ const renderer = @import("renderer");
 const zclay = @import("zclay");
 const ClipStack = @import("ClipStack.zig");
 const ClippedText = @import("ClippedText.zig");
+const CustomElement = @import("CustomElement.zig").CustomElement;
 const GlyphAtlas = @import("font/GlyphAtlas.zig");
 const Shaper = @import("font/Shaper.zig");
 const TextMeasure = @import("font/TextMeasure.zig");
@@ -36,7 +37,7 @@ pub fn draw(commands: []const zclay.RenderCommand, area: Rect, list: *DrawList, 
             .image => try drawImage(list, box, command.render_data.image, corner_power),
             .scissor_start => list.setClip(clips.push(box)),
             .scissor_end => list.setClip(clips.pop()),
-            .custom => try drawClippedText(list, gfx, atlas, shaper, &clips, box, command.render_data.custom),
+            .custom => try drawCustom(list, gfx, atlas, shaper, &clips, box, command.render_data.custom),
             .none => {},
         }
     }
@@ -76,11 +77,18 @@ fn drawText(list: *DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas, shaper
     try text.draw(list, gfx, atlas, shaper, style, utf8, .{ box.x, box.y });
 }
 
+fn drawCustom(list: *DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas, shaper: *Shaper, clips: *ClipStack, box: Rect, data: zclay.CustomRenderData) GlyphAtlas.Error!void {
+    const element: *const CustomElement = @ptrCast(@alignCast(data.custom_data orelse return));
+    switch (element.*) {
+        .clipped_text => |*clipped| try drawClippedText(list, gfx, atlas, shaper, clips, box, clipped),
+        .backdrop => |effect| try list.backdrop(effect),
+    }
+}
+
 /// Draws a `ClippedText` cut to `box` within the current clip, then puts
 /// the current clip back. Text that fits its box is drawn without a clip
 /// of its own, since each clip change splits the draw list's batches.
-fn drawClippedText(list: *DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas, shaper: *Shaper, clips: *ClipStack, box: Rect, data: zclay.CustomRenderData) GlyphAtlas.Error!void {
-    const clipped: *const ClippedText = @ptrCast(@alignCast(data.custom_data orelse return));
+fn drawClippedText(list: *DrawList, gfx: *renderer.Renderer, atlas: *GlyphAtlas, shaper: *Shaper, clips: *ClipStack, box: Rect, clipped: *const ClippedText) GlyphAtlas.Error!void {
     const style: text.Style = .{ .face = clipped.face, .size = std.math.clamp(clipped.size, 1, text.max_size), .color = clipped.color };
     const origin: [2]f32 = .{ box.x - clipped.offset, box.y };
     const measured = (TextMeasure{ .shaper = shaper }).measure(style.face, style.size, clipped.text);

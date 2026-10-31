@@ -75,6 +75,8 @@ public struct Scene
     // A depth's slice is floor(log2(depth) * slice_scale + slice_bias).
     public float slice_scale;
     public float slice_bias;
+    // Multiplies everything the scene draws; see `DrawList.Backdrop`.
+    public float brightness;
 };
 
 // Must match `MaterialConstants` in src/renderer/vulkan/MaterialConstants.zig.
@@ -157,14 +159,26 @@ static const float roughness_min = 0.045;
 // What a non-metal reflects head-on.
 static const float dielectric_reflectance = 0.04;
 
-// Reads `material` at `uv`, discarding what its alpha cutoff masks out.
-// `normal` and `tangent` are the interpolated ones, in world space, and
-// `vertex_color` the linear vertex colour.
+float4 baseColor(Material material, float2 uv, float4 vertex_color)
+{
+    return textures[NonUniformResourceIndex(material.texture)].Sample(repeat_sampler, uv) * material.color * vertex_color;
+}
+
+// Like `readOpaqueSurface`, discarding what the alpha cutoff masks out.
 public Surface readSurface(Material material, float2 uv, float4 vertex_color, float3 normal, float4 tangent, bool front_face)
 {
-    float4 base = textures[NonUniformResourceIndex(material.texture)].Sample(repeat_sampler, uv) * material.color * vertex_color;
-    if (base.a < material.alpha_cutoff)
+    if (baseColor(material, uv, vertex_color).a < material.alpha_cutoff)
         discard;
+    return readOpaqueSurface(material, uv, vertex_color, normal, tangent, front_face);
+}
+
+// Reads `material` at `uv`. `normal` and `tangent` are the interpolated
+// ones, in world space, and `vertex_color` the linear vertex colour. A shader
+// that can reach `discard` loses early depth rejection, so surfaces with no
+// alpha cutoff are drawn through this.
+public Surface readOpaqueSurface(Material material, float2 uv, float4 vertex_color, float3 normal, float4 tangent, bool front_face)
+{
+    float4 base = baseColor(material, uv, vertex_color);
     float3 n = normalize(normal);
     if (material.normal_texture != 0)
     {
@@ -173,8 +187,13 @@ public Surface readSurface(Material material, float2 uv, float4 vertex_color, fl
         float3 b = cross(n, t) * tangent.w;
         n = normalize(t * texel.x * material.normal_scale + b * texel.y * material.normal_scale + n * texel.z);
     }
-    float4 metal_rough = textures[NonUniformResourceIndex(material.metallic_roughness_texture)].Sample(repeat_sampler, uv);
-    float3 emissive = textures[NonUniformResourceIndex(material.emissive_texture)].Sample(repeat_sampler, uv).rgb;
+    // Slot 0 is white, and most surfaces have neither map, so skip reading it per pixel.
+    float4 metal_rough = float4(1.0);
+    if (material.metallic_roughness_texture != 0)
+        metal_rough = textures[NonUniformResourceIndex(material.metallic_roughness_texture)].Sample(repeat_sampler, uv);
+    float3 emissive = float3(1.0);
+    if (material.emissive_texture != 0)
+        emissive = textures[NonUniformResourceIndex(material.emissive_texture)].Sample(repeat_sampler, uv).rgb;
     Surface surface;
     surface.albedo = base.rgb;
     surface.metallic = material.metallic * metal_rough.b;
@@ -251,7 +270,7 @@ public float3 shade(Scene* scene, Surface surface, float3 world, float3 diffuse_
     float3 diffuse_color = surface.albedo * (1.0 - surface.metallic);
     float n_dot_v = saturate(dot(surface.normal, v));
     float3 baked = diffuse_color * diffuse_light + reflected_light * environmentBrdf(f0, surface.roughness, n_dot_v);
-    return surface.emissive + baked + dynamicLight(scene, surface, world, v, diffuse_color, f0);
+    return (surface.emissive + baked + dynamicLight(scene, surface, world, v, diffuse_color, f0)) * scene.brightness;
 }
 
 // The direction a surface mirrors the view into.

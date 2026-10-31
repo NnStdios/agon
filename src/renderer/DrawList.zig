@@ -80,6 +80,23 @@ pub const Quad = struct {
     border: ?BorderWidth = null,
 };
 
+/// An effect over the whole content and everything drawn before it, such
+/// as the dim behind a menu. It is a step of its own in the 2D order, not a
+/// quad, because covering the window with blended pixels is what costs
+/// most: a dim is applied as what is under it is drawn, and an effect that
+/// must read the finished frame has its place in the order to do that.
+pub const Backdrop = struct {
+    /// What the backdrop does; new kinds of effect are added here.
+    pub const Effect = union(enum) {
+        /// Takes away this fraction of the brightness, 0..1.
+        dim: f32,
+    };
+
+    effect: Effect,
+    /// Runs before this many of `quads`, after the ones ahead of it.
+    first_quad: u32,
+};
+
 /// Where the 3D scene is seen from. The renderer adds the projection, with
 /// the content's aspect ratio.
 pub const Camera = struct {
@@ -251,6 +268,8 @@ lights: std.ArrayList(Light) = .empty,
 clear_color: Color = .{ 0, 0, 0, 1 },
 /// Drawn in order over the 3D scene, later quads over earlier ones.
 quads: std.ArrayList(Quad) = .empty,
+/// In drawing order, each placed among `quads` by its `first_quad`; see `backdrop`.
+backdrops: std.ArrayList(Backdrop) = .empty,
 /// Given to every quad added from now on; see `setClip`.
 clip: ?Rect = null,
 
@@ -262,6 +281,7 @@ pub fn init(gpa: std.mem.Allocator) DrawList {
 /// Frees the quad, mesh, joint, sprite, and light storage.
 pub fn deinit(list: *DrawList) void {
     list.quads.deinit(list.gpa);
+    list.backdrops.deinit(list.gpa);
     list.meshes.deinit(list.gpa);
     list.skinned.deinit(list.gpa);
     list.joints.deinit(list.gpa);
@@ -277,6 +297,7 @@ pub fn reset(list: *DrawList, clear_color: Color) void {
     list.world = null;
     list.clip = null;
     list.quads.clearRetainingCapacity();
+    list.backdrops.clearRetainingCapacity();
     list.meshes.clearRetainingCapacity();
     list.skinned.clearRetainingCapacity();
     list.joints.clearRetainingCapacity();
@@ -320,6 +341,29 @@ pub fn addLight(list: *DrawList, light: Light) std.mem.Allocator.Error!void {
 /// stops clipping when null. Quads added before keep their own clip.
 pub fn setClip(list: *DrawList, clip: ?Rect) void {
     list.clip = clip;
+}
+
+/// Applies `effect` over everything added so far, 3D scene included, and
+/// under every quad added after.
+pub fn backdrop(list: *DrawList, effect: Backdrop.Effect) std.mem.Allocator.Error!void {
+    try list.backdrops.append(list.gpa, .{ .effect = effect, .first_quad = @intCast(list.quads.items.len) });
+}
+
+/// What the list's backdrops leave of the 3D scene's and the clear colour's
+/// brightness, 0..1.
+pub fn sceneBrightness(list: *const DrawList) f32 {
+    var brightness: f32 = 1;
+    for (list.backdrops.items) |item| switch (item.effect) {
+        .dim => |strength| brightness *= 1 - strength,
+    };
+    return brightness;
+}
+
+/// `clear_color` under the list's backdrops.
+pub fn dimmedClearColor(list: *const DrawList) Color {
+    const brightness = list.sceneBrightness();
+    const color = list.clear_color;
+    return .{ color[0] * brightness, color[1] * brightness, color[2] * brightness, color[3] };
 }
 
 /// Adds a solid quad on top of everything added so far.

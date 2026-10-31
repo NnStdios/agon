@@ -49,13 +49,23 @@ VertexOutput vertexMain(uint vertex_index : SV_VulkanVertexID)
     return output;
 }
 
-[shader("fragment")]
-float4 fragmentMain(VertexOutput input, bool front_face : SV_IsFrontFace) : SV_Target
+float4 surfaceColor(VertexOutput input, Surface surface)
 {
-    Surface surface = readSurface(draw.material, input.uv, input.color, input.normal, input.tangent, front_face);
     float grid = draw.material.texture == 0 ? grid_strength * gridLine(input.world, surface.normal) : 0.0;
     float3 light = draw.lightmap == 0
         ? sceneLight(surface.normal)
         : textures[NonUniformResourceIndex(draw.lightmap)].Sample(clamp_sampler, input.lightmap_uv).rgb;
     return float4(shade(draw.scene, surface, input.world, light, light) * (1.0 - grid), 1.0);
+}
+
+[shader("fragment")]
+float4 fragmentMain(VertexOutput input, bool front_face : SV_IsFrontFace) : SV_Target
+{
+    return surfaceColor(input, readOpaqueSurface(draw.material, input.uv, input.color, input.normal, input.tangent, front_face));
+}
+
+[shader("fragment")]
+float4 fragmentMasked(VertexOutput input, bool front_face : SV_IsFrontFace) : SV_Target
+{
+    return surfaceColor(input, readSurface(draw.material, input.uv, input.color, input.normal, input.tangent, front_face));
 }

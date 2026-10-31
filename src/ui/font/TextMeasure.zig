@@ -25,6 +25,8 @@ shaper: *Shaper,
 /// `\n` starts a line, so empty text is one empty line. Never fails: if
 /// shaping or the face fails, the reason is logged and the line counts as empty.
 pub fn measure(m: TextMeasure, face: FontSet.FaceId, size: u16, utf8: []const u8) Size {
+    const started = m.shaper.probe.start();
+    defer m.shaper.probe.stop(.text_measure, started);
     const line_height = @round((m.shaper.fonts.get(face).metrics(size) catch return .{ .width = 0, .height = 0 }).line_height);
     var width: f32 = 0;
     var line_count: f32 = 0;
@@ -34,6 +36,12 @@ pub fn measure(m: TextMeasure, face: FontSet.FaceId, size: u16, utf8: []const u8
         width = @max(width, m.lineWidth(face, size, line));
     }
     return .{ .width = @ceil(width), .height = line_count * line_height };
+}
+
+/// `measure`'s height alone, which needs no shaping.
+pub fn height(m: TextMeasure, face: FontSet.FaceId, size: u16, utf8: []const u8) f32 {
+    const metrics = m.shaper.fonts.get(face).metrics(size) catch return 0;
+    return @round(metrics.line_height) * @as(f32, @floatFromInt(std.mem.countScalar(u8, utf8, '\n') + 1));
 }
 
 fn lineWidth(m: TextMeasure, face: FontSet.FaceId, size: u16, line: []const u8) f32 {

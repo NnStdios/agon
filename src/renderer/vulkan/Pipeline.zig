@@ -48,10 +48,12 @@ pub const Desc = struct {
     push_constant_size: u32 = 0,
     /// Pushes must name exactly these stages.
     push_constant_stages: vk.ShaderStageFlags = .{ .vertex = true },
-    /// Per-vertex inputs read from vertex buffer binding 0; empty means no vertex buffer.
+    /// Inputs read from vertex buffer binding 0; empty means no vertex buffer.
     vertex_attributes: []const vk.VertexInputAttributeDescription = &.{},
-    /// Bytes between consecutive vertices in binding 0.
+    /// Bytes between consecutive entries of binding 0.
     vertex_stride: u32 = 0,
+    /// Binding 0 advances once per instance instead of once per vertex.
+    instanced: bool = false,
     /// Descriptor sets the shaders read, in set-number order.
     set_layouts: []const vk.DescriptorSetLayout = &.{},
     blend: Blend = .none,
@@ -112,7 +114,7 @@ pub fn init(device: *const Device, cache: vk.PipelineCache, desc: Desc) Error!Pi
     }};
     const dynamic_states = [_]vk.DynamicState{ .viewport, .scissor, .cull_mode };
     const dynamic_state_count: u32 = if (desc.dynamic_cull_mode) dynamic_states.len else dynamic_states.len - 1;
-    const vertex_bindings = [_]vk.VertexInputBindingDescription{.{ .binding = 0, .stride = desc.vertex_stride, .input_rate = .vertex }};
+    const vertex_bindings = [_]vk.VertexInputBindingDescription{.{ .binding = 0, .stride = desc.vertex_stride, .input_rate = if (desc.instanced) .instance else .vertex }};
     const binding_count: u32 = if (desc.vertex_attributes.len > 0) vertex_bindings.len else 0;
 
     var handle: vk.Pipeline = .null;

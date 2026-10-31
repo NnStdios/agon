@@ -29,6 +29,9 @@ const Scene = extern struct {
     projection_scale: [2]f32,
     slice_scale: f32,
     slice_bias: f32,
+    /// Multiplies everything the scene draws; see `DrawList.Backdrop`.
+    brightness: f32,
+    padding: u32 = 0,
 };
 
 /// Where each array starts in the buffer; the shader reads them as structs, so keep them 16-byte aligned.
@@ -43,8 +46,8 @@ pub fn deinit(constants: *SceneConstants, context: *const Context, allocator: *G
 }
 
 /// Writes the scene seen through `view` (world to view space) and
-/// `projection` (a `Mat4.perspective`), lit by `lights`, into frame
-/// `frame_index`'s buffer, which the GPU must be done with, and returns
+/// `projection` (a `Mat4.perspective`), lit by `lights` and scaled by
+/// `brightness`, into frame `frame_index`'s buffer, which the GPU must be done with, and returns
 /// the scene's device address.
 pub fn write(
     constants: *SceneConstants,
@@ -54,6 +57,7 @@ pub fn write(
     view: Mat4,
     projection: Mat4,
     lights: *const DynamicLights,
+    brightness: f32,
 ) DynamicBuffer.Error!vk.DeviceAddress {
     const light_bytes = std.mem.sliceAsBytes(lights.lights.items);
     const cluster_bytes = std.mem.sliceAsBytes(lights.clusters);
@@ -77,6 +81,7 @@ pub fn write(
         .projection_scale = .{ scale.scale_x, scale.scale_y },
         .slice_scale = DynamicLights.slice_scale,
         .slice_bias = DynamicLights.slice_bias,
+        .brightness = brightness,
     };
     @memcpy(mapped[0..@sizeOf(Scene)], std.mem.asBytes(&scene));
     @memcpy(mapped[lights_offset..][0..light_bytes.len], light_bytes);
@@ -99,7 +104,7 @@ fn cameraPosition(view: Mat4) [4]f32 {
 }
 
 comptime {
-    std.debug.assert(@offsetOf(Scene, "view") == 64 and @offsetOf(Scene, "lights") == 144 and @offsetOf(Scene, "projection_scale") == 168 and @sizeOf(Scene) == 184);
+    std.debug.assert(@offsetOf(Scene, "view") == 64 and @offsetOf(Scene, "lights") == 144 and @offsetOf(Scene, "projection_scale") == 168 and @sizeOf(Scene) == 192);
 }
 
 test "the camera position comes back out of its view matrix" {

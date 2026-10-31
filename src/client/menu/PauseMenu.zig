@@ -19,7 +19,7 @@ pub const Screen = enum { closed, pause, settings };
 pub const Action = enum { none, settings_closed, quit };
 
 /// Darkens the game behind the menu.
-const backdrop: [4]f32 = .{ 0, 0, 0, 0.45 };
+const backdrop: ui.CustomElement = .{ .backdrop = .{ .dim = 0.45 } };
 const pause_width = 300;
 
 screen: Screen = .closed,
@@ -74,7 +74,7 @@ fn declareScreen(menu: *PauseMenu, layout: *Ui, context: Settings.Context) Actio
         }
     }
     var action: Action = .none;
-    w.box(.{ .width = .grow, .height = .grow, .align_x = .center, .align_y = .center, .background = backdrop })({
+    w.box(.{ .width = .grow, .height = .grow, .align_x = .center, .align_y = .center, .backdrop = &backdrop })({
         switch (menu.screen) {
             .closed => {},
             .pause => action = menu.declarePause(layout),

@@ -435,7 +435,7 @@ fn prepareScene(backend: *Backend, list: *const DrawList, content: scaling.Size)
     const projection: Mat4 = .perspective(camera.fov_y, aspect, camera.near);
     try backend.dynamic_lights.build(list.lights.items, camera.view, .fromPerspective(projection), backend.dynamic_lights_max);
     return .{
-        .constants = try backend.scene_constants.write(backend.context, &backend.gpu_allocator, backend.frames.index, camera.view, projection, &backend.dynamic_lights),
+        .constants = try backend.scene_constants.write(backend.context, &backend.gpu_allocator, backend.frames.index, camera.view, projection, &backend.dynamic_lights, list.sceneBrightness()),
         .draws = try backend.mesh_pass.prepare(backend.context, &backend.gpu_allocator, backend.frames.index, list),
         .skinned = try backend.skinned_pass.prepare(backend.context, &backend.gpu_allocator, backend.frames.index, list),
         .sprites = try backend.sprite_pass.prepare(backend.gpa, backend.context, &backend.gpu_allocator, backend.frames.index, &backend.textures, list.sprites.items, camera.view),
@@ -515,8 +515,9 @@ fn matchPipelines(backend: *Backend, format: vk.Format) Pipeline.Error!void {
         .fragment_entry = "fragmentMain",
         .color_format = format,
         .depth_format = DepthBuffer.format,
-        .vertex_attributes = &vertex_attributes,
-        .vertex_stride = @sizeOf(Batcher2d.Vertex),
+        .vertex_attributes = &instance_attributes,
+        .vertex_stride = @sizeOf(Batcher2d.Instance),
+        .instanced = true,
         .push_constant_size = @sizeOf(QuadConstants),
         .set_layouts = &.{backend.textures.set_layout},
         .blend = .alpha,
@@ -533,20 +534,20 @@ const QuadConstants = extern struct {
     projection: Mat4,
 };
 
-/// `Batcher2d.Vertex` as the quad shader reads it.
-const vertex_attributes = [_]vk.VertexInputAttributeDescription{
-    .{ .location = 0, .binding = 0, .format = .r32g32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "position") },
-    .{ .location = 1, .binding = 0, .format = .r32g32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "uv") },
-    .{ .location = 2, .binding = 0, .format = .r32g32b32a32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "color") },
-    .{ .location = 3, .binding = 0, .format = .r32_uint, .offset = @offsetOf(Batcher2d.Vertex, "texture") },
-    .{ .location = 4, .binding = 0, .format = .r32g32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "local") },
-    .{ .location = 5, .binding = 0, .format = .r32g32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "half_size") },
-    .{ .location = 6, .binding = 0, .format = .r32g32b32a32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "corner_radius") },
-    .{ .location = 7, .binding = 0, .format = .r32g32b32a32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "border") },
-    .{ .location = 8, .binding = 0, .format = .r32_sfloat, .offset = @offsetOf(Batcher2d.Vertex, "corner_power") },
+/// `Batcher2d.Instance` as the quad shader reads it.
+const instance_attributes = [_]vk.VertexInputAttributeDescription{
+    .{ .location = 0, .binding = 0, .format = .r32g32_sfloat, .offset = @offsetOf(Batcher2d.Instance, "position") },
+    .{ .location = 1, .binding = 0, .format = .r32g32_sfloat, .offset = @offsetOf(Batcher2d.Instance, "size") },
+    .{ .location = 2, .binding = 0, .format = .r32g32_sfloat, .offset = @offsetOf(Batcher2d.Instance, "uv_position") },
+    .{ .location = 3, .binding = 0, .format = .r32g32_sfloat, .offset = @offsetOf(Batcher2d.Instance, "uv_size") },
+    .{ .location = 4, .binding = 0, .format = .r32g32b32a32_sfloat, .offset = @offsetOf(Batcher2d.Instance, "color") },
+    .{ .location = 5, .binding = 0, .format = .r32_uint, .offset = @offsetOf(Batcher2d.Instance, "texture") },
+    .{ .location = 6, .binding = 0, .format = .r32_sfloat, .offset = @offsetOf(Batcher2d.Instance, "corner_power") },
+    .{ .location = 7, .binding = 0, .format = .r32g32b32a32_sfloat, .offset = @offsetOf(Batcher2d.Instance, "corner_radius") },
+    .{ .location = 8, .binding = 0, .format = .r32g32b32a32_sfloat, .offset = @offsetOf(Batcher2d.Instance, "border") },
 };
 
-/// Batches `list` and copies its vertices into the current frame's
+/// Batches `list` and copies its instances into the current frame's
 /// buffer, which the GPU must be done with. Returns that buffer.
 fn uploadVertices(backend: *Backend, list: *const DrawList) DrawError!vk.Buffer {
     const probe = backend.probe;
@@ -555,7 +556,7 @@ fn uploadVertices(backend: *Backend, list: *const DrawList) DrawError!vk.Buffer 
     probe.stop(.draw_batch, batch);
     const upload = probe.start();
     defer probe.stop(.draw_upload, upload);
-    const bytes = std.mem.sliceAsBytes(backend.batcher.vertices.items);
+    const bytes = std.mem.sliceAsBytes(backend.batcher.instances.items);
     const buffer = &backend.vertex_buffers[backend.frames.index];
     const mapped = try buffer.reserve(backend.context, &backend.gpu_allocator, bytes.len);
     @memcpy(mapped[0..bytes.len], bytes);
@@ -602,7 +603,7 @@ fn prepareDepth(backend: *Backend, command_buffer: vk.CommandBuffer) void {
 /// spread over the placed rectangle; bars are a black clear around it.
 fn recordDirect(backend: *Backend, command_buffer: vk.CommandBuffer, swapchain: *const Swapchain, image: u32, prepared: Prepared, view: View) void {
     const vkd = backend.context.device.api();
-    const clear_color = prepared.list.clear_color;
+    const clear_color = prepared.list.dimmedClearColor();
     const bars = view.placement.hasBars(view.window);
     barrier.transition(vkd, command_buffer, swapchain.images[image], .{
         .src_stage_mask = acquire_stages,
@@ -634,7 +635,7 @@ fn recordDirect(backend: *Backend, command_buffer: vk.CommandBuffer, swapchain: 
 /// placed part of it into the swapchain image over a black clear.
 fn recordScaled(backend: *Backend, command_buffer: vk.CommandBuffer, swapchain_image: vk.Image, prepared: Prepared, view: View, filter: vk.Filter) void {
     const vkd = backend.context.device.api();
-    const clear_color = prepared.list.clear_color;
+    const clear_color = prepared.list.dimmedClearColor();
     const target = &backend.target.?;
     const content: scaling.Size = .{ .width = target.extent.width, .height = target.extent.height };
     // The previous frame's blit may still be reading the target.
@@ -737,7 +738,10 @@ fn beginRendering(backend: *Backend, command_buffer: vk.CommandBuffer, view: vk.
 /// Records the draw list's 3D scene, if it has a camera, with the whole
 /// `content` laid out as `placed` lays out its `src` part, clipped to `placed.dst`.
 fn recordScene(backend: *Backend, command_buffer: vk.CommandBuffer, prepared: Prepared, placed: scaling.Placement, content: scaling.Size) void {
-    const scene = prepared.scene orelse return;
+    const scene = prepared.scene orelse {
+        backend.gpu_timers.mark(backend.context.device.api(), command_buffer, .sprites);
+        return;
+    };
     const src = placed.src;
     const dst = placed.dst;
     const scale_x = @as(f32, @floatFromInt(dst.width)) / @as(f32, @floatFromInt(src.width));
@@ -786,7 +790,7 @@ fn recordQuads(backend: *Backend, command_buffer: vk.CommandBuffer, placed: scal
     vkd.cmdPushConstants(command_buffer, pipeline.layout, .{ .vertex = true }, 0, @sizeOf(QuadConstants), &constants);
     for (backend.batcher.batches.items) |batch| {
         vkd.cmdSetScissor(command_buffer, 0, &.{rect2d(placed.scissor(batch.clip))});
-        vkd.cmdDraw(command_buffer, batch.vertex_count, 1, batch.first_vertex, 0);
+        vkd.cmdDraw(command_buffer, Batcher2d.vertices_per_quad, batch.instance_count, 0, batch.first_instance);
     }
     backend.gpu_timers.mark(vkd, command_buffer, .quads);
 }
