@@ -139,7 +139,7 @@ fn addModuleDirectory(manager: *ModuleManager, io: std.Io, sources: std.Io.Dir, 
 
     const dir_source = try manager.allocator.create(Vfs.DirSource);
     errdefer manager.allocator.destroy(dir_source);
-    dir_source.* = .{ .io = io, .dir = dir };
+    dir_source.* = .{ .io = io, .dir = dir, .max_read_bytes = core.built_data.file_bytes_max };
     try manager.dir_sources.ensureUnusedCapacity(manager.allocator, 1);
 
     manager.add(manifest, dir_source.source()) catch |err| switch (err) {

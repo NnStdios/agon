@@ -11,8 +11,7 @@ const ktx2 = renderer.ktx2;
 
 /// Owns the queued paths and every transcoded image not yet polled; free
 /// with `deinit`. Call from one thread (the main thread); loads run on
-/// their own worker, which reads `vfs` meanwhile, so do not mount on it
-/// until `deinit`.
+/// their own worker.
 pub const TextureLoader = @This();
 
 /// One finished load, in the order `start` listed the paths.

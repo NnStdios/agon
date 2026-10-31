@@ -1,0 +1,14 @@
+//! Sound. Keeps miniaudio and libopus to itself: `Audio` is all the other
+//! layers see.
+
+/// Plays sounds from the VFS without ever blocking the caller.
+pub const Audio = @import("Audio.zig");
+
+test {
+    _ = @import("Audio.zig");
+    _ = @import("Mixer.zig");
+    _ = @import("OggOpus.zig");
+    _ = @import("OpusReader.zig");
+    _ = @import("PcmReader.zig");
+    _ = @import("Sound.zig");
+}

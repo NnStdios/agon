@@ -15,7 +15,7 @@ A name should tell a player what it does without looking it up.
 - **Prefix:** `sv_` for values the server owns, which connected clients
   follow and never set themselves (movement, tick rate, port, player
   slots); `net_` for connection settings each side has its own copy of;
-  the rest are named after what they belong to (`mouse_`, `window_`,
+  the rest are named after what they belong to (`audio_`, `mouse_`, `window_`,
   `content_`, `render_`, `console_`, `hud_`). Commands have no prefix.
 - **Full words:** `acceleration`, not `accel`; `crouch`, not `ducktap`. The
   common short words `min`, `max`, and `sv` are fine.
@@ -164,6 +164,9 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `render_debug_effects` | off | Loop a muzzle flash and an explosion beside the test models, for testing sprites and particles |
 | `hud_stats` | off | Show frame rate, frame time, tick rate, and the player's speed, position, and ground contact in a corner |
 | `hud_frame_profile` | off | Show where each frame's time goes on the CPU and GPU in a corner, and write it to the log twice a second |
+| `audio_volume` | 1 | Volume of everything, 0 to 1 |
+| `audio_volume_effects` | 1 | Volume of sound effects, 0 to 1, before `audio_volume` |
+| `audio_volume_music` | 1 | Volume of music, 0 to 1, before `audio_volume` |
 | `console_log_level` | 1 | Lowest log level the console shows: 0 debug, 1 info, 2 warn, 3 error |
 
 ## Commands
@@ -179,6 +182,9 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `unbind_all` | Remove every key's binding; the saved `config.cfg` starts with it |
 | `clear` | Empty the console's scrollback |
 | `quit` | Dedicated server: disconnect every player and stop |
+| `audio_play <path>` | Play a sound once; the path has no extension, so any format serves |
+| `audio_play_music <path>` | Loop a sound on the music volume until `audio_stop` |
+| `audio_stop` | Stop every sound playing |
 | `+move_forward` `+move_back` | Move forward or back while held |
 | `+move_left` `+move_right` | Strafe while held |
 | `+jump` | Jump; a mouse-wheel bind gives one press per notch |

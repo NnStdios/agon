@@ -49,3 +49,7 @@ Bugs found in dependencies, to report to their projects. Tick an item once it is
   ```
   `b3Body_OverlapShape` has the same argument shape; `src/physics/body_cast.zig` works around both.
   Zig's IR declares `probe(ptr sret(...), i64, <2 x float>, float, ptr readonly align 1, <2 x float> noundef, float noundef, ptr)`; clang's has `ptr noundef readonly byval(%struct.Filter) align 8` last.
+
+## zaudio
+
+- [ ] `DataSource.destroy` frees the handle, but `DataSource.create` allocates nothing: the handle is the caller's own `DataSourceBase`, so destroying a custom data source frees memory zaudio never allocated. We call `ma_data_source_uninit` directly in `src/audio/data_source.zig`.

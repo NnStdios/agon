@@ -43,6 +43,13 @@ const map_sources = [_][]const u8{test_map_source};
 /// (`assets/dev/checker.png` -> `data/assets/dev/checker.ktx2`).
 const texture_sources = [_][]const u8{ test_texture_source, "assets/dev/muzzle_flash.png", "assets/dev/particle_soft.png" };
 
+/// Every sound, installed unchanged under `built_data_dir` at its own path.
+const sound_sources = [_][]const u8{ test_flac_source, test_opus_source };
+
+/// The sounds the audio tests decode.
+const test_flac_source = "assets/dev/test_tone.flac";
+const test_opus_source = "assets/dev/test_tone_opus.opus";
+
 /// The texture the renderer's KTX2 tests decode.
 const test_texture_source = "assets/dev/checker.png";
 
@@ -58,8 +65,9 @@ const built_data_dir = "data";
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    // Unoptimized, the UI's C libraries cost most of a debug frame; ReleaseSafe keeps their checks.
-    const ui_libraries_optimize: std.builtin.OptimizeMode = if (optimize == .debug) .safe else optimize;
+    // Unoptimized, the UI's C libraries cost most of a debug frame and the audio ones eat
+    // into the audio thread's deadline; ReleaseSafe keeps their checks.
+    const c_libraries_optimize: std.builtin.OptimizeMode = if (optimize == .debug) .safe else optimize;
 
     var layer_mods: [layers.len]*std.Build.Module = undefined;
     for (layers, 0..) |spec, i| {
@@ -113,14 +121,23 @@ pub fn build(b: *std.Build) void {
     renderer_mod.addImport("shaders", addShaders(b, shaderc));
     layerModule(&layers, &layer_mods, "ui").addImport("zclay", b.dependency("zclay", .{
         .target = target,
-        .optimize = ui_libraries_optimize,
+        .optimize = c_libraries_optimize,
     }).module("zclay"));
     const ui_mod = layerModule(&layers, &layer_mods, "ui");
-    ui_mod.addImport("freetype", freetypeModule(b, target, ui_libraries_optimize));
-    ui_mod.addImport("harfbuzz", harfbuzzModule(b, target, ui_libraries_optimize));
+    ui_mod.addImport("freetype", freetypeModule(b, target, c_libraries_optimize));
+    ui_mod.addImport("harfbuzz", harfbuzzModule(b, target, c_libraries_optimize));
     ui_mod.addImport("bundled_font", embedFile(b, bundled_font));
     // Only Linux finds system fonts through fontconfig; `ui` never imports it elsewhere.
     if (target.result.os.tag == .linux) ui_mod.addImport("fontconfig", fontconfigModule(b, target, optimize));
+
+    const audio_mod = layerModule(&layers, &layer_mods, "audio");
+    const zaudio = b.dependency("zaudio", .{ .target = target, .optimize = c_libraries_optimize });
+    audio_mod.addImport("zaudio", zaudio.module("root"));
+    audio_mod.linkLibrary(zaudio.artifact("miniaudio"));
+    // Leave its deep-plc, dred, and osce options unset; see UPSTREAM.md.
+    audio_mod.addImport("opus", b.dependency("opus", .{ .target = target, .optimize = c_libraries_optimize }).module("opus"));
+    audio_mod.addImport("test_flac", embedFile(b, test_flac_source));
+    audio_mod.addImport("test_opus", embedFile(b, test_opus_source));
 
     const client_mod = b.createModule(.{
         .root_source_file = b.path("src/client/main.zig"),
@@ -164,6 +181,9 @@ pub fn build(b: *std.Build) void {
     for (model_sources) |source| installWithTextures(b, assetc, .model, source);
     for (map_sources) |source| installWithTextures(b, assetc, .map, source);
     for (texture_sources) |source| installConverted(b, assetc, .texture, source);
+    for (sound_sources) |source| {
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path(source), .prefix, b.fmt("{s}/{s}", .{ built_data_dir, source })).step);
+    }
     addBenchmark(b, target, optimize, &layer_mods, assetc);
     const assetc_tests = b.addTest(.{ .root_module = assetc.root_module });
     test_step.dependOn(&b.addRunArtifact(assetc_tests).step);

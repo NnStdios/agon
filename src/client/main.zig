@@ -7,6 +7,7 @@ const sim = @import("sim");
 const net = @import("net");
 const modules = @import("modules");
 const ui = @import("ui");
+const audio = @import("audio");
 const Bindings = @import("Bindings.zig");
 const Camera = @import("Camera.zig");
 const LocalServer = @import("LocalServer.zig");
@@ -95,7 +96,7 @@ pub fn main(init: std.process.Init) u8 {
     defer if (user_data) |*dir| dir.close(io);
     var built_data = core.built_data.open(gpa, io);
     defer if (built_data) |*dir| dir.close(io);
-    var game_source = core.Vfs.DirSource{ .io = io, .dir = game_dir };
+    var game_source = core.Vfs.DirSource{ .io = io, .dir = game_dir, .max_read_bytes = core.built_data.file_bytes_max };
     var built_source: core.Vfs.DirSource = undefined;
     var user_source: core.Vfs.DirSource = undefined;
     var vfs = core.Vfs.init(gpa);
@@ -138,7 +139,8 @@ pub fn main(init: std.process.Init) u8 {
     defer bindings.deinit();
     var player_input: PlayerInput = .{};
     var menu: PauseMenu = .{};
-    registerCommands(&commands, &bindings, &console, &player_input) catch |err| {
+    var sound = audio.Audio.init(gpa, io, &vfs);
+    registerCommands(&commands, &bindings, &console, &player_input, &sound) catch |err| {
         core.log.err(.client, "command registration failed: {}", .{err});
         return 1;
     };
@@ -223,6 +225,9 @@ pub fn main(init: std.process.Init) u8 {
     var module_loader: ModuleLoader = undefined;
     module_loader.init(gpa, io, module_folders.items, &vfs) catch return outOfMemory();
     defer module_loader.deinit();
+    sound.start() catch |err| core.log.warn(.client, "no sound: cannot start the audio thread: {t}", .{err});
+    // After `module_loader`, whose mounts its worker reads.
+    defer sound.deinit();
     var client_network = net.LossyTransport.init(gpa, local_server.client_end.transport(), .{ .seed = LocalServer.randomSeed(io) }) catch return outOfMemory();
     defer client_network.deinit();
     var session = net.ServerSession.init(
@@ -292,6 +297,7 @@ pub fn main(init: std.process.Init) u8 {
         gfx.setScaling(scalingFromCvars(&cvars));
         gfx.setVsync(boolCvar(&cvars, "render_vsync"));
         gfx.setDynamicLightsMax(@intCast(intCvar(&cvars, "render_dynamic_lights_max")));
+        sound.syncVolumes(&cvars);
 
         applyCvars(&cvars, &local_server, &client_network, &session) catch return outOfMemory();
         accumulator.setRate(tickRate(&session, &local_server));
@@ -613,6 +619,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try net.net_cvars.registerClient(cvars);
     try Camera.registerCvars(cvars);
     try StatsOverlay.registerCvars(cvars);
+    try audio.Audio.registerCvars(cvars);
     try modules.ServerScripts.registerCvars(cvars);
     _ = try cvars.register(.{
         .name = "mouse_capture",
@@ -708,11 +715,12 @@ const default_window: platform.Window.Config = .{};
 const min_window_size = 320;
 const max_window_size = 16384;
 
-fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings, console: *ui.Console, player_input: *PlayerInput) core.CommandRegistry.Error!void {
+fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings, console: *ui.Console, player_input: *PlayerInput, sound: *audio.Audio) core.CommandRegistry.Error!void {
     try commands.registerBuiltins();
     try bindings.registerCommands(commands);
     try console.registerCommands(commands);
     try player_input.registerCommands(commands);
+    try sound.registerCommands(commands);
 }
 
 fn isEscapePress(event: platform.InputEvent) bool {

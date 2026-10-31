@@ -563,8 +563,8 @@ Done right after Phase 7, once the world renderer is complete. The human sees th
 
 ## Phase 8: Audio
 
-- [ ] **8.1 Audio basics**
-  - Files: `src/audio/Audio.zig`, `src/audio/Sound.zig`.
+- [x] **8.1 Audio basics**
+  - Files: `src/audio/Audio.zig`, `src/audio/Sound.zig`, `src/audio/Mixer.zig`, `src/audio/OggOpus.zig`, `src/audio/OpusReader.zig`, `src/audio/PcmReader.zig`.
   - Do: a wrapper around zaudio (miniaudio); no zaudio types outside `audio/`. Init off the main thread, load sounds through the VFS, play 2D sounds, volume cvars.
   - Do: support WAV, MP3, FLAC, and Opus (`.opus`, Ogg Opus). FLAC is what the project ships; Opus is for modders and for builds that trade quality for size (8.3). Refer to sounds by path without the extension, so a module's sounds keep working whichever format a build carries.
   - Do: ship sounds as FLAC (lossless, about half the size of WAV). Decode short sounds (weapons, footsteps, UI) to PCM in memory when the map or module loads, so playing one never decodes; stream long ones (music, ambience) instead, as holding them decoded costs about 10 MB per minute of stereo.
@@ -597,6 +597,7 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Do: damage breakables: a hit on a `breakable` mover counts toward a health value per mover, then `mover_break`. `Hit.body` says which mover a ray hit.
   - Do: firing logic honoring fire rate, spread, and recoil, using the engine hitscan with lag compensation; hit results are events.
   - Do: fire through `game_server.Server.hitscan`, from the shooter's eye on the server, in the tick that runs the firing command: it judges the shooter's latest command's view time.
+  - Do: let modules name their sounds and play them through `audio.Audio`, the same way community modules would. Call `Audio.preload` for them when the map or module loads, and have `Mixer` drop its loaded sounds when modules mount, as a mounted override must replace a sound already loaded.
   - Do: play a muzzle flash on the client when a weapon fires: a `Particles.Emitter` list like `muzzleFlash` in `src/client/DebugEffects.zig`, reachable from modules the same way community modules would reach it.
   - Done when: two clients can shoot each other and see hit events.
 
@@ -698,7 +699,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 
 - [ ] **10.4 Settings: audio**
   - Files: `src/client/menu/settings_tabs.zig`.
-  - Do: an Audio tab in the settings screen (4B.4) for the volume cvars from 8.1 and 8.2.
+  - Do: an Audio tab in the settings screen (4B.4) for the volume cvars from 8.1 and 8.2, moving them off the Other tab.
   - Done when: volume changes apply live and persist across restarts.
 
 - [ ] **10.5 Dedicated server configuration**

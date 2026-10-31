@@ -67,19 +67,40 @@ const Mount = struct {
     source: Source,
 };
 
+const MountTable = struct {
+    mounts: []const Mount,
+};
+
+/// A file `readWithExtension` found.
+pub const FoundFile = struct {
+    /// Allocated with the `allocator` passed in; freed by the caller.
+    data: []u8,
+    /// The entry of `extensions` that matched.
+    extension: []const u8,
+};
+
 allocator: std.mem.Allocator,
 arena: std.heap.ArenaAllocator,
-mounts: std.ArrayList(Mount) = .empty,
+/// Oldest mount first. `mount` swaps in a whole new table, and old tables stay
+/// in the arena, so a worker thread's lookup never sees one change under it.
+table: std.atomic.Value(*const MountTable),
+
+const no_mounts: MountTable = .{ .mounts = &.{} };
 
 /// Starts with no mounts; every lookup fails until something is mounted.
+/// Reads and writes may run on any thread, even during a `mount`; `mount`
+/// itself stays on one thread at a time.
 pub fn init(allocator: std.mem.Allocator) Vfs {
-    return .{ .allocator = allocator, .arena = std.heap.ArenaAllocator.init(allocator) };
+    return .{
+        .allocator = allocator,
+        .arena = std.heap.ArenaAllocator.init(allocator),
+        .table = .init(&no_mounts),
+    };
 }
 
 /// Frees the VFS and its mount table; sources outlive it (they are owned
 /// by whoever provided them).
 pub fn deinit(vfs: *Vfs) void {
-    vfs.mounts.deinit(vfs.allocator);
     vfs.arena.deinit();
 }
 
@@ -91,7 +112,17 @@ pub fn mount(vfs: *Vfs, point: []const u8, source: Source) Error!void {
     var buf: [vfs_path.max_path_len]u8 = undefined;
     const normalized = normalizePoint(point, &buf) orelse return error.InvalidMountPoint;
     const a = vfs.arena.allocator();
-    try vfs.mounts.append(vfs.allocator, .{ .point = try a.dupe(u8, normalized), .source = source });
+    const old = vfs.mounts();
+    const new = try a.alloc(Mount, old.len + 1);
+    @memcpy(new[0..old.len], old);
+    new[old.len] = .{ .point = try a.dupe(u8, normalized), .source = source };
+    const table = try a.create(MountTable);
+    table.* = .{ .mounts = new };
+    vfs.table.store(table, .release);
+}
+
+fn mounts(vfs: *const Vfs) []const Mount {
+    return vfs.table.load(.acquire).mounts;
 }
 
 /// Reads the whole file at absolute `path`: the newest covering mount
@@ -104,12 +135,34 @@ pub fn mount(vfs: *Vfs, point: []const u8, source: Source) Error!void {
 pub fn read(vfs: *Vfs, path: []const u8, allocator: std.mem.Allocator) ?[]u8 {
     var buf: [vfs_path.max_path_len]u8 = undefined;
     const normalized = normalizedAbsolute(path, &buf) orelse return null;
-    var i = vfs.mounts.items.len;
+    const table = vfs.mounts();
+    var i = table.len;
     while (i > 0) {
         i -= 1;
-        const m = vfs.mounts.items[i];
+        const m = table[i];
         const rest = remainderUnder(m.point, normalized) orelse continue;
         if (m.source.read(m.source.ctx, rest, allocator)) |data| return data;
+    }
+    return null;
+}
+
+/// Reads the file at absolute `stem` plus the first of `extensions` it finds,
+/// taking mounts first: a newer mount's file wins over an older mount's,
+/// whatever their extensions, so an override may change format. Null as in `read`.
+pub fn readWithExtension(vfs: *Vfs, stem: []const u8, extensions: []const []const u8, allocator: std.mem.Allocator) ?FoundFile {
+    var buf: [vfs_path.max_path_len]u8 = undefined;
+    const normalized = normalizedAbsolute(stem, &buf) orelse return null;
+    const table = vfs.mounts();
+    var i = table.len;
+    while (i > 0) {
+        i -= 1;
+        const m = table[i];
+        const rest = remainderUnder(m.point, normalized) orelse continue;
+        for (extensions) |extension| {
+            var name_buf: [vfs_path.max_path_len]u8 = undefined;
+            const name = std.fmt.bufPrint(&name_buf, "{s}{s}", .{ rest, extension }) catch continue;
+            if (m.source.read(m.source.ctx, name, allocator)) |data| return .{ .data = data, .extension = extension };
+        }
     }
     return null;
 }
@@ -121,10 +174,11 @@ pub fn read(vfs: *Vfs, path: []const u8, allocator: std.mem.Allocator) ?[]u8 {
 pub fn exists(vfs: *Vfs, path: []const u8) bool {
     var buf: [vfs_path.max_path_len]u8 = undefined;
     const normalized = normalizedAbsolute(path, &buf) orelse return false;
-    var i = vfs.mounts.items.len;
+    const table = vfs.mounts();
+    var i = table.len;
     while (i > 0) {
         i -= 1;
-        const m = vfs.mounts.items[i];
+        const m = table[i];
         const rest = remainderUnder(m.point, normalized) orelse continue;
         if (m.source.exists(m.source.ctx, rest)) return true;
     }
@@ -144,10 +198,11 @@ pub fn list(vfs: *Vfs, path: []const u8, allocator: std.mem.Allocator) ?[][]u8 {
     var names: std.ArrayList([]u8) = .empty;
     var listed_any = false;
     var ok = true;
-    var i = vfs.mounts.items.len;
+    const table = vfs.mounts();
+    var i = table.len;
     while (i > 0) {
         i -= 1;
-        const m = vfs.mounts.items[i];
+        const m = table[i];
         const rest = remainderUnder(m.point, normalized) orelse continue;
         const part = m.source.list(m.source.ctx, rest, allocator) orelse continue;
         listed_any = true;
@@ -198,10 +253,11 @@ pub fn list(vfs: *Vfs, path: []const u8, allocator: std.mem.Allocator) ?[][]u8 {
 pub fn write(vfs: *Vfs, path: []const u8, content: Content) WriteError!void {
     var buf: [vfs_path.max_path_len]u8 = undefined;
     const normalized = normalizedAbsolute(path, &buf) orelse return error.InvalidPath;
-    var i = vfs.mounts.items.len;
+    const table = vfs.mounts();
+    var i = table.len;
     while (i > 0) {
         i -= 1;
-        const m = vfs.mounts.items[i];
+        const m = table[i];
         const rest = remainderUnder(m.point, normalized) orelse continue;
         const writeFn = m.source.write orelse continue;
         if (rest.len == 0) return error.InvalidPath;
@@ -502,6 +558,29 @@ test "Vfs rejects escaping, non-absolute, unknown, and over-long paths" {
     try std.testing.expect(vfs.read(long, std.testing.allocator) == null);
     try std.testing.expect(!vfs.exists(long));
     try std.testing.expect(vfs.list(long, std.testing.allocator) == null);
+}
+
+test "Vfs.readWithExtension lets a newer mount win whatever its extension" {
+    var older_tmp = std.testing.tmpDir(.{});
+    defer older_tmp.cleanup();
+    var newer_tmp = std.testing.tmpDir(.{});
+    defer newer_tmp.cleanup();
+    const io = std.testing.io;
+    try older_tmp.dir.writeFile(io, .{ .sub_path = "shot.flac", .data = "older" });
+    try newer_tmp.dir.writeFile(io, .{ .sub_path = "shot.opus", .data = "newer" });
+    var older: DirSource = .{ .io = io, .dir = older_tmp.dir };
+    var newer: DirSource = .{ .io = io, .dir = newer_tmp.dir };
+    var vfs = Vfs.init(std.testing.allocator);
+    defer vfs.deinit();
+    try vfs.mount("/", older.source());
+    try vfs.mount("/", newer.source());
+
+    const extensions = [_][]const u8{ ".flac", ".opus" };
+    const found = vfs.readWithExtension("/shot", &extensions, std.testing.allocator) orelse return error.TestExpectedFile;
+    defer std.testing.allocator.free(found.data);
+    try std.testing.expectEqualStrings("newer", found.data);
+    try std.testing.expectEqualStrings(".opus", found.extension);
+    try std.testing.expect(vfs.readWithExtension("/missing", &extensions, std.testing.allocator) == null);
 }
 
 test "Vfs falls through to older mounts on a miss" {
