@@ -222,7 +222,10 @@ tick-loop design (the registries are not thread-safe).
   Nothing waits for the GPU: texture creates and `updateTexture` are
   queued and copied at the start of the next frame's command buffer, and
   a destroyed texture stops drawing at once but is freed only after the
-  frames in flight. The PNG is decoded in the client until KTX2 (7.4).
+  frames in flight. Textures ship as KTX2 (Basis Universal XUBC7) that
+  `assetc` writes; `renderer.ktx2` transcodes them to BC7 off the main
+  thread (`client/TextureLoader`), and nothing uses that loader until the
+  world pass (7.5).
   The window switches between windowed, borderless, and exclusive
   fullscreen at runtime from `window_mode`, `window_width`, and `window_height`
   (exclusive keeps the desktop resolution; Wayland falls back to

@@ -23,8 +23,7 @@ Living document. Update it when a decision changes. Keep it short.
 | Audio | miniaudio via zaudio | Wrapped behind `audio`. |
 | Scripting | Lua 5.5 first | Built from source by `zlua` (ziglua). Behind a `ScriptRuntime` interface. Others later (see ROADMAP). |
 | Fonts | FreeType + HarfBuzz, fontconfig on Linux | Ask human before adding each. |
-| Textures | KTX2 (BC7, RDO + Zstd supercompression) produced offline | PNG/JPEG sources decoded with zstbi in `assetc`. JPEG XL later (ROADMAP), offline only. `assetc` encodes with bc7enc_rdo and compresses with zstd; the runtime unpacks with `std.compress.zstd`. The encoder and supercompression sit behind swappable backends (Basis XUBC7 or NVIDIA NTC can replace them later). |
-| Texture encoder (optional system tool) | ISPC | When `ispc` is on `PATH`, `assetc` builds bc7e.ispc (higher quality, faster); otherwise it falls back to bc7enc_rdo's bc7enc. Never needed by the game itself. |
+| Textures | KTX2 with Basis Universal XUBC7, transcoded to BC7 at load | `assetc` decodes PNG/JPEG with zstbi, builds the mips itself (linear light, alpha-weighted), and encodes XUBC7 with Basis Universal (C++, built from source by `build.zig`, bundled Zstandard). The client's `renderer` links only the Basis transcoder; the server never does. JPEG XL later (ROADMAP), offline only. The codec sits behind small shims (`tools/assetc/basis_shim.cpp`, `src/renderer/basis_shim.cpp`), so another can replace it. |
 | Models/maps | glTF from Blender | Parsed in `assetc` with zmesh (cgltf, meshoptimizer). Custom properties for entities. |
 | Math | zmath | SIMD vector/matrix/quat maths. Plain-data types in `core` for components and serialization. |
 | Shaders | Slang via zslang | Compiled to SPIR-V at build time only. Fallback GLSL needs human approval. |
