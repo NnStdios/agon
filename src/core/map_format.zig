@@ -15,7 +15,7 @@ const Quat = math.Quat;
 pub const magic = "AGMP".*;
 
 /// Bumped whenever the layout changes; `decode` refuses any other version.
-pub const version: u16 = 2;
+pub const version: u16 = 3;
 
 /// File extension of packed maps.
 pub const extension = ".agmap";
@@ -72,8 +72,17 @@ pub const Entity = extern struct {
 
 pub const LightKind = enum(u32) { point, spot, directional };
 
+/// When a light's light is worked out.
+pub const LightMode = enum(u32) {
+    /// Into the lightmap, with shadows and bounces, when the map is converted.
+    baked,
+    /// Live each frame by the game, without shadows; point and spot lights only.
+    dynamic,
+};
+
 pub const Light = extern struct {
     kind: LightKind,
+    mode: LightMode = .baked,
     position: Vec3 = .{ .x = 0, .y = 0, .z = 0 },
     /// Unit length, the way a spot or directional light shines.
     direction: Vec3 = .{ .x = 0, .y = -1, .z = 0 },
@@ -155,6 +164,7 @@ pub fn validate(map: Map) bool {
     for (map.entities) |entity| {
         if (!strInRange(map, entity.class) or !strInRange(map, entity.properties)) return false;
     }
+    for (map.lights) |light| if (light.mode == .dynamic and light.kind == .directional) return false;
     return true;
 }
 
@@ -189,7 +199,7 @@ const sample: Map = .{
         .rotation = .{ .x = 0, .y = 0.7071, .z = 0, .w = 0.7071 },
         .properties = .{ .offset = 38, .len = 14 },
     }},
-    .lights = &.{.{ .kind = .spot, .position = .{ .x = 0, .y = 3, .z = 0 }, .color = .{ 1, 0.9, 0.8 }, .intensity = 2, .range = 8, .cone_inner = 0.3, .cone_outer = 0.5 }},
+    .lights = &.{.{ .kind = .spot, .mode = .dynamic, .position = .{ .x = 0, .y = 3, .z = 0 }, .color = .{ 1, 0.9, 0.8 }, .intensity = 2, .range = 8, .cone_inner = 0.3, .cone_outer = 0.5 }},
 };
 
 fn expectMapsEqual(expected: Map, actual: Map) !void {
@@ -291,6 +301,9 @@ test "out-of-range map references are invalid" {
     map = sample;
     map.entities = &.{.{ .class = .{ .offset = std.math.maxInt(u32), .len = 1 }, .position = .{ .x = 0, .y = 0, .z = 0 } }};
     try expectInvalid(map);
+    map = sample;
+    map.lights = &.{.{ .kind = .directional, .mode = .dynamic }};
+    try expectInvalid(map);
 }
 
 test "an unknown light kind is refused" {
@@ -298,5 +311,13 @@ test "an unknown light kind is refused" {
     defer testing.allocator.free(bytes);
     const kind_offset = bytes.len - packed_sections.packedSize(Light);
     std.mem.writeInt(u32, bytes[kind_offset..][0..4], 7, .little);
+    try testing.expectError(error.InvalidData, decode(testing.allocator, bytes));
+}
+
+test "an unknown light mode is refused" {
+    const bytes = try encode(testing.allocator, sample);
+    defer testing.allocator.free(bytes);
+    const mode_offset = bytes.len - packed_sections.packedSize(Light) + @sizeOf(LightKind);
+    std.mem.writeInt(u32, bytes[mode_offset..][0..4], 9, .little);
     try testing.expectError(error.InvalidData, decode(testing.allocator, bytes));
 }

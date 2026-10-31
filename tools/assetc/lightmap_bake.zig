@@ -310,6 +310,7 @@ fn directLight(scene: *const Scene, params: Params, sample: Sample, random: std.
     var light: Rgb = @splat(0);
     const origin = sample.position.add(sample.face_normal.scale(params.surface_offset));
     for (scene.input.map.lights) |l| {
+        if (l.mode != .baked) continue;
         const irradiance = switch (l.kind) {
             .point, .spot => pointIrradiance(scene, params, l, sample.normal, origin, random),
             .directional => sunIrradiance(scene, params, l, sample.normal, origin, random),

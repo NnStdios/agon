@@ -29,6 +29,7 @@ const class_property = "class";
 const no_collision_property = "no_collision";
 /// Custom property of a mesh collided with but not drawn.
 const no_render_property = "no_render";
+const dynamic_property = "dynamic";
 
 /// Render triangles are grouped into cubes this many metres wide, by their
 /// centre: smaller culls more finely, larger costs fewer draws.
@@ -99,6 +100,8 @@ const Properties = struct {
     class: ?[]const u8 = null,
     no_collision: bool = false,
     no_render: bool = false,
+    /// A light drawn live by the game instead of baked.
+    dynamic: bool = false,
 };
 
 /// A render mesh's triangles that share one material, gathered from every
@@ -234,7 +237,11 @@ const Builder = struct {
             if (node.mesh != null) try builder.diagnostics.print("node '{s}': an entity's mesh is not part of the map and was dropped\n", .{name});
             return builder.addEntity(node, name, class, extras);
         }
-        if (node.light) |light| try builder.addLight(node, name, light);
+        if (node.light) |light| {
+            try builder.addLight(node, name, light, properties.dynamic);
+        } else if (properties.dynamic) {
+            try builder.diagnostics.print("node '{s}': '" ++ dynamic_property ++ "' only applies to lights and was ignored\n", .{name});
+        }
         const mesh = node.mesh orelse return;
         if (properties.no_collision and properties.no_render) {
             try builder.diagnostics.print("node '{s}': it is neither drawn nor collided with, so it was dropped\n", .{name});
@@ -264,11 +271,12 @@ const Builder = struct {
         });
     }
 
-    fn addLight(builder: *Builder, node: *const cgltf.Node, name: []const u8, light: *const cgltf.Light) Error!void {
+    fn addLight(builder: *Builder, node: *const cgltf.Node, name: []const u8, light: *const cgltf.Light, dynamic: bool) Error!void {
         const world = node.transformWorld();
         // A glTF light shines down its node's -Z.
         const forward: Vec3 = .{ .x = -world[8], .y = -world[9], .z = -world[10] };
         if (forward.lengthSq() == 0) return fail(builder.diagnostics, "node '{s}': its transform scales the light to nothing", .{name});
+        if (dynamic and light.type == .directional) return fail(builder.diagnostics, "node '{s}': a sun cannot be '" ++ dynamic_property ++ "' yet; only point and spot lights can", .{name});
         try builder.lights.append(builder.allocator, .{
             .kind = switch (light.type) {
                 .point => .point,
@@ -283,6 +291,7 @@ const Builder = struct {
             .range = light.range,
             .cone_inner = light.spot_inner_cone_angle,
             .cone_outer = light.spot_outer_cone_angle,
+            .mode = if (dynamic) .dynamic else .baked,
         });
     }
 
@@ -444,6 +453,8 @@ fn readProperties(name: []const u8, extras: ?std.json.Value, is_mesh: bool, diag
             properties.no_collision = try flag(name, key, entry.value_ptr.*, diagnostics);
         } else if (std.mem.eql(u8, key, no_render_property)) {
             properties.no_render = try flag(name, key, entry.value_ptr.*, diagnostics);
+        } else if (std.mem.eql(u8, key, dynamic_property)) {
+            properties.dynamic = try flag(name, key, entry.value_ptr.*, diagnostics);
         } else if (is_mesh) {
             try diagnostics.print("node '{s}': unknown custom property '{s}' was ignored\n", .{ name, key });
         }
@@ -848,7 +859,7 @@ test "lights are reflected into our frame and converted from Blender's units" {
     ;
     const nodes =
         \\{"mesh":0},
-        \\{"translation":[1,2,3],"extensions":{"KHR_lights_punctual":{"light":0}}},
+        \\{"translation":[1,2,3],"extensions":{"KHR_lights_punctual":{"light":0}},"extras":{"dynamic":1.0}},
         \\{"rotation":[0,0.70710678,0,0.70710678],"extensions":{"KHR_lights_punctual":{"light":1}}}
     ;
     const text = try testGltfWithRoot(testing.allocator, nodes, "", root);
@@ -866,10 +877,28 @@ test "lights are reflected into our frame and converted from Blender's units" {
     try testing.expectEqual([3]f32{ 1, 0.5, 0.25 }, lights[0].color);
     try testing.expectApproxEqAbs(@as(f32, 1), lights[0].intensity, 1e-6);
     try testing.expectEqual(@as(f32, 7), lights[0].range);
+    try testing.expectEqual(format.LightMode.dynamic, lights[0].mode);
+    try testing.expectEqual(format.LightMode.baked, lights[1].mode);
     // Turned 90 deg about +Y, a glTF light's -Z points along glTF's -X: our +X.
     try testing.expectEqual(format.LightKind.directional, lights[1].kind);
     try expectVec3(.{ .x = 1, .y = 0, .z = 0 }, lights[1].direction);
     try testing.expectApproxEqAbs(@as(f32, 2), lights[1].intensity, 1e-6);
+}
+
+test "a sun cannot be dynamic" {
+    const root =
+        \\"extensionsUsed":["KHR_lights_punctual"],
+        \\"extensions":{"KHR_lights_punctual":{"lights":[{"type":"directional","intensity":683}]}},
+    ;
+    const nodes =
+        \\{"mesh":0},
+        \\{"extensions":{"KHR_lights_punctual":{"light":0}},"extras":{"dynamic":true}}
+    ;
+    const text = try testGltfWithRoot(testing.allocator, nodes, "", root);
+    defer testing.allocator.free(text);
+    var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer diagnostics.deinit();
+    try testing.expectError(error.InvalidGltf, importBytes(testing.allocator, text, test_texture_folder, &diagnostics.writer));
 }
 
 test "the scene's custom properties choose the lighting" {

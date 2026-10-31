@@ -281,6 +281,7 @@ pub fn main(init: std.process.Init) u8 {
         if (boolCvar(&cvars, "render_debug_light")) draw_list.addLight(debugLight(eye, camera.forward())) catch return outOfMemory();
         map_view.update(&gfx);
         draw_list.world = map_view.world();
+        map_view.addLights(&draw_list) catch return outOfMemory();
         if (test_model) |mesh| draw_list.drawMesh(mesh, .fromTranslation(test_model_position)) catch return outOfMemory();
         drawOtherPlayers(&draw_list, &session, player_mesh) catch return outOfMemory();
         glyphs.beginFrame();

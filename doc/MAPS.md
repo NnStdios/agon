@@ -74,6 +74,10 @@ The static world is lit by a lightmap: the light reaching every spot of every su
 
 Add lights as usual in Blender (**Add > Light**): **Point**, **Spot**, and **Sun** are baked; **Area** lights are not exported. Their colour and power (W) or strength (W/m^2) mean what they mean in Cycles, so a map lit in Blender's viewport looks about the same in the game; a Sun of strength 3 to 5 is daylight. A light's **Custom Distance** (under Light > Custom Distance) becomes the range past which it fades out. Shadows are softened by the baker by a fixed amount, not by a light's radius or angle, which the exporter does not write out.
 
+#### Dynamic lights
+
+Lights are baked by default: free in the game, with soft shadows and bounced light, but fixed. To have the game draw a **Point** or **Spot** light live each frame instead, give the light object the checkbox `dynamic` (**Object Properties > Custom Properties**, as for meshes below). A dynamic light is left out of the lightmap; it lights the world and players with the same colour, power, and cone, but casts no shadows yet, so it shines through walls, and it adds no bounced light. Without a Custom Distance it fades out where it gets too faint to see. Suns cannot be dynamic yet. Use them sparingly for now, for lights that will move, flicker, or switch, once scripts can drive them.
+
 Outdoor maps also need light from the sky: give the scene (**Scene Properties > Custom Properties**) the property below. Blender's own World colour is not exported.
 
 ### Scene properties

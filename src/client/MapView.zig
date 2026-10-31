@@ -1,7 +1,7 @@
 //! The loaded map as the renderer draws it: its render mesh, uploaded once,
-//! and one world surface per map surface, culled by its bounds. Lightmaps
-//! and material textures load on a background thread; until one arrives,
-//! its surfaces show untextured, or lit by the fixed light.
+//! one world surface per map surface, culled by its bounds, and its dynamic
+//! lights. Lightmaps and material textures load on a background thread;
+//! until one arrives, its surfaces show untextured, or lit by the fixed light.
 
 const std = @import("std");
 const core = @import("core");
@@ -13,8 +13,9 @@ const format = core.map_format;
 const log = core.log;
 const Aabb = core.math.Aabb;
 const World = renderer.DrawList.World;
+const Light = renderer.DrawList.Light;
 
-/// Owns the mesh, textures, and surface lists; free with `deinit` before
+/// Owns the mesh, textures, surface lists, and lights; free with `deinit` before
 /// the renderer goes. Main thread only; must not move after `init`.
 pub const MapView = @This();
 
@@ -27,6 +28,8 @@ surface_textures: []?u32,
 surface_lightmaps: []?u32,
 /// Per loader path, its texture once loaded; null before, or when it failed.
 textures: []?renderer.Texture,
+/// The map's lights drawn live each frame.
+lights: []Light,
 /// How many loads `update` has taken from `loader`.
 loaded: usize = 0,
 loader: TextureLoader,
@@ -49,6 +52,8 @@ pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, 
     const textures = try gpa.alloc(?renderer.Texture, paths.paths.items.len);
     errdefer gpa.free(textures);
     @memset(textures, null);
+    const lights = try dynamicLights(gpa, map);
+    errdefer gpa.free(lights);
     const mesh = try createMesh(gpa, gfx, map);
     errdefer gfx.destroyMesh(mesh);
     view.* = .{
@@ -58,6 +63,7 @@ pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, 
         .surface_textures = surface_textures,
         .surface_lightmaps = surface_lightmaps,
         .textures = textures,
+        .lights = lights,
         .loader = .init(gpa, io, vfs),
     };
     errdefer view.loader.deinit();
@@ -73,6 +79,7 @@ pub fn deinit(view: *MapView, gfx: *renderer.Renderer) void {
     view.gpa.free(view.surface_textures);
     view.gpa.free(view.surface_lightmaps);
     view.gpa.free(view.surfaces);
+    view.gpa.free(view.lights);
 }
 
 /// Creates the textures loaded since the last call and puts them on their
@@ -99,6 +106,40 @@ pub fn update(view: *MapView, gfx: *renderer.Renderer) void {
 pub fn world(view: *const MapView) World {
     return .{ .mesh = view.mesh, .surfaces = view.surfaces };
 }
+
+/// Adds the map's dynamic lights to `list`.
+pub fn addLights(view: *const MapView, list: *renderer.DrawList) std.mem.Allocator.Error!void {
+    for (view.lights) |light| try list.addLight(light);
+}
+
+/// The map's dynamic lights as the renderer takes them. The caller owns the result.
+fn dynamicLights(gpa: std.mem.Allocator, map: format.Map) error{OutOfMemory}![]Light {
+    var lights: std.ArrayList(Light) = .empty;
+    errdefer lights.deinit(gpa);
+    for (map.lights) |light| {
+        if (light.mode != .dynamic) continue;
+        try lights.append(gpa, .{
+            .position = light.position,
+            .color = light.color,
+            .intensity = light.intensity,
+            .range = if (light.range > 0) light.range else fadeDistance(light),
+            .spot = if (light.kind == .spot) .{ .direction = light.direction, .cone_inner = light.cone_inner, .cone_outer = light.cone_outer } else null,
+        });
+    }
+    return lights.toOwnedSlice(gpa);
+}
+
+/// Where a light with no range of its own lights a white surface facing
+/// it with only `faint_light`, m, so the renderer can bound it.
+fn fadeDistance(light: format.Light) f32 {
+    const brightest = @max(light.color[0], light.color[1], light.color[2]);
+    return @max(std.math.sqrt(light.intensity * brightest / (std.math.pi * faint_light)), fade_distance_min);
+}
+
+/// Light too faint to notice on a white surface; see `fadeDistance`.
+const faint_light = 0.005;
+/// The shortest fade distance, so even a very dim light shows, m.
+const fade_distance_min = 1.0;
 
 /// The distinct texture files the map's lightmaps and materials use, as
 /// absolute VFS paths, lightmaps first so the map is lit soonest.
@@ -216,6 +257,21 @@ test "surfaces get their triangles' bounds and their material's colour and textu
     try testing.expectEqual(1, paths.paths.items.len);
     try testing.expectEqualStrings("/maps/a/brick.ktx2", paths.paths.items[0]);
     try testing.expectEqualSlices(?u32, &.{ 0, 0 }, paths.material_textures);
+}
+
+test "dynamic map lights keep their cone, and get a fade distance when they have none" {
+    const map: format.Map = .{ .lights = &.{
+        .{ .kind = .point, .intensity = 5 },
+        .{ .kind = .point, .mode = .dynamic, .intensity = std.math.pi * faint_light * 100, .range = 0 },
+        .{ .kind = .spot, .mode = .dynamic, .direction = .{ .x = 1, .y = 0, .z = 0 }, .range = 4, .cone_inner = 0.1, .cone_outer = 0.3 },
+    } };
+    const lights = try dynamicLights(testing.allocator, map);
+    defer testing.allocator.free(lights);
+    try testing.expectEqual(2, lights.len);
+    try testing.expectApproxEqAbs(10, lights[0].range, 1e-4);
+    try testing.expectEqual(null, lights[0].spot);
+    try testing.expectEqual(4, lights[1].range);
+    try testing.expectEqual(0.3, lights[1].spot.?.cone_outer);
 }
 
 test "lightmaps come first in the texture paths and share files with materials" {
