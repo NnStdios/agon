@@ -70,6 +70,10 @@
             .url = "git+https://github.com/jpcy/xatlas#f700c7790aaa030e794b52ba7791a05c085faf0c",
             .hash = "N-V-__8AAI7BvAEpH_GOton6iA3afQmVrRv2sl2gS1pJG-Uz",
         },
+        .opus = .{
+            .url = "git+https://github.com/allyourcodebase/opus?ref=0.17-dev#7fc2bef07389ad5731d670099774e8368f83f61b",
+            .hash = "opus-0.0.2-vuF-cPiQAABH1lEhaTs-C3DF8-YrJ4AAcKInLdVTwKKP",
+        },
     },
     .minimum_zig_version = "0.17.0",
     .paths = .{""},

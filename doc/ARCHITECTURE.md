@@ -21,6 +21,7 @@ Living document. Update it when a decision changes. Keep it short.
 | UI layout | Clay via zclay | Wired to `ui` as `zclay`; builds Clay from source. Own renderer-side drawing. Own console UI. No Dear ImGui. |
 | Physics / queries | Box3D via zig-box3d (user's fork) | Built from source by the binding. World collision (concave triangle meshes), queries, dynamic objects. See "Player movement". Tuned for metres, kilograms, and seconds (moving shapes 0.1 to 10 m), matching our units; `physics/PhysicsWorld.zig` wraps it. |
 | Audio | miniaudio via zaudio | Wrapped behind `audio`. |
+| Opus | libopus via allyourcodebase/opus | Decodes `.opus` sounds behind `audio`, and encodes them in `assetc`. Built without its optional ML features. |
 | Scripting | Lua 5.5 first | Built from source by `zlua` (ziglua). Behind a `ScriptRuntime` interface. Others later (see ROADMAP). |
 | Fonts | FreeType + HarfBuzz, fontconfig on Linux | Ask human before adding each. |
 | Textures | KTX2 with Basis Universal XUBC7, transcoded to BC7 at load; lightmaps as UASTC HDR 4x4, transcoded to BC6H | `assetc` decodes PNG/JPEG with zstbi, builds the mips itself (linear light, alpha-weighted), and encodes XUBC7 with Basis Universal (C++, built from source by `build.zig`, bundled Zstandard). The client's `renderer` links only the Basis transcoder; the server never does. JPEG XL later (ROADMAP), offline only. The codec sits behind small shims (`tools/assetc/basis_shim.cpp`, `src/renderer/basis_shim.cpp`), so another can replace it. |
