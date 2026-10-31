@@ -490,7 +490,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: install converted maps under `zig-out/data/maps/` the way `installModels` in `build.zig` installs models, and once the Blender test map replaces it, remove `tools/mapgen`, `installTestMap`, and `TestLevel.toMap`/`buildMap` (keep `TestLevel` itself for the headless tests).
   - Done when: a Blender-made test map loads into both renderer and `CollisionWorld`.
 
-- [ ] **7.4 Texture pipeline**
+- [x] **7.4 Texture pipeline**
   - Files: `tools/assetc/texture_import.zig`, `src/renderer/ktx2.zig`.
   - ASK: which BC7 encoder to use for the offline tool (propose options).
   - Do: `assetc` converts PNG/JPEG sources (decoded with zstbi) to KTX2 with BC7 and pregenerated mips. The runtime loads KTX2 only, lazily or on a background thread.
@@ -501,6 +501,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Files: `src/renderer/WorldPass.zig`, `src/renderer/Frustum.zig`.
   - Do: render the static world mesh with textures, frustum culling, and chunking if the map needs it.
   - Do: draw the map's `map_format` surfaces with their materials, replacing `createMapMesh` in `src/client/main.zig`.
+  - Do: convert the images map materials reference (`base_color_texture`) to KTX2 in `assetc`, point the materials at the `.ktx2` paths, and load them with `client/TextureLoader.zig`.
   - Done when: a Blender-made map renders at a stable high frame rate; a test covers frustum culling edge cases.
 
 - [ ] **7.6 World rendering: lightmaps**

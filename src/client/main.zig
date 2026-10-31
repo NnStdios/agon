@@ -22,6 +22,7 @@ const Settings = @import("menu/Settings.zig");
 const settings_tabs = @import("menu/settings_tabs.zig");
 const console_keys = @import("console_keys.zig");
 const user_config = @import("user_config.zig");
+const TextureLoader = @import("TextureLoader.zig");
 
 // The client wires every layer; keep each root in the compilation so a layer
 // is never silently pruned (which would also drop its link requirements).
@@ -693,6 +694,7 @@ test {
     _ = settings_tabs;
     _ = @import("menu/cvar_row.zig");
     _ = user_config;
+    _ = TextureLoader;
 }
 
 test "the window opens in the saved mode and size, and keeps defaults for bad or missing values" {

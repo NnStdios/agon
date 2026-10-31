@@ -1,6 +1,7 @@
 //! GPU selection: the first discrete GPU (else integrated, else any) that
 //! has Vulkan 1.3, dynamic rendering, synchronization2, bindless textures,
-//! buffer device addresses, swapchains, and queues for graphics and presenting.
+//! buffer device addresses, BC textures, swapchains, and queues for graphics
+//! and presenting.
 
 const std = @import("std");
 const core = @import("core");
@@ -31,6 +32,8 @@ pub const Candidate = struct {
     /// Every descriptor-indexing feature `bindless_features` lists.
     bindless: bool,
     buffer_device_address: bool,
+    /// BC1-7 textures, which every desktop GPU has.
+    texture_compression_bc: bool,
     swapchain: bool,
     families: []const Family,
 
@@ -48,6 +51,7 @@ pub const Rejection = enum {
     no_synchronization2,
     no_bindless,
     no_buffer_device_address,
+    no_texture_compression_bc,
     no_swapchain,
     no_graphics_queue,
     no_present_queue,
@@ -60,6 +64,7 @@ pub const Rejection = enum {
             .no_synchronization2 => "no synchronization2",
             .no_bindless => "no descriptor indexing for bindless textures",
             .no_buffer_device_address => "no buffer device addresses",
+            .no_texture_compression_bc => "no BC texture compression",
             .no_swapchain => "no VK_KHR_swapchain",
             .no_graphics_queue => "no graphics queue",
             .no_present_queue => "no queue can present to the window",
@@ -125,6 +130,7 @@ pub fn evaluate(candidate: Candidate) Verdict {
     if (!candidate.synchronization2) return .{ .rejected = .no_synchronization2 };
     if (!candidate.bindless) return .{ .rejected = .no_bindless };
     if (!candidate.buffer_device_address) return .{ .rejected = .no_buffer_device_address };
+    if (!candidate.texture_compression_bc) return .{ .rejected = .no_texture_compression_bc };
     if (!candidate.swapchain) return .{ .rejected = .no_swapchain };
 
     var graphics: ?u32 = null;
@@ -172,9 +178,9 @@ fn describe(
     var vulkan13: vk.PhysicalDeviceVulkan13Features = .{};
     var buffer_device_address: vk.PhysicalDeviceBufferDeviceAddressFeatures = .{ .p_next = &vulkan13 };
     var descriptor_indexing: vk.PhysicalDeviceDescriptorIndexingFeatures = .{ .p_next = &buffer_device_address };
+    var features: vk.PhysicalDeviceFeatures2 = .{ .p_next = &descriptor_indexing, .features = .{} };
     // The 1.3 feature struct may only be queried from a 1.3 device.
     if (properties.api_version >= Instance.required_version.toU32()) {
-        var features: vk.PhysicalDeviceFeatures2 = .{ .p_next = &descriptor_indexing, .features = .{} };
         vki.getPhysicalDeviceFeatures2(handle, &features);
     }
 
@@ -197,6 +203,7 @@ fn describe(
         .synchronization2 = vulkan13.synchronization_2 == .true,
         .bindless = hasBindless(descriptor_indexing),
         .buffer_device_address = buffer_device_address.buffer_device_address == .true,
+        .texture_compression_bc = features.features.texture_compression_bc == .true,
         .swapchain = swapchain,
         .families = families,
     };
@@ -237,6 +244,7 @@ fn testCandidate(kind: vk.PhysicalDeviceType, families: []const Candidate.Family
         .synchronization2 = true,
         .bindless = true,
         .buffer_device_address = true,
+        .texture_compression_bc = true,
         .swapchain = true,
         .families = families,
     };

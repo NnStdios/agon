@@ -37,6 +37,13 @@ const model_sources = [_][]const u8{"assets/dev/test_model.glb"};
 /// (`maps/test_level.glb` -> `data/maps/test_level.agmap`).
 const map_sources = [_][]const u8{test_map_source};
 
+/// Every source image, converted to KTX2 and installed like `model_sources`
+/// (`assets/dev/checker.png` -> `data/assets/dev/checker.ktx2`).
+const texture_sources = [_][]const u8{test_texture_source};
+
+/// The texture the renderer's KTX2 tests decode.
+const test_texture_source = "assets/dev/checker.png";
+
 /// The map `zig build bench` measures on.
 const test_map_source = "maps/test_level.glb";
 
@@ -88,6 +95,10 @@ pub fn build(b: *std.Build) void {
     }).module("zlua"));
     const renderer_mod = layerModule(&layers, &layer_mods, "renderer");
     renderer_mod.addImport("zpool", b.dependency("zpool", .{}).module("root"));
+    renderer_mod.linkLibrary(basisLibrary(b, target, .transcoder));
+    const assetc = addAssetCompiler(b);
+    // For `ktx2.zig`'s tests: a real texture, converted the way the game's are.
+    renderer_mod.addImport("test_texture", embedLazyFile(b, convert(b, assetc, .texture, test_texture_source), "test_texture.ktx2"));
     const vk_registry = b.option(
         std.Build.LazyPath,
         "vk_registry",
@@ -115,10 +126,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     for (layers, 0..) |spec, i| client_mod.addImport(spec.name, layer_mods[i]);
-    client_mod.addImport("zstbi", b.dependency("zstbi", .{
-        .target = target,
-        .optimize = optimize,
-    }).module("root"));
 
     const server_mod = b.createModule(.{
         .root_source_file = b.path("src/server/main.zig"),
@@ -152,9 +159,9 @@ pub fn build(b: *std.Build) void {
     const shaderc_tests = b.addTest(.{ .root_module = shaderc.exe.root_module });
     test_step.dependOn(&shaderc.run(b, shaderc_tests).step);
 
-    const assetc = addAssetCompiler(b);
     for (model_sources) |source| installConverted(b, assetc, .model, source);
     for (map_sources) |source| installConverted(b, assetc, .map, source);
+    for (texture_sources) |source| installConverted(b, assetc, .texture, source);
     addBenchmark(b, target, optimize, &layer_mods, assetc);
     const assetc_tests = b.addTest(.{ .root_module = assetc.root_module });
     test_step.dependOn(&b.addRunArtifact(assetc_tests).step);
@@ -179,7 +186,7 @@ fn addBenchmark(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
 
 /// The offline asset compiler (`tools/assetc`), built for the host on a
 /// host build of `core` so it runs on the build machine whatever the
-/// game's target; zmesh never reaches the game.
+/// game's target; zmesh, zstbi, and the Basis encoder never reach the game.
 fn addAssetCompiler(b: *std.Build) *std.Build.Step.Compile {
     const host = b.graph.host;
     const core = b.createModule(.{
@@ -189,6 +196,7 @@ fn addAssetCompiler(b: *std.Build) *std.Build.Step.Compile {
         .imports = &.{.{ .name = "zmath", .module = b.dependency("zmath", .{}).module("root") }},
     });
     const zmesh = b.dependency("zmesh", .{ .target = host, .optimize = .fast });
+    const zstbi = b.dependency("zstbi", .{ .target = host, .optimize = .fast });
     const module = b.createModule(.{
         .root_source_file = b.path("tools/assetc/main.zig"),
         .target = host,
@@ -196,21 +204,105 @@ fn addAssetCompiler(b: *std.Build) *std.Build.Step.Compile {
         .imports = &.{
             .{ .name = "core", .module = core },
             .{ .name = "zmesh", .module = zmesh.module("root") },
+            .{ .name = "zstbi", .module = zstbi.module("root") },
         },
     });
     module.linkLibrary(zmesh.artifact("zmesh"));
+    module.linkLibrary(basisLibrary(b, host, .encoder));
     return b.addExecutable(.{ .name = "assetc", .root_module = module });
 }
+
+/// Which half of Basis Universal to build.
+const BasisPart = enum {
+    /// The whole encoder (it includes the transcoder), behind `tools/assetc/basis_shim.cpp`.
+    encoder,
+    /// Only the transcoder, behind `src/renderer/basis_shim.cpp`.
+    transcoder,
+};
+
+/// Basis Universal built from source with its bundled Zstandard, always
+/// optimized: it is C++ we never debug, and Debug C++ is many times slower.
+fn basisLibrary(b: *std.Build, target: std.Build.ResolvedTarget, part: BasisPart) *std.Build.Step.Compile {
+    const source = b.dependency("basis_universal", .{});
+    const library = b.addLibrary(.{
+        .name = b.fmt("basis_{t}", .{part}),
+        .root_module = b.createModule(.{ .target = target, .optimize = .fast, .link_libcpp = true }),
+    });
+    const module = library.root_module;
+    module.addIncludePath(source.path(""));
+    const sse = target.result.cpu.arch == .x86_64 and target.result.cpu.has(.x86, .sse4_1);
+    module.addCMacro("BASISU_SUPPORT_SSE", if (sse) "1" else "0");
+    module.addCMacro("BASISU_SUPPORT_OPENCL", "0");
+    module.addCMacro("BASISU_SUPPORT_ASTCENC", "0");
+    module.addCMacro("BASISU_USE_WUFFS_LDR_LOADER", "1");
+    module.addCMacro("BASISU_DISABLE_ANDROID_ASTC_DECOMP", "0");
+    const flags: []const []const u8 = if (sse)
+        &.{ "-std=c++17", "-fno-strict-aliasing", "-fno-sanitize=undefined", "-msse4.1" }
+    else
+        &.{ "-std=c++17", "-fno-strict-aliasing", "-fno-sanitize=undefined" };
+    const c_flags: []const []const u8 = &.{"-fno-sanitize=undefined"};
+    switch (part) {
+        .encoder => {
+            module.addCSourceFile(.{ .file = b.path("tools/assetc/basis_shim.cpp"), .flags = flags });
+            module.addCSourceFiles(.{ .root = source.path(""), .files = &basis_encoder_sources, .flags = flags });
+            module.addCSourceFile(.{ .file = source.path("zstd/zstd.c"), .flags = c_flags });
+        },
+        .transcoder => {
+            module.addCSourceFile(.{ .file = b.path("src/renderer/basis_shim.cpp"), .flags = flags });
+            module.addCSourceFile(.{ .file = source.path("transcoder/basisu_transcoder.cpp"), .flags = flags });
+            module.addCSourceFile(.{ .file = source.path("zstd/zstddeclib.c"), .flags = c_flags });
+        },
+    }
+    return library;
+}
+
+/// Basis Universal's encoder library, as its CMakeLists.txt lists it.
+const basis_encoder_sources = [_][]const u8{
+    "encoder/basisu_backend.cpp",
+    "encoder/basisu_basis_file.cpp",
+    "encoder/basisu_comp.cpp",
+    "encoder/basisu_enc.cpp",
+    "encoder/basisu_etc.cpp",
+    "encoder/basisu_frontend.cpp",
+    "encoder/basisu_gpu_texture.cpp",
+    "encoder/basisu_pvrtc1_4.cpp",
+    "encoder/basisu_resampler.cpp",
+    "encoder/basisu_resample_filters.cpp",
+    "encoder/basisu_ssim.cpp",
+    "encoder/basisu_uastc_enc.cpp",
+    "encoder/basisu_bc7e_scalar.cpp",
+    "encoder/basisu_dds_export.cpp",
+    "encoder/basisu_bc7enc.cpp",
+    "encoder/jpgd.cpp",
+    "encoder/basisu_kernels_sse.cpp",
+    "encoder/basisu_bc15_spmd.cpp",
+    "encoder/basisu_bc15_spmd_sse.cpp",
+    "encoder/basisu_opencl.cpp",
+    "encoder/pvpngreader.cpp",
+    "encoder/3rdparty/basisu_wuffs.cpp",
+    "encoder/3rdparty/android_astc_decomp.cpp",
+    "encoder/basisu_uastc_hdr_4x4_enc.cpp",
+    "encoder/basisu_astc_hdr_6x6_enc.cpp",
+    "encoder/basisu_astc_hdr_common.cpp",
+    "encoder/basisu_astc_ldr_common.cpp",
+    "encoder/basisu_astc_ldr_encode.cpp",
+    "encoder/basisu_astc_ldr_fencode.cpp",
+    "encoder/basisu_xbc7_encode.cpp",
+    "encoder/basisu_tinyexr.cpp",
+    "transcoder/basisu_transcoder.cpp",
+};
 
 /// What `assetc` converts a source into, and the packed file's extension.
 const AssetKind = enum {
     model,
     map,
+    texture,
 
     fn extension(kind: AssetKind) []const u8 {
         return switch (kind) {
             .model => ".agm",
             .map => ".agmap",
+            .texture => ".ktx2",
         };
     }
 };
@@ -276,14 +368,19 @@ const bundled_font = "assets/fonts/MapleMonoNormal-NFP-Regular.ttf";
 
 /// A module whose `data` is the bytes of `path`, embedded at build time.
 fn embedFile(b: *std.Build, path: []const u8) *std.Build.Module {
+    return embedLazyFile(b, b.path(path), std.fs.path.basename(path));
+}
+
+/// A module whose `data` is the bytes of `file` (a source or generated
+/// file), embedded at build time under `name`.
+fn embedLazyFile(b: *std.Build, file: std.Build.LazyPath, name: []const u8) *std.Build.Module {
     const files = b.addWriteFiles();
-    const name = std.fs.path.basename(path);
-    _ = files.addCopyFile(b.path(path), name);
+    _ = files.addCopyFile(file, name);
     const root = b.fmt(
         \\//! `{s}`, embedded at build time.
         \\pub const data = @embedFile("{s}");
         \\
-    , .{ path, name });
+    , .{ name, name });
     return b.createModule(.{ .root_source_file = files.add("root.zig", root) });
 }
 

@@ -333,13 +333,18 @@ fn createSetLayout(vkd: vk.DeviceProxy, sampler: *const vk.Sampler) Error!vk.Des
 }
 
 /// Checks that `region` lies inside its level and `len` bytes fill it.
+/// Block-compressed textures cannot be updated.
 fn checkRegion(slot: Slot, region: Texture.Region, len: usize) UpdateError!void {
+    if (slot.format.blockDimension() != 1) {
+        log.err(.render, "texture update of a block-compressed {t} texture", .{slot.format});
+        return error.InvalidTextureUpdate;
+    }
     const width = Texture.levelSize(slot.width, region.level);
     const height = Texture.levelSize(slot.height, region.level);
     const inside = region.level < slot.level_count and region.width > 0 and region.height > 0 and
         region.width <= width and region.x <= width - region.width and
         region.height <= height and region.y <= height - region.height;
-    const expected = @as(usize, region.width) * region.height * slot.format.pixelSize();
+    const expected = slot.format.byteLength(region.width, region.height);
     if (!inside or len != expected) {
         log.err(.render, "texture update {d}x{d} at ({d},{d}) level {d} with {d} bytes does not fit a {d}x{d} texture", .{
             region.width, region.height, region.x, region.y, region.level, len, slot.width, slot.height,
@@ -357,7 +362,7 @@ fn checkLevels(desc: Texture.Desc, buf: *[UploadQueue.max_levels]UploadQueue.Lev
     for (desc.levels, buf[0..desc.levels.len], 0..) |pixels, *level, i| {
         const width = Texture.levelSize(desc.width, @intCast(i));
         const height = Texture.levelSize(desc.height, @intCast(i));
-        const expected = @as(usize, width) * height * desc.format.pixelSize();
+        const expected = desc.format.byteLength(width, height);
         if (pixels.len != expected) {
             log.err(.render, "texture {s}: level {d} has {d} bytes, expected {d} for {d}x{d}", .{ desc.name, i, pixels.len, expected, width, height });
             return error.TextureCreateFailed;
@@ -372,12 +377,14 @@ fn vulkanFormat(format: Texture.Format) vk.Format {
         .rgba8_srgb => .r8g8b8a8_srgb,
         .rgba8_unorm => .r8g8b8a8_unorm,
         .r8_coverage => .r8_unorm,
+        .bc7_srgb => .bc7_srgb_block,
+        .bc7_unorm => .bc7_unorm_block,
     };
 }
 
 fn swizzle(format: Texture.Format) vk.ComponentMapping {
     return switch (format) {
-        .rgba8_srgb, .rgba8_unorm => .{ .r = .identity, .g = .identity, .b = .identity, .a = .identity },
+        .rgba8_srgb, .rgba8_unorm, .bc7_srgb, .bc7_unorm => .{ .r = .identity, .g = .identity, .b = .identity, .a = .identity },
         .r8_coverage => .{ .r = .one, .g = .one, .b = .one, .a = .r },
     };
 }

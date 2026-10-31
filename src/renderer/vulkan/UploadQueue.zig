@@ -52,9 +52,10 @@ const Upload = struct {
     copy_count: u32,
 };
 
-/// Every queued chunk starts at a multiple of this, which suits the texel
-/// size of every format the renderer uploads.
-const chunk_alignment = 4;
+/// Every queued chunk starts at a multiple of this: Vulkan wants copy
+/// offsets that are multiples of both 4 and the texel block size, and BC7
+/// blocks are the largest the renderer uploads.
+const chunk_alignment = 16;
 
 /// Enough levels for a 2^15-pixel image down to 1x1.
 pub const max_levels = 16;
@@ -236,8 +237,8 @@ test "queued chunks start aligned and keep their bytes" {
     try queue.update(testImage(1), 1, .{ .x = 0, .y = 0, .width = 3, .height = 1 }, &.{ 1, 2, 3 });
     try queue.update(testImage(1), 1, .{ .x = 3, .y = 0, .width = 2, .height = 1 }, &.{ 4, 5 });
     try testing.expectEqual(@as(u64, 0), queue.copies.items[0].buffer_offset);
-    try testing.expectEqual(@as(u64, 4), queue.copies.items[1].buffer_offset);
-    try testing.expectEqualSlices(u8, &.{ 4, 5 }, queue.pixels.items[4..6]);
+    try testing.expectEqual(@as(u64, chunk_alignment), queue.copies.items[1].buffer_offset);
+    try testing.expectEqualSlices(u8, &.{ 4, 5 }, queue.pixels.items[chunk_alignment..][0..2]);
 }
 
 test "updates to one image merge until they overlap" {

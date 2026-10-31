@@ -28,13 +28,34 @@ pub const Format = enum {
     /// One byte of coverage (glyphs, masks): sampled as white with that
     /// alpha, so a quad's colour tints it.
     r8_coverage,
+    /// Colour images as BC7 blocks: sRGB-encoded, sampled as linear.
+    bc7_srgb,
+    /// Data images as BC7 blocks: sampled as stored.
+    bc7_unorm,
 
-    /// Bytes per pixel.
-    pub fn pixelSize(format: Format) u32 {
+    /// Pixels along each side of one block: 4 for block-compressed formats, else 1.
+    pub fn blockDimension(format: Format) u32 {
+        return switch (format) {
+            .rgba8_srgb, .rgba8_unorm, .r8_coverage => 1,
+            .bc7_srgb, .bc7_unorm => 4,
+        };
+    }
+
+    /// Bytes per block (per pixel for formats that are not block-compressed).
+    pub fn blockSize(format: Format) u32 {
         return switch (format) {
             .rgba8_srgb, .rgba8_unorm => 4,
             .r8_coverage => 1,
+            .bc7_srgb, .bc7_unorm => 16,
         };
+    }
+
+    /// Bytes of a `width` x `height` image; partial blocks at the edges count whole.
+    pub fn byteLength(format: Format, width: u32, height: u32) usize {
+        const dimension = format.blockDimension();
+        const blocks_x = (width + dimension - 1) / dimension;
+        const blocks_y = (height + dimension - 1) / dimension;
+        return @as(usize, blocks_x) * blocks_y * format.blockSize();
     }
 };
 
@@ -49,11 +70,13 @@ pub const Region = struct {
 
 /// What to create: the full-size image first, then each smaller mip level
 /// (half the size of the one before, rounded down, at least 1).
+/// Block-compressed formats store whole blocks, rows of blocks top first.
 pub const Desc = struct {
     width: u32,
     height: u32,
     format: Format,
-    /// Tightly packed rows, top row first; at least one level.
+    /// Tightly packed rows, top row first; at least one level, each
+    /// `Format.byteLength` of its size.
     levels: []const []const u8,
     /// For the log.
     name: []const u8,
@@ -64,6 +87,13 @@ handle: Handle,
 /// The width or height of mip `level` for a base size of `size` pixels.
 pub fn levelSize(size: u32, level: u32) u32 {
     return @max(1, size >> @intCast(level));
+}
+
+test "byteLength counts partial edge blocks whole" {
+    try std.testing.expectEqual(@as(usize, 5 * 3 * 4), Format.rgba8_srgb.byteLength(5, 3));
+    try std.testing.expectEqual(@as(usize, 2 * 1 * 16), Format.bc7_srgb.byteLength(5, 3));
+    try std.testing.expectEqual(@as(usize, 16), Format.bc7_unorm.byteLength(1, 1));
+    try std.testing.expectEqual(@as(usize, 64 * 64 * 16), Format.bc7_unorm.byteLength(256, 256));
 }
 
 test "levelSize halves per level and stops at one" {
