@@ -184,6 +184,7 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `quit` | Dedicated server: disconnect every player and stop |
 | `audio_play <path>` | Play a sound once; the path has no extension, so any format serves |
 | `audio_play_music <path>` | Loop a sound on the music volume until `audio_stop` |
+| `audio_play_here <path>` | Loop a sound at the camera's position until `audio_stop`, to walk around it |
 | `audio_stop` | Stop every sound playing |
 | `+move_forward` `+move_back` | Move forward or back while held |
 | `+move_left` `+move_right` | Strafe while held |

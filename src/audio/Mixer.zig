@@ -5,6 +5,8 @@
 const std = @import("std");
 const core = @import("core");
 const zaudio = @import("zaudio");
+const Emitter = @import("Emitter.zig");
+const Listener = @import("Listener.zig");
 const Sound = @import("Sound.zig");
 
 const log = core.log;
@@ -39,6 +41,9 @@ pub const PlayOptions = struct {
     channel: Channel = .effects,
     /// Start over at the end, until `stopAll`.
     loop: bool = false,
+    /// Where it plays from, panned and faded around the listener. Null plays
+    /// it in the center of the stereo field, wherever the listener is.
+    emitter: ?Emitter = null,
 };
 
 const Voice = struct {
@@ -124,8 +129,8 @@ fn loadNew(mixer: *Mixer, path: []const u8) (Sound.LoadError || error{NotFound})
     return sound;
 }
 
-/// Starts the sound at `path` (as for `load`), in the center of the stereo
-/// field. A sound missing, or past `voices_max`, plays nothing.
+/// Starts the sound at `path` (as for `load`). A sound missing, or past
+/// `voices_max`, plays nothing.
 pub fn play(mixer: *Mixer, path: []const u8, options: PlayOptions) void {
     mixer.freeFinishedVoices();
     const sound = mixer.load(path) orelse return;
@@ -136,11 +141,37 @@ pub fn play(mixer: *Mixer, path: []const u8, options: PlayOptions) void {
 fn startVoice(mixer: *Mixer, sound: *const Sound, options: PlayOptions) Sound.LoadError!void {
     const reader = try sound.openReader(mixer.gpa);
     errdefer reader.deinit(mixer.gpa);
-    const voice = try mixer.engine.createSoundFromDataSource(reader.dataSource(), .{ .no_spatialization = true }, mixer.groups.get(options.channel));
+    const voice = try mixer.engine.createSoundFromDataSource(reader.dataSource(), .{ .no_spatialization = options.emitter == null }, mixer.groups.get(options.channel));
     errdefer voice.destroy();
     voice.setLooping(options.loop);
+    if (options.emitter) |emitter| place(voice, emitter);
     try voice.start();
     mixer.voices.appendAssumeCapacity(.{ .sound = voice, .reader = reader });
+}
+
+fn place(voice: *zaudio.Sound, emitter: Emitter) void {
+    const attenuation = emitter.attenuation;
+    voice.setPosition(miniaudioVector(emitter.position));
+    voice.setAttenuationModel(switch (attenuation.falloff) {
+        .linear => .linear,
+        .inverse => .inverse,
+        .exponential => .exponential,
+    });
+    voice.setMinDistance(attenuation.distance_min);
+    voice.setMaxDistance(attenuation.distance_max);
+    voice.setRolloff(attenuation.rolloff);
+}
+
+/// The engine's listener is right-handed with -Z forward, and no config
+/// changes that; ours is left-handed with +Z forward, and only Z differs.
+fn miniaudioVector(vector: core.math.Vec3) [3]f32 {
+    return .{ vector.x, vector.y, -vector.z };
+}
+
+/// Moves the ears; sounds playing pan and fade to match within a few ms.
+pub fn setListener(mixer: *Mixer, listener: Listener) void {
+    mixer.engine.setListenerPosition(0, miniaudioVector(listener.position));
+    mixer.engine.setListenerDirection(0, miniaudioVector(listener.forward));
 }
 
 /// Stops everything playing, at once.
@@ -183,6 +214,24 @@ fn loudest(samples: []const f32) f32 {
     var peak: f32 = 0;
     for (samples) |sample| peak = @max(peak, @abs(sample));
     return peak;
+}
+
+const Ears = struct { left: f32, right: f32 };
+
+fn loudestPerEar(samples: []const f32) Ears {
+    var ears: Ears = .{ .left = 0, .right = 0 };
+    for (0..samples.len / mix_channels) |frame| {
+        ears.left = @max(ears.left, @abs(samples[frame * mix_channels]));
+        ears.right = @max(ears.right, @abs(samples[frame * mix_channels + 1]));
+    }
+    return ears;
+}
+
+/// The levels once any gain change from the last call has settled.
+fn settledEars(mixer: *Mixer) !Ears {
+    var out: [4800]f32 = undefined;
+    for (0..2) |_| try mixer.mix(&out);
+    return loudestPerEar(&out);
 }
 
 const TestGame = struct {
@@ -278,4 +327,92 @@ test "plays past the voice limit are dropped, a missing sound plays nothing" {
     for (0..voices_max + 1) |_| mixer.play("/tone", .{});
     try testing.expectEqual(voices_max, mixer.voices.items.len);
     try testing.expectEqual(1, mixer.sounds.count());
+}
+
+test "a sound pans by where the listener faces, in the game's left-handed world" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var mixer = try Mixer.init(testing.allocator, &game.vfs, .none);
+    defer mixer.deinit();
+
+    const east: Emitter = .{ .position = .{ .x = 5, .y = 0, .z = 0 } };
+    mixer.play("/tone", .{ .loop = true, .emitter = east });
+
+    const facing_north = try settledEars(&mixer);
+    try testing.expect(facing_north.right > facing_north.left * 2);
+
+    mixer.setListener(.{ .forward = .{ .x = 0, .y = 0, .z = -1 } });
+    const facing_south = try settledEars(&mixer);
+    try testing.expect(facing_south.left > facing_south.right * 2);
+
+    mixer.setListener(.{ .forward = .{ .x = 1, .y = 0, .z = 0 } });
+    const facing_east = try settledEars(&mixer);
+    try testing.expectApproxEqAbs(facing_east.left, facing_east.right, 0.01);
+    try testing.expect(facing_east.left > 0.01); // the tone decays as it plays, so levels only compare within one read
+
+    mixer.setListener(.{ .position = .{ .x = 10, .y = 0, .z = 0 } });
+    const walked_past = try settledEars(&mixer);
+    try testing.expect(walked_past.left > walked_past.right * 2);
+}
+
+test "a sound with no emitter stays centered wherever the listener goes" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var mixer = try Mixer.init(testing.allocator, &game.vfs, .none);
+    defer mixer.deinit();
+
+    mixer.setListener(.{ .position = .{ .x = 1000, .y = 0, .z = 0 }, .forward = .{ .x = 1, .y = 0, .z = 0 } });
+    mixer.play("/tone", .{ .loop = true });
+    const ears = try settledEars(&mixer);
+    try testing.expect(ears.left > 0.1);
+    try testing.expectApproxEqAbs(ears.left, ears.right, 1e-6);
+}
+
+test "a sound fades with distance by its attenuation" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var mixer = try Mixer.init(testing.allocator, &game.vfs, .none);
+    defer mixer.deinit();
+
+    const attenuation: Emitter.Attenuation = .{ .distance_min = 2, .distance_max = 12 };
+    const levels = [_]struct { z: f32, level: f32 }{ .{ .z = 1, .level = 1 }, .{ .z = 2, .level = 1 }, .{ .z = 7, .level = 0.5 }, .{ .z = 12, .level = 0 }, .{ .z = 50, .level = 0 } };
+    mixer.play("/tone", .{ .loop = true, .emitter = .{ .position = .{ .x = 0, .y = 0, .z = levels[0].z }, .attenuation = attenuation } });
+    const full = (try settledEars(&mixer)).left;
+    try testing.expect(full > 0.1);
+    for (levels) |expected| {
+        mixer.stopAll();
+        mixer.play("/tone", .{ .loop = true, .emitter = .{ .position = .{ .x = 0, .y = 0, .z = expected.z }, .attenuation = attenuation } });
+        try testing.expectApproxEqAbs(expected.level * full, (try settledEars(&mixer)).left, 0.01);
+    }
+}
+
+test "a sound out of range is silent from its very first sample" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var mixer = try Mixer.init(testing.allocator, &game.vfs, .none);
+    defer mixer.deinit();
+
+    mixer.play("/tone", .{ .emitter = .{ .position = .{ .x = 100, .y = 0, .z = 0 } } });
+    var out: [4800]f32 = undefined;
+    try mixer.mix(&out);
+    try testing.expectEqual(0, loudest(&out));
+}
+
+test "a sound on top of the listener plays, with nothing to pan by" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var mixer = try Mixer.init(testing.allocator, &game.vfs, .none);
+    defer mixer.deinit();
+
+    const here: core.math.Vec3 = .{ .x = 3, .y = 1, .z = 2 };
+    mixer.setListener(.{ .position = here });
+    mixer.play("/tone", .{ .loop = true, .emitter = .{ .position = here } });
+    const ears = try settledEars(&mixer);
+    try testing.expect(ears.left > 0.1);
+    try testing.expectApproxEqAbs(ears.left, ears.right, 1e-6);
 }

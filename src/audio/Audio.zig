@@ -9,6 +9,8 @@ const Mixer = @import("Mixer.zig");
 const log = core.log;
 
 pub const Channel = Mixer.Channel;
+pub const Emitter = @import("Emitter.zig");
+pub const Listener = @import("Listener.zig");
 pub const PlayOptions = Mixer.PlayOptions;
 pub const Volumes = Mixer.Volumes;
 
@@ -25,13 +27,14 @@ const Command = union(enum) {
     preload: []u8,
     stop_all,
     volumes: Volumes,
+    listener: Listener,
     quit,
 
     fn deinit(command: Command, gpa: std.mem.Allocator) void {
         switch (command) {
             .play => |play_command| gpa.free(play_command.path),
             .preload => |path| gpa.free(path),
-            .stop_all, .volumes, .quit => {},
+            .stop_all, .volumes, .listener, .quit => {},
         }
     }
 };
@@ -48,6 +51,10 @@ commands: std.ArrayList(Command) = .empty,
 cvars: ?*const core.CvarRegistry = null,
 /// What the cvars last asked for.
 volumes: Volumes = .{},
+/// Where `setListener` last put the ears; written under `mutex`.
+listener: Listener = .{},
+/// `listener` has moved since the worker last took it.
+listener_moved: bool = false,
 
 /// Silent until `start`; calls made before then wait for it. `gpa` must be
 /// thread-safe and `io` usable from the worker thread.
@@ -88,6 +95,18 @@ pub fn stopAll(audio: *Audio) void {
     audio.push(.stop_all, .unless_full);
 }
 
+/// Moves the ears, for every sound from now on and those already playing.
+/// Call once a frame; the worker only ever takes the newest, ahead of any
+/// queued call, so a slow load cannot build up a backlog of old positions.
+pub fn setListener(audio: *Audio, listener: Listener) void {
+    if (std.meta.eql(listener, audio.listener)) return;
+    audio.mutex.lockUncancelable(audio.io);
+    defer audio.mutex.unlock(audio.io);
+    audio.listener = listener;
+    audio.listener_moved = true;
+    audio.commands_ready.signal(audio.io);
+}
+
 /// Registers the volume cvars; follow them with `watchVolumes`.
 pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     const volumes = [_]struct { name: []const u8, description: []const u8 }{
@@ -112,6 +131,7 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
 pub fn registerCommands(audio: *Audio, commands: *core.CommandRegistry) core.CommandRegistry.Error!void {
     try commands.register(.{ .name = "audio_play", .description = "play a sound once: audio_play <path without extension>", .handler = cmdPlay, .ctx = audio });
     try commands.register(.{ .name = "audio_play_music", .description = "loop a sound as music, until audio_stop: audio_play_music <path without extension>", .handler = cmdPlayMusic, .ctx = audio });
+    try commands.register(.{ .name = "audio_play_here", .description = "loop a sound at the camera's position, until audio_stop: audio_play_here <path without extension>", .handler = cmdPlayHere, .ctx = audio });
     try commands.register(.{ .name = "audio_stop", .description = "stop every sound playing", .handler = cmdStop, .ctx = audio });
 }
 
@@ -173,7 +193,11 @@ fn push(audio: *Audio, command: Command, priority: Priority) void {
 fn take(audio: *Audio) Command {
     audio.mutex.lockUncancelable(audio.io);
     defer audio.mutex.unlock(audio.io);
-    while (audio.commands.items.len == 0) audio.commands_ready.waitUncancelable(audio.io, &audio.mutex);
+    while (!audio.listener_moved and audio.commands.items.len == 0) audio.commands_ready.waitUncancelable(audio.io, &audio.mutex);
+    if (audio.listener_moved) {
+        audio.listener_moved = false;
+        return .{ .listener = audio.listener };
+    }
     return audio.commands.orderedRemove(0);
 }
 
@@ -193,6 +217,7 @@ fn run(audio: *Audio) void {
             .preload => |path| _ = target.load(path),
             .stop_all => target.stopAll(),
             .volumes => |volumes| target.setVolumes(volumes),
+            .listener => |listener| target.setListener(listener),
             .quit => unreachable, // returned above
         }
     }
@@ -206,6 +231,12 @@ fn cmdPlay(_: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []const u8,
 fn cmdPlayMusic(_: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) core.CommandRegistry.RunError!void {
     if (args.len != 1) return out.writeAll("usage: audio_play_music <path without extension>\n");
     playArgument(of(ctx), args[0], .{ .channel = .music, .loop = true }, out);
+}
+
+fn cmdPlayHere(_: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) core.CommandRegistry.RunError!void {
+    if (args.len != 1) return out.writeAll("usage: audio_play_here <path without extension>\n");
+    const audio = of(ctx);
+    playArgument(audio, args[0], .{ .loop = true, .emitter = .{ .position = audio.listener.position } }, out);
 }
 
 fn cmdStop(_: *core.CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _: *std.Io.Writer) core.CommandRegistry.RunError!void {
@@ -245,4 +276,19 @@ test "a volume set before a play reaches the worker first, however soon the play
     try testing.expectEqual(0.25, audio.commands.items[0].volumes.master);
     try testing.expectEqual(0, audio.commands.items[1].volumes.music);
     try testing.expect(audio.commands.items[2] == .play);
+}
+
+test "the worker takes only the newest listener, ahead of anything queued" {
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var audio = Audio.init(testing.allocator, testing.io, &vfs);
+    defer audio.deinit();
+    audio.stopAll();
+    audio.setListener(.{ .position = .{ .x = 1, .y = 0, .z = 0 } });
+    audio.setListener(.{ .position = .{ .x = 2, .y = 0, .z = 0 } });
+
+    try testing.expectEqual(2, audio.take().listener.position.x);
+    try testing.expect(audio.take() == .stop_all);
+    try testing.expectEqual(0, audio.commands.items.len);
+    try testing.expect(!audio.listener_moved);
 }

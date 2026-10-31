@@ -570,7 +570,7 @@ Done right after Phase 7, once the world renderer is complete. The human sees th
   - Do: ship sounds as FLAC (lossless, about half the size of WAV). Decode short sounds (weapons, footsteps, UI) to PCM in memory when the map or module loads, so playing one never decodes; stream long ones (music, ambience) instead, as holding them decoded costs about 10 MB per minute of stereo.
   - Done when: a sound plays from a console command.
 
-- [ ] **8.2 Positional audio**
+- [x] **8.2 Positional audio**
   - Files: `src/audio/Listener.zig`, `src/audio/Emitter.zig`.
   - Do: 3D positional sounds with a listener following the camera, attenuation parameters.
   - Done when: a positional sound in the playground pans correctly as you turn.

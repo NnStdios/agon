@@ -337,6 +337,7 @@ pub fn main(init: std.process.Init) u8 {
         draw_list.reset(clear_color);
         const eye = eyePosition(&session, spawn.position, step.alpha);
         draw_list.camera = camera.view(eye);
+        sound.setListener(.{ .position = eye, .forward = camera.forward() });
         if (boolCvar(&cvars, "render_debug_light")) draw_list.addLight(debugLight(eye, camera.forward())) catch return outOfMemory();
         map_view.update(&gfx);
         draw_list.world = map_view.world();

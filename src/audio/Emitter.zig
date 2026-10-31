@@ -1,0 +1,32 @@
+//! Where a sound plays from, and how far it carries.
+
+const core = @import("core");
+
+const Vec3 = core.math.Vec3;
+
+/// Plain data, in world metres.
+pub const Emitter = @This();
+
+/// How a sound fades between `distance_min` and `distance_max`.
+pub const Falloff = enum {
+    /// Straight down, reaching silence at `distance_max`.
+    linear,
+    /// Falls quickly at first, then slowly, roughly halving as distance doubles.
+    inverse,
+    /// `(distance / distance_min) ^ -rolloff`, for a steeper or gentler curve than `inverse`.
+    exponential,
+};
+
+/// The defaults carry about as far as a normal sound in CS 1.6.
+pub const Attenuation = struct {
+    falloff: Falloff = .linear,
+    /// Full volume within this distance, metres.
+    distance_min: f32 = 1,
+    /// The fade stops here, metres: silence only with `linear`, as the others hold what is left.
+    distance_max: f32 = 32,
+    /// How steep the fade is; 1 is natural, higher fades faster.
+    rolloff: f32 = 1,
+};
+
+position: Vec3,
+attenuation: Attenuation = .{},
