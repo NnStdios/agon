@@ -512,9 +512,10 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
 
 - [ ] **7.7 Dynamic lights**
   - Files: `src/renderer/DynamicLights.zig`, shader updates.
-  - Do: a small, configurable number of dynamic lights affecting world and models.
-  - Do: light models and players from the map's baked lighting instead of the fixed sun and sky in `shaders/scene.slang`, so nothing under cover is sunlit: `assetc` bakes a grid of light probes (e.g. ambient cubes or L1 spherical harmonics, traced like the lightmap) into the packed map, and models blend the probes around them.
-  - Done when: a moving light visibly lights the world; the cap is a cvar.
+  - Do: clustered forward dynamic lights (point and spot, no shadows yet) affecting world and models: lights are assigned to view-space clusters each frame, so many lights cost little; the most drawn at once is a cvar.
+  - Do: map lights are baked by default; a Blender light with the `dynamic` custom property is left out of the bake and drawn live instead. A `render_debug_light` cvar hangs a light at the camera to test with.
+  - Do: light models and players from the map's baked lighting instead of the fixed sun and sky in `shaders/scene.slang`, so nothing under cover is sunlit: `assetc` places a regular grid of light probes (ambient cubes, traced like the lightmap) automatically over the map, drops those inside geometry, and stores it in the packed map; models blend the probes around them. Keep placement and sampling behind a small interface so the ROADMAP alternatives (sparse grid, adaptive placement, DDGI) can replace them.
+  - Done when: a moving light visibly lights the world; the cap is a cvar; a model under cover is not sunlit.
 
 - [ ] **7.8 Skinned models**
   - Files: `src/renderer/SkinnedPass.zig`, `src/sim/Animation.zig`.

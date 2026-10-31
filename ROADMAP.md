@@ -109,9 +109,11 @@ Sections:
 
 ## 9. Rendering extras
 
-- Shadow-mapped lights and soft shadows
-- Better dynamic lighting on models, light probes
-- Real-time global illumination as a swappable lighting module beside the baked one, chosen for cost at 1000+ fps (candidates to research then: probe-based GI such as DDGI, radiance cascades, ReSTIR-style many-light sampling)
+- Shadow-mapped dynamic lights and soft shadows (e.g. cube shadow maps for the nearest few; ReSTIR-sampled shadow maps, NVIDIA 2025, pick which lights get full-quality ones). Once dynamic lights cast shadows, reconsider making map lights dynamic by default.
+- Stationary lights, as in Source 2: bounced light baked, direct light and shadows drawn live, so a light can flicker, change colour, or switch off while keeping baked bounces. Needs shadow-mapped lights.
+- Stochastic many-light direct lighting (UE5 MegaLights, NVIDIA RTXDI, ReSTIR) as a swappable lighting module beside clustered forward: thousands of shadowed lights on ray-tracing GPUs, at the cost of noise and temporal smearing; off by default for competitive play.
+- Light probe placement and interpolation as selectable modules beside the regular grid of TODO 7.7: a sparse grid with probes only in bricks near geometry (as Enlighten), and adaptive placement (Vardis et al. 2021, Wang et al. 2019) with tetrahedral interpolation (Unity).
+- Real-time global illumination as a swappable lighting module beside the baked one, chosen for cost at 1000+ fps: DDGI (the probe grid updated live by ray tracing, so it reuses the baked grid's sampling path), radiance cascades (Split Radiance Cascades, 2026), and similar.
 - Decals, post-processing (tone mapping, bloom, optional)
 - Vulkan backend refinements (async asset upload, bindless textures)
 - Optional alternative renderer backend behind the existing interface
