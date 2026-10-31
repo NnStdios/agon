@@ -25,8 +25,8 @@ const Mat4 = core.math.Mat4;
 /// done with them. Main thread only.
 pub const MeshPass = @This();
 
-/// Must match `DrawData` in `shaders/mesh.slang`.
-const DrawData = extern struct {
+/// Must match `DrawData` in `shaders/scene.slang`.
+pub const DrawData = extern struct {
     model: Mat4,
     /// `DrawList.AmbientCube`, each face padded to four floats.
     ambient: [6][4]f32,
@@ -88,7 +88,8 @@ pub fn prepare(pass: *MeshPass, context: *const Context, allocator: *GpuAllocato
     return context.device.api().getBufferDeviceAddress(&.{ .buffer = buffer.handle });
 }
 
-fn drawData(draw: DrawList.MeshDraw) DrawData {
+/// `draw`'s transform and light as the shaders read them.
+pub fn drawData(draw: DrawList.MeshDraw) DrawData {
     var data: DrawData = .{ .model = draw.transform, .ambient = @splat(@splat(0)), .has_ambient = 0 };
     if (draw.ambient) |cube| {
         for (&data.ambient, cube) |*out, face| out.* = .{ face[0], face[1], face[2], 0 };

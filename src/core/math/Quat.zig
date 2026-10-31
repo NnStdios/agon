@@ -38,6 +38,12 @@ pub const Quat = extern struct {
         return Vec3.fromF32x4(zm.rotate(q.toF32x4(), v.toF32x4()));
     }
 
+    /// The rotation `t` (0..1) of the way from `a` to `b` along the shorter
+    /// arc, at constant angular speed. Both must be unit length.
+    pub fn slerp(a: Quat, b: Quat, t: f32) Quat {
+        return fromF32x4(zm.slerp(a.toF32x4(), b.toF32x4(), t)).normalized();
+    }
+
     /// zmath form `(x, y, z, w)`.
     pub fn toF32x4(q: Quat) zm.F32x4 {
         return zm.f32x4(q.x, q.y, q.z, q.w);
@@ -104,4 +110,24 @@ test "Quat mul applies a then b" {
     try std.testing.expectApproxEqAbs(@as(f32, 0), ba.x, 1e-6);
     try std.testing.expectApproxEqAbs(@as(f32, 1), ba.y, 1e-6);
     try std.testing.expectApproxEqAbs(@as(f32, 0), ba.z, 1e-6);
+}
+
+test "slerp takes the shorter arc, whichever sign the quaternion has" {
+    const up: Vec3 = .{ .x = 0, .y = 1, .z = 0 };
+    const start = Quat.identity;
+    const end = Quat.fromAxisAngle(up, std.math.pi / 2.0);
+    const negated: Quat = .{ .x = -end.x, .y = -end.y, .z = -end.z, .w = -end.w };
+    const expected = Quat.fromAxisAngle(up, std.math.pi / 4.0);
+    for ([_]Quat{ end, negated }) |target| {
+        const halfway = start.slerp(target, 0.5);
+        try std.testing.expectApproxEqAbs(expected.y, halfway.y, 1e-5);
+        try std.testing.expectApproxEqAbs(expected.w, halfway.w, 1e-5);
+    }
+}
+
+test "slerp between nearly equal rotations stays finite and unit length" {
+    const q = Quat.fromAxisAngle(.{ .x = 1, .y = 0, .z = 0 }, 0.7);
+    const result = q.slerp(q, 0.5);
+    try std.testing.expectApproxEqAbs(q.x, result.x, 1e-5);
+    try std.testing.expectApproxEqAbs(q.w, result.w, 1e-5);
 }

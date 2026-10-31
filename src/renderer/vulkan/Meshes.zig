@@ -1,6 +1,6 @@
 //! Every mesh on the GPU. A mesh is one device-local buffer holding its
 //! vertices, which shaders read through the buffer's device address, then
-//! its 32-bit indices. Uploads are recorded into the next frame (`record`),
+//! its 32-bit indices, then any skin weights. Uploads are recorded into the next frame (`record`),
 //! and a destroyed mesh is freed once no frame in flight can still draw it
 //! (`collect`), so nothing here waits for the GPU.
 
@@ -28,10 +28,15 @@ pub const Drawable = struct {
     buffer: vk.Buffer,
     /// Device address of the first vertex.
     vertices: vk.DeviceAddress,
+    /// Device address of the skin weights, 0 for a mesh without them.
+    skin: vk.DeviceAddress = 0,
     /// Byte offset of the first index in `buffer`.
     index_offset: u64,
     index_count: u32,
 };
+
+/// Shaders read skin weights as whole vectors, so they start on a boundary of that size.
+const skin_alignment = 16;
 
 const Slot = struct {
     drawable: Drawable,
@@ -69,9 +74,11 @@ pub fn create(meshes: *Meshes, context: *const Context, allocator: *GpuAllocator
     try checkDesc(desc);
     const vertex_bytes = std.mem.sliceAsBytes(desc.vertices);
     const index_bytes = std.mem.sliceAsBytes(desc.indices);
+    const skin_bytes = std.mem.sliceAsBytes(desc.skin);
+    const skin_offset = std.mem.alignForward(u64, vertex_bytes.len + index_bytes.len, skin_alignment);
     const vkd = context.device.api();
     const buffer = vkd.createBuffer(&.{
-        .size = vertex_bytes.len + index_bytes.len,
+        .size = skin_offset + skin_bytes.len,
         .usage = .{ .storage_buffer = true, .index_buffer = true, .transfer_dst = true, .shader_device_address = true },
         .sharing_mode = .exclusive,
     }, null) catch |err| return failed("creating a mesh buffer", err);
@@ -83,10 +90,13 @@ pub fn create(meshes: *Meshes, context: *const Context, allocator: *GpuAllocator
     try meshes.uploads.write(buffer, 0, vertex_bytes);
     errdefer meshes.uploads.cancel(buffer);
     try meshes.uploads.write(buffer, vertex_bytes.len, index_bytes);
+    if (skin_bytes.len != 0) try meshes.uploads.write(buffer, skin_offset, skin_bytes);
+    const address = vkd.getBufferDeviceAddress(&.{ .buffer = buffer });
     const handle = meshes.slots.add(.{
         .drawable = .{
             .buffer = buffer,
-            .vertices = vkd.getBufferDeviceAddress(&.{ .buffer = buffer }),
+            .vertices = address,
+            .skin = if (skin_bytes.len != 0) address + skin_offset else 0,
             .index_offset = vertex_bytes.len,
             .index_count = @intCast(desc.indices.len),
         },
@@ -148,10 +158,15 @@ fn destroySlot(vkd: vk.DeviceProxy, allocator: *GpuAllocator, slot: Slot) void {
     allocator.free(slot.allocation);
 }
 
-/// Checks that `desc` holds whole triangles whose indices name its vertices.
+/// Checks that `desc` holds whole triangles whose indices name its
+/// vertices, with skin weights for all of them or none.
 fn checkDesc(desc: Mesh.Desc) Error!void {
     if (desc.vertices.len == 0 or desc.indices.len == 0 or desc.indices.len % 3 != 0 or desc.indices.len > std.math.maxInt(u32)) {
         log.err(.render, "mesh {s}: {d} vertices and {d} indices are not whole triangles", .{ desc.name, desc.vertices.len, desc.indices.len });
+        return error.MeshCreateFailed;
+    }
+    if (desc.skin.len != 0 and desc.skin.len != desc.vertices.len) {
+        log.err(.render, "mesh {s}: {d} skin weights for {d} vertices", .{ desc.name, desc.skin.len, desc.vertices.len });
         return error.MeshCreateFailed;
     }
     for (desc.indices) |index| {
@@ -197,4 +212,8 @@ test "checkDesc accepts whole triangles and rejects bad counts and indices" {
     try testing.expectError(error.MeshCreateFailed, checkDesc(.{ .vertices = &vertices, .indices = &.{ 0, 1 }, .name = "partial" }));
     try testing.expectError(error.MeshCreateFailed, checkDesc(.{ .vertices = &vertices, .indices = &.{}, .name = "empty" }));
     try testing.expectError(error.MeshCreateFailed, checkDesc(.{ .vertices = &vertices, .indices = &.{ 0, 1, 3 }, .name = "past" }));
+
+    const weights: Mesh.SkinWeights = .{ .joints = @splat(0), .weights = .{ 65535, 0, 0, 0 } };
+    try checkDesc(.{ .vertices = &vertices, .indices = &.{ 0, 1, 2 }, .skin = &.{ weights, weights, weights }, .name = "skinned" });
+    try testing.expectError(error.MeshCreateFailed, checkDesc(.{ .vertices = &vertices, .indices = &.{ 0, 1, 2 }, .skin = &.{weights}, .name = "short skin" }));
 }

@@ -1,7 +1,7 @@
-//! Packed models drawn as one flat-coloured renderer mesh each, until the
-//! renderer has textured and skinned model passes: every node's meshes are
-//! baked into the model's space, each vertex coloured by its material's
-//! base colour, and skinned meshes stay in their bind pose.
+//! Bakes a packed model's meshes into renderer vertices, flat-coloured by
+//! material until the renderer has textured models: static nodes into one
+//! model-space mesh, and each skin's nodes into a mesh of their own in
+//! bind pose, with weights.
 
 const std = @import("std");
 const core = @import("core");
@@ -9,49 +9,39 @@ const renderer = @import("renderer");
 const format = core.model_format;
 const Mat4 = core.math.Mat4;
 const Vertex = renderer.Mesh.Vertex;
+const SkinWeights = renderer.Mesh.SkinWeights;
 
 /// For primitives with no material: glTF's default material is white.
 const default_color: [4]u8 = @splat(255);
 
-pub const LoadError = error{ OutOfMemory, MissingFile, BadModel } || renderer.Renderer.MeshError;
-
-/// Reads the packed model at VFS `path` and uploads it; free the mesh with
-/// `Renderer.destroyMesh`. Failures are logged naming the file.
-pub fn load(gpa: std.mem.Allocator, gfx: *renderer.Renderer, vfs: *core.Vfs, path: []const u8) LoadError!renderer.Mesh {
-    const bytes = vfs.read(path, gpa) orelse {
-        core.log.warn(.client, "model {s} is missing; was it built?", .{path});
-        return error.MissingFile;
-    };
-    defer gpa.free(bytes);
-    var model = format.decode(gpa, bytes) catch |err| {
-        core.log.warn(.client, "model {s} is unreadable: {t}", .{ path, err });
-        return if (err == error.OutOfMemory) error.OutOfMemory else error.BadModel;
-    };
-    defer model.deinit(gpa);
-    var baked = try Baked.init(gpa, model);
-    defer baked.deinit(gpa);
-    if (baked.indices.len == 0) {
-        core.log.warn(.client, "model {s} has no triangles", .{path});
-        return error.BadModel;
-    }
-    return gfx.createMesh(.{ .vertices = baked.vertices, .indices = baked.indices, .name = path });
-}
-
-/// Every mesh of `model` as one vertex and index list in model space.
-const Baked = struct {
+/// One vertex and index list; `skin` is empty unless baked from a skin.
+pub const Baked = struct {
     vertices: []Vertex,
     indices: []u32,
+    skin: []SkinWeights,
 
-    fn init(gpa: std.mem.Allocator, model: format.Model) error{OutOfMemory}!Baked {
+    /// Every node of `model` without a skin, in model space.
+    pub fn initStatic(gpa: std.mem.Allocator, model: format.Model) error{OutOfMemory}!Baked {
+        return init(gpa, model, format.none);
+    }
+
+    /// Every node of `model` using skin `skin_index`, in bind pose.
+    pub fn initSkin(gpa: std.mem.Allocator, model: format.Model, skin_index: u32) error{OutOfMemory}!Baked {
+        return init(gpa, model, skin_index);
+    }
+
+    fn init(gpa: std.mem.Allocator, model: format.Model, skin_index: u32) error{OutOfMemory}!Baked {
         const world = try nodeTransforms(gpa, model);
         defer gpa.free(world);
         var vertices: std.ArrayList(Vertex) = .empty;
         errdefer vertices.deinit(gpa);
         var indices: std.ArrayList(u32) = .empty;
         errdefer indices.deinit(gpa);
+        var skin: std.ArrayList(SkinWeights) = .empty;
+        errdefer skin.deinit(gpa);
 
         for (model.nodes, world) |node, node_world| {
-            if (node.mesh == format.none) continue;
+            if (node.mesh == format.none or node.skin != skin_index) continue;
             // glTF ignores a skinned mesh's node transform; its bind pose is already in model space.
             const transform: Mat4 = if (node.skin == format.none) node_world else .identity;
             const mesh = model.meshes[node.mesh];
@@ -64,6 +54,7 @@ const Baked = struct {
                         .color = color,
                         .normal = transform.transformDir(vertex.normal).normalized(),
                     });
+                    if (skin_index != format.none) try skin.append(gpa, skinWeights(vertex));
                 }
                 for (model.indices[primitive.first_index..][0..primitive.index_count]) |index| {
                     try indices.append(gpa, base + index);
@@ -72,14 +63,24 @@ const Baked = struct {
         }
         const owned_vertices = try vertices.toOwnedSlice(gpa);
         errdefer gpa.free(owned_vertices);
-        return .{ .vertices = owned_vertices, .indices = try indices.toOwnedSlice(gpa) };
+        const owned_indices = try indices.toOwnedSlice(gpa);
+        errdefer gpa.free(owned_indices);
+        return .{ .vertices = owned_vertices, .indices = owned_indices, .skin = try skin.toOwnedSlice(gpa) };
     }
 
-    fn deinit(baked: *Baked, gpa: std.mem.Allocator) void {
+    pub fn deinit(baked: *Baked, gpa: std.mem.Allocator) void {
         gpa.free(baked.vertices);
         gpa.free(baked.indices);
+        gpa.free(baked.skin);
     }
 };
+
+/// A primitive of a skinned node may have no weights at all; its vertices
+/// follow the first joint rather than collapse to the origin.
+fn skinWeights(vertex: format.Vertex) SkinWeights {
+    const weighted = std.mem.indexOfNone(u16, &vertex.weights, &.{0}) != null;
+    return .{ .joints = vertex.joints, .weights = if (weighted) vertex.weights else .{ std.math.maxInt(u16), 0, 0, 0 } };
+}
 
 /// Each node's transform into model space; parents come first, so one pass does.
 fn nodeTransforms(gpa: std.mem.Allocator, model: format.Model) error{OutOfMemory}![]Mat4 {
@@ -104,7 +105,7 @@ fn srgbColor(linear: [4]f32) [4]u8 {
 
 const testing = std.testing;
 
-test "static meshes land where their node tree puts them, skinned ones stay put" {
+test "static meshes land where their node tree puts them, skinned ones bake apart in bind pose" {
     const zero: core.math.Vec3 = .{ .x = 0, .y = 0, .z = 0 };
     const vertex: format.Vertex = .{ .position = zero, .normal = .{ .x = 0, .y = 1, .z = 0 }, .uv = .{ .x = 0, .y = 0 } };
     const model: format.Model = .{
@@ -122,14 +123,27 @@ test "static meshes land where their node tree puts them, skinned ones stay put"
         .joints = &.{0},
         .inverse_binds = &.{Mat4.identity},
     };
-    var baked = try Baked.init(testing.allocator, model);
-    defer baked.deinit(testing.allocator);
+    var static = try Baked.initStatic(testing.allocator, model);
+    defer static.deinit(testing.allocator);
+    try testing.expectEqual(3, static.vertices.len);
+    try testing.expectEqualSlices(u32, &.{ 0, 1, 2 }, static.indices);
+    try testing.expectEqual(0, static.skin.len);
+    try testing.expectEqual(core.math.Vec3{ .x = 1, .y = 2, .z = 0 }, static.vertices[0].position);
+    try testing.expectEqual([4]u8{ 255, 0, 0, 255 }, static.vertices[0].color);
 
-    try testing.expectEqual(6, baked.vertices.len);
-    try testing.expectEqualSlices(u32, &.{ 0, 1, 2, 3, 4, 5 }, baked.indices);
-    try testing.expectEqual(core.math.Vec3{ .x = 1, .y = 2, .z = 0 }, baked.vertices[0].position);
-    try testing.expectEqual(zero, baked.vertices[3].position);
-    try testing.expectEqual([4]u8{ 255, 0, 0, 255 }, baked.vertices[0].color);
+    var skinned = try Baked.initSkin(testing.allocator, model, 0);
+    defer skinned.deinit(testing.allocator);
+    try testing.expectEqual(3, skinned.vertices.len);
+    try testing.expectEqual(3, skinned.skin.len);
+    try testing.expectEqual(zero, skinned.vertices[0].position);
+}
+
+test "a skinned vertex with no weights follows its first joint" {
+    const vertex: format.Vertex = .{ .position = .zero, .normal = .zero, .uv = .zero, .joints = .{ 2, 0, 0, 0 } };
+    try testing.expectEqual(SkinWeights{ .joints = .{ 2, 0, 0, 0 }, .weights = .{ 65535, 0, 0, 0 } }, skinWeights(vertex));
+    var weighted = vertex;
+    weighted.weights = .{ 40000, 25535, 0, 0 };
+    try testing.expectEqual(weighted.weights, skinWeights(weighted).weights);
 }
 
 test "linear colours encode to sRGB bytes" {

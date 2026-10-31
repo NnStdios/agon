@@ -106,6 +106,15 @@ pub const MeshDraw = struct {
     ambient: ?AmbientCube = null,
 };
 
+/// One skinned mesh to draw in the 3D scene.
+pub const SkinnedDraw = struct {
+    /// `draw.mesh` must have skin weights.
+    draw: MeshDraw,
+    /// Its joint matrices: `joints[first_joint..][0..joint_count]`.
+    first_joint: u32,
+    joint_count: u32,
+};
+
 /// The static world: one mesh in world space, drawn in surfaces, each
 /// with its own material, and skipped when outside the view.
 pub const World = struct {
@@ -156,12 +165,16 @@ pub const Light = struct {
 };
 
 gpa: std.mem.Allocator,
-/// Null draws no 3D scene, and `world`, `meshes`, and `lights` are ignored.
+/// Null draws no 3D scene, and `world`, `meshes`, `skinned`, and `lights` are ignored.
 camera: ?Camera = null,
 /// Drawn in the 3D scene with `meshes`; nothing when null.
 world: ?World = null,
 /// The 3D scene, depth-tested, so their order does not matter.
 meshes: std.ArrayList(MeshDraw) = .empty,
+/// The 3D scene's skinned meshes, depth-tested with `meshes`.
+skinned: std.ArrayList(SkinnedDraw) = .empty,
+/// The joint matrices of every entry of `skinned`.
+joints: std.ArrayList(Mat4) = .empty,
 /// Light the world and meshes; the renderer draws at most its cap of
 /// them (see `Renderer.setDynamicLightsMax`), nearest the camera first.
 lights: std.ArrayList(Light) = .empty,
@@ -177,10 +190,12 @@ pub fn init(gpa: std.mem.Allocator) DrawList {
     return .{ .gpa = gpa };
 }
 
-/// Frees the quad, mesh, and light storage.
+/// Frees the quad, mesh, joint, and light storage.
 pub fn deinit(list: *DrawList) void {
     list.quads.deinit(list.gpa);
     list.meshes.deinit(list.gpa);
+    list.skinned.deinit(list.gpa);
+    list.joints.deinit(list.gpa);
     list.lights.deinit(list.gpa);
 }
 
@@ -193,6 +208,8 @@ pub fn reset(list: *DrawList, clear_color: Color) void {
     list.clip = null;
     list.quads.clearRetainingCapacity();
     list.meshes.clearRetainingCapacity();
+    list.skinned.clearRetainingCapacity();
+    list.joints.clearRetainingCapacity();
     list.lights.clearRetainingCapacity();
 }
 
@@ -201,6 +218,19 @@ pub fn reset(list: *DrawList, clear_color: Color) void {
 /// drawn; nothing shows without a `camera`.
 pub fn drawMesh(list: *DrawList, mesh: Mesh, transform: Mat4, ambient: ?AmbientCube) std.mem.Allocator.Error!void {
     try list.meshes.append(list.gpa, .{ .mesh = mesh, .transform = transform, .ambient = ambient });
+}
+
+/// Adds the skinned `mesh` to the 3D scene like `drawMesh`, its bind pose
+/// moved by `joints` (mesh space to posed mesh space, copied), which must
+/// cover every joint its weights name.
+pub fn drawSkinned(list: *DrawList, mesh: Mesh, transform: Mat4, ambient: ?AmbientCube, joints: []const Mat4) std.mem.Allocator.Error!void {
+    const first_joint: u32 = @intCast(list.joints.items.len);
+    try list.joints.appendSlice(list.gpa, joints);
+    try list.skinned.append(list.gpa, .{
+        .draw = .{ .mesh = mesh, .transform = transform, .ambient = ambient },
+        .first_joint = first_joint,
+        .joint_count = @intCast(joints.len),
+    });
 }
 
 /// Adds `light` to the 3D scene; `light.range` must be over 0.

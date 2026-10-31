@@ -15,6 +15,7 @@ const PlayerInput = @import("PlayerInput.zig");
 const StatsOverlay = @import("StatsOverlay.zig");
 const player_model = @import("player_model.zig");
 const model_mesh = @import("model_mesh.zig");
+const AnimatedModel = @import("AnimatedModel.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
 const PauseMenu = @import("menu/PauseMenu.zig");
@@ -49,6 +50,12 @@ const clear_color: renderer.DrawList.Color = .{ 0.18, 0.26, 0.4, 1.0 };
 const test_model_path = "/assets/dev/test_model.agm";
 /// Where it stands: 3 m ahead of the spawn, which faces +Z.
 const test_model_position: core.math.Vec3 = .{ .x = 3, .y = 0, .z = -9 };
+
+/// A character with `idle` and `run` clips, shown beside the test model.
+const test_character_path = "/assets/dev/test_character.agm";
+const test_character_position: core.math.Vec3 = .{ .x = 1.5, .y = 0, .z = -9 };
+/// Seconds for it to go from idle to run and back.
+const test_character_cycle_seconds = 6.0;
 
 /// The game's default key bindings, run at startup before the saved settings and `autoexec_path`.
 const default_config_path = "default.cfg";
@@ -158,8 +165,12 @@ pub fn main(init: std.process.Init) u8 {
     defer map_view.deinit(&gfx);
     const player_mesh = player_model.createMesh(&gfx) catch return 1;
     defer gfx.destroyMesh(player_mesh);
-    const test_model = model_mesh.load(gpa, &gfx, &vfs, test_model_path) catch null;
-    defer if (test_model) |mesh| gfx.destroyMesh(mesh);
+    var test_model = AnimatedModel.load(gpa, &gfx, &vfs, test_model_path) catch null;
+    defer if (test_model) |*model| model.deinit(&gfx);
+    var test_character = AnimatedModel.load(gpa, &gfx, &vfs, test_character_path) catch null;
+    defer if (test_character) |*character| character.deinit(&gfx);
+    if (test_character) |*character| character.playBlended("idle", "run");
+    var test_character_seconds: f32 = 0;
     var ui_input: UiInput = .{};
     var console_exec = core.ConsoleExec{ .vfs = &vfs };
     commands.setExecSource(console_exec.source());
@@ -282,7 +293,16 @@ pub fn main(init: std.process.Init) u8 {
         map_view.update(&gfx);
         draw_list.world = map_view.world();
         map_view.addLights(&draw_list) catch return outOfMemory();
-        if (test_model) |mesh| draw_list.drawMesh(mesh, .fromTranslation(test_model_position), modelLight(&map_view, test_model_position)) catch return outOfMemory();
+        if (test_model) |*model| {
+            model.update(dt);
+            model.draw(&draw_list, .fromTranslation(test_model_position), modelLight(&map_view, test_model_position)) catch return outOfMemory();
+        }
+        if (test_character) |*character| {
+            test_character_seconds += dt;
+            character.animation.blend = testCharacterBlend(test_character_seconds);
+            character.update(dt);
+            character.draw(&draw_list, .fromTranslation(test_character_position), modelLight(&map_view, test_character_position)) catch return outOfMemory();
+        }
         drawOtherPlayers(&draw_list, &session, player_mesh, &map_view) catch return outOfMemory();
         glyphs.beginFrame();
         shaper.beginFrame();
@@ -367,6 +387,13 @@ const debug_light_distance = 0.5;
 /// The map's baked light for a model standing at `position`.
 fn modelLight(map_view: *const MapView, position: core.math.Vec3) ?renderer.DrawList.AmbientCube {
     return map_view.ambientAt(position.add(.{ .x = 0, .y = model_light_height, .z = 0 }));
+}
+
+/// How much of the run shows after `seconds`: a stretch of idle, a ramp, a
+/// stretch of run, and back.
+fn testCharacterBlend(seconds: f32) f32 {
+    const wave = @sin(seconds * std.math.tau / test_character_cycle_seconds);
+    return std.math.clamp(0.5 + wave * 1.5, 0, 1);
 }
 
 /// Height above a model's feet where its light is sampled, m: about a player's chest.
@@ -720,6 +747,7 @@ test {
     _ = ModuleLoader;
     _ = player_model;
     _ = model_mesh;
+    _ = AnimatedModel;
     _ = PlayerInput;
     _ = StatsOverlay;
     _ = TickAccumulator;

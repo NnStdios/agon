@@ -36,12 +36,24 @@ pub const Vertex = extern struct {
     lightmap_uv: Vec2 = .{ .x = 0, .y = 0 },
 };
 
+/// How one vertex follows a skeleton. Laid out as `SkinWeights` in
+/// `shaders/scene.slang` reads it.
+pub const SkinWeights = extern struct {
+    /// Indices into the joint matrices of a `DrawList.drawSkinned`.
+    joints: [4]u16,
+    /// Unsigned normalised (65535 is 1.0); they sum to 1.
+    weights: [4]u16,
+};
+
 /// What to create. Triangles are `indices` taken three at a time; one
 /// whose `(b - a) x (c - a)` points away from the camera is not drawn.
 pub const Desc = struct {
     vertices: []const Vertex,
     /// Each below `vertices.len`; a whole number of triangles, at least one.
     indices: []const u32,
+    /// One per vertex for a skinned mesh, in its bind pose, drawn with
+    /// `DrawList.drawSkinned`; empty for any other mesh.
+    skin: []const SkinWeights = &.{},
     /// For the log.
     name: []const u8,
 };
@@ -56,6 +68,7 @@ pub fn rgb(hex: u24) [4]u8 {
 comptime {
     std.debug.assert(@sizeOf(Vertex) == 48);
     std.debug.assert(@offsetOf(Vertex, "normal") == 16 and @offsetOf(Vertex, "uv") == 32 and @offsetOf(Vertex, "lightmap_uv") == 40);
+    std.debug.assert(@sizeOf(SkinWeights) == 16);
 }
 
 test "rgb puts red first" {

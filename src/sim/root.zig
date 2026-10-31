@@ -40,6 +40,9 @@ pub const Hitscan = @import("Hitscan.zig").Hitscan;
 /// A packed map loaded for play, with its collision world.
 pub const Map = @import("Map.zig");
 
+/// Skeletal animation: two looping clips, blended into a pose and joint matrices.
+pub const Animation = @import("Animation.zig").Animation;
+
 /// The hard-coded level headless tests run on; `maps/test_level.blend` matches it.
 pub const TestLevel = @import("TestLevel.zig");
 
@@ -47,6 +50,7 @@ test {
     _ = @import("World.zig");
     _ = @import("TestLevel.zig");
     _ = @import("Map.zig");
+    _ = @import("Animation.zig");
     _ = @import("InputCommand.zig");
     _ = @import("HitboxHistory.zig");
     _ = @import("Hitscan.zig");

@@ -18,6 +18,24 @@ public struct Vertex
     public float2 lightmap_uv;
 };
 
+// Must match `Mesh.SkinWeights` in src/renderer/Mesh.zig: four u16s in each
+// vector, the first in the low half of `x`.
+public struct SkinWeights
+{
+    public uint2 joints;
+    public uint2 weights;
+};
+
+// Must match `MeshPass.DrawData` in src/renderer/vulkan/MeshPass.zig.
+public struct DrawData
+{
+    public float4x4 model;
+    // An ambient cube: +X, -X, +Y, -Y, +Z, -Z, rgb used.
+    public float4 ambient[6];
+    // 0 lights the mesh with the fixed sun and sky instead.
+    public uint has_ambient;
+};
+
 // Must match `DynamicLights.GpuLight` in src/renderer/DynamicLights.zig.
 public struct Light
 {
@@ -123,6 +141,22 @@ public float3 dynamicLight(Scene* scene, float3 world, float3 n)
 }
 
 static const float min_light_distance_sq = 1e-4;
+
+// The ambient cube's light on a surface facing `n` (unit length): each
+// face weighted by the squared normal component pointing at it.
+float3 ambientLight(DrawData* data, float3 n)
+{
+    float3 weights = n * n;
+    uint3 faces = select(n >= 0.0, uint3(0, 2, 4), uint3(1, 3, 5));
+    return weights.x * data.ambient[faces.x].rgb + weights.y * data.ambient[faces.y].rgb + weights.z * data.ambient[faces.z].rgb;
+}
+
+// All the light on a model's surface at `world` facing `n` (unit length).
+public float3 modelLight(DrawData* data, Scene* scene, float3 world, float3 n)
+{
+    float3 light = data.has_ambient != 0 ? ambientLight(data, n) : sceneLight(n);
+    return light + dynamicLight(scene, world, n);
+}
 
 // 1 where a 1 m grid line crosses the surface, antialiased to about a pixel.
 public float gridLine(float3 world, float3 normal)

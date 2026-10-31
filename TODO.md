@@ -517,7 +517,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: light models and players from the map's baked lighting instead of the fixed sun and sky in `shaders/scene.slang`, so nothing under cover is sunlit: `assetc` places a regular grid of light probes (ambient cubes, traced like the lightmap) automatically over the map, drops those inside geometry, and stores it in the packed map; models blend the probes around them. Keep placement and sampling behind a small interface so the ROADMAP alternatives (sparse grid, adaptive placement, DDGI) can replace them.
   - Done when: a moving light visibly lights the world; the cap is a cvar; a model under cover is not sunlit.
 
-- [ ] **7.8 Skinned models**
+- [x] **7.8 Skinned models**
   - Files: `src/renderer/SkinnedPass.zig`, `src/sim/Animation.zig`.
   - Do: skinned mesh rendering from the packed model format with animation playback (sampling, blending between two clips).
   - Do: light skinned models like `MeshPass` does: the probes' ambient cube per draw (`DrawList.MeshDraw.ambient`) plus the clustered dynamic lights.

@@ -27,11 +27,11 @@ const layers = [_]LayerSpec{
 /// Every shader in `shaders/`, by file name without `.slang`. Each one is
 /// compiled to SPIR-V at build time and reaches the renderer as
 /// `@import("shaders").<name>`.
-const shader_names = [_][]const u8{ "quad", "mesh", "world" };
+const shader_names = [_][]const u8{ "quad", "mesh", "skinned", "world" };
 
 /// Every source model, converted by `assetc` at build time and installed
 /// under `built_data_dir` at the same path with the packed extension.
-const model_sources = [_][]const u8{"assets/dev/test_model.glb"};
+const model_sources = [_][]const u8{ "assets/dev/test_model.glb", "assets/dev/test_character.glb" };
 
 /// Every source map, converted and installed like `model_sources`
 /// (`maps/test_level.glb` -> `data/maps/test_level.agmap`), with the
