@@ -62,6 +62,14 @@
             .url = "git+https://github.com/BinomialLLC/basis_universal#073eb6a0a34a23d77e75e54f41dcd9653a52da83",
             .hash = "N-V-__8AAAPdGRNi1ufkwihaYD7kpbpHVa9y5sL6OlCQwPmW",
         },
+        .tinybvh = .{
+            .url = "git+https://github.com/jbikker/tinybvh#c9be3103cc9693b456b0a0353927c11cac7d710f",
+            .hash = "N-V-__8AAIzHqSYxNSmE56_Y7OxK2VhrBhrDWEv-k0fkbUd5",
+        },
+        .xatlas = .{
+            .url = "git+https://github.com/jpcy/xatlas#f700c7790aaa030e794b52ba7791a05c085faf0c",
+            .hash = "N-V-__8AAI7BvAEpH_GOton6iA3afQmVrRv2sl2gS1pJG-Uz",
+        },
     },
     .minimum_zig_version = "0.17.0",
     .paths = .{""},

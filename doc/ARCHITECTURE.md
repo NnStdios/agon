@@ -24,6 +24,7 @@ Living document. Update it when a decision changes. Keep it short.
 | Scripting | Lua 5.5 first | Built from source by `zlua` (ziglua). Behind a `ScriptRuntime` interface. Others later (see ROADMAP). |
 | Fonts | FreeType + HarfBuzz, fontconfig on Linux | Ask human before adding each. |
 | Textures | KTX2 with Basis Universal XUBC7, transcoded to BC7 at load | `assetc` decodes PNG/JPEG with zstbi, builds the mips itself (linear light, alpha-weighted), and encodes XUBC7 with Basis Universal (C++, built from source by `build.zig`, bundled Zstandard). The client's `renderer` links only the Basis transcoder; the server never does. JPEG XL later (ROADMAP), offline only. The codec sits behind small shims (`tools/assetc/basis_shim.cpp`, `src/renderer/basis_shim.cpp`), so another can replace it. |
+| Lightmap baking | xatlas (charts and atlas packing), tinybvh (ray tracing) | `assetc` only, never the game or server. C++ built from source by `build.zig`, optimised in every build mode, behind small shims so another baker can replace the built-in one. |
 | Models/maps | glTF from Blender | Parsed in `assetc` with zmesh (cgltf, meshoptimizer). Custom properties for entities. |
 | Math | zmath | SIMD vector/matrix/quat maths. Plain-data types in `core` for components and serialization. |
 | Shaders | Slang via zslang | Compiled to SPIR-V at build time only. Fallback GLSL needs human approval. |
