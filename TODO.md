@@ -561,6 +561,7 @@ Done right after Phase 7, once the world renderer is complete. The human sees th
   - Files: `src/audio/Audio.zig`, `src/audio/Sound.zig`.
   - ASK: which sound formats are needed beyond WAV, MP3, and FLAC (OGG or Opus would need an extra decoder).
   - Do: a wrapper around zaudio (miniaudio); no zaudio types outside `audio/`. Init off the main thread, load sounds through the VFS, play 2D sounds, volume cvars.
+  - Do: ship sounds as FLAC (lossless, about half the size of WAV). Decode short sounds (weapons, footsteps, UI) to PCM in memory when the map or module loads, so playing one never decodes; stream long ones (music, ambience) instead, as holding them decoded costs about 10 MB per minute of stereo.
   - Done when: a sound plays from a console command.
 
 - [ ] **8.2 Positional audio**
