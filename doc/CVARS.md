@@ -157,7 +157,9 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `content_scale_filter` | 1 | Filter for `content_scale_resolution 1`: 0 nearest, 1 linear |
 | `render_vsync` | on | Wait for the display before showing each frame (no tearing); off shows frames at once (mailbox, else immediate) |
 | `render_dynamic_lights_max` | 256 | Most dynamic lights drawn at once (0 to 1024), nearest the camera first |
+| `render_particles_max` | 4096 | Most particles alive at once (0 to 16384); new ones are dropped past it |
 | `render_debug_light` | off | Hang a light just ahead of the camera, for testing dynamic lights |
+| `render_debug_effects` | off | Loop a muzzle flash and an explosion beside the test models, for testing sprites and particles |
 | `hud_stats` | off | Show frame rate, frame time, tick rate, and the player's speed, position, and ground contact in a corner |
 | `console_log_level` | 1 | Lowest log level the console shows: 0 debug, 1 info, 2 warn, 3 error |
 

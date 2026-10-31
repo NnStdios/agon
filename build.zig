@@ -27,7 +27,7 @@ const layers = [_]LayerSpec{
 /// Every shader in `shaders/`, by file name without `.slang`. Each one is
 /// compiled to SPIR-V at build time and reaches the renderer as
 /// `@import("shaders").<name>`.
-const shader_names = [_][]const u8{ "quad", "mesh", "skinned", "world" };
+const shader_names = [_][]const u8{ "quad", "mesh", "skinned", "world", "sprite" };
 
 /// Every source model, converted by `assetc` at build time and installed
 /// under `built_data_dir` at the same path with the packed extension.
@@ -41,7 +41,7 @@ const map_sources = [_][]const u8{test_map_source};
 
 /// Every source image, converted to KTX2 and installed like `model_sources`
 /// (`assets/dev/checker.png` -> `data/assets/dev/checker.ktx2`).
-const texture_sources = [_][]const u8{test_texture_source};
+const texture_sources = [_][]const u8{ test_texture_source, "assets/dev/muzzle_flash.png", "assets/dev/particle_soft.png" };
 
 /// The texture the renderer's KTX2 tests decode.
 const test_texture_source = "assets/dev/checker.png";

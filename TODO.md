@@ -523,7 +523,7 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: light skinned models like `MeshPass` does: the probes' ambient cube per draw (`DrawList.MeshDraw.ambient`) plus the clustered dynamic lights.
   - Done when: an animated character model plays idle and run; tests for animation sampling and blend weights.
 
-- [ ] **7.9 Sprites and particles**
+- [x] **7.9 Sprites and particles**
   - Files: `src/renderer/SpritePass.zig`, `src/client/Particles.zig`.
   - Do: billboard sprites and a simple particle system (particles are not ECS entities). znoise may be used for visual variation (jitter, screen shake). Anything that affects simulation must be deterministic and seeded identically on client and server.
   - Done when: a muzzle-flash sprite and an explosion particle effect render.
@@ -590,6 +590,7 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Files: `modules/weapons/scripts/fire.lua`.
   - Do: firing logic honoring fire rate, spread, and recoil, using the engine hitscan with lag compensation; hit results are events.
   - Do: fire through `game_server.Server.hitscan`, from the shooter's eye on the server, in the tick that runs the firing command: it judges the shooter's latest command's view time.
+  - Do: play a muzzle flash on the client when a weapon fires: a `Particles.Emitter` list like `muzzleFlash` in `src/client/DebugEffects.zig`, reachable from modules the same way community modules would reach it.
   - Done when: two clients can shoot each other and see hit events.
 
 - [ ] **9.3 Weapons module: reload and switching**
@@ -612,6 +613,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 - [ ] **9.6 Explosions**
   - Files: `modules/grenades/scripts/explode.lua`.
   - Do: radius damage with falloff, knockback on players and dynamic props.
+  - Do: play the explosion effect on the client: a `Particles.Emitter` list like `explosion` in `src/client/DebugEffects.zig`, defined by the module.
   - Done when: grenades explode, damage players, and push props.
 
 - [ ] **9.7 Competitive mode: teams and round state**

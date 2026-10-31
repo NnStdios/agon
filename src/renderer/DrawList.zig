@@ -115,6 +115,32 @@ pub const SkinnedDraw = struct {
     joint_count: u32,
 };
 
+/// A flat image in the 3D scene that always faces the camera, unlit. It
+/// hides behind nearer geometry and never hides what is behind it.
+pub const Sprite = struct {
+    /// Its centre, world metres.
+    position: Vec3,
+    /// Width and height, m.
+    size: [2]f32,
+    /// Turned about the view direction, radians, counter-clockwise on screen.
+    rotation: f32 = 0,
+    /// Multiplies the texture; RGB may go over 1 for bright flashes.
+    color: Color = .{ 1, 1, 1, 1 },
+    /// Null draws solid `color`.
+    texture: ?Texture = null,
+    /// The part of `texture` to show, 0..1 from its top-left.
+    uv: Rect = Rect.full_uv,
+    blend: Blend = .alpha,
+
+    /// How a sprite combines with what is behind it.
+    pub const Blend = enum {
+        /// Over it by alpha, for smoke; drawn far to near.
+        alpha,
+        /// Adds light to it, for fire and flashes; drawn after every `alpha` sprite.
+        additive,
+    };
+};
+
 /// The static world: one mesh in world space, drawn in surfaces, each
 /// with its own material, and skipped when outside the view.
 pub const World = struct {
@@ -165,7 +191,7 @@ pub const Light = struct {
 };
 
 gpa: std.mem.Allocator,
-/// Null draws no 3D scene, and `world`, `meshes`, `skinned`, and `lights` are ignored.
+/// Null draws no 3D scene, and `world`, `meshes`, `skinned`, `sprites`, and `lights` are ignored.
 camera: ?Camera = null,
 /// Drawn in the 3D scene with `meshes`; nothing when null.
 world: ?World = null,
@@ -175,6 +201,9 @@ meshes: std.ArrayList(MeshDraw) = .empty,
 skinned: std.ArrayList(SkinnedDraw) = .empty,
 /// The joint matrices of every entry of `skinned`.
 joints: std.ArrayList(Mat4) = .empty,
+/// The 3D scene's sprites, depth-tested after everything solid; the
+/// renderer orders them, so their order here does not matter.
+sprites: std.ArrayList(Sprite) = .empty,
 /// Light the world and meshes; the renderer draws at most its cap of
 /// them (see `Renderer.setDynamicLightsMax`), nearest the camera first.
 lights: std.ArrayList(Light) = .empty,
@@ -190,12 +219,13 @@ pub fn init(gpa: std.mem.Allocator) DrawList {
     return .{ .gpa = gpa };
 }
 
-/// Frees the quad, mesh, joint, and light storage.
+/// Frees the quad, mesh, joint, sprite, and light storage.
 pub fn deinit(list: *DrawList) void {
     list.quads.deinit(list.gpa);
     list.meshes.deinit(list.gpa);
     list.skinned.deinit(list.gpa);
     list.joints.deinit(list.gpa);
+    list.sprites.deinit(list.gpa);
     list.lights.deinit(list.gpa);
 }
 
@@ -210,6 +240,7 @@ pub fn reset(list: *DrawList, clear_color: Color) void {
     list.meshes.clearRetainingCapacity();
     list.skinned.clearRetainingCapacity();
     list.joints.clearRetainingCapacity();
+    list.sprites.clearRetainingCapacity();
     list.lights.clearRetainingCapacity();
 }
 
@@ -231,6 +262,12 @@ pub fn drawSkinned(list: *DrawList, mesh: Mesh, transform: Mat4, ambient: ?Ambie
         .first_joint = first_joint,
         .joint_count = @intCast(joints.len),
     });
+}
+
+/// Adds `sprite` to the 3D scene. Its texture must stay alive until the
+/// list is drawn; nothing shows without a `camera`.
+pub fn drawSprite(list: *DrawList, sprite: Sprite) std.mem.Allocator.Error!void {
+    try list.sprites.append(list.gpa, sprite);
 }
 
 /// Adds `light` to the 3D scene; `light.range` must be over 0.

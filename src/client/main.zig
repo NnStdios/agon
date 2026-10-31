@@ -16,6 +16,8 @@ const StatsOverlay = @import("StatsOverlay.zig");
 const player_model = @import("player_model.zig");
 const model_mesh = @import("model_mesh.zig");
 const AnimatedModel = @import("AnimatedModel.zig");
+const DebugEffects = @import("DebugEffects.zig");
+const Particles = @import("Particles.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
 const PauseMenu = @import("menu/PauseMenu.zig");
@@ -56,6 +58,9 @@ const test_character_path = "/assets/dev/test_character.agm";
 const test_character_position: core.math.Vec3 = .{ .x = 1.5, .y = 0, .z = -9 };
 /// Seconds for it to go from idle to run and back.
 const test_character_cycle_seconds = 6.0;
+
+/// Particles only look random, so a fixed seed costs nothing.
+const particles_seed = 0;
 
 /// The game's default key bindings, run at startup before the saved settings and `autoexec_path`.
 const default_config_path = "default.cfg";
@@ -171,6 +176,14 @@ pub fn main(init: std.process.Init) u8 {
     defer if (test_character) |*character| character.deinit(&gfx);
     if (test_character) |*character| character.playBlended("idle", "run");
     var test_character_seconds: f32 = 0;
+    var particles = Particles.init(gpa, Particles.capacity_max, particles_seed) catch return outOfMemory();
+    defer particles.deinit();
+    var debug_effects: DebugEffects = undefined;
+    debug_effects.init(gpa, io, &vfs) catch |err| {
+        core.log.err(.client, "starting the test effects failed: {t}", .{err});
+        return 1;
+    };
+    defer debug_effects.deinit(&gfx);
     var ui_input: UiInput = .{};
     var console_exec = core.ConsoleExec{ .vfs = &vfs };
     commands.setExecSource(console_exec.source());
@@ -304,6 +317,10 @@ pub fn main(init: std.process.Init) u8 {
             character.draw(&draw_list, .fromTranslation(test_character_position), modelLight(&map_view, test_character_position)) catch return outOfMemory();
         }
         drawOtherPlayers(&draw_list, &session, player_mesh, &map_view) catch return outOfMemory();
+        particles.limit = @intCast(intCvar(&cvars, "render_particles_max"));
+        debug_effects.update(&gfx, &particles, dt, boolCvar(&cvars, "render_debug_effects"));
+        particles.update(dt);
+        particles.draw(&draw_list) catch return outOfMemory();
         glyphs.beginFrame();
         shaper.beginFrame();
         layout.begin(gfx.contentSize(), ui_input.frame(&window, &gfx, dt));
@@ -600,8 +617,22 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .max = renderer.dynamic_lights_max,
     });
     _ = try cvars.register(.{
+        .name = "render_particles_max",
+        .description = "Most particles alive at once; new ones are dropped past it, lower is faster in big explosions",
+        .flags = .initOne(.client),
+        .default = .{ .integer = 4096 },
+        .min = 0,
+        .max = Particles.capacity_max,
+    });
+    _ = try cvars.register(.{
         .name = "render_debug_light",
         .description = "Hang a light just ahead of the camera, for testing dynamic lights",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = false },
+    });
+    _ = try cvars.register(.{
+        .name = "render_debug_effects",
+        .description = "Loop a muzzle flash and an explosion beside the test models, for testing sprites and particles",
         .flags = .initOne(.client),
         .default = .{ .boolean = false },
     });
@@ -748,6 +779,8 @@ test {
     _ = player_model;
     _ = model_mesh;
     _ = AnimatedModel;
+    _ = DebugEffects;
+    _ = Particles;
     _ = PlayerInput;
     _ = StatsOverlay;
     _ = TickAccumulator;

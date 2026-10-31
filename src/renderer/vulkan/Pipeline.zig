@@ -17,6 +17,16 @@ pub const Pipeline = @This();
 /// Creation failures; the reason is logged before returning.
 pub const Error = error{PipelineCreateFailed};
 
+/// How output combines with the target.
+pub const Blend = enum {
+    /// Replaces it.
+    none,
+    /// Over it by the output's alpha (straight, not premultiplied).
+    alpha,
+    /// Adds the output, scaled by its alpha, leaving the target's alpha.
+    additive,
+};
+
 /// What to build.
 pub const Desc = struct {
     /// One SPIR-V module holding both entry points.
@@ -26,8 +36,10 @@ pub const Desc = struct {
     color_format: vk.Format,
     /// The depth attachment's format, or `.undefined` when rendering has none.
     depth_format: vk.Format = .undefined,
-    /// Tests and writes depth, reverse (nearer is greater); needs `depth_format`.
+    /// Tests depth, reverse (nearer is greater); needs `depth_format`.
     depth_test: bool = false,
+    /// Also writes depth when `depth_test` is on.
+    depth_write: bool = true,
     /// Which winding, as seen on screen with +Y up, faces the camera; the back is culled.
     front_face: vk.FrontFace = .counter_clockwise,
     /// Bytes of push constants, starting at offset 0, read by `push_constant_stages`.
@@ -40,8 +52,7 @@ pub const Desc = struct {
     vertex_stride: u32 = 0,
     /// Descriptor sets the shaders read, in set-number order.
     set_layouts: []const vk.DescriptorSetLayout = &.{},
-    /// Blends output over the target by its alpha (straight, not premultiplied).
-    alpha_blend: bool = false,
+    blend: Blend = .none,
     /// For the log.
     name: []const u8,
 };
@@ -88,12 +99,12 @@ pub fn init(device: *const Device, cache: vk.PipelineCache, desc: Desc) Error!Pi
         .stencil_attachment_format = .undefined,
     };
     const blend_attachments = [_]vk.PipelineColorBlendAttachmentState{.{
-        .blend_enable = if (desc.alpha_blend) .true else .false,
+        .blend_enable = if (desc.blend == .none) .false else .true,
         .src_color_blend_factor = .src_alpha,
-        .dst_color_blend_factor = .one_minus_src_alpha,
+        .dst_color_blend_factor = if (desc.blend == .additive) .one else .one_minus_src_alpha,
         .color_blend_op = .add,
-        .src_alpha_blend_factor = .one,
-        .dst_alpha_blend_factor = .one_minus_src_alpha,
+        .src_alpha_blend_factor = if (desc.blend == .additive) .zero else .one,
+        .dst_alpha_blend_factor = if (desc.blend == .additive) .one else .one_minus_src_alpha,
         .alpha_blend_op = .add,
         .color_write_mask = .{ .r = true, .g = true, .b = true, .a = true },
     }};
@@ -137,7 +148,7 @@ pub fn init(device: *const Device, cache: vk.PipelineCache, desc: Desc) Error!Pi
         },
         .p_depth_stencil_state = &.{
             .depth_test_enable = if (desc.depth_test) .true else .false,
-            .depth_write_enable = if (desc.depth_test) .true else .false,
+            .depth_write_enable = if (desc.depth_test and desc.depth_write) .true else .false,
             .depth_compare_op = .greater_or_equal,
             .depth_bounds_test_enable = .false,
             .stencil_test_enable = .false,

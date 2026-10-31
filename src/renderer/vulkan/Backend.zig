@@ -24,6 +24,7 @@ const DepthBuffer = @import("DepthBuffer.zig");
 const Meshes = @import("Meshes.zig");
 const MeshPass = @import("MeshPass.zig");
 const SkinnedPass = @import("SkinnedPass.zig");
+const SpritePass = @import("SpritePass.zig");
 const SceneConstants = @import("SceneConstants.zig");
 const WorldPass = @import("WorldPass.zig");
 const Frustum = @import("../Frustum.zig");
@@ -80,6 +81,7 @@ textures: Textures,
 meshes: Meshes,
 mesh_pass: MeshPass = .{},
 skinned_pass: SkinnedPass = .{},
+sprite_pass: SpritePass = .{},
 world_pass: WorldPass = .{},
 scene_constants: SceneConstants = .{},
 dynamic_lights: DynamicLights,
@@ -158,6 +160,7 @@ pub fn destroy(backend: *Backend) void {
     if (backend.quad_pipeline) |*pipeline| pipeline.deinit(device);
     backend.mesh_pass.deinit(context, &backend.gpu_allocator);
     backend.skinned_pass.deinit(context, &backend.gpu_allocator);
+    backend.sprite_pass.deinit(backend.gpa, context, &backend.gpu_allocator);
     backend.world_pass.deinit(device);
     backend.scene_constants.deinit(context, &backend.gpu_allocator);
     backend.dynamic_lights.deinit();
@@ -392,6 +395,7 @@ const Scene = struct {
     /// The mesh draws' data, from `MeshPass.prepare`.
     draws: vk.DeviceAddress,
     skinned: SkinnedPass.Prepared,
+    sprites: SpritePass.Prepared,
     frustum: Frustum,
 };
 
@@ -406,6 +410,7 @@ fn prepareScene(backend: *Backend, list: *const DrawList, content: scaling.Size)
         .constants = try backend.scene_constants.write(backend.context, &backend.gpu_allocator, backend.frames.index, camera.view, projection, &backend.dynamic_lights),
         .draws = try backend.mesh_pass.prepare(backend.context, &backend.gpu_allocator, backend.frames.index, list),
         .skinned = try backend.skinned_pass.prepare(backend.context, &backend.gpu_allocator, backend.frames.index, list),
+        .sprites = try backend.sprite_pass.prepare(backend.gpa, backend.context, &backend.gpu_allocator, backend.frames.index, &backend.textures, list.sprites.items, camera.view),
         .frustum = .fromViewProjection(camera.view.mul(projection)),
     };
 }
@@ -464,6 +469,7 @@ fn rebuildSwapchain(backend: *Backend, extent: vk.Extent2D) DrawError!void {
     try backend.matchPipelines(fresh.format);
     try backend.mesh_pass.matchFormat(&context.device, backend.pipeline_cache.handle, fresh.format);
     try backend.skinned_pass.matchFormat(&context.device, backend.pipeline_cache.handle, fresh.format);
+    try backend.sprite_pass.matchFormat(&context.device, backend.pipeline_cache.handle, fresh.format, backend.textures.set_layout);
     try backend.world_pass.matchFormat(&context.device, backend.pipeline_cache.handle, fresh.format, backend.textures.set_layout);
 }
 
@@ -485,7 +491,7 @@ fn matchPipelines(backend: *Backend, format: vk.Format) Pipeline.Error!void {
         .vertex_stride = @sizeOf(Batcher2d.Vertex),
         .push_constant_size = @sizeOf(QuadConstants),
         .set_layouts = &.{backend.textures.set_layout},
-        .alpha_blend = true,
+        .blend = .alpha,
         .name = "quad",
     });
     if (backend.quad_pipeline) |*old| old.deinit(device);
@@ -716,6 +722,7 @@ fn recordScene(backend: *Backend, command_buffer: vk.CommandBuffer, prepared: Pr
     }
     backend.mesh_pass.record(vkd, command_buffer, &backend.meshes, prepared.list, scene.draws, scene.constants, viewport, rect2d(dst));
     backend.skinned_pass.record(vkd, command_buffer, &backend.meshes, prepared.list, scene.skinned, scene.constants, viewport, rect2d(dst));
+    backend.sprite_pass.record(vkd, command_buffer, &backend.textures, scene.sprites, scene.constants, viewport, rect2d(dst));
 }
 
 /// Records the batched quads with `placed.src` (content pixels) spread over

@@ -37,6 +37,7 @@ test {
     _ = &Mesh;
     _ = @import("vulkan/Meshes.zig");
     _ = @import("vulkan/WorldPass.zig");
+    _ = @import("vulkan/SpritePass.zig");
     _ = @import("vulkan/BufferUploads.zig");
     _ = @import("Batcher2d.zig");
     _ = &scaling;
