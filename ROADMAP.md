@@ -156,7 +156,7 @@ Dump new ideas here. When one grows, give it its own section above.
 - zgpu/Dawn evaluated: not planned. A WebGPU backend, if ever wanted, goes behind the renderer interface.
 - Localization system
 - Server browser and master list (the list can also vouch for each server's identity key, so even a first join cannot be intercepted)
-- Modding documentation site generated from the host API definition
+- Modding documentation site generated from the host API definition; it also carries the content authoring guides (`doc/MODELS.md`, `doc/MAPS.md`), with the Backface Culling rule from `doc/MODELS.md` up front, since nothing in the build reports it
 - Per-character text animation (letters popping in as typed, other effects); only if it costs nothing measurable. Text already draws one quad per glyph (TODO 3.9)
 - Smooth caret/cursor in input fields: real animated motion between positions, not a shader trail
 - UI animation timelines: chain and stagger tweens and springs (TODO 10.8) for menu transitions such as fades, slides, and list items arriving one by one

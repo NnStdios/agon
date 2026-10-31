@@ -2,6 +2,14 @@
 
 Models are made in Blender with no add-ons and exported as GLB. Add the source to `model_sources` in `build.zig`; `zig build` converts it to `zig-out/data/<source path>.agm` and its images to a `<name>/` folder beside it. `assets/dev/test_crate.py` builds a model using every input below.
 
+## Turn on Backface Culling
+
+**Tick Material Properties > Settings > Backface Culling on nearly every material.** Blender leaves it off, and the exporter writes that as double-sided, so a model made with the defaults has every material drawn from both sides. The build stays silent, because double-sided can be intended, and nothing looks wrong; the model just costs more. On a closed mesh, back faces are never seen, yet they can be shaded and then overdrawn, up to about twice the pixel work where the model covers the screen: first-person weapons, and players up close or clumped together.
+
+Leave it off only for surfaces seen from both sides that have no thickness: alpha-masked fences and foliage, cloth, flat sheets.
+
+Maps are exempt: only their alpha-masked surfaces draw both sides (`doc/MAPS.md`).
+
 ## Export settings
 
 **File > Export > glTF 2.0**, format GLB. Under **Data > Mesh**, tick **Tangents** on anything normal mapped: Blender's own tangents match baked normal maps exactly. Without them `assetc` works out its own, which are fine for tiling textures.
@@ -22,5 +30,3 @@ Only the inputs of a **Principled BSDF** survive the export. Anything else, proc
 An image cannot be both colour and data (a base colour also used as a normal map, say); the build refuses it. Smooth alpha without a Math node exports as blending, which the game does not have yet: the build warns and the material draws opaque.
 
 **Reflections:** metals mirror the baked light around them (the map's light probes), blurred, plus sharp highlights from dynamic lights. There are no mirror reflections yet.
-
-**Double-sided:** a material draws both sides unless **Settings > Backface Culling** is ticked, and Blender leaves it off by default. Tick it on closed meshes; drawing faces nobody sees costs frame time.
