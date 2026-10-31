@@ -535,6 +535,12 @@ Done between 5.6 and 5.7, so the game can be shown to people before networking i
   - Do: players standing on a mover ride it (its velocity carries them), and movers push players or are blocked by them, as in CS. Design it so anything moving can be stood on the same way, including a rocket a player could ride (a possible rocket launcher, not decided).
   - Done when: tests: riding an elevator up and down, a door pushing a player, standing on a moving platform at speed; a map with many movers costs no more per player than one with a few nearby.
 
+- [ ] **7.11 Textured models**
+  - Files: `tools/assetc/gltf_import.zig`, `src/client/model_mesh.zig`, `src/renderer/vulkan/MeshPass.zig`, `src/renderer/vulkan/SkinnedPass.zig`, shader updates.
+  - Do: use the materials Blender exports in glTF on models, static and skinned: base colour texture and factor first, as `map_textures.zig` does for maps (image to KTX2, loaded by `client/TextureLoader.zig`), instead of the flat vertex colours in `model_mesh.zig`. Each material becomes a draw, or sorted draws, over one mesh, so a model with several materials stays cheap.
+  - Do: list what else Blender's export carries that is worth using (normal, metallic/roughness, emissive, alpha mask) and ask the human which to support. Only Principled BSDF inputs survive glTF export; procedural node setups need baking to a texture first, which belongs in `doc/MAPS.md` or a model authoring doc.
+  - Done when: a textured Blender model, static and skinned, shows its material in game.
+
 ---
 
 ## Phase 7B: Performance overhaul
@@ -647,6 +653,12 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Do: a per-server rule for who a player collides with: enemies, teammates, both, or neither. Build it as a general collision filter list (players, teams, grenades, rockets, props, movers) that modules can set, not a special case for players. Agree the cvar names with the human (`doc/CVARS.md`).
   - Do: add map collision kinds as Boolean custom properties beside `no_collision`/`no_render` (e.g. `player_collision`: solid to players only, not drawn), carried per triangle in `map_format` so the filter and a later debug renderer can tell them apart; agree the names with the human and document them in `doc/MAPS.md`.
   - Done when: tests for each rule (enemies only, teammates only, both, neither), two players stopping each other head-on, and standing on another player's head.
+
+- [ ] **9.14 Player models**
+  - Files: `src/client/player_model.zig`, `src/client/AnimatedModel.zig`, `src/client/main.zig`.
+  - Do: draw other players with an animated model instead of the box mesh in `player_model.zig`, one playback per player, blending idle and run from their interpolated speed and facing their yaw.
+  - Do: remove the test character from `src/client/main.zig` (`test_character_path`, `testCharacterBlend`, and its drawing), keeping `assets/dev/test_character.glb` only if something still uses it.
+  - Done when: another player shows as an animated model that runs when they move; a server with 32 players keeps its frame rate.
 
 ---
 
