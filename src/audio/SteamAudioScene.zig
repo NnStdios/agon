@@ -111,14 +111,12 @@ fn createMesh(gpa: std.mem.Allocator, scene: phonon.IPLScene, mesh: Geometry.Mes
     for (triangles, mesh.triangles) |*triangle, corners| {
         triangle.* = .{ .indices = .{ @intCast(corners[0]), @intCast(corners[2]), @intCast(corners[1]) } };
     }
-    const material_indices = try gpa.alloc(phonon.IPLint32, mesh.materials.len);
+    const material_indices = try gpa.alloc(phonon.IPLint32, mesh.surfaces.len);
     defer gpa.free(material_indices);
-    for (material_indices, mesh.materials) |*index, material| index.* = @intCast(material);
-    const materials = try gpa.alloc(phonon.IPLMaterial, geometry.materials.len);
+    for (material_indices, mesh.surfaces) |*index, surface| index.* = @intCast(surface);
+    const materials = try gpa.alloc(phonon.IPLMaterial, geometry.surfaces.len);
     defer gpa.free(materials);
-    for (materials, geometry.materials) |*material, acoustic| {
-        material.* = .{ .absorption = acoustic.absorption, .scattering = acoustic.scattering, .transmission = acoustic.transmission };
-    }
+    for (materials, geometry.surfaces) |*material, surface| material.* = phononMaterial(surface);
     var settings: phonon.IPLStaticMeshSettings = .{
         .numVertices = @intCast(vertices.len),
         .numTriangles = @intCast(triangles.len),
@@ -131,6 +129,16 @@ fn createMesh(gpa: std.mem.Allocator, scene: phonon.IPLScene, mesh: Geometry.Mes
     var static_mesh: phonon.IPLStaticMesh = null;
     try check(phonon.iplStaticMeshCreate(scene, &settings, &static_mesh));
     return static_mesh;
+}
+
+/// A ray through a closed wall counts three of its sides and takes the square
+/// root, so `t` comes out as `t ^ 1.5`; undo that so a wall's value is what passes.
+fn phononMaterial(surface: Geometry.Surface) phonon.IPLMaterial {
+    var transmission = surface.acoustic.transmission;
+    if (surface.closed) {
+        for (&transmission) |*band| band.* = std.math.pow(f32, band.*, 2.0 / 3.0);
+    }
+    return .{ .absorption = surface.acoustic.absorption, .scattering = surface.acoustic.scattering, .transmission = transmission };
 }
 
 fn check(status: phonon.IPLerror) Error!void {

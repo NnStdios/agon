@@ -615,10 +615,10 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
 
 - [ ] **8B.4 Acoustic materials and occlusion** `PLAN FIRST`
   - Files: `src/core/material_format.zig`, `src/core/map_format.zig`, `tools/assetc/map_import.zig`, `src/audio/`, `doc/MAPS.md`.
-  - Do: acoustic data per map material: 3-band absorption, scattering, and 3-band transmission, from a set of named presets (concrete, metal, wood, glass, carpet, and so on) that a Blender custom property picks. This is how a surface changes sound; the sounds a surface makes, such as footsteps, are separate.
+  - Do: acoustic data per map material: 3-band absorption, scattering, and 3-band transmission at a reference thickness, from versioned definition files a Blender custom property names. Built-ins (concrete, metal, wood, glass, carpet, and so on) use the same format, and a map's own files add to or replace them. Thickness comes from the geometry, measured per collision triangle. This is how a surface changes sound; the sounds a surface makes, such as footsteps, are separate.
   - Do: hand the map and mover geometry to Steam Audio on the worker thread and run occlusion and transmission on a simulation thread, never on the audio thread or in `sim`.
   - Do: copy each source's simulation outputs on the simulation thread and pass them to the audio thread through our own lock-free handoff. `iplSourceGetOutputs` reads direct and pathing results with no synchronization. Never run `iplSceneCommit` or `iplSimulatorCommit` while a simulation runs.
-  - Done when: a sound behind concrete, thin wood, and a gap in a wall each sound different, partly covered sounds fade smoothly, and movers occlude.
+  - Done when: a sound behind concrete, wood of two thicknesses, and a gap in a wall each sound different, partly covered sounds fade smoothly, and movers occlude.
 
 - [ ] **8B.5 Baked reflections and pathing** `PLAN FIRST`
   - Files: `tools/assetc/`, `build.zig`, `src/core/`, `src/audio/`, `doc/ARCHITECTURE.md`.

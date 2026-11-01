@@ -49,11 +49,30 @@ A surface's colour is its material's base colour times its base colour image tim
 
 ### Acoustic materials
 
-A material's String custom property **`acoustic`** (Material tab, Custom Properties) picks how its surfaces change sound passing through or reflecting off them. Sound uses the collision mesh, so a `no_collision` surface does not block it. A misspelt preset stops the build; a material without the property is `generic`.
+A material's String custom property **`acoustic`** (Material tab, Custom Properties) names what its surfaces are made of, for sound. A material without one is `generic`. Sound uses the collision mesh, so a `no_collision` surface does not block it.
 
-Presets: `generic`, `brick`, `concrete`, `ceramic`, `gravel`, `carpet`, `glass`, `plaster`, `wood`, `wood_thin`, `metal`, `rock`, and `none`.
+Built in: `generic`, `brick`, `concrete`, `ceramic`, `gravel`, `carpet`, `glass`, `plaster`, `wood`, `metal`, `rock`, and `none`, which leaves a surface out of what sound can hit, for invisible walls.
 
-Wall thickness is not simulated: a thin wall is a preset such as `wood_thin`, not thinner geometry. Use `none` on invisible walls and other surfaces sound should pass as if they were not there. Tick **Custom Properties** in the export settings, as for every other property here. These change how a surface sounds to what is behind it; the sounds a surface makes, such as footsteps, are separate.
+To make your own, or replace a built-in for your maps, add `materials/<name>.json` beside the map. Built-ins are the same files (`tools/assetc/materials/`), so copy one to start. An unknown name stops the build.
+
+```json
+{
+  "version": 1,
+  "absorption": [0.11, 0.07, 0.06],
+  "scattering": 0.05,
+  "transmission": [0.07, 0.014, 0.005],
+  "reference_thickness_m": 0.1
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `absorption` | Fraction taken in as sound reflects off it, at 400 Hz, 2.5 kHz, and 15 kHz |
+| `scattering` | Fraction of reflected sound that goes off in random directions |
+| `transmission` | Fraction let through a wall `reference_thickness_m` thick, in the same three bands |
+| `blocks_sound` | `false` lets sound pass as if the surface were not there |
+
+Fields left out take `generic`'s values. **Thickness comes from your geometry:** the build measures each collision triangle's distance to the far side of its solid, and what gets through halves each time a wall doubles, so one `wood` serves a thin partition and a thick beam. Walls must be closed solids to be measured; a lone plane uses `transmission` unchanged. These numbers change sound passing a surface; the sounds a surface makes, such as footsteps, are separate. The numbers go into the map, so changing a file means rebuilding the map, and adding a file with a built-in's name needs a clean rebuild of that map.
 
 ### Collision properties
 
@@ -145,4 +164,4 @@ The image is used as the light reaching each surface, the same as a built-in bak
 
 ## The test map
 
-`maps/test_level.blend` is `sim.TestLevel` made in Blender: the same walls, boxes, stairs, ramp, and surf ridge, with a `player_spawn`, lit by a sun, two coloured lamps, a teal `dynamic` lamp, and a `sky_color`. A wall across one corner tries out sound, going from the open end: concrete, `wood_thin`, a 1 m gap, then a wooden door that swings by itself as a `platform` (a mover, so `TestLevel` leaves it out). Headless tests use `TestLevel`; the game runs the Blender map.
+`maps/test_level.blend` is `sim.TestLevel` made in Blender: the same walls, boxes, stairs, ramp, and surf ridge, with a `player_spawn`, lit by a sun, two coloured lamps, a teal `dynamic` lamp, and a `sky_color`. A wall across one corner tries out sound, going from the open end: concrete, 3 cm of `wood`, 30 cm of `wood`, a 1 m gap, then a wooden door that swings by itself as a `platform` (a mover, so `TestLevel` leaves it out). Headless tests use `TestLevel`; the game runs the Blender map.

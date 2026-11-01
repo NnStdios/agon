@@ -12,7 +12,6 @@ const gltf = @import("gltf.zig");
 const tangents = @import("tangents.zig");
 const lighting = @import("lighting.zig");
 const material_textures = @import("material_textures.zig");
-const acoustic_presets = @import("acoustic_presets.zig");
 const cgltf = gltf.cgltf;
 const format = core.map_format;
 const Map = format.Map;
@@ -247,11 +246,19 @@ const Builder = struct {
         return std.math.cast(u32, n) orelse unsupported(builder.diagnostics, "the map is over 4 GiB", .{});
     }
 
+    /// `material`'s acoustic material's name, for `acoustics.apply` to find.
+    fn acousticString(builder: *Builder, material: *const cgltf.Material) Error!format.Str {
+        const name = if (material.name) |text| std.mem.span(text) else "(unnamed)";
+        const parsed = try parseExtras(builder.allocator, name, std.mem.span(gltf.extrasJson(material.extras) orelse ""), builder.diagnostics) orelse return .empty;
+        defer parsed.deinit();
+        return try builder.string(try acousticName(parsed, name, builder.diagnostics) orelse return .empty);
+    }
+
     fn addMaterials(builder: *Builder) Error!void {
         for (slice(cgltf.Material, builder.data.materials, builder.data.materials_count)) |*material| {
             var packed_material = try builder.textures.pack(material, builder, string);
             packed_material.double_sided = @intFromBool(drawsBothSides(packed_material));
-            packed_material.acoustic = try readAcoustic(builder.allocator, material, builder.diagnostics);
+            packed_material.acoustic.name = try builder.acousticString(material);
             try builder.materials.append(builder.allocator, packed_material);
         }
     }
@@ -618,21 +625,17 @@ fn flag(name: []const u8, key: []const u8, value: std.json.Value, diagnostics: *
     };
 }
 
-/// How `material` changes sound, from its custom properties.
-fn readAcoustic(allocator: std.mem.Allocator, material: *const cgltf.Material, diagnostics: *std.Io.Writer) Error!core.material_format.Acoustic {
-    const name = if (material.name) |text| std.mem.span(text) else "(unnamed)";
-    const parsed = try parseExtras(allocator, name, std.mem.span(gltf.extrasJson(material.extras) orelse ""), diagnostics) orelse return .{};
-    defer parsed.deinit();
+/// The name in `material`'s `acoustic` custom property, or null. Borrows `parsed`.
+fn acousticName(parsed: std.json.Parsed(std.json.Value), name: []const u8, diagnostics: *std.Io.Writer) Error!?[]const u8 {
     const object = switch (parsed.value) {
         .object => |object| object,
         else => return fail(diagnostics, "material '{s}': its custom properties are not a JSON object", .{name}),
     };
-    const preset = object.get(acoustic_property) orelse return .{};
-    const preset_name = switch (preset) {
+    const value = object.get(acoustic_property) orelse return null;
+    return switch (value) {
         .string => |text| text,
-        else => return fail(diagnostics, "material '{s}': '" ++ acoustic_property ++ "' must be text (a String property)", .{name}),
+        else => fail(diagnostics, "material '{s}': '" ++ acoustic_property ++ "' must be text (a String property)", .{name}),
     };
-    return acoustic_presets.find(preset_name) orelse fail(diagnostics, "material '{s}': there is no acoustic preset '{s}'", .{ name, preset_name });
 }
 
 /// The lighting choices in the scene's custom properties (see
@@ -849,36 +852,18 @@ fn importWithMaterialExtras(extras: []const u8, diagnostics: *std.Io.Writer.Allo
     return imported.map;
 }
 
-test "a material's acoustic property picks a preset for its collision triangles" {
+test "a material's acoustic property names its acoustic material, and its triangles keep it" {
     var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
     defer diagnostics.deinit();
-    var map = try importWithMaterialExtras("{\"acoustic\":\"wood_thin\"}", &diagnostics);
+    var map = try importWithMaterialExtras("{\"acoustic\":\"oak\"}", &diagnostics);
     defer map.deinit(testing.allocator);
-    try testing.expectEqual(acoustic_presets.find("wood_thin").?, map.materials[0].acoustic);
+    try testing.expectEqualStrings("oak", map.string(map.materials[0].acoustic.name));
     try testing.expectEqualSlices(u32, &.{0}, map.collision_materials);
 }
 
-test "a material without the acoustic property is generic" {
+test "an acoustic property that is not text is refused" {
     var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
     defer diagnostics.deinit();
-    var map = try importTestMap("{\"name\":\"tri\",\"mesh\":0}", &diagnostics);
-    defer map.deinit(testing.allocator);
-    try testing.expectEqual(acoustic_presets.find("generic").?, map.materials[0].acoustic);
-}
-
-test "the none preset stops a surface blocking sound" {
-    var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
-    defer diagnostics.deinit();
-    var map = try importWithMaterialExtras("{\"acoustic\":\"none\"}", &diagnostics);
-    defer map.deinit(testing.allocator);
-    try testing.expectEqual(0, map.materials[0].acoustic.blocks_sound);
-}
-
-test "a misspelt or non-text acoustic property is refused" {
-    var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
-    defer diagnostics.deinit();
-    try testing.expectError(error.InvalidGltf, importWithMaterialExtras("{\"acoustic\":\"concret\"}", &diagnostics));
-    try testing.expect(std.mem.indexOf(u8, diagnostics.written(), "concret") != null);
     try testing.expectError(error.InvalidGltf, importWithMaterialExtras("{\"acoustic\":1.0}", &diagnostics));
 }
 

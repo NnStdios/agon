@@ -1,5 +1,6 @@
 //! What sound can hit, as plain data for a `Spatializer`: all it gets to know
-//! of a map. Solid triangles only, in world metres.
+//! of a map. Solid triangles only, in world metres, with each wall's thickness
+//! already worked into what it lets through.
 
 const std = @import("std");
 const core = @import("core");
@@ -12,16 +13,62 @@ const Pose = core.math.Pose;
 /// Owns everything in it and depends on nothing else. Free with `destroy`.
 const Geometry = @This();
 
+/// A material at one thickness.
+pub const Surface = struct {
+    acoustic: Acoustic,
+    /// Part of a closed solid, so a ray through it meets two sides. Its
+    /// `transmission` is for the whole wall.
+    closed: bool,
+};
+
 pub const Mesh = struct {
     vertices: []const Vec3 = &.{},
     triangles: []const [3]u32 = &.{},
-    /// One per triangle, an index into `Geometry.materials`.
-    materials: []const u32 = &.{},
+    /// One per triangle, an index into `Geometry.surfaces`.
+    surfaces: []const u32 = &.{},
 };
 
+/// Thicknesses this many steps per doubling count as one, so a map stays at a
+/// few surfaces: a step is 1.5 dB.
+const thickness_steps_per_doubling = 4;
+
+const SurfaceKey = struct {
+    /// Index in the map's materials, or `format.none`.
+    material: u32,
+    /// Steps away from the material's reference thickness; null with none measured.
+    step: ?i16,
+};
+
+/// Finds or adds surfaces while a `Geometry` is built.
+const SurfaceTable = struct {
+    allocator: std.mem.Allocator,
+    materials: []const format.Material,
+    surfaces: std.ArrayList(Surface) = .empty,
+    indices: std.AutoHashMapUnmanaged(SurfaceKey, u32) = .empty,
+
+    fn index(table: *SurfaceTable, material: u32, thickness: f32) std.mem.Allocator.Error!?u32 {
+        const acoustic: Acoustic = if (material == format.none) .{} else table.materials[material].acoustic;
+        if (acoustic.blocks_sound == 0) return null;
+        const step: ?i16 = if (thickness > 0) @intFromFloat(@round(@log2(thickness / acoustic.reference_thickness) * thickness_steps_per_doubling)) else null;
+        const key: SurfaceKey = .{ .material = material, .step = step };
+        const entry = try table.indices.getOrPut(table.allocator, key);
+        if (entry.found_existing) return entry.value_ptr.*;
+        entry.value_ptr.* = @intCast(table.surfaces.items.len);
+        try table.surfaces.append(table.allocator, surfaceAt(acoustic, step));
+        return entry.value_ptr.*;
+    }
+};
+
+fn surfaceAt(acoustic: Acoustic, step: ?i16) Surface {
+    var surface: Surface = .{ .acoustic = acoustic, .closed = step != null };
+    const doublings = @as(f32, @floatFromInt(step orelse return surface)) / thickness_steps_per_doubling;
+    const scale = std.math.pow(f32, 2, -doublings);
+    for (&surface.acoustic.transmission) |*band| band.* = @min(band.* * scale, 1);
+    return surface;
+}
+
 arena: std.heap.ArenaAllocator,
-/// The map's, then a generic one for triangles that name none.
-materials: []const Acoustic,
+surfaces: []const Surface,
 /// What never moves.
 world: Mesh,
 /// One per map mover, in the mover's own space.
@@ -37,20 +84,17 @@ pub fn create(gpa: std.mem.Allocator, map: format.Map) std.mem.Allocator.Error!*
     errdefer geometry.arena.deinit();
     const allocator = geometry.arena.allocator();
 
-    const materials = try allocator.alloc(Acoustic, map.materials.len + 1);
-    for (materials[0..map.materials.len], map.materials) |*acoustic, material| acoustic.* = material.acoustic;
-    materials[map.materials.len] = .{};
-    geometry.materials = materials;
-    geometry.world = try solidMesh(allocator, materials, map.collision_vertices, map.collision_triangles, map.collision_materials);
-
+    var table: SurfaceTable = .{ .allocator = allocator, .materials = map.materials };
+    geometry.world = try solidMesh(&table, map.collision_vertices, map.collision_triangles, map.collision_materials, map.collision_thickness);
     const bodies = try allocator.alloc(Mesh, map.movers.len);
     const poses = try allocator.alloc(Pose, map.movers.len);
     for (map.movers, bodies, poses) |mover, *body, *pose| {
-        body.* = try bodyMesh(allocator, materials, map, mover);
+        body.* = try bodyMesh(&table, map, mover);
         pose.* = mover.start;
     }
     geometry.bodies = bodies;
     geometry.body_poses = poses;
+    geometry.surfaces = table.surfaces.items;
     return geometry;
 }
 
@@ -60,31 +104,32 @@ pub fn destroy(geometry: *Geometry) void {
     gpa.destroy(geometry);
 }
 
-/// `triangles` less those whose material lets sound through; `triangle_materials`
-/// may be empty, when none of them name one.
-fn solidMesh(allocator: std.mem.Allocator, materials: []const Acoustic, vertices: []const Vec3, triangles: []const [3]u32, triangle_materials: []const u32) std.mem.Allocator.Error!Mesh {
-    const generic: u32 = @intCast(materials.len - 1);
+/// `triangles` less those whose material lets sound through. `materials` and
+/// `thicknesses` may be empty, when none of the triangles say.
+fn solidMesh(table: *SurfaceTable, vertices: []const Vec3, triangles: []const [3]u32, materials: []const u32, thicknesses: []const f32) std.mem.Allocator.Error!Mesh {
+    const allocator = table.allocator;
     var solid: std.ArrayList([3]u32) = try .initCapacity(allocator, triangles.len);
-    var solid_materials: std.ArrayList(u32) = try .initCapacity(allocator, triangles.len);
+    var surfaces: std.ArrayList(u32) = try .initCapacity(allocator, triangles.len);
     for (triangles, 0..) |triangle, i| {
-        const named = if (i < triangle_materials.len) triangle_materials[i] else format.none;
-        const material = if (named == format.none) generic else named;
-        if (materials[material].blocks_sound == 0) continue;
+        const material = if (i < materials.len) materials[i] else format.none;
+        const thickness = if (i < thicknesses.len) thicknesses[i] else 0;
+        const surface = try table.index(material, thickness) orelse continue;
         solid.appendAssumeCapacity(triangle);
-        solid_materials.appendAssumeCapacity(material);
+        surfaces.appendAssumeCapacity(surface);
     }
-    return .{ .vertices = try allocator.dupe(Vec3, vertices), .triangles = solid.items, .materials = solid_materials.items };
+    return .{ .vertices = try allocator.dupe(Vec3, vertices), .triangles = solid.items, .surfaces = surfaces.items };
 }
 
-fn bodyMesh(allocator: std.mem.Allocator, materials: []const Acoustic, map: format.Map, mover: format.Mover) std.mem.Allocator.Error!Mesh {
-    const triangle_materials = try allocator.alloc(u32, mover.collision_triangle_count);
+fn bodyMesh(table: *SurfaceTable, map: format.Map, mover: format.Mover) std.mem.Allocator.Error!Mesh {
+    const triangle_materials = try table.allocator.alloc(u32, mover.collision_triangle_count);
     @memset(triangle_materials, format.none);
     for (map.mover_surfaces[mover.first_surface..][0..mover.surface_count]) |surface| {
         @memset(triangle_materials[surface.first_index / 3 ..][0 .. surface.index_count / 3], surface.material);
     }
     const vertices = map.mover_collision_vertices[mover.first_collision_vertex..][0..mover.collision_vertex_count];
     const triangles = map.mover_collision_triangles[mover.first_collision_triangle..][0..mover.collision_triangle_count];
-    return solidMesh(allocator, materials, vertices, triangles, triangle_materials);
+    const thicknesses = if (map.mover_collision_thickness.len == 0) &.{} else map.mover_collision_thickness[mover.first_collision_triangle..][0..mover.collision_triangle_count];
+    return solidMesh(table, vertices, triangles, triangle_materials, thicknesses);
 }
 
 const testing = std.testing;
@@ -99,9 +144,8 @@ test "triangles keep their material, unnamed ones are generic, and sound-letting
     const geometry: *Geometry = try .create(testing.allocator, map);
     defer geometry.destroy();
     try testing.expectEqualSlices([3]u32, &.{ .{ 0, 1, 2 }, .{ 2, 1, 0 } }, geometry.world.triangles);
-    try testing.expectEqualSlices(u32, &.{ 0, 2 }, geometry.world.materials);
-    try testing.expectEqual(0.5, geometry.materials[0].scattering);
-    try testing.expectEqual(Acoustic{}, geometry.materials[2]);
+    try testing.expectEqual(0.5, geometry.surfaces[geometry.world.surfaces[0]].acoustic.scattering);
+    try testing.expectEqual(Surface{ .acoustic = .{}, .closed = false }, geometry.surfaces[geometry.world.surfaces[1]]);
 }
 
 test "a map that names no materials is all generic" {
@@ -111,7 +155,39 @@ test "a map that names no materials is all generic" {
     };
     const geometry: *Geometry = try .create(testing.allocator, map);
     defer geometry.destroy();
-    try testing.expectEqualSlices(u32, &.{0}, geometry.world.materials);
+    try testing.expectEqualSlices(u32, &.{0}, geometry.world.surfaces);
+}
+
+test "a wall twice as thick lets through half, a thin one more, never over all of it" {
+    const map: format.Map = .{
+        .materials = &.{.{ .acoustic = .{ .transmission = .{ 0.4, 0.2, 0.1 }, .reference_thickness = 0.1 } }},
+        .collision_vertices = &.{ .zero, .{ .x = 1, .y = 0, .z = 0 }, .{ .x = 0, .y = 1, .z = 0 } },
+        .collision_triangles = &.{ .{ 0, 1, 2 }, .{ 0, 2, 1 }, .{ 1, 2, 0 }, .{ 2, 0, 1 } },
+        .collision_materials = &.{ 0, 0, 0, 0 },
+        .collision_thickness = &.{ 0.1, 0.2, 0.0125, 0 },
+    };
+    const geometry: *Geometry = try .create(testing.allocator, map);
+    defer geometry.destroy();
+    const surfaces = geometry.world.surfaces;
+    try testing.expectEqualSlices(f32, &.{ 0.4, 0.2, 0.1 }, &geometry.surfaces[surfaces[0]].acoustic.transmission);
+    try testing.expectEqualSlices(f32, &.{ 0.2, 0.1, 0.05 }, &geometry.surfaces[surfaces[1]].acoustic.transmission);
+    try testing.expectEqualSlices(f32, &.{ 1, 1, 0.8 }, &geometry.surfaces[surfaces[2]].acoustic.transmission);
+    try testing.expect(geometry.surfaces[surfaces[0]].closed);
+    try testing.expect(!geometry.surfaces[surfaces[3]].closed);
+    try testing.expectEqualSlices(f32, &.{ 0.4, 0.2, 0.1 }, &geometry.surfaces[surfaces[3]].acoustic.transmission);
+}
+
+test "walls of nearly the same thickness share a surface" {
+    const map: format.Map = .{
+        .materials = &.{.{}},
+        .collision_vertices = &.{ .zero, .{ .x = 1, .y = 0, .z = 0 }, .{ .x = 0, .y = 1, .z = 0 } },
+        .collision_triangles = &.{ .{ 0, 1, 2 }, .{ 0, 2, 1 } },
+        .collision_materials = &.{ 0, 0 },
+        .collision_thickness = &.{ 0.2, 0.2001 },
+    };
+    const geometry: *Geometry = try .create(testing.allocator, map);
+    defer geometry.destroy();
+    try testing.expectEqual(1, geometry.surfaces.len);
 }
 
 test "a body's triangles take their surface's material and its pose starts at the mover's" {
@@ -131,6 +207,9 @@ test "a body's triangles take their surface's material and its pose starts at th
     };
     const geometry: *Geometry = try .create(testing.allocator, map);
     defer geometry.destroy();
-    try testing.expectEqualSlices(u32, &.{ 1, 1, 0 }, geometry.bodies[0].materials);
+    const surfaces = geometry.bodies[0].surfaces;
+    try testing.expectEqual(0.25, geometry.surfaces[surfaces[0]].acoustic.scattering);
+    try testing.expectEqual(surfaces[0], surfaces[1]);
+    try testing.expectEqual(0.5, geometry.surfaces[surfaces[2]].acoustic.scattering);
     try testing.expectEqual(start, geometry.body_poses[0]);
 }

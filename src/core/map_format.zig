@@ -18,7 +18,7 @@ const Pose = math.Pose;
 pub const magic = "AGMP".*;
 
 /// Bumped whenever the layout changes; `decode` refuses any other version.
-pub const version: u16 = 7;
+pub const version: u16 = 8;
 
 /// File extension of packed maps.
 pub const extension = ".agmap";
@@ -188,6 +188,9 @@ pub const Map = struct {
     /// What each of `collision_triangles` is made of, as an index into
     /// `materials` or `none`; empty when none of them say.
     collision_materials: []const u32 = &.{},
+    /// How far each of `collision_triangles` is through its solid, m, with 0
+    /// when it has no far side; empty when unmeasured.
+    collision_thickness: []const f32 = &.{},
     entities: []const Entity = &.{},
     lights: []const Light = &.{},
     /// None, or one grid for `probes`.
@@ -199,6 +202,8 @@ pub const Map = struct {
     mover_surfaces: []const Surface = &.{},
     mover_collision_vertices: []const Vec3 = &.{},
     mover_collision_triangles: []const [3]u32 = &.{},
+    /// Like `collision_thickness`, for `mover_collision_triangles`.
+    mover_collision_thickness: []const f32 = &.{},
 
     /// Frees every slice; only for maps whose slices all came from `allocator`.
     pub fn deinit(map: *Map, allocator: std.mem.Allocator) void {
@@ -250,6 +255,8 @@ pub fn validate(map: Map) bool {
     }
     if (map.collision_materials.len != 0 and map.collision_materials.len != map.collision_triangles.len) return false;
     for (map.collision_materials) |material| if (!optionalInRange(material, map.materials.len)) return false;
+    if (map.collision_thickness.len != 0 and map.collision_thickness.len != map.collision_triangles.len) return false;
+    if (map.mover_collision_thickness.len != 0 and map.mover_collision_thickness.len != map.mover_collision_triangles.len) return false;
     for (map.entities) |entity| {
         if (!strInRange(map, entity.class) or !strInRange(map, entity.properties)) return false;
     }
@@ -315,6 +322,7 @@ const sample: Map = .{
     },
     .collision_triangles = &.{ .{ 0, 2, 1 }, .{ 0, 3, 2 } },
     .collision_materials = &.{ 0, none },
+    .collision_thickness = &.{ 1, 0 },
     .entities = &.{.{
         .class = .{ .offset = 26, .len = 12 },
         .position = .{ .x = 0, .y = 0, .z = 0.5 },
@@ -478,12 +486,16 @@ test "out-of-range map references are invalid" {
     map = sample;
     map.collision_triangles = &.{.{ 0, 4, 1 }};
     map.collision_materials = &.{};
+    map.collision_thickness = &.{};
     try expectInvalid(map);
     map = sample;
     map.collision_materials = &.{0};
     try expectInvalid(map);
     map = sample;
     map.collision_materials = &.{ 0, 1 };
+    try expectInvalid(map);
+    map = sample;
+    map.collision_thickness = &.{1};
     try expectInvalid(map);
     map = sample;
     map.entities = &.{.{ .class = .{ .offset = std.math.maxInt(u32), .len = 1 }, .position = .{ .x = 0, .y = 0, .z = 0 } }};
