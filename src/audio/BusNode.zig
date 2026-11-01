@@ -28,6 +28,8 @@ chain: Chain,
 level: f32 = 0,
 ducking_depth: std.atomic.Value(f32) = .init(0),
 limiter_ceiling: std.atomic.Value(f32) = .init(1),
+/// Off, the limiter is skipped along with its delay.
+limiter_enabled: std.atomic.Value(bool) = .init(true),
 
 const vtable: zaudio.Node.VTable = .{
     .onProcess = onProcess,
@@ -74,7 +76,13 @@ pub fn process(bus: *BusNode, frames: []f32) void {
     if (bus.chain.compressor) |*compressor| compressor.process(frames);
     bus.level = peak(frames);
     if (bus.chain.ducker) |*ducker| ducker.process(frames, bus.keyLevel(), bus.ducking_depth.load(.monotonic));
-    if (bus.chain.limiter) |*limiter| limiter.process(frames, bus.limiter_ceiling.load(.monotonic));
+    if (bus.chain.limiter) |*limiter| {
+        if (bus.limiter_enabled.load(.monotonic)) {
+            limiter.process(frames, bus.limiter_ceiling.load(.monotonic));
+        } else {
+            limiter.reset();
+        }
+    }
 }
 
 /// How loud the buses this one makes way for were last block. A bus can run
@@ -121,6 +129,15 @@ test "a bus reports its level before ducking, so two buses cannot duck each othe
     var frames: [960]f32 = @splat(0.5);
     bus.process(&frames);
     try testing.expectEqual(0.5, bus.level);
+}
+
+test "a bus with its limiter off passes sound through with no delay" {
+    var bus = headless(.{ .limiter = .init(.{}, 48000) });
+    bus.limiter_enabled.store(false, .monotonic);
+    var frames: [8]f32 = .{ 1.5, -1.5, 0, 0, 0, 0, 0, 0 };
+    bus.process(&frames);
+    try testing.expectEqual(1.5, frames[0]);
+    try testing.expectEqual(-1.5, frames[1]);
 }
 
 test "a bus runs its limiter last, at the ceiling it was given" {

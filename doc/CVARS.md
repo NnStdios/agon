@@ -169,9 +169,10 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `audio_volume_music` | 1 | Volume of music, 0 to 1, before `audio_volume` |
 | `audio_volume_voice` | 1 | Volume of speech, 0 to 1, before `audio_volume` |
 | `audio_volume_ui` | 1 | Volume of menu sounds, 0 to 1, before `audio_volume` |
-| `audio_limiter_ceiling` | 0.97 | Highest level sent to the speakers, 0 to 1, before `audio_volume` |
+| `audio_limiter` | false | Catch peaks before they clip, adding 1 ms of delay; off, a mix past full scale clips |
+| `audio_limiter_ceiling` | 0.97 | Highest level `audio_limiter` lets through, 0 to 1, before `audio_volume` |
 | `audio_ducking_depth` | 0.5 | How far music and effects turn down for louder sounds, 0 (off) to 1 (silent) |
-| `audio_period_frames` | 256 | Frames in each block of audio, 64 to 4096, lower for less delay; applies on restart |
+| `audio_period_frames` | 128 | Frames in each block of audio, 64 to 4096, lower for less delay; applies on restart |
 | `console_log_level` | 1 | Lowest log level the console shows: 0 debug, 1 info, 2 warn, 3 error |
 
 ## Commands
@@ -192,7 +193,7 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `audio_play_here <path>` | Loop a sound at the camera's position until `audio_stop`, to walk around it |
 | `audio_play_orbit <path>` | Loop a sound circling the camera until `audio_stop`, to hear it pan |
 | `audio_stop` | Stop every sound playing |
-| `audio_stats` | Log block size, voices, and what the mix has cost since the last call |
+| `audio_stats` | Log block size, voices heard and silent, mix cost, slowest block, and late blocks since the last call |
 | `+move_forward` `+move_back` | Move forward or back while held |
 | `+move_left` `+move_right` | Strafe while held |
 | `+jump` | Jump; a mouse-wheel bind gives one press per notch |

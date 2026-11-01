@@ -21,6 +21,9 @@ attack: f32,
 release: f32,
 gain: f32 = 1,
 
+/// Close enough to the target to stop processing: about -80 dB.
+const settled_distance = 1e-4;
+
 pub fn init(params: Params, sample_rate: f32) Ducker {
     return .{
         .key_threshold = params.key_threshold,
@@ -33,6 +36,7 @@ pub fn init(params: Params, sample_rate: f32) Ducker {
 /// `key_level`, the peak of the sound to make way for, passes the threshold.
 pub fn process(ducker: *Ducker, frames: []f32, key_level: f32, depth: f32) void {
     const target = if (key_level > ducker.key_threshold) 1 - depth else 1;
+    if (target == 1 and ducker.gain == 1) return;
     const speed = if (target < ducker.gain) ducker.attack else ducker.release;
     var frame: usize = 0;
     while (frame + 1 < frames.len) : (frame += 2) {
@@ -40,6 +44,7 @@ pub fn process(ducker: *Ducker, frames: []f32, key_level: f32, depth: f32) void 
         frames[frame] *= ducker.gain;
         frames[frame + 1] *= ducker.gain;
     }
+    if (@abs(target - ducker.gain) < settled_distance) ducker.gain = target;
 }
 
 const testing = std.testing;

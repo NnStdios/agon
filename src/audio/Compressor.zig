@@ -17,19 +17,26 @@ pub const Params = struct {
 };
 
 const inaudible_reduction_db = 1e-3;
+/// Frames between gain updates, ramped in between: the logarithms cost far too
+/// much per sample, and 0.33 ms is well inside the fastest attack.
+const control_frames = 16;
 
 threshold_db: f32,
+threshold_linear: f32,
 slope: f32,
 attack: f32,
 release: f32,
 reduction_db: f32 = 0,
+gain: f32 = 1,
 
 pub fn init(params: Params, sample_rate: f32) Compressor {
+    const control_rate = sample_rate / control_frames;
     return .{
         .threshold_db = params.threshold_db,
+        .threshold_linear = std.math.pow(f32, 10, params.threshold_db / 20),
         .slope = 1 - 1 / params.ratio,
-        .attack = onePole(params.attack_ms, sample_rate),
-        .release = onePole(params.release_ms, sample_rate),
+        .attack = onePole(params.attack_ms, control_rate),
+        .release = onePole(params.release_ms, control_rate),
     };
 }
 
@@ -40,19 +47,34 @@ pub fn onePole(time_ms: f32, sample_rate: f32) f32 {
 
 /// Applies the reduction in place to interleaved stereo `frames`.
 pub fn process(compressor: *Compressor, frames: []f32) void {
-    var frame: usize = 0;
-    while (frame + 1 < frames.len) : (frame += 2) {
-        const target = compressor.targetReduction(@max(@abs(frames[frame]), @abs(frames[frame + 1])));
-        const speed = if (target > compressor.reduction_db) compressor.attack else compressor.release;
-        compressor.reduction_db += (target - compressor.reduction_db) * speed;
-        if (compressor.reduction_db < inaudible_reduction_db) {
-            compressor.reduction_db = 0;
-            continue;
-        }
-        const gain = std.math.pow(f32, 10, -compressor.reduction_db / 20);
-        frames[frame] *= gain;
-        frames[frame + 1] *= gain;
+    var rest = frames;
+    while (rest.len > 0) {
+        const count = @min(rest.len, control_frames * 2);
+        compressor.processChunk(rest[0..count]);
+        rest = rest[count..];
     }
+}
+
+fn processChunk(compressor: *Compressor, chunk: []f32) void {
+    var peak: f32 = 0;
+    for (chunk) |sample| peak = @max(peak, @abs(sample));
+    if (peak <= compressor.threshold_linear and compressor.reduction_db == 0) return;
+
+    const target = compressor.targetReduction(peak);
+    const speed = if (target > compressor.reduction_db) compressor.attack else compressor.release;
+    compressor.reduction_db += (target - compressor.reduction_db) * speed;
+    if (compressor.reduction_db < inaudible_reduction_db) compressor.reduction_db = 0;
+
+    const gain = if (compressor.reduction_db == 0) 1 else std.math.pow(f32, 10, -compressor.reduction_db / 20);
+    const frame_count: f32 = @floatFromInt(chunk.len / 2);
+    const step = (gain - compressor.gain) / frame_count;
+    var frame: usize = 0;
+    while (frame + 1 < chunk.len) : (frame += 2) {
+        compressor.gain += step;
+        chunk[frame] *= compressor.gain;
+        chunk[frame + 1] *= compressor.gain;
+    }
+    compressor.gain = gain;
 }
 
 fn targetReduction(compressor: Compressor, peak: f32) f32 {

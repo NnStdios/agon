@@ -4,6 +4,9 @@
 /// Plays sounds from the VFS without ever blocking the caller.
 pub const Audio = @import("Audio.zig");
 
+/// A lower-latency way out for finished sound, wired in by the client.
+pub const NativeOutput = @import("NativeOutput.zig");
+
 test {
     _ = @import("Audio.zig");
     _ = @import("BusNode.zig");

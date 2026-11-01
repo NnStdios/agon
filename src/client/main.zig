@@ -1,5 +1,6 @@
 /// Client entry point: the only place allowed to wire every engine layer.
 const std = @import("std");
+const builtin = @import("builtin");
 const core = @import("core");
 const platform = @import("platform");
 const renderer = @import("renderer");
@@ -229,6 +230,9 @@ pub fn main(init: std.process.Init) u8 {
     var module_loader: ModuleLoader = undefined;
     module_loader.init(gpa, io, module_folders.items, &vfs) catch return outOfMemory();
     defer module_loader.deinit();
+    var audio_output: platform.AudioOutput = .{};
+    // Windows stays on miniaudio, whose WASAPI path can already ask for short periods.
+    if (builtin.os.tag == .linux) sound.useNativeOutput(nativeOutput(&audio_output));
     sound.start() catch |err| core.log.warn(.client, "no sound: cannot start the audio thread: {t}", .{err});
     // After `module_loader`, whose mounts its worker reads.
     defer sound.deinit();
@@ -538,6 +542,20 @@ fn mountGameAndUserData(
     const dir = user_data orelse return;
     user_source.* = .{ .io = io, .dir = dir, .writable = true };
     try vfs.mount(user_config.mount_point, user_source.source());
+}
+
+fn nativeOutput(output: *platform.AudioOutput) audio.NativeOutput {
+    return .{ .ctx = output, .open = openAudioOutput, .close = closeAudioOutput };
+}
+
+fn openAudioOutput(ctx: *anyopaque, format: audio.NativeOutput.Format, render: audio.NativeOutput.Render, render_ctx: *anyopaque) audio.NativeOutput.OpenError!void {
+    const output: *platform.AudioOutput = @ptrCast(@alignCast(ctx));
+    try output.open(.{ .channels = format.channels, .sample_rate = format.sample_rate, .period_frames = format.period_frames }, render, render_ctx);
+}
+
+fn closeAudioOutput(ctx: *anyopaque) void {
+    const output: *platform.AudioOutput = @ptrCast(@alignCast(ctx));
+    output.close();
 }
 
 /// Saves the settings to the user data folder; a failure is logged and the old file kept.

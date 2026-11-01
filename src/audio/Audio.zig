@@ -16,6 +16,7 @@ pub const Volumes = Mixer.Volumes;
 pub const Dynamics = Mixer.Dynamics;
 pub const Priority = Mixer.Priority;
 pub const VoiceId = Mixer.VoiceId;
+pub const NativeOutput = @import("NativeOutput.zig");
 
 /// Call from one thread (the main thread). Free with `deinit`, before
 /// anything mounted in `vfs` goes away.
@@ -24,6 +25,7 @@ pub const Audio = @This();
 /// Calls waiting at once; a call past this is dropped (logged). Far past any
 /// frame's worth, unless the worker is busy decoding.
 const commands_max = 256;
+const voice_update_interval_ns = 50 * std.time.ns_per_ms;
 /// Voices moved at once between worker wakeups; a move past this is dropped.
 /// The next frame's move replaces it, so none is lost for long.
 const moves_max = Mixer.voices_max * 2;
@@ -44,13 +46,14 @@ const Command = union(enum) {
     listener: Listener,
     move: Move,
     log_stats,
+    update_voices,
     quit,
 
     fn deinit(command: Command, gpa: std.mem.Allocator) void {
         switch (command) {
             .play => |play_command| gpa.free(play_command.path),
             .preload => |path| gpa.free(path),
-            .stop_all, .volumes, .dynamics, .listener, .move, .log_stats, .quit => {},
+            .stop_all, .volumes, .dynamics, .listener, .move, .log_stats, .update_voices, .quit => {},
         }
     }
 };
@@ -68,6 +71,10 @@ cvars: ?*const core.CvarRegistry = null,
 /// What the cvars last asked for.
 volumes: Volumes = .{},
 dynamics: Dynamics = .{},
+/// Set by `useNativeOutput`.
+native_output: ?NativeOutput = null,
+/// When the worker last reviewed which sounds are heard.
+voices_updated: ?std.Io.Timestamp = null,
 /// Taken from `audio_period_frames` by `start`.
 period_frames: u32 = Mixer.default_period_frames,
 /// The last id `play` handed out.
@@ -78,6 +85,8 @@ orbit: ?struct { id: VoiceId, started: std.Io.Timestamp } = null,
 listener: Listener = .{},
 /// `listener` has moved since the worker last took it.
 listener_moved: bool = false,
+/// The worker should review which sounds are heard.
+voices_due: bool = false,
 /// Newest position per voice, under `mutex`, so a slow load cannot build up
 /// a backlog of old ones.
 moves: [moves_max]Move = undefined,
@@ -102,6 +111,12 @@ pub fn deinit(audio: *Audio) void {
 }
 
 /// Starts the worker; `audio` must not move until `deinit`. Call at most once.
+/// Sends finished sound through `output`, falling back to miniaudio's device
+/// when it fails to open. Call before `start`.
+pub fn useNativeOutput(audio: *Audio, output: NativeOutput) void {
+    audio.native_output = output;
+}
+
 pub fn start(audio: *Audio) std.Thread.SpawnError!void {
     if (audio.cvars) |cvars| audio.period_frames = @intCast((cvars.get("audio_period_frames") orelse unreachable).value.integer); // registered by registerCvars
     audio.worker = try std.Thread.spawn(.{}, run, .{audio});
@@ -155,11 +170,25 @@ pub fn stopAll(audio: *Audio) void {
 /// queued call, so a slow load cannot build up a backlog of old positions.
 pub fn setListener(audio: *Audio, listener: Listener) void {
     audio.moveOrbit(listener);
+    audio.requestVoiceUpdate();
     if (std.meta.eql(listener, audio.listener)) return;
     audio.mutex.lockUncancelable(audio.io);
     defer audio.mutex.unlock(audio.io);
     audio.listener = listener;
     audio.listener_moved = true;
+    audio.commands_ready.signal(audio.io);
+}
+
+/// Runs off the frame loop, as the worker sleeps until told otherwise.
+fn requestVoiceUpdate(audio: *Audio) void {
+    const now = std.Io.Timestamp.now(audio.io, .awake);
+    const last = audio.voices_updated orelse now;
+    if (audio.voices_updated == null) audio.voices_updated = now;
+    if (last.durationTo(now).toNanoseconds() < voice_update_interval_ns) return;
+    audio.voices_updated = now;
+    audio.mutex.lockUncancelable(audio.io);
+    defer audio.mutex.unlock(audio.io);
+    audio.voices_due = true;
     audio.commands_ready.signal(audio.io);
 }
 
@@ -191,8 +220,14 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         });
     }
     _ = try cvars.register(.{
+        .name = "audio_limiter",
+        .description = "Catch peaks before they clip, adding 1 ms of delay",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = false },
+    });
+    _ = try cvars.register(.{
         .name = "audio_limiter_ceiling",
-        .description = "Highest level sent to the speakers, 0 to 1",
+        .description = "Highest level audio_limiter lets through, 0 to 1",
         .flags = .initOne(.client),
         .default = .{ .floating = Dynamics.limiter_ceiling_default },
         .min = 0.1,
@@ -229,7 +264,7 @@ pub fn registerCommands(audio: *Audio, commands: *core.CommandRegistry) core.Com
     try commands.register(.{ .name = "audio_stats", .description = "log block size, voices, and what the mix has cost since the last call", .handler = cmdStats, .ctx = audio });
 }
 
-const live_cvars = [_][]const u8{ "audio_volume", "audio_volume_effects", "audio_volume_music", "audio_volume_voice", "audio_volume_ui", "audio_limiter_ceiling", "audio_ducking_depth" };
+const live_cvars = [_][]const u8{ "audio_volume", "audio_volume_effects", "audio_volume_music", "audio_volume_voice", "audio_volume_ui", "audio_limiter", "audio_limiter_ceiling", "audio_ducking_depth" };
 
 /// Follows the sound cvars from now on; `audio` must outlive `cvars`' last
 /// change. Each change queues as it happens, so a sound played after setting
@@ -263,6 +298,7 @@ fn syncVolumes(audio: *Audio, cvars: *const core.CvarRegistry) void {
 
 fn syncDynamics(audio: *Audio, cvars: *const core.CvarRegistry) void {
     const dynamics: Dynamics = .{
+        .limiter = (cvars.get("audio_limiter") orelse unreachable).value.boolean, // registered by registerCvars
         .limiter_ceiling = volumeCvar(cvars, "audio_limiter_ceiling"),
         .ducking_depth = volumeCvar(cvars, "audio_ducking_depth"),
     };
@@ -303,6 +339,10 @@ fn take(audio: *Audio) Command {
     audio.mutex.lockUncancelable(audio.io);
     defer audio.mutex.unlock(audio.io);
     while (true) {
+        if (audio.voices_due) {
+            audio.voices_due = false;
+            return .update_voices;
+        }
         if (audio.listener_moved) {
             audio.listener_moved = false;
             return .{ .listener = audio.listener };
@@ -330,7 +370,7 @@ fn takeMove(audio: *Audio) ?Move {
 }
 
 fn run(audio: *Audio) void {
-    var mixer: ?Mixer = Mixer.init(audio.gpa, audio.vfs, .{ .period_frames = audio.period_frames }) catch |err| blk: {
+    var mixer: ?Mixer = Mixer.init(audio.gpa, audio.vfs, .{ .native = audio.native_output, .period_frames = audio.period_frames }) catch |err| blk: {
         log.warn(.audio, "no sound: cannot start the audio device: {t}", .{err});
         break :blk null;
     };
@@ -349,6 +389,7 @@ fn run(audio: *Audio) void {
             .listener => |listener| target.setListener(listener),
             .move => |move| target.moveVoice(move.id, move.emitter),
             .log_stats => target.logStats(),
+            .update_voices => target.updateVoices(),
             .quit => unreachable, // returned above
         }
     }

@@ -1,5 +1,5 @@
-//! The last thing before the speakers: looks a moment ahead and turns peaks
-//! down just in time, so nothing ever passes the ceiling.
+//! The last thing before the speakers, when wanted: looks a moment ahead and
+//! turns peaks down just in time, so nothing ever passes the ceiling.
 
 const std = @import("std");
 const Compressor = @import("Compressor.zig");
@@ -8,7 +8,7 @@ const Compressor = @import("Compressor.zig");
 /// `process` from one thread.
 const Limiter = @This();
 
-/// 1 ms at 48 kHz: short enough not to feel, long enough not to crackle.
+/// 1 ms at 48 kHz, the shortest that does not crackle on sharp peaks.
 pub const lookahead_frames = 48;
 
 pub const Params = struct {
@@ -16,15 +16,29 @@ pub const Params = struct {
     release_ms: f32 = 100,
 };
 
+/// A required gain, and the frame it leaves the lookahead window.
+const Requirement = struct { gain: f32, expires: u32 };
+
 release: f32,
 next: usize = 0,
 envelope: f32 = 1,
-required: [lookahead_frames]f32 = @splat(1),
 smoothed: [lookahead_frames]f32 = @splat(1),
+smoothed_sum: f32 = lookahead_frames,
 delayed: [lookahead_frames * 2]f32 = @splat(0),
+/// Rising gains, oldest first: finding the lowest in the window is then one
+/// read per frame, where scanning cost 48.
+requirements: [lookahead_frames]Requirement = undefined,
+requirements_first: usize = 0,
+requirements_len: usize = 0,
+clock: u32 = 0,
 
 pub fn init(params: Params, sample_rate: f32) Limiter {
     return .{ .release = Compressor.onePole(params.release_ms, sample_rate) };
+}
+
+/// Drops any delayed sound and gain reduction, so it starts as new.
+pub fn reset(limiter: *Limiter) void {
+    limiter.* = .{ .release = limiter.release };
 }
 
 /// Limits interleaved stereo `frames` in place to `ceiling`, a linear gain.
@@ -34,16 +48,12 @@ pub fn process(limiter: *Limiter, frames: []f32, ceiling: f32) void {
         const left = frames[frame];
         const right = frames[frame + 1];
         const peak = @max(@abs(left), @abs(right));
-        limiter.required[limiter.next] = if (peak > ceiling) ceiling / peak else 1;
+        const lowest = limiter.lowestRequired(if (peak > ceiling) ceiling / peak else 1);
 
         // Every gain averaged below took the delayed frame's own requirement
         // into its minimum, so the average can never let that frame through.
-        const lowest = std.mem.min(f32, &limiter.required);
         limiter.envelope = @min(lowest, limiter.envelope + (1 - limiter.envelope) * limiter.release);
-        limiter.smoothed[limiter.next] = limiter.envelope;
-        var sum: f32 = 0;
-        for (limiter.smoothed) |gain| sum += gain;
-        const gain = sum / lookahead_frames;
+        const gain = limiter.averageGain();
 
         limiter.delayed[limiter.next * 2] = left;
         limiter.delayed[limiter.next * 2 + 1] = right;
@@ -51,6 +61,37 @@ pub fn process(limiter: *Limiter, frames: []f32, ceiling: f32) void {
         frames[frame] = std.math.clamp(limiter.delayed[limiter.next * 2] * gain, -ceiling, ceiling);
         frames[frame + 1] = std.math.clamp(limiter.delayed[limiter.next * 2 + 1] * gain, -ceiling, ceiling);
     }
+}
+
+/// Adds this frame's requirement to the window; returns the window's lowest.
+fn lowestRequired(limiter: *Limiter, gain: f32) f32 {
+    while (limiter.requirements_len > 0) {
+        const last = (limiter.requirements_first + limiter.requirements_len - 1) % lookahead_frames;
+        if (limiter.requirements[last].gain < gain) break;
+        limiter.requirements_len -= 1;
+    }
+    const slot = (limiter.requirements_first + limiter.requirements_len) % lookahead_frames;
+    limiter.requirements[slot] = .{ .gain = gain, .expires = limiter.clock +% lookahead_frames };
+    limiter.requirements_len += 1;
+    limiter.clock +%= 1;
+    const oldest = limiter.requirements[limiter.requirements_first];
+    if (oldest.expires == limiter.clock) {
+        limiter.requirements_first = (limiter.requirements_first + 1) % lookahead_frames;
+        limiter.requirements_len -= 1;
+        return limiter.requirements[limiter.requirements_first].gain;
+    }
+    return oldest.gain;
+}
+
+fn averageGain(limiter: *Limiter) f32 {
+    limiter.smoothed_sum += limiter.envelope - limiter.smoothed[limiter.next];
+    limiter.smoothed[limiter.next] = limiter.envelope;
+    // Adding and subtracting drifts, and a drifted gain could pass the ceiling.
+    if (limiter.next == 0) {
+        limiter.smoothed_sum = 0;
+        for (limiter.smoothed) |gain| limiter.smoothed_sum += gain;
+    }
+    return limiter.smoothed_sum / lookahead_frames;
 }
 
 const testing = std.testing;

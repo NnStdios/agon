@@ -608,6 +608,7 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
   - Do: an output mode cvar: binaural for headphones, or plain panning for speakers, where HRTF is wrong.
   - Do: always build Steam Audio with ReleaseFast and no sanitizers, even in a Debug build: Debug runs it about 30 times slower, and UBSan stops on its code. Apply the fixes listed under Steam Audio in `UPSTREAM.md`.
   - Do: use nearest HRTF interpolation by default and bilinear only for the most important voices; bilinear costs about 4 times as much. Load SOFA files on the worker thread, as they took up to 1.2 s here, and create effects there too, as creating one allocates.
+  - Do: keep `audio_stats` at 0 late blocks with HRTF running at the 128-frame default, and set `no_pitch` per voice only while nothing needs pitch; the mix took 2.5% of real time with 64 voices before this step.
   - Done when: a sound circling the listener is clearly placed front, back, above, and below on headphones, and turning stays within the 8B.1 budget.
 
 - [ ] **8B.4 Acoustic materials and occlusion** `PLAN FIRST`

@@ -10,6 +10,7 @@ const Ducker = @import("Ducker.zig");
 const Emitter = @import("Emitter.zig");
 const Limiter = @import("Limiter.zig");
 const Listener = @import("Listener.zig");
+const NativeOutput = @import("NativeOutput.zig");
 const Sound = @import("Sound.zig");
 
 const log = core.log;
@@ -46,6 +47,9 @@ pub const Volumes = struct {
 
 /// Settings of the mix's dynamics, which can change while it plays.
 pub const Dynamics = struct {
+    /// Keep the master bus under the ceiling, at the cost of the limiter's
+    /// 1 ms of delay. Off, a mix past full scale clips at the device.
+    limiter: bool = false,
     /// Highest level let out of the master bus, linear, 0 to 1.
     limiter_ceiling: f32 = limiter_ceiling_default,
     /// How far a bus turns down for the one it makes way for, 0 to 1.
@@ -71,6 +75,8 @@ pub const VoiceId = u32;
 /// How to start the mixer.
 pub const Config = struct {
     output: Output = .system,
+    /// Tried first on `Output.system`, before miniaudio's own device.
+    native: ?NativeOutput = null,
     /// Frames in every block the mix runs on, whatever the device delivers.
     period_frames: u32 = default_period_frames,
 };
@@ -86,12 +92,24 @@ pub const PlayOptions = struct {
     emitter: ?Emitter = null,
 };
 
-const Voice = struct {
+/// A sound in play, heard or not. Plain data: all it takes to start hearing
+/// it again from wherever it has reached by then.
+const Track = struct {
     id: VoiceId,
     sequence: u64,
     priority: Priority,
+    channel: Channel,
+    loop: bool,
     emitter: ?Emitter,
-    /// Replaced by a newer sound, and fading out until it can be freed.
+    source: *const Sound,
+    /// Mix time of its first frame.
+    started_frame: u64,
+};
+
+/// A track being heard.
+const Voice = struct {
+    track: Track,
+    /// Replaced by a track that matters more, and fading out until it can be freed.
     stopping: bool = false,
     sound: *zaudio.Sound,
     reader: Sound.Reader,
@@ -103,22 +121,37 @@ const Pump = struct {
     /// Since `logStats` last took them.
     busy_ns: std.atomic.Value(u64) = .init(0),
     busy_ns_peak: std.atomic.Value(u64) = .init(0),
+    /// Blocks that took longer to mix than they last, an audible dropout.
+    late_blocks: std.atomic.Value(u32) = .init(0),
     frames: std.atomic.Value(u64) = .init(0),
     callback_frames: std.atomic.Value(u32) = .init(0),
 };
 
-/// Sounds audible at once. Past this, `Priority` decides who plays.
+/// Sounds heard at once. Past this, `Priority` and loudness decide which are
+/// heard; the others carry on silently and come back when they matter again.
 pub const voices_max = 64;
+/// Sounds carrying on silently; past this the least important are forgotten.
+pub const virtual_voices_max = 512;
 /// Replaced sounds still fading out at once; past this they cut off at once.
 const fading_voices_max = 16;
 /// Long enough to hide the cut, 5 ms, and short enough to keep voices free.
-const steal_fade_frames = 240;
+const fade_frames = 240;
+/// Tracks brought back per `updateVoices`, so a crowd arriving costs no spike.
+const promotions_per_update_max = 4;
+/// How much louder a silent track must be than the one it replaces: without
+/// a margin, two sounds at about the same level would keep swapping.
+const swap_gain_ratio = 1.5;
 
-pub const default_period_frames = 256;
+/// The shortest block that plays without gaps through SDL's PipeWire path:
+/// 64 runs fine here on the CPU side, but dropped about one block in 8 s.
+pub const default_period_frames = 128;
 
 const mix_channels = 2;
-const mix_sample_rate = 48000;
+const mix_sample_rate = Sound.sample_rate;
 const mix_sample_rate_float: f32 = mix_sample_rate;
+/// No voice changes pitch, and sounds are already at the mix rate: skipping
+/// the pitch path takes out the mix's single largest cost.
+const sound_flags: zaudio.Sound.Flags = .{ .no_pitch = true, .no_spatialization = true };
 
 gpa: std.mem.Allocator,
 vfs: *core.Vfs,
@@ -128,6 +161,8 @@ buses: std.EnumArray(Channel, *BusNode),
 master: *BusNode,
 /// Null on `Output.none`, or until the device is up.
 device: ?*zaudio.Device = null,
+/// Set instead of `device` once it has opened.
+native: ?NativeOutput = null,
 pump: ?*Pump = null,
 listener: Listener = .{},
 /// Counts sounds started, to tell oldest from newest.
@@ -135,6 +170,8 @@ next_sequence: u64 = 0,
 /// Keys are the sound paths given to `load`, owned here.
 sounds: std.StringHashMapUnmanaged(*Sound) = .empty,
 voices: std.ArrayList(Voice) = .empty,
+/// Tracks carrying on silently.
+virtual: std.ArrayList(Track) = .empty,
 
 /// Starts the engine on `config.output`, reading sounds from `vfs`. Slow: opens the device.
 pub fn init(gpa: std.mem.Allocator, vfs: *core.Vfs, config: Config) (std.mem.Allocator.Error || zaudio.Error)!Mixer {
@@ -160,9 +197,11 @@ pub fn init(gpa: std.mem.Allocator, vfs: *core.Vfs, config: Config) (std.mem.All
     };
     try mixer.voices.ensureTotalCapacity(gpa, voices_max + fading_voices_max);
     errdefer mixer.voices.deinit(gpa);
+    try mixer.virtual.ensureTotalCapacity(gpa, virtual_voices_max);
+    errdefer mixer.virtual.deinit(gpa);
     try mixer.createBuses();
     errdefer mixer.destroyBuses();
-    if (config.output == .system) try mixer.startDevice(config.period_frames);
+    if (config.output == .system) try mixer.startOutput(config);
     return mixer;
 }
 
@@ -183,7 +222,7 @@ fn createBuses(mixer: *Mixer) (std.mem.Allocator.Error || zaudio.Error)!void {
         const bus: *BusNode = try .create(mixer.gpa, graph, chain(channel));
         errdefer bus.destroy();
         try bus.node.attachOutputBus(0, mixer.master.node, 0);
-        const group = try mixer.engine.createSoundGroup(.{ .no_spatialization = true }, null);
+        const group = try mixer.engine.createSoundGroup(sound_flags, null);
         errdefer group.destroy();
         try group.asNodeMut().attachOutputBus(0, bus.node, 0);
         mixer.buses.set(channel, bus);
@@ -213,10 +252,23 @@ fn destroyBuses(mixer: *Mixer) void {
     mixer.master.destroy();
 }
 
-fn startDevice(mixer: *Mixer, period_frames: u32) (std.mem.Allocator.Error || zaudio.Error)!void {
+fn startOutput(mixer: *Mixer, config: Config) (std.mem.Allocator.Error || zaudio.Error)!void {
     const pump = try mixer.gpa.create(Pump);
     errdefer mixer.gpa.destroy(pump);
     pump.* = .{ .engine = mixer.engine };
+    mixer.pump = pump;
+    errdefer mixer.pump = null;
+    if (config.native) |native| {
+        const format: NativeOutput.Format = .{ .channels = mix_channels, .sample_rate = mix_sample_rate, .period_frames = config.period_frames };
+        if (native.open(native.ctx, format, renderBlock, pump)) {
+            mixer.native = native;
+            return;
+        } else |err| log.warn(.audio, "native output failed, using miniaudio's: {t}", .{err});
+    }
+    mixer.device = try startDevice(config.period_frames, pump);
+}
+
+fn startDevice(period_frames: u32, pump: *Pump) zaudio.Error!*zaudio.Device {
     var config: zaudio.Device.Config = .init(.playback);
     config.playback.format = .float32;
     config.playback.channels = mix_channels;
@@ -227,27 +279,34 @@ fn startDevice(mixer: *Mixer, period_frames: u32) (std.mem.Allocator.Error || za
     const device: *zaudio.Device = try .create(null, config);
     errdefer device.destroy();
     try device.start();
-    mixer.pump = pump;
-    mixer.device = device;
+    return device;
 }
 
 fn pumpBlock(device: *zaudio.Device, out: ?*anyopaque, _: ?*const anyopaque, frame_count: u32) callconv(.c) void {
-    const pump: *Pump = @ptrCast(@alignCast(device.getUserData().?)); // `startDevice` always sets it
     const samples: [*]f32 = @ptrCast(@alignCast(out.?)); // float32, as `startDevice` asks for
+    renderBlock(device.getUserData().?, samples[0 .. frame_count * mix_channels]); // `startDevice` always sets it
+}
+
+fn renderBlock(ctx: *anyopaque, samples: []f32) void {
+    const pump: *Pump = @ptrCast(@alignCast(ctx));
+    const frame_count: u32 = @intCast(samples.len / mix_channels);
     const start = std.Io.Timestamp.now(std.Options.debug_io, .awake);
-    pump.engine.asNodeGraphMut().readPcmFrames(samples, frame_count, null) catch @memset(samples[0 .. frame_count * mix_channels], 0);
+    pump.engine.asNodeGraphMut().readPcmFrames(samples.ptr, frame_count, null) catch @memset(samples, 0);
     const busy: u64 = @intCast(start.durationTo(std.Io.Timestamp.now(std.Options.debug_io, .awake)).toNanoseconds());
     _ = pump.busy_ns.fetchAdd(busy, .monotonic);
     _ = pump.busy_ns_peak.fetchMax(busy, .monotonic);
     _ = pump.frames.fetchAdd(frame_count, .monotonic);
     pump.callback_frames.store(frame_count, .monotonic);
+    if (busy > @as(u64, frame_count) * std.time.ns_per_s / mix_sample_rate) _ = pump.late_blocks.fetchAdd(1, .monotonic);
 }
 
 pub fn deinit(mixer: *Mixer) void {
+    if (mixer.native) |native| native.close(native.ctx);
     if (mixer.device) |device| device.destroy();
     if (mixer.pump) |pump| mixer.gpa.destroy(pump);
     mixer.stopAll();
     mixer.voices.deinit(mixer.gpa);
+    mixer.virtual.deinit(mixer.gpa);
     var entries = mixer.sounds.iterator();
     while (entries.next()) |entry| {
         entry.value_ptr.*.deinit(mixer.gpa);
@@ -282,17 +341,54 @@ fn loadNew(mixer: *Mixer, path: []const u8) (Sound.LoadError || error{NotFound})
     return sound;
 }
 
-/// Starts the sound at `path` (as for `load`), named `id`. A sound missing, or
-/// outranked by every voice once `voices_max` is reached, plays nothing.
+/// Starts the sound at `path` (as for `load`), named `id`. Past `voices_max`
+/// the least important of it and the sounds playing carries on silently.
 pub fn play(mixer: *Mixer, id: VoiceId, path: []const u8, options: PlayOptions) void {
     mixer.freeFinishedVoices();
-    const sound = mixer.load(path) orelse return;
+    const source = mixer.load(path) orelse return;
+    const track: Track = .{
+        .id = id,
+        .sequence = mixer.next_sequence,
+        .priority = options.priority,
+        .channel = options.channel,
+        .loop = options.loop,
+        .emitter = if (options.channel == .ui) null else options.emitter,
+        .source = source,
+        .started_frame = mixer.now(),
+    };
+    mixer.next_sequence += 1;
     if (mixer.audibleVoices() >= voices_max) {
-        const victim = mixer.victimFor(options) orelse return;
-        mixer.stealVoice(victim);
+        const victim = mixer.lowestVoice();
+        if (!mixer.outranks(track, mixer.voices.items[victim].track)) return mixer.keepSilently(track);
+        mixer.silenceVoice(victim);
     }
-    mixer.startVoice(id, sound, options) catch |err| log.warn(.audio, "sound {s}: cannot play: {t}", .{ path, err });
+    mixer.hear(track);
 }
+
+/// Keeps what is heard matching what matters most, as sounds end and move.
+/// Call it regularly, about 20 times a second.
+pub fn updateVoices(mixer: *Mixer) void {
+    mixer.freeFinishedVoices();
+    mixer.forgetFinishedTracks();
+    for (0..promotions_per_update_max) |_| {
+        const best = mixer.highestTrack() orelse return;
+        const track = mixer.virtual.items[best];
+        if (mixer.audibleVoices() >= voices_max) {
+            const victim = mixer.lowestVoice();
+            if (!mixer.worthSwapping(track, mixer.voices.items[victim].track)) return;
+            _ = mixer.virtual.swapRemove(best);
+            mixer.silenceVoice(victim);
+        } else {
+            _ = mixer.virtual.swapRemove(best);
+        }
+        mixer.hear(track);
+    }
+}
+
+fn now(mixer: *const Mixer) u64 {
+    return ma_engine_get_time_in_pcm_frames(mixer.engine);
+}
+extern fn ma_engine_get_time_in_pcm_frames(engine: *const zaudio.Engine) u64;
 
 fn audibleVoices(mixer: *const Mixer) usize {
     var count: usize = 0;
@@ -306,41 +402,84 @@ fn gainHeard(mixer: *const Mixer, emitter: ?Emitter) f32 {
     return source.gainAt(source.position.sub(mixer.listener.position).length());
 }
 
-/// The voice a new sound replaces: the lowest priority, then the quietest,
-/// then the oldest. Null when the new sound ranks below all of them.
-fn victimFor(mixer: *const Mixer, options: PlayOptions) ?usize {
-    var victim: ?usize = null;
-    var victim_gain: f32 = 0;
-    for (mixer.voices.items, 0..) |voice, i| {
-        if (voice.stopping) continue;
-        const gain = mixer.gainHeard(voice.emitter);
-        if (victim) |current| {
-            const other = mixer.voices.items[current];
-            const rank = @backingInt(voice.priority);
-            const other_rank = @backingInt(other.priority);
-            const replaces = rank < other_rank or (rank == other_rank and (gain < victim_gain or (gain == victim_gain and voice.sequence < other.sequence)));
-            if (!replaces) continue;
-        }
-        victim = i;
-        victim_gain = gain;
-    }
-    const chosen = mixer.voices.items[victim orelse return null];
-    const new_rank = @backingInt(options.priority);
-    const chosen_rank = @backingInt(chosen.priority);
-    if (chosen_rank > new_rank) return null;
-    if (chosen_rank == new_rank and victim_gain > mixer.gainHeard(options.emitter)) return null;
-    return victim;
+/// Whether `a` should be heard ahead of `b`: priority, then loudness, then the
+/// newer one.
+fn outranks(mixer: *const Mixer, a: Track, b: Track) bool {
+    if (a.priority != b.priority) return @backingInt(a.priority) > @backingInt(b.priority);
+    const a_gain = mixer.gainHeard(a.emitter);
+    const b_gain = mixer.gainHeard(b.emitter);
+    if (a_gain != b_gain) return a_gain > b_gain;
+    return a.sequence > b.sequence;
 }
 
-fn stealVoice(mixer: *Mixer, index: usize) void {
+fn worthSwapping(mixer: *const Mixer, silent: Track, heard: Track) bool {
+    if (silent.priority != heard.priority) return @backingInt(silent.priority) > @backingInt(heard.priority);
+    return mixer.gainHeard(silent.emitter) > mixer.gainHeard(heard.emitter) * swap_gain_ratio;
+}
+
+/// The voice that matters least. Only call with one audible.
+fn lowestVoice(mixer: *const Mixer) usize {
+    var lowest: ?usize = null;
+    for (mixer.voices.items, 0..) |voice, i| {
+        if (voice.stopping) continue;
+        if (lowest == null or mixer.outranks(mixer.voices.items[lowest.?].track, voice.track)) lowest = i;
+    }
+    return lowest.?; // callers have `voices_max` audible
+}
+
+fn highestTrack(mixer: *const Mixer) ?usize {
+    var highest: ?usize = null;
+    for (mixer.virtual.items, 0..) |track, i| {
+        if (highest == null or mixer.outranks(track, mixer.virtual.items[highest.?])) highest = i;
+    }
+    return highest;
+}
+
+fn lowestTrack(mixer: *const Mixer) usize {
+    var lowest: usize = 0;
+    for (mixer.virtual.items, 0..) |track, i| {
+        if (mixer.outranks(mixer.virtual.items[lowest], track)) lowest = i;
+    }
+    return lowest;
+}
+
+fn hasEnded(mixer: *const Mixer, track: Track) bool {
+    if (track.loop) return false;
+    return mixer.now() - track.started_frame >= track.source.frames;
+}
+
+/// Frames into its sound that `track` has reached.
+fn position(mixer: *const Mixer, track: Track) u64 {
+    const elapsed = mixer.now() - track.started_frame;
+    if (!track.loop) return elapsed;
+    return if (track.source.frames == 0) 0 else elapsed % track.source.frames;
+}
+
+fn keepSilently(mixer: *Mixer, track: Track) void {
+    if (mixer.hasEnded(track)) return;
+    if (mixer.virtual.items.len == virtual_voices_max) {
+        const lowest = mixer.lowestTrack();
+        if (!mixer.outranks(track, mixer.virtual.items[lowest])) return;
+        _ = mixer.virtual.swapRemove(lowest);
+    }
+    mixer.virtual.appendAssumeCapacity(track);
+}
+
+fn forgetFinishedTracks(mixer: *Mixer) void {
+    var i = mixer.virtual.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (mixer.hasEnded(mixer.virtual.items[i])) _ = mixer.virtual.swapRemove(i);
+    }
+}
+
+/// Stops hearing a voice, and keeps its track going silently.
+fn silenceVoice(mixer: *Mixer, index: usize) void {
     const voice = &mixer.voices.items[index];
-    const faded = mixer.voices.items.len < mixer.voices.capacity;
-    if (faded) {
-        const result = ma_sound_stop_with_fade_in_pcm_frames(voice.sound, steal_fade_frames);
-        if (result == .success) {
-            voice.stopping = true;
-            return;
-        }
+    mixer.keepSilently(voice.track);
+    if (mixer.voices.items.len < mixer.voices.capacity and ma_sound_stop_with_fade_in_pcm_frames(voice.sound, fade_frames) == .success) {
+        voice.stopping = true;
+        return;
     }
     destroyVoice(mixer.gpa, voice.*);
     _ = mixer.voices.swapRemove(index);
@@ -348,26 +487,38 @@ fn stealVoice(mixer: *Mixer, index: usize) void {
 extern fn ma_sound_stop_with_fade_in_pcm_frames(sound: *zaudio.Sound, fade_frames: u64) zaudio.Result;
 extern fn ma_node_graph_get_processing_size_in_frames(graph: *const zaudio.NodeGraph) u32;
 
-fn startVoice(mixer: *Mixer, id: VoiceId, sound: *const Sound, options: PlayOptions) Sound.LoadError!void {
-    const reader = try sound.openReader(mixer.gpa);
-    errdefer reader.deinit(mixer.gpa);
-    const emitter = if (options.channel == .ui) null else options.emitter;
-    const voice = try mixer.engine.createSoundFromDataSource(reader.dataSource(), .{ .no_spatialization = emitter == null }, mixer.groups.get(options.channel));
-    errdefer voice.destroy();
-    voice.setLooping(options.loop);
-    if (emitter) |placed| place(voice, placed);
-    try voice.start();
-    mixer.voices.appendAssumeCapacity(.{ .id = id, .sequence = mixer.next_sequence, .priority = options.priority, .emitter = emitter, .sound = voice, .reader = reader });
-    mixer.next_sequence += 1;
+fn hear(mixer: *Mixer, track: Track) void {
+    mixer.startVoice(track) catch |err| log.warn(.audio, "cannot play a sound: {t}", .{err});
 }
 
-/// Moves a sound already playing. Ignored once it has ended or been replaced,
-/// and for one that started with no emitter, as it is not placed in the world.
+fn startVoice(mixer: *Mixer, track: Track) (Sound.LoadError || zaudio.Error)!void {
+    const reader = try track.source.openReader(mixer.gpa);
+    errdefer reader.deinit(mixer.gpa);
+    const reached = mixer.position(track);
+    if (reached > 0) try reader.dataSource().seekToPCMFrame(reached);
+    var flags = sound_flags;
+    flags.no_spatialization = track.emitter == null;
+    const voice = try mixer.engine.createSoundFromDataSource(reader.dataSource(), flags, mixer.groups.get(track.channel));
+    errdefer voice.destroy();
+    voice.setLooping(track.loop);
+    if (track.emitter) |placed| place(voice, placed);
+    if (reached > 0) voice.setFadeInPcmFrames(0, 1, fade_frames);
+    try voice.start();
+    mixer.voices.appendAssumeCapacity(.{ .track = track, .sound = voice, .reader = reader });
+}
+
+/// Moves a sound in play, heard or not. Ignored once it has ended, and for one
+/// that started with no emitter, as it is not placed in the world.
 pub fn moveVoice(mixer: *Mixer, id: VoiceId, emitter: Emitter) void {
     for (mixer.voices.items) |*voice| {
-        if (voice.id != id or voice.stopping or voice.emitter == null) continue;
+        if (voice.track.id != id or voice.stopping or voice.track.emitter == null) continue;
         place(voice.sound, emitter);
-        voice.emitter = emitter;
+        voice.track.emitter = emitter;
+        return;
+    }
+    for (mixer.virtual.items) |*track| {
+        if (track.id != id or track.emitter == null) continue;
+        track.emitter = emitter;
         return;
     }
 }
@@ -402,6 +553,7 @@ pub fn setListener(mixer: *Mixer, listener: Listener) void {
 pub fn stopAll(mixer: *Mixer) void {
     for (mixer.voices.items) |voice| destroyVoice(mixer.gpa, voice);
     mixer.voices.clearRetainingCapacity();
+    mixer.virtual.clearRetainingCapacity();
 }
 
 pub fn setVolumes(mixer: *Mixer, volumes: Volumes) void {
@@ -413,6 +565,7 @@ pub fn setVolumes(mixer: *Mixer, volumes: Volumes) void {
 }
 
 pub fn setDynamics(mixer: *Mixer, dynamics: Dynamics) void {
+    mixer.master.limiter_enabled.store(dynamics.limiter, .monotonic);
     mixer.master.limiter_ceiling.store(dynamics.limiter_ceiling, .monotonic);
     for (mixer.buses.values) |bus| bus.ducking_depth.store(dynamics.ducking_depth, .monotonic);
 }
@@ -425,12 +578,14 @@ pub fn logStats(mixer: *Mixer) void {
     const peak_ns = pump.busy_ns_peak.swap(0, .monotonic);
     const budget_ns = @as(f64, @floatFromInt(frames)) * 1e9 / mix_sample_rate;
     const percent = if (frames == 0) 0 else 100 * @as(f64, @floatFromInt(busy_ns)) / budget_ns;
-    log.info(.audio, "block {d} frames, device {d} frames, {d} voices, mix {d:.1}% of real time, slowest callback {d:.2} ms", .{
+    log.info(.audio, "block {d} frames, device {d} frames, {d} voices heard, {d} silent, mix {d:.1}% of real time, slowest block {d:.2} ms, {d} late", .{
         ma_node_graph_get_processing_size_in_frames(mixer.engine.asNodeGraph()),
         pump.callback_frames.load(.monotonic),
         mixer.audibleVoices(),
+        mixer.virtual.items.len,
         percent,
         @as(f64, @floatFromInt(peak_ns)) / 1e6,
+        pump.late_blocks.swap(0, .monotonic),
     });
 }
 
@@ -710,7 +865,14 @@ test "a sound on the ui channel is never placed in the world" {
 
 fn hasVoice(mixer: *const Mixer, id: VoiceId) bool {
     for (mixer.voices.items) |voice| {
-        if (voice.id == id and !voice.stopping) return true;
+        if (voice.track.id == id and !voice.stopping) return true;
+    }
+    return false;
+}
+
+fn hasSilentTrack(mixer: *const Mixer, id: VoiceId) bool {
+    for (mixer.virtual.items) |track| {
+        if (track.id == id) return true;
     }
     return false;
 }
@@ -726,8 +888,88 @@ test "an important sound replaces the least important one when voices run out" {
     for (0..voices_max - 1) |_| mixer.play(0, "/tone", .{ .loop = true });
     mixer.play(2, "/tone", .{ .loop = true, .priority = .critical });
     try testing.expect(hasVoice(&mixer, 2));
-    try testing.expect(!hasVoice(&mixer, 1));
+    try testing.expect(hasSilentTrack(&mixer, 1));
     try testing.expectEqual(voices_max, mixer.audibleVoices());
+}
+
+test "a sound past the limit comes back when a voice ends, from where it has reached" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var mixer = try Mixer.init(testing.allocator, &game.vfs, .{ .output = .none });
+    defer mixer.deinit();
+
+    for (0..voices_max) |_| mixer.play(0, "/tone", .{ .priority = .high });
+    mixer.play(1, "/tone", .{ .loop = true });
+    try testing.expect(hasSilentTrack(&mixer, 1));
+    const started = mixer.virtual.items[0].started_frame;
+    const length = mixer.virtual.items[0].source.frames;
+
+    var out: [4800]f32 = undefined;
+    while (mixer.now() - started < length + 2400) try mixer.mix(&out);
+    mixer.updateVoices();
+    try testing.expect(hasVoice(&mixer, 1));
+    const reached = try mixer.voices.items[0].reader.dataSource().getCursorInPCMFrames();
+    try testing.expectEqual((mixer.now() - started) % length, reached);
+}
+
+test "a silent sound the listener walks up to takes over from a distant one" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var mixer = try Mixer.init(testing.allocator, &game.vfs, .{ .output = .none });
+    defer mixer.deinit();
+
+    const here: Emitter = .{ .position = .{ .x = 1, .y = 0, .z = 0 } };
+    const there: Emitter = .{ .position = .{ .x = 1000, .y = 0, .z = 0 } };
+    for (0..voices_max) |_| mixer.play(0, "/tone", .{ .loop = true, .emitter = here });
+    mixer.play(1, "/tone", .{ .loop = true, .emitter = there });
+    try testing.expect(hasSilentTrack(&mixer, 1));
+
+    mixer.setListener(.{ .position = there.position, .forward = .{ .x = 0, .y = 0, .z = 1 } });
+    mixer.updateVoices();
+    try testing.expect(hasVoice(&mixer, 1));
+    try testing.expectEqual(voices_max, mixer.audibleVoices());
+}
+
+test "a silent sound can be moved, ends on time, and stops with the rest" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var mixer = try Mixer.init(testing.allocator, &game.vfs, .{ .output = .none });
+    defer mixer.deinit();
+
+    for (0..voices_max) |_| mixer.play(0, "/tone", .{ .loop = true, .priority = .critical });
+    mixer.play(1, "/tone", .{ .emitter = .{ .position = .zero } });
+    mixer.play(2, "/tone", .{ .loop = true, .emitter = .{ .position = .zero } });
+
+    mixer.moveVoice(1, .{ .position = .{ .x = 3, .y = 0, .z = 0 } });
+    for (mixer.virtual.items) |track| {
+        if (track.id == 1) try testing.expectEqual(3, track.emitter.?.position.x);
+    }
+
+    var out: [4800]f32 = undefined;
+    for (0..12) |_| try mixer.mix(&out);
+    mixer.updateVoices();
+    try testing.expect(!hasSilentTrack(&mixer, 1));
+    try testing.expect(hasSilentTrack(&mixer, 2));
+
+    mixer.stopAll();
+    try testing.expectEqual(0, mixer.virtual.items.len);
+}
+
+test "the silent list stays bounded, keeping the sounds that matter" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var mixer = try Mixer.init(testing.allocator, &game.vfs, .{ .output = .none });
+    defer mixer.deinit();
+
+    for (0..voices_max) |_| mixer.play(0, "/tone", .{ .loop = true, .priority = .critical });
+    for (0..virtual_voices_max) |_| mixer.play(0, "/tone", .{ .loop = true, .priority = .low });
+    mixer.play(1, "/tone", .{ .loop = true, .priority = .high });
+    try testing.expectEqual(virtual_voices_max, mixer.virtual.items.len);
+    try testing.expect(hasSilentTrack(&mixer, 1));
 }
 
 test "a sound never replaces one of higher priority" {
@@ -739,10 +981,10 @@ test "a sound never replaces one of higher priority" {
 
     for (0..voices_max) |_| mixer.play(0, "/tone", .{ .loop = true, .priority = .critical });
     mixer.play(1, "/tone", .{ .loop = true });
-    try testing.expect(!hasVoice(&mixer, 1));
+    try testing.expect(hasSilentTrack(&mixer, 1));
 }
 
-test "among equal priorities the quietest goes, and a quieter newcomer is dropped" {
+test "among equal priorities the quietest goes silent, and a quieter newcomer stays silent" {
     var game: TestGame = undefined;
     try game.init();
     defer game.deinit();
@@ -756,12 +998,12 @@ test "among equal priorities the quietest goes, and a quieter newcomer is droppe
     for (0..voices_max - 1) |_| mixer.play(0, "/tone", .{ .loop = true, .emitter = near });
 
     mixer.play(2, "/tone", .{ .loop = true, .emitter = farthest });
-    try testing.expect(!hasVoice(&mixer, 2));
+    try testing.expect(hasSilentTrack(&mixer, 2));
     try testing.expect(hasVoice(&mixer, 1));
 
     mixer.play(3, "/tone", .{ .loop = true, .emitter = near });
     try testing.expect(hasVoice(&mixer, 3));
-    try testing.expect(!hasVoice(&mixer, 1));
+    try testing.expect(hasSilentTrack(&mixer, 1));
 }
 
 test "a replaced voice fades out and is then freed" {
@@ -779,12 +1021,13 @@ test "a replaced voice fades out and is then freed" {
     try testing.expectEqual(voices_max, mixer.voices.items.len);
 }
 
-test "a loud burst of every voice at once never clips" {
+test "with the limiter on, a loud burst of every voice at once never clips" {
     var game: TestGame = undefined;
     try game.init();
     defer game.deinit();
     var mixer = try Mixer.init(testing.allocator, &game.vfs, .{ .output = .none });
     defer mixer.deinit();
+    mixer.setDynamics(.{ .limiter = true });
 
     for (0..voices_max) |_| mixer.play(0, "/tone", .{ .channel = .ui, .loop = true });
     var out: [9600]f32 = undefined;

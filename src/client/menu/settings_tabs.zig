@@ -173,6 +173,7 @@ const other = [_]Item{
     .{ .cvar = "audio_volume_music" },
     .{ .cvar = "audio_volume_voice" },
     .{ .cvar = "audio_volume_ui" },
+    .{ .cvar = "audio_limiter" },
     .{ .cvar = "audio_limiter_ceiling" },
     .{ .cvar = "audio_ducking_depth" },
     .{ .cvar = "audio_period_frames" },

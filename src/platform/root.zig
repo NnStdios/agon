@@ -7,6 +7,9 @@ const sdl3 = @import("sdl3");
 /// The game window (SDL video lifetime, close, resize, display scale).
 pub const Window = @import("Window.zig");
 
+/// Low-latency sound output, through the system's native audio server.
+pub const AudioOutput = @import("AudioOutput.zig");
+
 /// Monotonic nanosecond clock for the client loop.
 pub const Clock = @import("Clock.zig");
 
@@ -21,6 +24,7 @@ pub const paths = @import("paths.zig");
 
 test {
     _ = &Window;
+    std.testing.refAllDecls(AudioOutput);
     _ = &Clock;
     _ = &InputEvent;
     _ = &VulkanLibrary;

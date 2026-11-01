@@ -55,13 +55,18 @@ const stream_seconds_min = 10;
 
 const decode_chunk_frames = 4096;
 
+/// The rate every sound is converted to as it loads, so the mix never spends
+/// time resampling while it plays. Hz.
+pub const sample_rate = 48000;
+
 format: Format,
 /// The file; empty once decoded to `pcm`.
 encoded: []const u8,
 /// Interleaved samples; empty while streaming.
 pcm: []const f32 = &.{},
 channels: u32 = 0,
-sample_rate: u32 = 0,
+/// Its length, at `sample_rate`; 0 for a stream that cannot tell.
+frames: u64 = 0,
 
 /// One playback position in a sound, for one voice. Free with `deinit`.
 pub const Reader = union(enum) {
@@ -108,7 +113,7 @@ pub fn deinit(sound: *Sound, gpa: std.mem.Allocator) void {
 /// A new reader at the sound's first frame. Cheap for a decoded sound.
 pub fn openReader(sound: *const Sound, gpa: std.mem.Allocator) LoadError!Reader {
     if (sound.encoded.len == 0) {
-        return .{ .pcm = try PcmReader.create(gpa, sound.pcm, sound.channels, sound.sample_rate) };
+        return .{ .pcm = try PcmReader.create(gpa, sound.pcm, sound.channels, sample_rate) };
     }
     return sound.encodedReader(gpa);
 }
@@ -120,7 +125,7 @@ fn encodedReader(sound: *const Sound, gpa: std.mem.Allocator) LoadError!Reader {
         .wav => .wav,
         .mp3 => .mp3,
     };
-    var config: zaudio.Decoder.Config = .init(.float32, 0, 0);
+    var config: zaudio.Decoder.Config = .init(.float32, 0, sample_rate);
     config.encoding_format = encoding;
     return .{ .decoder = try .createFromMemory(sound.encoded.ptr, sound.encoded.len, config) };
 }
@@ -131,10 +136,11 @@ fn decodeIfShort(sound: *Sound, gpa: std.mem.Allocator) LoadError!?[]f32 {
     defer encoded.deinit(gpa);
     const source = encoded.dataSource();
     sound.channels = try source.getChannels();
-    sound.sample_rate = try source.getSampleRate();
-    const frames = source.getLengthInPCMFrames() catch 0;
-    if (frames > stream_seconds_min * @as(u64, sound.sample_rate)) return null;
-    return try decodeAll(gpa, source, sound.channels, @intCast(frames));
+    sound.frames = source.getLengthInPCMFrames() catch 0;
+    if (sound.frames > stream_seconds_min * @as(u64, sample_rate)) return null;
+    const pcm = try decodeAll(gpa, source, sound.channels, @intCast(sound.frames));
+    sound.frames = pcm.len / sound.channels;
+    return pcm;
 }
 
 /// `frames_expected` only sizes the buffer; decoders may not know the length.
@@ -171,7 +177,6 @@ test "the same tone decodes from FLAC and Opus, in time with each other" {
     defer opus.deinit(testing.allocator);
 
     try testing.expectEqual(1, opus.channels);
-    try testing.expectEqual(48000, opus.sample_rate);
     try testing.expectEqual(test_tone_frames, flac.pcm.len);
     try testing.expectEqual(test_tone_frames, opus.pcm.len);
     var signal: f32 = 0;
@@ -208,14 +213,15 @@ test "a long sound keeps its file and decodes per reader, a short one drops it" 
     const short_file = comptime wavFile(1);
     var short = try loadCopy(&short_file, .wav);
     defer short.deinit(testing.allocator);
-    try testing.expectEqual(8000, short.pcm.len);
+    try testing.expectEqual(sample_rate, short.frames);
+    try testing.expectEqual(short.frames * short.channels, short.pcm.len);
     try testing.expectEqual(0, short.encoded.len);
 
     const long_file = comptime wavFile(stream_seconds_min + 1);
     var long = try loadCopy(&long_file, .wav);
     defer long.deinit(testing.allocator);
     try testing.expectEqual(0, long.pcm.len);
-    try testing.expectEqual(8000, long.sample_rate);
+    try testing.expectEqual((stream_seconds_min + 1) * sample_rate, long.frames);
     const one = try long.openReader(testing.allocator);
     defer one.deinit(testing.allocator);
     const two = try long.openReader(testing.allocator);
