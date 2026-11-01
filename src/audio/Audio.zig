@@ -4,10 +4,12 @@
 
 const std = @import("std");
 const core = @import("core");
+const Geometry = @import("Geometry.zig");
 const Mixer = @import("Mixer.zig");
 const SteamAudio = @import("SteamAudio.zig");
 
 const log = core.log;
+const Pose = core.math.Pose;
 
 pub const Channel = Mixer.Channel;
 pub const Emitter = @import("Emitter.zig");
@@ -40,12 +42,20 @@ const OrbitPlane = enum {
     vertical,
 };
 
+const occlusion_rate_hz_default = 60;
+
 /// How far `audio_play_orbit` circles from the listener, metres.
 const orbit_radius = 4;
 /// How long `audio_play_orbit` takes to circle once, seconds.
 const orbit_period = 4;
 
 const Move = struct { id: VoiceId, emitter: Emitter };
+const BodyMove = struct { index: usize, pose: ?Pose };
+const Occlusion = struct { enabled: bool, rate_hz: u32 };
+
+/// One body of the map: the newest pose from `setBodyPose`, kept here so only
+/// a real change wakes the worker.
+const Body = struct { pose: ?Pose, moved: bool = false };
 
 const Command = union(enum) {
     play: struct { id: VoiceId, path: []u8, options: PlayOptions },
@@ -57,6 +67,9 @@ const Command = union(enum) {
     output_mode: OutputMode,
     /// Empty for the built-in one.
     hrtf: []u8,
+    geometry: *Geometry,
+    body_pose: BodyMove,
+    occlusion: Occlusion,
     move: Move,
     voice_volume: struct { id: VoiceId, volume: f32 },
     voice_pitch: struct { id: VoiceId, pitch: f32 },
@@ -68,7 +81,8 @@ const Command = union(enum) {
         switch (command) {
             .play => |play_command| gpa.free(play_command.path),
             .preload, .hrtf => |path| gpa.free(path),
-            .stop_all, .volumes, .dynamics, .listener, .output_mode, .move, .voice_volume, .voice_pitch, .log_stats, .update_voices, .quit => {},
+            .geometry => |geometry| geometry.destroy(),
+            .stop_all, .volumes, .dynamics, .listener, .output_mode, .body_pose, .occlusion, .move, .voice_volume, .voice_pitch, .log_stats, .update_voices, .quit => {},
         }
     }
 };
@@ -108,6 +122,10 @@ voices_due: bool = false,
 /// a backlog of old ones.
 moves: [moves_max]Move = undefined,
 moves_len: usize = 0,
+/// One per body of the map last given to `setMap`, under `mutex`.
+bodies: []Body = &.{},
+/// Some of `bodies` have moved since the worker last looked.
+bodies_moved: bool = false,
 /// The id of the last play the worker took; moves wait until theirs is taken.
 played_id: VoiceId = 0,
 
@@ -125,6 +143,7 @@ pub fn deinit(audio: *Audio) void {
     }
     for (audio.commands.items) |command| command.deinit(audio.gpa);
     audio.commands.deinit(audio.gpa);
+    audio.gpa.free(audio.bodies);
 }
 
 /// Starts the worker; `audio` must not move until `deinit`. Call at most once.
@@ -204,6 +223,39 @@ pub fn setListener(audio: *Audio, listener: Listener) void {
     defer audio.mutex.unlock(audio.io);
     audio.listener = listener;
     audio.listener_moved = true;
+    audio.commands_ready.signal(audio.io);
+}
+
+/// Gives sound the map to be blocked by, replacing any before it, with each
+/// mover as a body. `map` is only read during the call; the slow part happens
+/// on the worker.
+pub fn setMap(audio: *Audio, map: core.map_format.Map) void {
+    const geometry: *Geometry = Geometry.create(audio.gpa, map) catch return logOutOfMemory();
+    const bodies = audio.gpa.alloc(Body, geometry.bodies.len) catch {
+        geometry.destroy();
+        return logOutOfMemory();
+    };
+    for (bodies, geometry.body_poses) |*body, pose| body.* = .{ .pose = pose };
+    audio.mutex.lockUncancelable(audio.io);
+    const old_bodies = audio.bodies;
+    audio.bodies = bodies;
+    audio.bodies_moved = false;
+    audio.mutex.unlock(audio.io);
+    audio.gpa.free(old_bodies);
+    audio.push(.{ .geometry = geometry }, .always);
+}
+
+/// Moves a mover for sound, or takes it away if `pose` is null. Call as often
+/// as you like: only a change reaches the worker, and then only the newest.
+pub fn setBodyPose(audio: *Audio, index: usize, pose: ?Pose) void {
+    audio.mutex.lockUncancelable(audio.io);
+    defer audio.mutex.unlock(audio.io);
+    if (index >= audio.bodies.len) return;
+    const body = &audio.bodies[index];
+    if (std.meta.eql(body.pose, pose)) return;
+    body.pose = pose;
+    body.moved = true;
+    audio.bodies_moved = true;
     audio.commands_ready.signal(audio.io);
 }
 
@@ -291,6 +343,21 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .string = "" },
     });
     _ = try cvars.register(.{
+        .name = "audio_occlusion",
+        .description = "Walls and doors muffle and block sounds behind them",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = true },
+    });
+    _ = try cvars.register(.{
+        .name = "audio_occlusion_rate_hz",
+        .description = "How often sounds check what covers them, per second; higher costs CPU, not the audio thread",
+        .flags = .initOne(.client),
+        .default = .{ .integer = occlusion_rate_hz_default },
+        .min = 15,
+        .max = 240,
+        .step = 15,
+    });
+    _ = try cvars.register(.{
         .name = "audio_period_frames",
         .description = "Frames in each block of audio, lower for less delay; applies on restart",
         .flags = .initOne(.client),
@@ -321,10 +388,13 @@ pub fn watchCvars(audio: *Audio, cvars: *core.CvarRegistry) core.CvarRegistry.Er
     for (live_cvars) |name| try cvars.addCallback(name, .{ .ctx = audio, .function = onCvarChanged });
     try cvars.addCallback("audio_output_mode", .{ .ctx = audio, .function = onOutputModeChanged });
     try cvars.addCallback("audio_hrtf", .{ .ctx = audio, .function = onHrtfChanged });
+    try cvars.addCallback("audio_occlusion", .{ .ctx = audio, .function = onOcclusionChanged });
+    try cvars.addCallback("audio_occlusion_rate_hz", .{ .ctx = audio, .function = onOcclusionChanged });
     audio.syncVolumes(cvars);
     audio.syncDynamics(cvars);
     audio.syncOutputMode(cvars);
     audio.syncHrtf(cvars);
+    audio.syncOcclusion(cvars);
 }
 
 fn onOutputModeChanged(ctx: ?*anyopaque, _: *const core.Cvar, _: core.Cvar.Value) void {
@@ -335,6 +405,18 @@ fn onOutputModeChanged(ctx: ?*anyopaque, _: *const core.Cvar, _: core.Cvar.Value
 fn onHrtfChanged(ctx: ?*anyopaque, _: *const core.Cvar, _: core.Cvar.Value) void {
     const audio = of(ctx);
     audio.syncHrtf(audio.cvars.?); // `watchCvars` sets it before adding this callback
+}
+
+fn onOcclusionChanged(ctx: ?*anyopaque, _: *const core.Cvar, _: core.Cvar.Value) void {
+    const audio = of(ctx);
+    audio.syncOcclusion(audio.cvars.?); // `watchCvars` sets it before adding this callback
+}
+
+fn syncOcclusion(audio: *Audio, cvars: *const core.CvarRegistry) void {
+    // Both are registered by registerCvars; the rate's range keeps it positive.
+    const enabled = (cvars.get("audio_occlusion") orelse unreachable).value.boolean;
+    const rate_hz = (cvars.get("audio_occlusion_rate_hz") orelse unreachable).value.integer;
+    audio.push(.{ .occlusion = .{ .enabled = enabled, .rate_hz = @intCast(rate_hz) } }, .always);
 }
 
 fn syncOutputMode(audio: *Audio, cvars: *const core.CvarRegistry) void {
@@ -422,6 +504,7 @@ fn take(audio: *Audio) Command {
             return .{ .listener = audio.listener };
         }
         if (audio.takeMove()) |move| return .{ .move = move };
+        if (audio.takeBodyMove()) |move| return .{ .body_pose = move };
         if (audio.commands.items.len > 0) {
             const command = audio.commands.orderedRemove(0);
             if (command == .play) audio.played_id = command.play.id;
@@ -443,8 +526,19 @@ fn takeMove(audio: *Audio) ?Move {
     return null;
 }
 
+fn takeBodyMove(audio: *Audio) ?BodyMove {
+    if (!audio.bodies_moved) return null;
+    for (audio.bodies, 0..) |*body, index| {
+        if (!body.moved) continue;
+        body.moved = false;
+        return .{ .index = index, .pose = body.pose };
+    }
+    audio.bodies_moved = false;
+    return null;
+}
+
 fn run(audio: *Audio) void {
-    const steam_audio: ?*SteamAudio = SteamAudio.create(audio.gpa, audio.period_frames) catch |err| blk: {
+    const steam_audio: ?*SteamAudio = SteamAudio.create(audio.gpa, audio.io, audio.period_frames) catch |err| blk: {
         log.warn(.audio, "panning sounds, as Steam Audio cannot start: {t}", .{err});
         break :blk null;
     };
@@ -472,6 +566,9 @@ fn run(audio: *Audio) void {
             .listener => |listener| target.setListener(listener),
             .output_mode => |mode| target.setOutputMode(mode),
             .hrtf => |path| target.setHrtf(path),
+            .geometry => |geometry| target.setGeometry(geometry),
+            .body_pose => |move| target.setBodyPose(move.index, move.pose),
+            .occlusion => |occlusion| target.setOcclusion(occlusion.enabled, occlusion.rate_hz),
             .move => |move| target.moveVoice(move.id, move.emitter),
             .voice_volume => |change| target.setVoiceVolume(change.id, change.volume),
             .voice_pitch => |change| target.setVoicePitch(change.id, change.pitch),
@@ -544,10 +641,10 @@ test "a volume set before a play reaches the worker first, however soon the play
     try cvars.setFromString("audio_volume_music", "0");
     _ = audio.play("/sound", .{});
 
-    try testing.expectEqual(4, audio.commands.items.len);
+    try testing.expectEqual(5, audio.commands.items.len);
     try testing.expectEqual(0.25, audio.commands.items[0].volumes.master);
-    try testing.expectEqual(0, audio.commands.items[2].volumes.music);
-    try testing.expect(audio.commands.items[3] == .play);
+    try testing.expectEqual(0, audio.commands.items[3].volumes.music);
+    try testing.expect(audio.commands.items[4] == .play);
 }
 
 test "the worker takes only the newest listener, ahead of anything queued" {
@@ -605,4 +702,22 @@ test "moves past the limit are dropped, and voices already waiting still move" {
     audio.moveVoice(0, .{ .position = .{ .x = 9, .y = 0, .z = 0 } });
     try testing.expectEqual(moves_max, audio.moves_len);
     try testing.expectEqual(9, audio.moves[0].emitter.position.x);
+}
+
+test "only a change of pose reaches the worker, and only the newest" {
+    var audio: Audio = .init(testing.allocator, testing.io, undefined);
+    defer audio.deinit();
+    audio.setMap(.{
+        .movers = &.{.{ .kind = .door, .start = .{ .position = .{ .x = 1, .y = 0, .z = 0 } } }},
+    });
+    audio.take().deinit(testing.allocator); // the geometry
+
+    audio.setBodyPose(0, .{ .position = .{ .x = 1, .y = 0, .z = 0 } });
+    try testing.expect(!audio.bodies_moved);
+    audio.setBodyPose(0, .{ .position = .{ .x = 2, .y = 0, .z = 0 } });
+    audio.setBodyPose(0, null);
+    audio.setBodyPose(7, null);
+    const command = audio.take();
+    try testing.expectEqual(null, command.body_pose.pose);
+    try testing.expectEqual(null, audio.takeBodyMove());
 }

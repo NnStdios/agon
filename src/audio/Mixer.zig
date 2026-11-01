@@ -9,6 +9,7 @@ const BusNode = @import("BusNode.zig");
 const Ducker = @import("Ducker.zig");
 const EffectNode = @import("EffectNode.zig");
 const Emitter = @import("Emitter.zig");
+const Geometry = @import("Geometry.zig");
 const Limiter = @import("Limiter.zig");
 const Listener = @import("Listener.zig");
 const NativeOutput = @import("NativeOutput.zig");
@@ -78,8 +79,8 @@ pub const VoiceId = u32;
 /// How to start the mixer.
 pub const Config = struct {
     output: Output = .system,
-    /// Sounds placed in the world go through this on `OutputMode.headphones`;
-    /// with none, miniaudio's panner places them. Must outlive the mixer.
+    /// Sounds placed in the world go through this; with none, miniaudio's
+    /// panner places them, and nothing covers them. Must outlive the mixer.
     spatializer: ?Spatializer = null,
     output_mode: OutputMode = .headphones,
     /// Tried first on `Output.system`, before miniaudio's own device.
@@ -92,7 +93,8 @@ pub const Config = struct {
 pub const OutputMode = enum {
     /// Each ear hears what it would in the room: right only on headphones.
     headphones,
-    /// Plain stereo panning, as an HRTF is wrong through speakers.
+    /// Plain stereo panning, as an HRTF is wrong through speakers. Sounds are
+    /// still covered by walls the same way.
     speakers,
 };
 
@@ -575,7 +577,7 @@ fn startVoice(mixer: *Mixer, track: Track) (Sound.LoadError || zaudio.Error)!voi
 }
 
 fn usesSpatializer(mixer: *const Mixer) bool {
-    return mixer.spatializer != null and mixer.output_mode == .headphones;
+    return mixer.spatializer != null;
 }
 
 /// Puts `voice` through the spatializer; if it cannot, the panner keeps it.
@@ -595,6 +597,7 @@ fn routeThroughSpatializer(mixer: *Mixer, voice: *Voice) (Spatializer.Error || s
     try effects.node.attachOutputBus(0, mixer.groups.get(voice.track.channel).asNodeMut(), 0);
     voice.precise = voice.track.priority == .critical and mixer.preciseVoices() < precise_voices_max;
     spatial.place(spatial.ctx, mixer.placement(voice.*));
+    spatial.settle(spatial.ctx);
     voice.sound.setSpatializationEnabled(false);
     try voice.sound.asNodeMut().attachOutputBus(0, effects.node, 0);
     voice.spatial = spatial;
@@ -644,6 +647,9 @@ fn placement(mixer: *const Mixer, voice: Voice) Spatializer.Placement {
         .distance = distance,
         .gain = emitter.gainAt(distance),
         .precise = voice.precise,
+        .panned = mixer.output_mode == .speakers,
+        .position = emitter.position,
+        .listener_position = mixer.listener.position,
     };
 }
 
@@ -728,6 +734,27 @@ pub fn setOutputMode(mixer: *Mixer, mode: OutputMode) void {
     mixer.placeVoicesAfresh();
 }
 
+/// Replaces what sound can hit, or clears it. `geometry` is only read during
+/// the call, which takes a while for a big map.
+pub fn setGeometry(mixer: *Mixer, geometry: ?*const Geometry) void {
+    const spatializer = mixer.spatializer orelse return;
+    for (mixer.voices.items) |*voice| mixer.stopUsingSpatializer(voice);
+    spatializer.vtable.setGeometry(spatializer.ctx, geometry);
+    mixer.placeVoicesAfresh();
+}
+
+/// Moves a body of the geometry, or takes it away if `pose` is null.
+pub fn setBodyPose(mixer: *Mixer, index: usize, pose: ?core.math.Pose) void {
+    const spatializer = mixer.spatializer orelse return;
+    spatializer.vtable.setBodyPose(spatializer.ctx, index, pose);
+}
+
+/// Turns working out what covers sounds on or off, and sets how often it runs.
+pub fn setOcclusion(mixer: *Mixer, enabled: bool, rate_hz: u32) void {
+    const spatializer = mixer.spatializer orelse return;
+    spatializer.vtable.setOcclusion(spatializer.ctx, enabled, rate_hz);
+}
+
 /// Starts switching to the SOFA file at `path`, given without its extension,
 /// or to the built-in HRTF if it is empty. Sounds keep playing on the old one
 /// until `updateVoices` finds the new one ready.
@@ -762,6 +789,7 @@ pub fn setDynamics(mixer: *Mixer, dynamics: Dynamics) void {
 
 /// Logs block size, voices, and what the mix has cost since the last call.
 pub fn logStats(mixer: *Mixer) void {
+    if (mixer.spatializer) |spatializer| spatializer.vtable.logStats(spatializer.ctx);
     const pump = mixer.pump orelse return log.info(.audio, "no device: nothing to report", .{});
     const frames = pump.frames.swap(0, .monotonic);
     const busy_ns = pump.busy_ns.swap(0, .monotonic);
@@ -1363,7 +1391,7 @@ test "the ducking depth takes effect while sound plays" {
 }
 
 fn startSteamAudio(game: *TestGame) !struct { steam_audio: *SteamAudio, mixer: Mixer } {
-    const steam_audio: *SteamAudio = try .create(testing.allocator, default_period_frames);
+    const steam_audio: *SteamAudio = try .create(testing.allocator, testing.io, default_period_frames);
     errdefer steam_audio.destroy();
     const mixer: Mixer = try .init(testing.allocator, &game.vfs, .{ .output = .none, .spatializer = steam_audio.spatializer() });
     return .{ .steam_audio = steam_audio, .mixer = mixer };
@@ -1484,10 +1512,14 @@ const RightEarOnly = struct {
         .release = release,
         .useHrtf = useHrtf,
         .hrtfChanged = hrtfChanged,
+        .setGeometry = ignoreGeometry,
+        .setBodyPose = ignoreBodyPose,
+        .setOcclusion = ignoreOcclusion,
+        .logStats = ignoreStats,
     };
 
     fn acquire(ctx: *anyopaque) Spatializer.Error!Spatializer.Voice {
-        return .{ .ctx = ctx, .effect = .{ .ctx = ctx, .process = process }, .place = placeVoice };
+        return .{ .ctx = ctx, .effect = .{ .ctx = ctx, .process = process }, .place = placeVoice, .settle = settle };
     }
 
     fn release(ctx: *anyopaque, _: Spatializer.Voice) void {
@@ -1496,6 +1528,16 @@ const RightEarOnly = struct {
     }
 
     fn useHrtf(_: *anyopaque, _: ?[]const u8) void {}
+
+    fn ignoreGeometry(_: *anyopaque, _: ?*const Geometry) void {}
+
+    fn ignoreBodyPose(_: *anyopaque, _: usize, _: ?core.math.Pose) void {}
+
+    fn ignoreOcclusion(_: *anyopaque, _: bool, _: u32) void {}
+
+    fn ignoreStats(_: *anyopaque) void {}
+
+    fn settle(_: *anyopaque) void {}
 
     fn hrtfChanged(_: *anyopaque) bool {
         return false;
@@ -1531,7 +1573,7 @@ test "a voice's effects run between it and its channel, whichever spatializer gi
     try testing.expectEqual(1, spatializer.released);
 }
 
-test "only sounds placed in the world on headphones go through an effect node" {
+test "only sounds placed in the world go through an effect node, on either output" {
     var game: TestGame = undefined;
     try game.init();
     defer game.deinit();
@@ -1545,9 +1587,9 @@ test "only sounds placed in the world on headphones go through an effect node" {
     try testing.expect(started.mixer.voices.items[1].effects != null);
 
     started.mixer.setOutputMode(.speakers);
-    try testing.expectEqual(null, started.mixer.voices.items[1].effects);
+    try testing.expect(started.mixer.voices.items[1].effects != null);
     started.mixer.play(3, "/tone", .{ .loop = true, .emitter = .{ .position = .{ .x = 1, .y = 0, .z = 0 } } });
-    try testing.expectEqual(null, started.mixer.voices.items[2].effects);
+    try testing.expect(started.mixer.voices.items[2].effects != null);
 }
 
 test "changing the output mode moves playing sounds to the other path, in the same place" {
@@ -1571,6 +1613,69 @@ test "changing the output mode moves playing sounds to the other path, in the sa
     for (0..2) |_| try started.mixer.mix(&out);
     const placed = rmsPerEar(&out);
     try testing.expect(placed.right > placed.left * 1.5);
+}
+
+/// A wall across X = 2 of one `transmission`, for sounds at X > 2 heard from the origin.
+fn wallGeometry(transmission: [3]f32) !*Geometry {
+    return .create(testing.allocator, .{
+        .materials = &.{.{ .acoustic = .{ .transmission = transmission } }},
+        .collision_vertices = &.{
+            .{ .x = 2, .y = -10, .z = -10 }, .{ .x = 2, .y = -10, .z = 10 },
+            .{ .x = 2, .y = 10, .z = 10 },   .{ .x = 2, .y = 10, .z = -10 },
+        },
+        .collision_triangles = &.{ .{ 0, 1, 2 }, .{ 0, 2, 3 } },
+        .collision_materials = &.{ 0, 0 },
+    });
+}
+
+fn rms(samples: []const f32) f32 {
+    const ears = rmsPerEar(samples);
+    return @sqrt((ears.left * ears.left + ears.right * ears.right) / 2);
+}
+
+/// The first block of a sound behind a wall of `transmission`, and of the same
+/// sound with no wall, in the same voice state.
+fn firstBlockThrough(mixer: *Mixer, transmission: [3]f32) !f32 {
+    const geometry = try wallGeometry(transmission);
+    defer geometry.destroy();
+    mixer.setGeometry(geometry);
+    defer mixer.setGeometry(null);
+    mixer.play(1, "/tone", .{ .loop = true, .emitter = .{ .position = .{ .x = 4, .y = 0, .z = 0 } } });
+    defer mixer.stopAll();
+    var out: [default_period_frames * mix_channels]f32 = undefined;
+    try mixer.mix(&out);
+    return rms(&out);
+}
+
+test "a sound behind a wall is already muffled in its first block, by how much the wall lets through" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var started = try startSteamAudio(&game);
+    defer started.steam_audio.destroy();
+    defer started.mixer.deinit();
+
+    const open = try firstBlockThrough(&started.mixer, @splat(1));
+    const thin = try firstBlockThrough(&started.mixer, .{ 0.25, 0.1, 0.03 });
+    const thick = try firstBlockThrough(&started.mixer, .{ 0.015, 0.002, 0.001 });
+    try testing.expect(open > 0);
+    try testing.expect(thin < open * 0.5);
+    try testing.expect(thick < thin * 0.2);
+}
+
+test "walls cover sounds the same on speakers" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var started = try startSteamAudio(&game);
+    defer started.steam_audio.destroy();
+    defer started.mixer.deinit();
+
+    started.mixer.setOutputMode(.speakers);
+    const open = try firstBlockThrough(&started.mixer, @splat(1));
+    const thick = try firstBlockThrough(&started.mixer, .{ 0.015, 0.002, 0.001 });
+    try testing.expect(open > 0);
+    try testing.expect(thick < open * 0.1);
 }
 
 test "only so many critical sounds are placed exactly, and a freed place goes to the next" {

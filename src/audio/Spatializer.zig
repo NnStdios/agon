@@ -3,6 +3,7 @@
 //! output mode asks for speakers, `Mixer` pans with miniaudio's own panner.
 
 const core = @import("core");
+const Geometry = @import("Geometry.zig");
 const VoiceEffect = @import("VoiceEffect.zig");
 
 /// Copies freely; `ctx` must outlive every copy.
@@ -18,6 +19,12 @@ pub const Placement = struct {
     gain: f32,
     /// Worth more CPU to place exactly: footsteps and the like.
     precise: bool,
+    /// Through speakers: pan it, as an HRTF is wrong there.
+    panned: bool,
+    /// Where the sound is in the world, to find what covers it.
+    position: core.math.Vec3,
+    /// Where the listener is in the world, to find what covers the sound.
+    listener_position: core.math.Vec3,
 };
 
 /// One voice's spatialization.
@@ -26,6 +33,9 @@ pub const Voice = struct {
     effect: VoiceEffect,
     /// Takes effect by the next block; any thread but the audio thread.
     place: *const fn (ctx: *anyopaque, placement: Placement) void,
+    /// Works out at once what covers the sound, so its first block is right.
+    /// Call after `place`; any thread but the audio thread.
+    settle: *const fn (ctx: *anyopaque) void,
 };
 
 pub const Error = error{SpatializerFailed};
@@ -40,6 +50,15 @@ pub const VTable = struct {
     useHrtf: *const fn (ctx: *anyopaque, sofa: ?[]const u8) void,
     /// True once, when a switch has finished and every voice must be re-acquired.
     hrtfChanged: *const fn (ctx: *anyopaque) bool,
+    /// Replaces what sound can hit, which is only read during the call, or
+    /// clears it. May take a while. Every voice must be released first.
+    setGeometry: *const fn (ctx: *anyopaque, geometry: ?*const Geometry) void,
+    /// Moves a body of the geometry, or takes it away if `pose` is null.
+    setBodyPose: *const fn (ctx: *anyopaque, index: usize, pose: ?core.math.Pose) void,
+    /// Turns working out what covers sounds on or off, and sets how often it runs.
+    setOcclusion: *const fn (ctx: *anyopaque, enabled: bool, rate_hz: u32) void,
+    /// Logs what spatializing has cost since the last call.
+    logStats: *const fn (ctx: *anyopaque) void,
 };
 
 ctx: *anyopaque,

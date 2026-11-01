@@ -12,6 +12,7 @@ test {
     _ = @import("BusNode.zig");
     _ = @import("Compressor.zig");
     _ = @import("Ducker.zig");
+    _ = @import("Geometry.zig");
     _ = @import("Listener.zig");
     _ = @import("Limiter.zig");
     _ = @import("Mixer.zig");
@@ -20,4 +21,5 @@ test {
     _ = @import("PcmReader.zig");
     _ = @import("Sound.zig");
     _ = @import("SteamAudio.zig");
+    _ = @import("SteamAudioSimulation.zig");
 }

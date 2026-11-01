@@ -233,6 +233,7 @@ pub fn main(init: std.process.Init) u8 {
     var audio_output: platform.AudioOutput = .{};
     // Windows stays on miniaudio, whose WASAPI path can already ask for short periods.
     if (builtin.os.tag == .linux) sound.useNativeOutput(nativeOutput(&audio_output));
+    sound.setMap(map.data);
     sound.start() catch |err| core.log.warn(.client, "no sound: cannot start the audio thread: {t}", .{err});
     // After `module_loader`, whose mounts its worker reads.
     defer sound.deinit();
@@ -347,6 +348,7 @@ pub fn main(init: std.process.Init) u8 {
         draw_list.world = map_view.world();
         map_view.addLights(&draw_list) catch return outOfMemory();
         drawMovers(&draw_list, &session, &map_movers, &map_view, step.alpha) catch return outOfMemory();
+        moveSoundBodies(&sound, &session, step.alpha);
         if (test_model) |*model| {
             model.pollTextures(&gfx);
             model.update(dt);
@@ -496,6 +498,15 @@ fn drawMovers(list: *renderer.DrawList, session: *const net.ServerSession, map_m
         const pose = sim.Movers.blend(movers.pose(i, tick -% 1), movers.pose(i, tick), alpha);
         const drawn = mesh orelse continue;
         try list.drawMesh(drawn, MapMovers.transform(pose), modelLight(map_view, pose.position), parts);
+    }
+}
+
+/// Keeps movers blocking sound where they are drawn.
+fn moveSoundBodies(sound: *audio.Audio, session: *const net.ServerSession, alpha: f32) void {
+    const movers = if (session.movers) |*movers| movers else return;
+    const tick = if (session.prediction) |*prediction| prediction.next_tick else return;
+    for (movers.states, 0..) |state, i| {
+        sound.setBodyPose(i, if (state.broken) null else sim.Movers.blend(movers.pose(i, tick -% 1), movers.pose(i, tick), alpha));
     }
 }
 
