@@ -601,7 +601,7 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
   - Do: emitters update while a sound plays, instead of being positioned once when it starts.
   - Done when: a moving sound tracks its emitter, a loud burst does not clip, and ducking is audible, with block size and CPU cost in the report.
 
-- [ ] **8B.3 Binaural rendering** `PLAN FIRST`
+- [x] **8B.3 Binaural rendering** `PLAN FIRST`
   - Files: `build.zig`, `build.zig.zon`, `src/audio/`, `doc/ARCHITECTURE.md`, `doc/CVARS.md`.
   - Do: build Steam Audio with the Zig build, wrapped behind a small engine-owned interface in `audio`; no Steam Audio types outside it, and the current panner stays as the swappable fallback.
   - Do: an HRTF node per spatial voice, air absorption, and SOFA HRTF loading through the VFS. Choose which few HRTFs to ship after confirming their licences (SONICOM's paper says MIT; check its download page, and check SADIE II too).
