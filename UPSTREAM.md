@@ -58,7 +58,7 @@ Bugs found in dependencies, to report to their projects. Tick an item once it is
 
 ## Steam Audio (ValveSoftware/steam-audio)
 
-Against 480dd64 (v4.8.1 plus 10 commits), the commit `build.zig.zon` pins. Each item was reproduced on an untouched checkout with system `clang++` 23 or `g++` 16, not `zig c++`, unless it says otherwise, and each fix was tested alone. Every sanitizer report and leak found in the sweep that is not listed here came from the test program itself.
+Against 480dd64 (v4.8.1 plus 10 commits). The fork's `agon` branch, which `build.zig.zon` pins, carries every fix below but the last note. Each item was reproduced on an untouched checkout with system `clang++` 23 or `g++` 16, not `zig c++`, unless it says otherwise, and each fix was tested alone. Every sanitizer report and leak found in the sweep that is not listed here came from the test program itself.
 
 - [ ] `ArrayMath::multiplyAccumulate` in `array_math.cpp` line 260 does an aligned `float4::load` of `outData` in its unaligned branch, so x86 builds without IPP segfault in multi-channel convolution: the wet spectrum's row 1 sits 8 bytes off 16-byte alignment. IPP builds compile this file out, which is why official binaries never hit it. Repro: reflections with `IPL_REFLECTIONEFFECTTYPE_CONVOLUTION` and 4 channels; gdb stops at `addps (%rcx,%r9,4),%xmm2` on line 260. Fix: `float4::loadu`. Needed by 8B.5.
 - [ ] `ReflectionSimulationState::impulseResponseUpdated` (`simulation_data.h` line 76) is never initialized, and `SimulationManager::simulateIndirect` reads it on line 246 (UBSan: "load of value 194"). Fix: `{false}`. Needed by 8B.5, as the first read decides whether a result counts as new.

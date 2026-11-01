@@ -75,8 +75,8 @@
             .hash = "opus-0.0.2-vuF-cPiQAABH1lEhaTs-C3DF8-YrJ4AAcKInLdVTwKKP",
         },
         .steam_audio = .{
-            .url = "git+https://github.com/nnra6864/steam-audio#480dd64f513cc8a6437e7d5b9eb0d3f1d30c2fac",
-            .hash = "N-V-__8AAKGopAbYlaJHsMWO7MmuFhhse4i0rL-4rV8usrfQ",
+            .url = "git+https://github.com/nnra6864/steam-audio?ref=agon#509cc048a2357f8239f01b25dc619a67df2633c2",
+            .hash = "N-V-__8AAC2ppAbmXFYAj84yBLGCYf-PmywNT72RvdIyaNTM",
         },
         .pffft = .{
             .url = "git+https://github.com/marton78/pffft#e0bf595c98ded55cc457a371c1b29c8cab552628",

@@ -145,3 +145,4 @@ When unsure about any std function, grep the std source for its definition befor
 - **`.zig-cache` tmp dirs fail under `-fwine`:** `testing.tmpDir` panics with "unable to make and open .zig-cache dir", so tests that use one cannot run under Wine here; check Windows with a small program of its own.
 - **miniaudio gives a node whole blocks when the graph has a processing size:** its node cache takes that size, and a voice that ends mid-block is padded with silence. So a Steam Audio effect, which needs exact blocks, is safe in `onProcess` at any `audio_period_frames`.
 - **An FFT never returns exact zeros:** a reset Steam Audio effect fed silence gives about 1e-16, so compare with a tolerance.
+- **`zig fetch` takes a branch as `#name`, not `?ref=name`:** `git+https://host/repo?ref=agon` ignores the query and pins the default branch with no error. Fetch `git+https://host/repo#agon`; `--save` then writes `?ref=agon#<commit>`.
