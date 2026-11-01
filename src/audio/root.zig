@@ -6,6 +6,10 @@ pub const Audio = @import("Audio.zig");
 
 test {
     _ = @import("Audio.zig");
+    _ = @import("BusNode.zig");
+    _ = @import("Compressor.zig");
+    _ = @import("Ducker.zig");
+    _ = @import("Limiter.zig");
     _ = @import("Mixer.zig");
     _ = @import("OggOpus.zig");
     _ = @import("OpusReader.zig");

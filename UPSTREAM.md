@@ -53,6 +53,8 @@ Bugs found in dependencies, to report to their projects. Tick an item once it is
 ## zaudio
 
 - [ ] `DataSource.destroy` frees the handle, but `DataSource.create` allocates nothing: the handle is the caller's own `DataSourceBase`, so destroying a custom data source frees memory zaudio never allocated. We call `ma_data_source_uninit` directly in `src/audio/data_source.zig`.
+- [ ] No binding for `ma_node_init`, so a custom node cannot be written in Zig alone. `src/audio/bus_node.c` is a small C shim for it.
+- [ ] No bindings for `ma_sound_stop_with_fade_in_pcm_frames` or `ma_node_graph_get_processing_size_in_frames`. `src/audio/Mixer.zig` declares both as `extern`.
 
 ## Steam Audio (ValveSoftware/steam-audio)
 

@@ -140,7 +140,7 @@ pub fn main(init: std.process.Init) u8 {
     var player_input: PlayerInput = .{};
     var menu: PauseMenu = .{};
     var sound = audio.Audio.init(gpa, io, &vfs);
-    sound.watchVolumes(&cvars) catch |err| {
+    sound.watchCvars(&cvars) catch |err| {
         core.log.err(.client, "cvar registration failed: {}", .{err});
         return 1;
     };

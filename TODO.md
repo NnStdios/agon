@@ -594,7 +594,7 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
   - Do: if the numbers pass, ask the human to approve the exact dependency change: Steam Audio, PFFFT, flatbuffers (with `flatc`, or its generated headers), libmysofa, and zlib. If 64 voices cost too much, propose full HRTF for the most important voices and cheaper panning for the rest.
   - Done when: the numbers are in the report and the human has decided.
 
-- [ ] **8B.2 Mix layer** `PLAN FIRST`
+- [x] **8B.2 Mix layer** `PLAN FIRST`
   - Files: `src/audio/`, `doc/CVARS.md`.
   - Do: our own buses on miniaudio's node graph, in Zig: effects, music, voice, UI, each with its own chain; a limiter on the master. Add a compressor and ducking, and voice priority so important sounds such as footsteps survive when `voices_max` is reached. No zaudio types outside `audio/`.
   - Do: set the device period explicitly, aiming for 128 to 256 frames at 48 kHz, with a cvar. Steam Audio needs a fixed block size matching it.

@@ -1,5 +1,6 @@
 //! Where a sound plays from, and how far it carries.
 
+const std = @import("std");
 const core = @import("core");
 
 const Vec3 = core.math.Vec3;
@@ -30,3 +31,14 @@ pub const Attenuation = struct {
 
 position: Vec3,
 attenuation: Attenuation = .{},
+
+/// How much of its volume this sound keeps at `distance` metres, 0 to 1.
+pub fn gainAt(emitter: Emitter, distance: f32) f32 {
+    const attenuation = emitter.attenuation;
+    const clamped = std.math.clamp(distance, attenuation.distance_min, attenuation.distance_max);
+    return switch (attenuation.falloff) {
+        .linear => 1 - (clamped - attenuation.distance_min) / (attenuation.distance_max - attenuation.distance_min),
+        .inverse => attenuation.distance_min / (attenuation.distance_min + attenuation.rolloff * (clamped - attenuation.distance_min)),
+        .exponential => std.math.pow(f32, clamped / attenuation.distance_min, -attenuation.rolloff),
+    };
+}

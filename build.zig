@@ -138,6 +138,9 @@ pub fn build(b: *std.Build) void {
     const zaudio = b.dependency("zaudio", .{ .target = target, .optimize = c_libraries_optimize });
     audio_mod.addImport("zaudio", zaudio.module("root"));
     audio_mod.linkLibrary(zaudio.artifact("miniaudio"));
+    audio_mod.link_libc = true;
+    audio_mod.addIncludePath(zaudio.path("libs/miniaudio"));
+    audio_mod.addCSourceFile(.{ .file = b.path("src/audio/bus_node.c"), .flags = &.{"-std=c99"} });
     // Leave its deep-plc, dred, and osce options unset; see UPSTREAM.md.
     audio_mod.addImport("opus", b.dependency("opus", .{ .target = target, .optimize = c_libraries_optimize }).module("opus"));
     audio_mod.addImport("test_flac", embedFile(b, test_flac_source));

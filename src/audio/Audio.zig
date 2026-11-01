@@ -13,6 +13,9 @@ pub const Emitter = @import("Emitter.zig");
 pub const Listener = @import("Listener.zig");
 pub const PlayOptions = Mixer.PlayOptions;
 pub const Volumes = Mixer.Volumes;
+pub const Dynamics = Mixer.Dynamics;
+pub const Priority = Mixer.Priority;
+pub const VoiceId = Mixer.VoiceId;
 
 /// Call from one thread (the main thread). Free with `deinit`, before
 /// anything mounted in `vfs` goes away.
@@ -21,20 +24,33 @@ pub const Audio = @This();
 /// Calls waiting at once; a call past this is dropped (logged). Far past any
 /// frame's worth, unless the worker is busy decoding.
 const commands_max = 256;
+/// Voices moved at once between worker wakeups; a move past this is dropped.
+/// The next frame's move replaces it, so none is lost for long.
+const moves_max = Mixer.voices_max * 2;
+
+/// How far `audio_play_orbit` circles from the listener, metres.
+const orbit_radius = 4;
+/// How long `audio_play_orbit` takes to circle once, seconds.
+const orbit_period = 4;
+
+const Move = struct { id: VoiceId, emitter: Emitter };
 
 const Command = union(enum) {
-    play: struct { path: []u8, options: PlayOptions },
+    play: struct { id: VoiceId, path: []u8, options: PlayOptions },
     preload: []u8,
     stop_all,
     volumes: Volumes,
+    dynamics: Dynamics,
     listener: Listener,
+    move: Move,
+    log_stats,
     quit,
 
     fn deinit(command: Command, gpa: std.mem.Allocator) void {
         switch (command) {
             .play => |play_command| gpa.free(play_command.path),
             .preload => |path| gpa.free(path),
-            .stop_all, .volumes, .listener, .quit => {},
+            .stop_all, .volumes, .dynamics, .listener, .move, .log_stats, .quit => {},
         }
     }
 };
@@ -47,14 +63,27 @@ worker: ?std.Thread = null,
 mutex: std.Io.Mutex = .init,
 commands_ready: std.Io.Condition = .init,
 commands: std.ArrayList(Command) = .empty,
-/// Set by `watchVolumes`.
+/// Set by `watchCvars`.
 cvars: ?*const core.CvarRegistry = null,
 /// What the cvars last asked for.
 volumes: Volumes = .{},
+dynamics: Dynamics = .{},
+/// Taken from `audio_period_frames` by `start`.
+period_frames: u32 = Mixer.default_period_frames,
+/// The last id `play` handed out.
+last_voice_id: VoiceId = 0,
+/// The sound `audio_play_orbit` keeps moving.
+orbit: ?struct { id: VoiceId, started: std.Io.Timestamp } = null,
 /// Where `setListener` last put the ears; written under `mutex`.
 listener: Listener = .{},
 /// `listener` has moved since the worker last took it.
 listener_moved: bool = false,
+/// Newest position per voice, under `mutex`, so a slow load cannot build up
+/// a backlog of old ones.
+moves: [moves_max]Move = undefined,
+moves_len: usize = 0,
+/// The id of the last play the worker took; moves wait until theirs is taken.
+played_id: VoiceId = 0,
 
 /// Silent until `start`; calls made before then wait for it. `gpa` must be
 /// thread-safe and `io` usable from the worker thread.
@@ -74,14 +103,39 @@ pub fn deinit(audio: *Audio) void {
 
 /// Starts the worker; `audio` must not move until `deinit`. Call at most once.
 pub fn start(audio: *Audio) std.Thread.SpawnError!void {
+    if (audio.cvars) |cvars| audio.period_frames = @intCast((cvars.get("audio_period_frames") orelse unreachable).value.integer); // registered by registerCvars
     audio.worker = try std.Thread.spawn(.{}, run, .{audio});
 }
 
 /// Plays the sound at absolute VFS `path`, given without its extension so
 /// any format serves. Loads it first if `preload` has not. Missing sounds log.
-pub fn play(audio: *Audio, path: []const u8, options: PlayOptions) void {
-    const copy = audio.gpa.dupe(u8, path) catch return logOutOfMemory();
-    audio.push(.{ .play = .{ .path = copy, .options = options } }, .unless_full);
+/// Returns at once with the id to pass `moveVoice`.
+pub fn play(audio: *Audio, path: []const u8, options: PlayOptions) VoiceId {
+    audio.last_voice_id += 1;
+    const id = audio.last_voice_id;
+    const copy = audio.gpa.dupe(u8, path) catch {
+        logOutOfMemory();
+        return id;
+    };
+    audio.push(.{ .play = .{ .id = id, .path = copy, .options = options } }, .unless_full);
+    return id;
+}
+
+/// Moves a playing sound. Call as often as it moves; only the newest position
+/// counts. Ignored once the sound has ended or been replaced.
+pub fn moveVoice(audio: *Audio, id: VoiceId, emitter: Emitter) void {
+    audio.mutex.lockUncancelable(audio.io);
+    defer audio.mutex.unlock(audio.io);
+    for (audio.moves[0..audio.moves_len]) |*move| {
+        if (move.id == id) {
+            move.emitter = emitter;
+            return;
+        }
+    }
+    if (audio.moves_len == moves_max) return;
+    audio.moves[audio.moves_len] = .{ .id = id, .emitter = emitter };
+    audio.moves_len += 1;
+    audio.commands_ready.signal(audio.io);
 }
 
 /// Loads the sound at `path` ahead of time, so playing it later starts at once.
@@ -92,6 +146,7 @@ pub fn preload(audio: *Audio, path: []const u8) void {
 
 /// Stops everything playing.
 pub fn stopAll(audio: *Audio) void {
+    audio.orbit = null;
     audio.push(.stop_all, .unless_full);
 }
 
@@ -99,6 +154,7 @@ pub fn stopAll(audio: *Audio) void {
 /// Call once a frame; the worker only ever takes the newest, ahead of any
 /// queued call, so a slow load cannot build up a backlog of old positions.
 pub fn setListener(audio: *Audio, listener: Listener) void {
+    audio.moveOrbit(listener);
     if (std.meta.eql(listener, audio.listener)) return;
     audio.mutex.lockUncancelable(audio.io);
     defer audio.mutex.unlock(audio.io);
@@ -107,12 +163,21 @@ pub fn setListener(audio: *Audio, listener: Listener) void {
     audio.commands_ready.signal(audio.io);
 }
 
-/// Registers the volume cvars; follow them with `watchVolumes`.
+fn moveOrbit(audio: *Audio, listener: Listener) void {
+    const orbit = audio.orbit orelse return;
+    const seconds: f32 = @floatCast(@as(f64, @floatFromInt(orbit.started.durationTo(std.Io.Timestamp.now(audio.io, .awake)).toNanoseconds())) / 1e9);
+    const angle = seconds * std.math.tau / orbit_period;
+    audio.moveVoice(orbit.id, .{ .position = listener.position.add(.{ .x = @cos(angle) * orbit_radius, .y = 0, .z = @sin(angle) * orbit_radius }) });
+}
+
+/// Registers the sound cvars; follow them with `watchCvars`.
 pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     const volumes = [_]struct { name: []const u8, description: []const u8 }{
         .{ .name = "audio_volume", .description = "Volume of everything, 0 to 1" },
         .{ .name = "audio_volume_effects", .description = "Volume of sound effects, 0 to 1, before audio_volume" },
         .{ .name = "audio_volume_music", .description = "Volume of music, 0 to 1, before audio_volume" },
+        .{ .name = "audio_volume_voice", .description = "Volume of speech, 0 to 1, before audio_volume" },
+        .{ .name = "audio_volume_ui", .description = "Volume of menu sounds, 0 to 1, before audio_volume" },
     };
     for (volumes) |volume| {
         _ = try cvars.register(.{
@@ -125,6 +190,33 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
             .step = 0.05,
         });
     }
+    _ = try cvars.register(.{
+        .name = "audio_limiter_ceiling",
+        .description = "Highest level sent to the speakers, 0 to 1",
+        .flags = .initOne(.client),
+        .default = .{ .floating = Dynamics.limiter_ceiling_default },
+        .min = 0.1,
+        .max = 1,
+        .step = 0.01,
+    });
+    _ = try cvars.register(.{
+        .name = "audio_ducking_depth",
+        .description = "How far music and effects turn down for louder sounds, 0 (off) to 1 (silent)",
+        .flags = .initOne(.client),
+        .default = .{ .floating = Dynamics.ducking_depth_default },
+        .min = 0,
+        .max = 1,
+        .step = 0.05,
+    });
+    _ = try cvars.register(.{
+        .name = "audio_period_frames",
+        .description = "Frames in each block of audio, lower for less delay; applies on restart",
+        .flags = .initOne(.client),
+        .default = .{ .integer = Mixer.default_period_frames },
+        .min = 64,
+        .max = 4096,
+        .step = 64,
+    });
 }
 
 /// Registers the sound commands; `audio` must outlive `commands`.
@@ -132,23 +224,28 @@ pub fn registerCommands(audio: *Audio, commands: *core.CommandRegistry) core.Com
     try commands.register(.{ .name = "audio_play", .description = "play a sound once: audio_play <path without extension>", .handler = cmdPlay, .ctx = audio });
     try commands.register(.{ .name = "audio_play_music", .description = "loop a sound as music, until audio_stop: audio_play_music <path without extension>", .handler = cmdPlayMusic, .ctx = audio });
     try commands.register(.{ .name = "audio_play_here", .description = "loop a sound at the camera's position, until audio_stop: audio_play_here <path without extension>", .handler = cmdPlayHere, .ctx = audio });
+    try commands.register(.{ .name = "audio_play_orbit", .description = "loop a sound circling the camera, until audio_stop: audio_play_orbit <path without extension>", .handler = cmdPlayOrbit, .ctx = audio });
     try commands.register(.{ .name = "audio_stop", .description = "stop every sound playing", .handler = cmdStop, .ctx = audio });
+    try commands.register(.{ .name = "audio_stats", .description = "log block size, voices, and what the mix has cost since the last call", .handler = cmdStats, .ctx = audio });
 }
 
-const volume_cvars = [_][]const u8{ "audio_volume", "audio_volume_effects", "audio_volume_music" };
+const live_cvars = [_][]const u8{ "audio_volume", "audio_volume_effects", "audio_volume_music", "audio_volume_voice", "audio_volume_ui", "audio_limiter_ceiling", "audio_ducking_depth" };
 
-/// Follows the volume cvars from now on; `audio` must outlive `cvars`' last
+/// Follows the sound cvars from now on; `audio` must outlive `cvars`' last
 /// change. Each change queues as it happens, so a sound played after setting
 /// a volume is never heard at the old one, not even for its first frame.
-pub fn watchVolumes(audio: *Audio, cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
+pub fn watchCvars(audio: *Audio, cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     audio.cvars = cvars;
-    for (volume_cvars) |name| try cvars.addCallback(name, .{ .ctx = audio, .function = onVolumeChanged });
+    for (live_cvars) |name| try cvars.addCallback(name, .{ .ctx = audio, .function = onCvarChanged });
     audio.syncVolumes(cvars);
+    audio.syncDynamics(cvars);
 }
 
-fn onVolumeChanged(ctx: ?*anyopaque, _: *const core.Cvar, _: core.Cvar.Value) void {
+fn onCvarChanged(ctx: ?*anyopaque, _: *const core.Cvar, _: core.Cvar.Value) void {
     const audio = of(ctx);
-    audio.syncVolumes(audio.cvars.?); // `watchVolumes` sets it before adding this callback
+    const cvars = audio.cvars.?; // `watchCvars` sets it before adding this callback
+    audio.syncVolumes(cvars);
+    audio.syncDynamics(cvars);
 }
 
 fn syncVolumes(audio: *Audio, cvars: *const core.CvarRegistry) void {
@@ -156,10 +253,22 @@ fn syncVolumes(audio: *Audio, cvars: *const core.CvarRegistry) void {
         .master = volumeCvar(cvars, "audio_volume"),
         .effects = volumeCvar(cvars, "audio_volume_effects"),
         .music = volumeCvar(cvars, "audio_volume_music"),
+        .voice = volumeCvar(cvars, "audio_volume_voice"),
+        .ui = volumeCvar(cvars, "audio_volume_ui"),
     };
     if (std.meta.eql(volumes, audio.volumes)) return;
     audio.volumes = volumes;
     audio.push(.{ .volumes = volumes }, .unless_full);
+}
+
+fn syncDynamics(audio: *Audio, cvars: *const core.CvarRegistry) void {
+    const dynamics: Dynamics = .{
+        .limiter_ceiling = volumeCvar(cvars, "audio_limiter_ceiling"),
+        .ducking_depth = volumeCvar(cvars, "audio_ducking_depth"),
+    };
+    if (std.meta.eql(dynamics, audio.dynamics)) return;
+    audio.dynamics = dynamics;
+    audio.push(.{ .dynamics = dynamics }, .unless_full);
 }
 
 fn volumeCvar(cvars: *const core.CvarRegistry, name: []const u8) f32 {
@@ -171,13 +280,13 @@ fn logOutOfMemory() void {
     log.warn(.audio, "out of memory queueing a sound", .{});
 }
 
-const Priority = enum { unless_full, always };
+const Urgency = enum { unless_full, always };
 
 /// Queues `command`, owning what it holds from here on.
-fn push(audio: *Audio, command: Command, priority: Priority) void {
+fn push(audio: *Audio, command: Command, urgency: Urgency) void {
     audio.mutex.lockUncancelable(audio.io);
     defer audio.mutex.unlock(audio.io);
-    if (priority == .unless_full and audio.commands.items.len >= commands_max) {
+    if (urgency == .unless_full and audio.commands.items.len >= commands_max) {
         log.warn(.audio, "too many sound calls waiting, dropping one", .{});
         command.deinit(audio.gpa);
         return;
@@ -193,16 +302,35 @@ fn push(audio: *Audio, command: Command, priority: Priority) void {
 fn take(audio: *Audio) Command {
     audio.mutex.lockUncancelable(audio.io);
     defer audio.mutex.unlock(audio.io);
-    while (!audio.listener_moved and audio.commands.items.len == 0) audio.commands_ready.waitUncancelable(audio.io, &audio.mutex);
-    if (audio.listener_moved) {
-        audio.listener_moved = false;
-        return .{ .listener = audio.listener };
+    while (true) {
+        if (audio.listener_moved) {
+            audio.listener_moved = false;
+            return .{ .listener = audio.listener };
+        }
+        if (audio.takeMove()) |move| return .{ .move = move };
+        if (audio.commands.items.len > 0) {
+            const command = audio.commands.orderedRemove(0);
+            if (command == .play) audio.played_id = command.play.id;
+            return command;
+        }
+        audio.commands_ready.waitUncancelable(audio.io, &audio.mutex);
     }
-    return audio.commands.orderedRemove(0);
+}
+
+/// A move whose play the worker has reached: one that overtook its play would
+/// find no voice and be lost, leaving the sound at its old position.
+fn takeMove(audio: *Audio) ?Move {
+    for (audio.moves[0..audio.moves_len], 0..) |move, i| {
+        if (move.id > audio.played_id) continue;
+        audio.moves_len -= 1;
+        audio.moves[i] = audio.moves[audio.moves_len];
+        return move;
+    }
+    return null;
 }
 
 fn run(audio: *Audio) void {
-    var mixer: ?Mixer = Mixer.init(audio.gpa, audio.vfs, .system) catch |err| blk: {
+    var mixer: ?Mixer = Mixer.init(audio.gpa, audio.vfs, .{ .period_frames = audio.period_frames }) catch |err| blk: {
         log.warn(.audio, "no sound: cannot start the audio device: {t}", .{err});
         break :blk null;
     };
@@ -213,11 +341,14 @@ fn run(audio: *Audio) void {
         if (command == .quit) return;
         const target = if (mixer) |*started| started else continue;
         switch (command) {
-            .play => |play_command| target.play(play_command.path, play_command.options),
+            .play => |play_command| target.play(play_command.id, play_command.path, play_command.options),
             .preload => |path| _ = target.load(path),
             .stop_all => target.stopAll(),
             .volumes => |volumes| target.setVolumes(volumes),
+            .dynamics => |dynamics| target.setDynamics(dynamics),
             .listener => |listener| target.setListener(listener),
+            .move => |move| target.moveVoice(move.id, move.emitter),
+            .log_stats => target.logStats(),
             .quit => unreachable, // returned above
         }
     }
@@ -225,35 +356,46 @@ fn run(audio: *Audio) void {
 
 fn cmdPlay(_: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) core.CommandRegistry.RunError!void {
     if (args.len != 1) return out.writeAll("usage: audio_play <path without extension>\n");
-    playArgument(of(ctx), args[0], .{}, out);
+    _ = playArgument(of(ctx), args[0], .{}, out);
 }
 
 fn cmdPlayMusic(_: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) core.CommandRegistry.RunError!void {
     if (args.len != 1) return out.writeAll("usage: audio_play_music <path without extension>\n");
-    playArgument(of(ctx), args[0], .{ .channel = .music, .loop = true }, out);
+    _ = playArgument(of(ctx), args[0], .{ .channel = .music, .loop = true }, out);
 }
 
 fn cmdPlayHere(_: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) core.CommandRegistry.RunError!void {
     if (args.len != 1) return out.writeAll("usage: audio_play_here <path without extension>\n");
     const audio = of(ctx);
-    playArgument(audio, args[0], .{ .loop = true, .emitter = .{ .position = audio.listener.position } }, out);
+    _ = playArgument(audio, args[0], .{ .loop = true, .emitter = .{ .position = audio.listener.position } }, out);
+}
+
+fn cmdPlayOrbit(_: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) core.CommandRegistry.RunError!void {
+    if (args.len != 1) return out.writeAll("usage: audio_play_orbit <path without extension>\n");
+    const audio = of(ctx);
+    const id = playArgument(audio, args[0], .{ .loop = true, .emitter = .{ .position = audio.listener.position } }, out) orelse return;
+    audio.orbit = .{ .id = id, .started = std.Io.Timestamp.now(audio.io, .awake) };
 }
 
 fn cmdStop(_: *core.CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _: *std.Io.Writer) core.CommandRegistry.RunError!void {
     of(ctx).stopAll();
 }
 
+fn cmdStats(_: *core.CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _: *std.Io.Writer) core.CommandRegistry.RunError!void {
+    of(ctx).push(.log_stats, .unless_full);
+}
+
 fn of(ctx: ?*anyopaque) *Audio {
     return @ptrCast(@alignCast(ctx.?)); // `registerCommands` always passes it
 }
 
-fn playArgument(audio: *Audio, argument: []const u8, options: PlayOptions, out: *std.Io.Writer) void {
+fn playArgument(audio: *Audio, argument: []const u8, options: PlayOptions, out: *std.Io.Writer) ?VoiceId {
     var buffer: [core.vfs_path.max_path_len]u8 = undefined;
     const path = std.fmt.bufPrint(&buffer, "/{s}", .{std.mem.trimStart(u8, argument, "/")}) catch {
         out.writeAll("that path is too long\n") catch {};
-        return;
+        return null;
     };
-    audio.play(path, options);
+    return audio.play(path, options);
 }
 
 const testing = std.testing;
@@ -268,9 +410,9 @@ test "a volume set before a play reaches the worker first, however soon the play
     var audio = Audio.init(testing.allocator, testing.io, &vfs);
     defer audio.deinit();
     try cvars.setFromString("audio_volume", "0.25");
-    try audio.watchVolumes(&cvars);
+    try audio.watchCvars(&cvars);
     try cvars.setFromString("audio_volume_music", "0");
-    audio.play("/sound", .{});
+    _ = audio.play("/sound", .{});
 
     try testing.expectEqual(3, audio.commands.items.len);
     try testing.expectEqual(0.25, audio.commands.items[0].volumes.master);
@@ -291,4 +433,46 @@ test "the worker takes only the newest listener, ahead of anything queued" {
     try testing.expect(audio.take() == .stop_all);
     try testing.expectEqual(0, audio.commands.items.len);
     try testing.expect(!audio.listener_moved);
+}
+
+test "a voice keeps only its newest move, ready ahead of queued calls" {
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var audio = Audio.init(testing.allocator, testing.io, &vfs);
+    defer audio.deinit();
+    const id = audio.play("/sound", .{});
+    const started = audio.take();
+    defer started.deinit(testing.allocator);
+    try testing.expect(started == .play);
+
+    audio.stopAll();
+    for ([_]f32{ 1, 2, 3 }) |x| audio.moveVoice(id, .{ .position = .{ .x = x, .y = 0, .z = 0 } });
+    try testing.expectEqual(3, audio.take().move.emitter.position.x);
+    try testing.expect(audio.take() == .stop_all);
+}
+
+test "a move never overtakes the play it belongs to" {
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var audio = Audio.init(testing.allocator, testing.io, &vfs);
+    defer audio.deinit();
+    const id = audio.play("/sound", .{});
+    audio.moveVoice(id, .{ .position = .{ .x = 1, .y = 0, .z = 0 } });
+
+    const started = audio.take();
+    defer started.deinit(testing.allocator);
+    try testing.expect(started == .play);
+    try testing.expectEqual(1, audio.take().move.emitter.position.x);
+}
+
+test "moves past the limit are dropped, and voices already waiting still move" {
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var audio = Audio.init(testing.allocator, testing.io, &vfs);
+    defer audio.deinit();
+    for (0..moves_max + 1) |i| audio.moveVoice(@intCast(i), .{ .position = .zero });
+    try testing.expectEqual(moves_max, audio.moves_len);
+    audio.moveVoice(0, .{ .position = .{ .x = 9, .y = 0, .z = 0 } });
+    try testing.expectEqual(moves_max, audio.moves_len);
+    try testing.expectEqual(9, audio.moves[0].emitter.position.x);
 }
