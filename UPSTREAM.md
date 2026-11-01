@@ -53,18 +53,21 @@ Bugs found in dependencies, to report to their projects. Tick an item once it is
 ## zaudio
 
 - [ ] `DataSource.destroy` frees the handle, but `DataSource.create` allocates nothing: the handle is the caller's own `DataSourceBase`, so destroying a custom data source frees memory zaudio never allocated. We call `ma_data_source_uninit` directly in `src/audio/data_source.zig`.
-- [ ] No binding for `ma_node_init`, so a custom node cannot be written in Zig alone. `src/audio/bus_node.c` is a small C shim for it.
+- [ ] No binding for `ma_node_init`, so a custom node cannot be written in Zig alone. `src/audio/owned_node.c` is a small C shim for it.
 - [ ] No bindings for `ma_sound_stop_with_fade_in_pcm_frames`, `ma_node_graph_get_processing_size_in_frames`, or `ma_engine_get_time_in_pcm_frames`. `src/audio/Mixer.zig` declares them as `extern`.
 
 ## Steam Audio (ValveSoftware/steam-audio)
 
-Found in v4.8.1 during the 8B.1 evaluation; each was reproduced in a scratch build, and each fix below was tested there.
+Against 480dd64 (v4.8.1 plus 10 commits), the commit `build.zig.zon` pins. Each item was reproduced on an untouched checkout with system `clang++` 23 or `g++` 16, not `zig c++`, unless it says otherwise, and each fix was tested alone. Every sanitizer report and leak found in the sweep that is not listed here came from the test program itself.
 
-- [ ] `ArrayMath::multiplyAccumulate` in `array_math.cpp` (line 260) does an aligned `float4::load` of `outData` in its unaligned branch, so x86 builds without IPP crash in multi-channel convolution: row 1 of the wet spectrum array sits 8 bytes off alignment. Fix: `float4::loadu`.
-- [ ] `ReflectionState::impulseResponseUpdated` (`simulation_data.h` line 76) is never initialized, and `SimulationManager` reads it. UBSan panics on it. Fix: `{false}`.
-- [ ] `IPL_FLOAT8_ATTR` on the member function pointer `m_applyFloat8` (`iir.h` line 275) is rejected by Clang: "'target' attribute only applies to functions". Fix: drop the attribute there.
-- [ ] `Context` sets the SIMD level only under `IPL_ENABLE_IPP`, so without IPP the AVX paths in `iir.cpp` and `reverb_effect.cpp` never run, whatever `simdLevel` asks for. Measured gain from fixing it: about 1 percent, so it is harmless.
-- [ ] `iplReflectionEffectApply` with a mixer silently does nothing for `IPL_REFLECTIONEFFECTTYPE_HYBRID`, because `IndirectEffect::apply` only handles convolution there. The header documents the limit for parametric only. Workaround: no mixer for hybrid.
-- [ ] `Array::zero` calls `memset` on a null pointer for an empty array (`delay.cpp` line 46 through `Allpass`). UBSan panics on it; harmless otherwise.
-- [ ] MinGW does not build: `<Windows.h>` and `<delayimp.h>` assume MSVC (case, and no include guard), `float4.h` line 44 defines `__m128` operators Clang already has, the delay-load hooks in `library.cpp` need MSVC, and `Library::getFunction` returns `FARPROC` as `void*` without a cast. Fix: guard with `_MSC_VER`, cast the return, and build with `UNICODE` defined.
+- [ ] `ArrayMath::multiplyAccumulate` in `array_math.cpp` line 260 does an aligned `float4::load` of `outData` in its unaligned branch, so x86 builds without IPP segfault in multi-channel convolution: the wet spectrum's row 1 sits 8 bytes off 16-byte alignment. IPP builds compile this file out, which is why official binaries never hit it. Repro: reflections with `IPL_REFLECTIONEFFECTTYPE_CONVOLUTION` and 4 channels; gdb stops at `addps (%rcx,%r9,4),%xmm2` on line 260. Fix: `float4::loadu`. Needed by 8B.5.
+- [ ] `ReflectionSimulationState::impulseResponseUpdated` (`simulation_data.h` line 76) is never initialized, and `SimulationManager::simulateIndirect` reads it on line 246 (UBSan: "load of value 194"). Fix: `{false}`. Needed by 8B.5, as the first read decides whether a result counts as new.
+- [ ] `iir.h` line 275 puts `IPL_FLOAT8_ATTR` on the member function pointer `m_applyFloat8`. With `IPL_ENABLE_FLOAT8`, Clang stops with "'target' attribute only applies to functions"; GCC accepts it. Fix: drop the attribute there. Not needed here, as `build.zig` leaves the AVX paths out.
+- [ ] `Array::zero` (`array.h` lines 148 and 235) calls `memset` on a null pointer for an empty array, through `Delay::reset`, as `Allpass` starts with an empty delay. UBSan only; harmless in practice. Fix: skip when `totalSize()` is 0.
+- [ ] `sofa_hrtf_map.cpp` line 66 formats `hrtfSettings.sofaFileName` with `%s` when a SOFA file has non-zero `Data.Delay`, and it is null when the file came through `sofaData`. glibc prints "(null)", but the behaviour is undefined. Repro: libmysofa's `tests/CIPIC_subject_003_hrir_final_itdInDelayField.sofa` from memory. Fix: fall back to a fixed string.
+- [ ] MinGW does not build. Tested through Zig's MinGW headers only, as no other MinGW toolchain is installed; each hunk was reverted alone to prove it is needed. `<Windows.h>` in `pch.h`, `library.h`, `log.cpp`, and `opencl_device.cpp` must be lowercase on a case-sensitive disk (MSVC does not mind). `pch.h` must include `<delayimp.h>` only under `_MSC_VER`, as MinGW's has no include guard and `library.cpp` includes it too. In `library.cpp`, `__pfnDliNotifyHook2`, `__pfnDliFailureHook2`, and the body of `delayLoadHook` need `_MSC_VER`, and `getFunction` needs `reinterpret_cast<void*>`. The `float4` operators at `float4.h` line 44 need `_MSC_VER`, as `__m128` is no class type outside MSVC. Build with `UNICODE` defined, which `build.zig` does. Needed by every Windows build.
+- [ ] Not a bug, low value: `Context` sets the SIMD level only under `IPL_ENABLE_IPP`, so without IPP the AVX paths in `iir.cpp` and `reverb_effect.cpp` never run. Enabling them gained about 1 percent in 8B.1.
 
+## libmysofa (hoene/libmysofa)
+
+- [ ] Its `tests` folder makes a fetch 251 MB, and a package with no `build.zig.zon` cannot leave it out with `paths`. Only `src` and `LICENSE` are used.

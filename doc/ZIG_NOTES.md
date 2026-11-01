@@ -137,8 +137,11 @@ When unsure about any std function, grep the std source for its definition befor
 - **A function no test calls is never compiled:** `_ = &SomeFile` in a test block does not analyze its functions, so `zig build test` can pass while `zig build` fails. Use `std.testing.refAllDecls`, and always run both.
 - **`pw-top`'s ERR column on a client stream is not proof of a gap:** SDL's stream counted about one a second while a sine probe recorded from the sink had no discontinuities. Check the sink.
 - **`pw-record` can record one app:** `pw-record --target <object.serial of its stream> --format f32 --rate 48000 --channels 2 out.wav` (find the serial in `pw-dump`), which is how to check the client's real stereo output without a listener. The file is float WAV, which Python's `wave` module refuses to open.
-- **`-include` in `addCSourceFile` flags needs an absolute path:** Zig's cache hashes the file relative to the build's working directory, so a bare `pch.h` fails with "checking cache failed: file_open FileNotFound". Pass `b.pathJoin` of the full path.
+- **`-include` in `addCSourceFile` flags needs an absolute path:** Zig's cache hashes the file relative to the build's working directory, so a bare `pch.h` fails with "checking cache failed: file_open FileNotFound". Pass the full path; for a file in a dependency, `dep.builder.root.joinString(b.allocator, "sub/path")`, as `LazyPath.getPath` is gone.
 - **`zig c++` on the native target searches `/usr/include`:** a C++ project using `__has_include` can pick up system headers, such as abseil, that need a newer standard. Pass an explicit `-target x86_64-linux-gnu` to keep them out.
 - **`__builtin_cpu_supports` does not link:** Zig's compiler-rt has no `__cpu_model`, so it fails with `undefined symbol`. Read `cpuid` and `xgetbv` directly.
 - **A static library on Windows is named `name.lib`:** `addLibrary` writes `phonon.lib`, not `libphonon.a`, for `x86_64-windows-gnu`.
-
+- **`zig build --fork=path` needs a `build.zig.zon` there:** a plain C++ package such as Steam Audio has none, so try local changes with a temporary `.path` in the root's `build.zig.zon`.
+- **`.zig-cache` tmp dirs fail under `-fwine`:** `testing.tmpDir` panics with "unable to make and open .zig-cache dir", so tests that use one cannot run under Wine here; check Windows with a small program of its own.
+- **miniaudio gives a node whole blocks when the graph has a processing size:** its node cache takes that size, and a voice that ends mid-block is padded with silence. So a Steam Audio effect, which needs exact blocks, is safe in `onProcess` at any `audio_period_frames`.
+- **An FFT never returns exact zeros:** a reset Steam Audio effect fed silence gives about 1e-16, so compare with a tolerance.

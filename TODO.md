@@ -611,6 +611,7 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
   - Do: build the per-voice HRTF node as a general effect slot between a voice and its bus, so later effects (distortion, filters, our own or a library's) plug in the same way. A voice with no effects must have no extra node in its path.
   - Do: re-measure `play` to output delay the way 0ed2c67 did. Steam Audio's binaural effect alone added 1.2 ms at 128 frames on a click test of the official build, default HRTF, nearest interpolation; report any SOFA HRTF that adds much more.
   - Do: keep `audio_stats` at 0 late blocks with HRTF running at the 128-frame default, with each effect costing nothing on voices that do not use it; the mix took 2.5% of real time with 64 voices before this step.
+  - Do: when the fork has the Windows fix (`UPSTREAM.md`), repin it with `zig fetch --save=steam_audio git+https://github.com/nnra6864/steam-audio#<commit>` and check `zig build -Dtarget=x86_64-windows-gnu`.
   - Done when: a sound circling the listener is clearly placed front, back, above, and below on headphones, and turning stays within the 8B.1 budget.
 
 - [ ] **8B.4 Acoustic materials and occlusion** `PLAN FIRST`
@@ -623,7 +624,8 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
 - [ ] **8B.5 Baked reflections and pathing** `PLAN FIRST`
   - Files: `tools/assetc/`, `build.zig`, `src/core/`, `src/audio/`, `doc/ARCHITECTURE.md`.
   - Do: an `assetc` stage that places probes and bakes reflections and pathing per map, in a versioned file a map loads beside `.agmap`. Baking is optional: a map without it plays with occlusion alone, and another tool could write the same format.
-  - Do: hybrid reverb from the baked data, and pathing so sound around a corner arrives from the door it came through. Do not pass a mixer for hybrid: it silently outputs nothing. Keep convolution short, around 0.25 s: 1 s on 8 voices missed the deadline at p99.
+  - Do: before using convolution, make sure the pinned Steam Audio fork has the `multiplyAccumulate` and `impulseResponseUpdated` fixes from `UPSTREAM.md`: without the first, convolution crashes.
+  - Do: hybrid reverb from the baked data, and pathing so sound around a corner arrives from the door it came through. Do not pass a mixer for hybrid: as `phonon.h` says, it cannot use one, and it silently outputs nothing. Keep convolution short, around 0.25 s: 1 s on 8 voices missed the deadline at p99.
   - Do: handle doors with our own check: keep the baked path, and when it crosses a shut door, apply that door's transmission. Steam Audio's `enableValidation` alone changes nothing, and with `findAlternatePaths` each blocked source costs 44 to 146 ms per run with no caching, so use that only for a few important voices at a low rate.
   - Done when: `maps/test_level.glb` bakes in the normal build at a reasonable time, a sound behind a corner is heard from the doorway, and rooms of different sizes and materials sound different, within budget at a full server's worth of sounds.
 
