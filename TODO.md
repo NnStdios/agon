@@ -629,6 +629,25 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
   - Do: listen for the sharp step when walking from one wall material to the next behind `test_level`'s acoustic wall. Transmission comes from one ray, so it jumps at the boundary and only `cover_time_constant` softens it; if reflections do not hide it, blend several rays or lengthen the fade.
   - Do: check `audio_stats` on headphones and speakers with sounds behind the acoustic wall: 0 late blocks, and the occlusion line near the 0.47 ms a run measured offline. 8B.4 was accepted by ear without these numbers, as console text cannot be copied yet.
   - Done when: `maps/test_level.glb` bakes in the normal build at a reasonable time, a sound behind a corner is heard from the doorway, and rooms of different sizes and materials sound different, within budget at a full server's worth of sounds.
+  - Failed the human's listening test: do 8B.6 to 8B.8 first, then tick this step once its "Done when" holds by ear.
+
+- [ ] **8B.6 Passing through a sound**
+  - Files: `src/audio/SteamAudioVoice.zig`, `src/audio/Spatializer.zig`.
+  - Do: a sound flips instantly from front to back when the listener walks through it, as `SteamAudioVoice` always passes `spatialBlend = 1` and a unit direction. Blend from spatialized to centred over a named radius around the sound, in the binaural and the panned path alike, so there is a middle ground.
+  - Done when: a test sweeps a listener through a sound at small steps and the ear signals change smoothly with no jump; the human walks through `audio_play_here assets/dev/test_noise` and it passes smoothly.
+
+- [ ] **8B.7 Reverb from covered sounds**
+  - Files: `src/audio/SteamAudioVoice.zig`, `doc/ARCHITECTURE.md`.
+  - Do: `process` fills `send` from `filtered`, after occlusion and transmission, so a fully covered sound with no path feeds the reverb nothing. Decide with the human how much a covered sound feeds the room the listener stands in, as a share of the sound before cover, and whether the reverb stays the listener's room only (see "The sound's own room" in `ROADMAP.md`).
+  - Done when: a test shows a fully covered sound still reaches the send at the agreed level; the human hears a sound behind a wall stay present while walking along that wall.
+
+- [ ] **8B.8 Paths that hold up at close range** `PLAN FIRST`
+  - Files: `src/audio/SteamAudioPaths.zig`, `src/audio/SteamAudioSimulation.zig`, `src/audio/SteamAudioProbes.zig`, `tools/assetc/acoustics_bake.zig`, `doc/ARCHITECTURE.md`.
+  - Known: the 8B.5 tests each checked one spot, which hid all of this. A silent sweep on the `two_rooms` test map (sound at (4, 1.5, -3), doorway at X = 0, Z 2 to 4, listener walking away from the wall) gave: at X = -0.05 the direction is (1, 0, 0), straight through the wall, where the doorway is at +Z; at Z = 0 it even points -Z, away from the doorway; the gain grows towards the wall, 0.88 at X = -0.05 against 0.46 at X = -2; and the direction jumps from (0.81, 0, 0.58) to (0, 0, 1) between X = -1 and X = -1.5. So near a wall a path takes a shortcut through it, probably from a listener or source matched to a probe on the other side, or probes seeing each other past a wall's end (`visibility_radius` 1 m), and changing probe changes the answer in a step.
+  - Do: first reproduce on `test_level` what the human heard, with the same sweep and no sound: silent when pressed against a wall until stepping slightly back, and the side with the more direct exposure quieter than the other. The sweep on `two_rooms` showed the opposite of silence, so find out which of the two the real map gives, and why (`find` returning null when no probe is near is one suspect). Also check the left and right of `steer` against the listener's axes with the listener turned.
+  - Do: find the shortcut's real cause before changing anything, then plan. Options to weigh: choosing the listener's and source's probes only among those they can see; smaller `visibility_radius` and probe spacing; validating each path's first and last segment against the scene; blending several probes so the answer has no steps; or replacing baked probe paths for nearby sounds with a path search of our own on the same graph. Competitive play needs the direction to be right every time, so a costlier or less detailed path that is never wrong beats a rich one that sometimes is.
+  - Do: review `source_radius` (1 m with 16 samples), `heardNow` and `steer` as one design, including how much a sound should be heard when the wall between is thin or the corner is close, against what the human reported.
+  - Done when: sweep tests in `two_rooms` and on `test_level` walk a listener along and away from walls, past corners and through doorways, and assert at every step that the direction points at the opening and never through a wall, that gain falls with path length, and that neither jumps between steps; the human walks round the test wall with `audio_play_here assets/dev/test_noise` and calls it fit for competitive play.
 
 ---
 
