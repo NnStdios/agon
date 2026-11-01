@@ -60,6 +60,8 @@ Sections:
 
 **Constraints for current code:** modules already have manifests with ids, versions, and hashes; the VFS can mount directories now and zips later.
 
+**Maps as modules:** a map is a module in a folder of its own, not a lone file: its `.agmap`, textures, lightmap, baked sound data, scripts, and acoustic materials side by side, with a manifest. A map can then depend on other modules, so one creator's maps share their scripts and materials instead of copying them, and a server requiring a map pulls in everything it needs. `assetc`'s `materials/` lookup beside a map becomes a search of the map's module and its dependencies.
+
 **Outline:** 1) zip/pack mount in the VFS; 2) content-addressed cache; 3) download over the game connection (server as source); 4) HTTP(S) repository source with index file; 5) configurable source list and priority; 6) integrity verification and clear error messages; 7) dedicated server pulling modules on startup from a source.
 
 ---
@@ -177,6 +179,7 @@ Dump new ideas here. When one grows, give it its own section above.
 
 **Ideas for Ousia:**
 - Multiple timelines, natively, including stacking them. Details to come from the human.
+- An optional Blender add-on for map authors: a dropdown of acoustic materials, a preview of measured wall thickness, one-click export with the right settings. Convenience only: every map stays makeable with plain custom properties and no add-ons.
 - Window layers: a window can ask to sit on a desktop layer, such as the background below other windows (e.g. a music visualizer as a live wallpaper) or an overlay above them, behind the platform interface. Wayland first, through `wlr-layer-shell` (wlroots compositors, KDE, Hyprland, niri, COSMIC; GNOME does not support it, so fall back to a normal window and log it); SDL3 does not expose layer-shell, so the platform module needs its own Wayland surface for it. Then X11 (`_NET_WM_WINDOW_TYPE_DESKTOP`), Windows (parenting behind the desktop icons, an undocumented trick), and macOS (window levels) if it is ever supported. A visualizer also needs system audio capture (loopback), a separate audio-module feature.
 
 **Outline:** 1) decide the repository and naming split; 2) move engine code and its docs; 3) Agon depends on Ousia as a package; 4) rename engine-side namespaces, environment variables, and file names.
