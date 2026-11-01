@@ -206,6 +206,8 @@ Dump new ideas here. When one grows, give it its own section above.
 
 Beyond TODO Phase 8B, which covers the mix layer, HRTF, acoustic materials, occlusion, and baked reflections and pathing.
 
+- **Top-notch sound is the bar:** if it does not sound great, it needs work. These are the known limits to beat, each measured against listening rather than numbers.
+- **Accurate walls:** transmission follows one ray and uses each triangle's thickness measured at its centre, so slanted walls and uneven solids are approximate, and a sound jumps between materials at their boundary. Replace that with the real path through each solid, across many rays, through our own tracer behind `IPL_SCENETYPE_CUSTOM` or the fork, which would also stop Steam Audio counting closed walls three times.
 - **Real-time reflections:** a high-quality option over the baked data, for moving geometry and destruction, if 8B.1 shows it fits a budget beside a high frame rate.
 - **Octave-band materials:** Steam Audio's 11-band mode instead of 3 bands, once it stops being experimental.
 - **GPU ray tracing for sound:** Steam Audio's own GPU paths are Windows-only OpenCL, but `IPL_SCENETYPE_CUSTOM` takes our own ray tracer, so a Vulkan ray query backend could sit behind that callback. As of 2026-10 no maintained FOSS Vulkan library for this exists. Massive found GPU rays nearly free for obstruction but not good enough for reverb, and still needed hand-placed volumes and doors.

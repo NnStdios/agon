@@ -613,7 +613,7 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
   - Do: keep `audio_stats` at 0 late blocks with HRTF running at the 128-frame default, with each effect costing nothing on voices that do not use it; the mix took 2.5% of real time with 64 voices before this step.
   - Done when: a sound circling the listener is clearly placed front, back, above, and below on headphones, and turning stays within the 8B.1 budget.
 
-- [ ] **8B.4 Acoustic materials and occlusion** `PLAN FIRST`
+- [x] **8B.4 Acoustic materials and occlusion** `PLAN FIRST`
   - Files: `src/core/material_format.zig`, `src/core/map_format.zig`, `tools/assetc/map_import.zig`, `src/audio/`, `doc/MAPS.md`.
   - Do: acoustic data per map material: 3-band absorption, scattering, and 3-band transmission at a reference thickness, from versioned definition files a Blender custom property names. Built-ins (concrete, metal, wood, glass, carpet, and so on) use the same format, and a map's own files add to or replace them. Thickness comes from the geometry, measured per collision triangle. This is how a surface changes sound; the sounds a surface makes, such as footsteps, are separate.
   - Do: hand the map and mover geometry to Steam Audio on the worker thread and run occlusion and transmission on a simulation thread, never on the audio thread or in `sim`.
@@ -626,6 +626,8 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
   - Do: an `assetc` stage that places probes and bakes reflections and pathing per map, in a versioned file a map loads beside `.agmap`. Baking is optional: a map without it plays with occlusion alone, and another tool could write the same format.
   - Do: hybrid reverb from the baked data, and pathing so sound around a corner arrives from the door it came through. Do not pass a mixer for hybrid: as `phonon.h` says, it cannot use one, and it silently outputs nothing. Keep convolution short, around 0.25 s: 1 s on 8 voices missed the deadline at p99.
   - Do: handle doors with our own check: keep the baked path, and when it crosses a shut door, apply that door's transmission. Steam Audio's `enableValidation` alone changes nothing, and with `findAlternatePaths` each blocked source costs 44 to 146 ms per run with no caching, so use that only for a few important voices at a low rate.
+  - Do: listen for the sharp step when walking from one wall material to the next behind `test_level`'s acoustic wall. Transmission comes from one ray, so it jumps at the boundary and only `cover_time_constant` softens it; if reflections do not hide it, blend several rays or lengthen the fade.
+  - Do: check `audio_stats` on headphones and speakers with sounds behind the acoustic wall: 0 late blocks, and the occlusion line near the 0.47 ms a run measured offline. 8B.4 was accepted by ear without these numbers, as console text cannot be copied yet.
   - Done when: `maps/test_level.glb` bakes in the normal build at a reasonable time, a sound behind a corner is heard from the doorway, and rooms of different sizes and materials sound different, within budget at a full server's worth of sounds.
 
 ---
@@ -792,3 +794,8 @@ All of these are **modules** using only the public module API. If the API lacks 
 ---
 
 Container images, module downloading, replays, voice chat, bots, anti-cheat and more are in `ROADMAP.md`.
+
+- [ ] **10.11 Selectable text and clipboard**
+  - Files: `src/ui/`, `src/client/`, `src/platform/`.
+  - Do: UI text can be selected with the mouse and keyboard, and copy and paste work natively through the system clipboard everywhere text appears or is typed: the console and its log, text fields, and menus. Keep the clipboard behind `platform`.
+  - Done when: a console line can be selected, copied, and pasted into another program, and text copied elsewhere pastes into the console and text fields, on Linux and Windows.
