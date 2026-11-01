@@ -176,6 +176,9 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `audio_hrtf` | empty | SOFA file shaping sound for your ears, path without extension such as `/assets/hrtf/sadie_h12`; empty for Steam Audio's built-in one |
 | `audio_occlusion` | true | Walls and doors muffle and block sounds behind them |
 | `audio_occlusion_rate_hz` | 60 | How often sounds check what covers them, per second, 15 to 240; higher costs CPU, not the audio thread |
+| `audio_reverb` | true | Rooms ring with the sounds in them, each by its size and materials; needs a map with baked sound |
+| `audio_reverb_volume` | 1 | How loud a room rings, 0 to 1 |
+| `audio_pathing` | true | Sounds behind walls arrive from the doorway they came through; needs a map with baked sound |
 | `audio_period_frames` | 128 | Frames in each block of audio, 64 to 4096, lower for less delay; applies on restart |
 | `console_log_level` | 1 | Lowest log level the console shows: 0 debug, 1 info, 2 warn, 3 error |
 
@@ -197,7 +200,7 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `audio_play_here <path>` | Loop a sound at the camera's position until `audio_stop`, to walk around it |
 | `audio_play_orbit <path> [vertical]` | Loop a sound circling the camera until `audio_stop`, to hear it placed: around you, or with `vertical` ahead, above, behind, and below |
 | `audio_stop` | Stop every sound playing |
-| `audio_stats` | Log block size, voices heard and silent, mix cost, slowest block, late blocks, and occlusion run cost since the last call |
+| `audio_stats` | Log block size, voices heard and silent, mix cost, slowest block, late blocks, and what occlusion, paths, and the room cost per run since the last call |
 | `+move_forward` `+move_back` | Move forward or back while held |
 | `+move_left` `+move_right` | Strafe while held |
 | `+jump` | Jump; a mouse-wheel bind gives one press per notch |
