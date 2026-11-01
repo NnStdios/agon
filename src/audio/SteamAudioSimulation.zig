@@ -1,11 +1,17 @@
-//! Works out what stands between each sound and the listener, on a thread of
-//! its own and never the audio thread. Results reach the voices through
-//! `Slot`'s atomics, as Steam Audio's own outputs are not synchronized.
+//! Works out what stands between each sound and the listener, the way round it,
+//! and the room the listener is in, on a thread of its own and never the audio
+//! thread. Results reach the audio thread through `Slot`'s and `Reverb`'s
+//! atomics, as Steam Audio's own outputs are not synchronized.
 
 const std = @import("std");
 const core = @import("core");
 const phonon = @import("phonon");
+const Emitter = @import("Emitter.zig");
 const Geometry = @import("Geometry.zig");
+const Listener = @import("Listener.zig");
+const SteamAudioPaths = @import("SteamAudioPaths.zig");
+const SteamAudioProbes = @import("SteamAudioProbes.zig");
+const SteamAudioRoom = @import("SteamAudioRoom.zig");
 const SteamAudioScene = @import("SteamAudioScene.zig");
 
 const log = core.log;
@@ -13,8 +19,8 @@ const Pose = core.math.Pose;
 const Vec3 = core.math.Vec3;
 
 /// Heap-allocated so its thread and the voices can point at it. Free with
-/// `destroy`, once no voice holds a slot. Everything but `settle` and the slot
-/// atomics is for the audio worker.
+/// `destroy`, once no voice holds a slot. Everything but `settle`, the slot
+/// atomics, `reverb`, and `listenerAxes` is for the audio worker.
 const SteamAudioSimulation = @This();
 
 pub const Error = SteamAudioScene.Error || std.Thread.SpawnError;
@@ -28,6 +34,10 @@ const source_radius = 1;
 const occlusion_samples = 16;
 /// Surfaces counted between a sound and the listener; a wall has two.
 const transmission_hits_max = 4;
+/// How often sounds look for a way round, at most: a path changes far more slowly than cover.
+const path_interval_ns = 33 * std.time.ns_per_ms;
+/// How often the room is looked up, at most: a room lasts for several steps.
+const room_interval_ns = 100 * std.time.ns_per_ms;
 
 /// Where one sound's simulation meets its voice. Lives as long as the
 /// simulation, so a voice can read it on the audio thread with no lock.
@@ -42,6 +52,15 @@ pub const Slot = struct {
     /// 1 when nothing blocks it, 0 when nothing of the sound's size gets past.
     occlusion: std.atomic.Value(f32) = .init(1),
     transmission: [bands]std.atomic.Value(f32) = @splat(.init(1)),
+    /// What arrives along the way round, next to going straight to the listener.
+    path_gains: [bands]std.atomic.Value(f32) = @splat(.init(0)),
+    /// The world direction it arrives from. Stays once `path_gains` drop to 0,
+    /// so a path fades out where it was.
+    path_direction: [3]std.atomic.Value(f32) = @splat(.init(0)),
+    falloff: std.atomic.Value(Emitter.Falloff) = .init(.linear),
+    distance_min: std.atomic.Value(f32) = .init(1),
+    distance_max: std.atomic.Value(f32) = .init(32),
+    rolloff: std.atomic.Value(f32) = .init(1),
 
     /// Moves the sound; takes effect at the next run.
     pub fn place(slot: *Slot, position: Vec3) void {
@@ -52,14 +71,46 @@ pub const Slot = struct {
         slot.in_use.store(true, .monotonic);
     }
 
+    /// How the sound fades with distance, which a longer way round makes it do more.
+    pub fn setAttenuation(slot: *Slot, curve: Emitter.Attenuation) void {
+        slot.falloff.store(curve.falloff, .monotonic);
+        slot.distance_min.store(curve.distance_min, .monotonic);
+        slot.distance_max.store(curve.distance_max, .monotonic);
+        slot.rolloff.store(curve.rolloff, .monotonic);
+    }
+
+    fn attenuation(slot: *const Slot) Emitter.Attenuation {
+        return .{
+            .falloff = slot.falloff.load(.monotonic),
+            .distance_min = slot.distance_min.load(.monotonic),
+            .distance_max = slot.distance_max.load(.monotonic),
+            .rolloff = slot.rolloff.load(.monotonic),
+        };
+    }
+
+    fn steamPosition(slot: *const Slot) phonon.IPLVector3 {
+        return .{ .x = slot.position[0].load(.monotonic), .y = slot.position[1].load(.monotonic), .z = slot.position[2].load(.monotonic) };
+    }
+
     fn inputs(slot: *const Slot) phonon.IPLSimulationInputs {
-        const position: phonon.IPLVector3 = .{ .x = slot.position[0].load(.monotonic), .y = slot.position[1].load(.monotonic), .z = slot.position[2].load(.monotonic) };
-        return sourceInputs(position);
+        return sourceInputs(slot.steamPosition());
     }
 
     fn clear(slot: *Slot) void {
         slot.occlusion.store(1, .monotonic);
         for (&slot.transmission) |*band| band.store(1, .monotonic);
+        slot.clearPath();
+    }
+
+    fn clearPath(slot: *Slot) void {
+        for (&slot.path_gains) |*band| band.store(0, .monotonic);
+    }
+
+    fn publishPath(slot: *Slot, found: SteamAudioPaths.Found) void {
+        for (&slot.path_gains, found.gains) |*band, gain| band.store(gain, .monotonic);
+        slot.path_direction[0].store(found.direction.x, .monotonic);
+        slot.path_direction[1].store(found.direction.y, .monotonic);
+        slot.path_direction[2].store(found.direction.z, .monotonic);
     }
 
     fn publish(slot: *Slot, source: phonon.IPLSource) void {
@@ -67,6 +118,42 @@ pub const Slot = struct {
         phonon.iplSourceGetOutputs(source, phonon.IPL_SIMULATIONFLAGS_DIRECT, &outputs);
         slot.occlusion.store(outputs.direct.occlusion, .monotonic);
         for (&slot.transmission, outputs.direct.transmission) |*band, value| band.store(value, .monotonic);
+    }
+};
+
+/// The room around the listener, as the shared reverb reads it on the audio thread.
+pub const Reverb = struct {
+    /// Null until the room has been looked up once. Steam Audio's own buffer
+    /// swap makes this safe to read while later lookups run.
+    ir: std.atomic.Value(phonon.IPLReflectionEffectIR) = .init(null),
+    times: [bands]std.atomic.Value(f32) = @splat(.init(0)),
+    eq: [bands]std.atomic.Value(f32) = @splat(.init(1)),
+    delay: std.atomic.Value(i32) = .init(0),
+    channels: std.atomic.Value(i32) = .init(0),
+    samples: std.atomic.Value(i32) = .init(0),
+    enabled: std.atomic.Value(bool) = .init(true),
+    volume: std.atomic.Value(f32) = .init(1),
+    /// Through speakers: pan it, as an HRTF is wrong there.
+    panned: std.atomic.Value(bool) = .init(false),
+};
+
+/// What one kind of work has cost since it was last logged.
+const Cost = struct {
+    runs: std.atomic.Value(u64) = .init(0),
+    busy_ns: std.atomic.Value(u64) = .init(0),
+    busy_ns_peak: std.atomic.Value(u64) = .init(0),
+
+    fn add(cost: *Cost, spent_ns: u64) void {
+        _ = cost.runs.fetchAdd(1, .monotonic);
+        _ = cost.busy_ns.fetchAdd(spent_ns, .monotonic);
+        _ = cost.busy_ns_peak.fetchMax(spent_ns, .monotonic);
+    }
+
+    fn logAndReset(cost: *Cost, name: []const u8) void {
+        const runs = cost.runs.swap(0, .monotonic);
+        const busy_ns = cost.busy_ns.swap(0, .monotonic);
+        const average_ms = if (runs == 0) 0 else @as(f64, @floatFromInt(busy_ns)) / @as(f64, @floatFromInt(runs)) / 1e6;
+        log.info(.audio, "{s}: {d} runs, {d:.3} ms on average, slowest {d:.3} ms", .{ name, runs, average_ms, @as(f64, @floatFromInt(cost.busy_ns_peak.swap(0, .monotonic))) / 1e6 });
     }
 };
 
@@ -81,9 +168,27 @@ settler_source: phonon.IPLSource = null,
 slots: [slots_max]Slot = @splat(.{}),
 free_slots: [slots_max]*Slot = undefined,
 free_slots_len: usize = 0,
+/// From a map's bake; null without one, and then so is everything below that needs it.
+batch: phonon.IPLProbeBatch = null,
+/// One per body. `paths` and `settle_paths` read them, and `mutex` guards
+/// writes from the thread against `settle_paths`.
+doors: []SteamAudioPaths.Door,
+paths: ?SteamAudioPaths = null,
+/// For `settle`, on the worker, beside `paths` on the thread.
+settle_paths: ?SteamAudioPaths = null,
+room_simulator: phonon.IPLSimulator = null,
+room_source: phonon.IPLSource = null,
+/// Where the room was last looked up, so standing still costs nothing.
+room_position: ?phonon.IPLVector3 = null,
+reverb: Reverb = .{},
+pathing_enabled: std.atomic.Value(bool) = .init(true),
 thread: ?std.Thread = null,
 /// Steam Audio's frame.
 listener: [3]std.atomic.Value(f32) = @splat(.init(0)),
+/// World axes of the listener, as `Listener.Axes`.
+listener_right: [3]std.atomic.Value(f32) = .{ .init(1), .init(0), .init(0) },
+listener_up: [3]std.atomic.Value(f32) = .{ .init(0), .init(1), .init(0) },
+listener_ahead: [3]std.atomic.Value(f32) = .{ .init(0), .init(0), .init(1) },
 enabled: std.atomic.Value(bool) = .init(true),
 interval_ns: std.atomic.Value(u64),
 quit: std.atomic.Value(bool) = .init(false),
@@ -95,12 +200,16 @@ pending_moved: []bool,
 poses_moved: std.atomic.Value(bool) = .init(false),
 /// Finished runs, ever.
 runs: std.atomic.Value(u64) = .init(0),
-busy_ns: std.atomic.Value(u64) = .init(0),
-busy_ns_peak: std.atomic.Value(u64) = .init(0),
-stats_runs: std.atomic.Value(u64) = .init(0),
+/// Counts runs of the thread, to pace what runs less often.
+run_index: u64 = 0,
+occlusion_cost: Cost = .{},
+path_cost: Cost = .{},
+room_cost: Cost = .{},
 
-/// Builds `geometry`'s scene, slow for a big map, and starts running at `rate_hz`.
-pub fn create(gpa: std.mem.Allocator, io: std.Io, context: phonon.IPLContext, audio_settings: phonon.IPLAudioSettings, geometry: *const Geometry, rate_hz: u32) Error!*SteamAudioSimulation {
+/// Builds `geometry`'s scene, slow for a big map, and starts running at
+/// `rate_hz`. `baked` is what `SteamAudioProbes.bake` wrote for this world, only
+/// read during the call; without it, or if it will not load, sounds get occlusion alone.
+pub fn create(gpa: std.mem.Allocator, io: std.Io, context: phonon.IPLContext, audio_settings: phonon.IPLAudioSettings, geometry: *const Geometry, baked: ?[]const u8, rate_hz: u32) Error!*SteamAudioSimulation {
     const simulation = try gpa.create(SteamAudioSimulation);
     errdefer gpa.destroy(simulation);
     const pending_poses = try gpa.alloc(?Pose, geometry.bodies.len);
@@ -108,6 +217,11 @@ pub fn create(gpa: std.mem.Allocator, io: std.Io, context: phonon.IPLContext, au
     const pending_moved = try gpa.alloc(bool, geometry.bodies.len);
     errdefer gpa.free(pending_moved);
     @memset(pending_moved, false);
+    const doors = try gpa.alloc(SteamAudioPaths.Door, geometry.bodies.len);
+    errdefer gpa.free(doors);
+    for (doors, geometry.bodies, geometry.body_poses, 0..) |*door, body, pose, index| {
+        door.* = .init(body.bounds() orelse .{ .min = .zero, .max = .zero }, geometry.bodyTransmission(index) orelse @splat(1), pose);
+    }
     simulation.* = .{
         .gpa = gpa,
         .io = io,
@@ -115,6 +229,7 @@ pub fn create(gpa: std.mem.Allocator, io: std.Io, context: phonon.IPLContext, au
         .interval_ns = .init(intervalNs(rate_hz)),
         .pending_poses = pending_poses,
         .pending_moved = pending_moved,
+        .doors = doors,
     };
     try simulation.scene.init(gpa, context, geometry);
     errdefer simulation.scene.deinit();
@@ -129,6 +244,10 @@ pub fn create(gpa: std.mem.Allocator, io: std.Io, context: phonon.IPLContext, au
     simulation.free_slots_len = slots_max;
     phonon.iplSimulatorCommit(simulation.simulator);
     phonon.iplSimulatorCommit(simulation.settler);
+    if (baked) |bytes| simulation.useBake(context, audio_settings, bytes) catch |err| {
+        log.warn(.audio, "cannot use this map's baked sound, so it gets occlusion alone: {t}", .{err});
+        simulation.releaseBake();
+    };
     simulation.thread = try std.Thread.spawn(.{}, run, .{simulation});
     return simulation;
 }
@@ -141,10 +260,53 @@ pub fn destroy(simulation: *SteamAudioSimulation) void {
     const gpa = simulation.gpa;
     gpa.free(simulation.pending_poses);
     gpa.free(simulation.pending_moved);
+    gpa.free(simulation.doors);
     gpa.destroy(simulation);
 }
 
+fn useBake(simulation: *SteamAudioSimulation, context: phonon.IPLContext, audio_settings: phonon.IPLAudioSettings, bytes: []const u8) Error!void {
+    simulation.batch = try SteamAudioProbes.load(context, bytes);
+    const scene = simulation.scene.scene;
+    for ([_]*?SteamAudioPaths{ &simulation.paths, &simulation.settle_paths }) |paths| {
+        paths.* = @as(SteamAudioPaths, undefined);
+        try paths.*.?.init(context, audio_settings, scene, simulation.batch, simulation.doors);
+    }
+    var settings: phonon.IPLSimulationSettings = .{
+        .flags = phonon.IPL_SIMULATIONFLAGS_REFLECTIONS,
+        .sceneType = phonon.IPL_SCENETYPE_DEFAULT,
+        .reflectionType = phonon.IPL_REFLECTIONEFFECTTYPE_HYBRID,
+        // Unused by baked data, but a simulator cannot be made without them.
+        .maxNumRays = 1024,
+        .numDiffuseSamples = 32,
+        .maxDuration = SteamAudioProbes.reverb_seconds,
+        .maxOrder = SteamAudioProbes.reverb_order,
+        .maxNumSources = 1,
+        .numThreads = 1,
+        .rayBatchSize = 1,
+        .samplingRate = audio_settings.samplingRate,
+        .frameSize = audio_settings.frameSize,
+    };
+    try check(phonon.iplSimulatorCreate(context, &settings, &simulation.room_simulator));
+    phonon.iplSimulatorSetScene(simulation.room_simulator, scene);
+    phonon.iplSimulatorAddProbeBatch(simulation.room_simulator, simulation.batch);
+    var source_settings: phonon.IPLSourceSettings = .{ .flags = phonon.IPL_SIMULATIONFLAGS_REFLECTIONS };
+    try check(phonon.iplSourceCreate(simulation.room_simulator, &source_settings, &simulation.room_source));
+    phonon.iplSourceAdd(simulation.room_source, simulation.room_simulator);
+    phonon.iplSimulatorCommit(simulation.room_simulator);
+}
+
+fn releaseBake(simulation: *SteamAudioSimulation) void {
+    if (simulation.room_source != null) phonon.iplSourceRelease(&simulation.room_source);
+    if (simulation.room_simulator != null) phonon.iplSimulatorRelease(&simulation.room_simulator);
+    if (simulation.settle_paths) |*paths| paths.deinit();
+    if (simulation.paths) |*paths| paths.deinit();
+    simulation.settle_paths = null;
+    simulation.paths = null;
+    if (simulation.batch != null) phonon.iplProbeBatchRelease(&simulation.batch);
+}
+
 fn releaseSteamAudio(simulation: *SteamAudioSimulation) void {
+    simulation.releaseBake();
     for (&simulation.slots) |*slot| {
         if (slot.source != null) phonon.iplSourceRelease(&slot.source);
     }
@@ -169,12 +331,30 @@ pub fn giveSlot(simulation: *SteamAudioSimulation, slot: *Slot) void {
     simulation.free_slots_len += 1;
 }
 
-/// Moves the ears; takes effect at the next run.
-pub fn setListener(simulation: *SteamAudioSimulation, position: Vec3) void {
+/// Moves the ears; takes effect at the next run. Their axes are in effect at once.
+pub fn setListener(simulation: *SteamAudioSimulation, position: Vec3, axes: Listener.Axes) void {
     const moved = SteamAudioScene.point(position);
     simulation.listener[0].store(moved.x, .monotonic);
     simulation.listener[1].store(moved.y, .monotonic);
     simulation.listener[2].store(moved.z, .monotonic);
+    storeVector(&simulation.listener_right, axes.right);
+    storeVector(&simulation.listener_up, axes.up);
+    storeVector(&simulation.listener_ahead, axes.ahead);
+}
+
+/// The listener's own axes. Any thread, including the audio thread.
+pub fn listenerAxes(simulation: *const SteamAudioSimulation) Listener.Axes {
+    return .{ .right = loadVector(&simulation.listener_right), .up = loadVector(&simulation.listener_up), .ahead = loadVector(&simulation.listener_ahead) };
+}
+
+fn storeVector(stored: *[3]std.atomic.Value(f32), vector: Vec3) void {
+    stored[0].store(vector.x, .monotonic);
+    stored[1].store(vector.y, .monotonic);
+    stored[2].store(vector.z, .monotonic);
+}
+
+fn loadVector(stored: *const [3]std.atomic.Value(f32)) Vec3 {
+    return .{ .x = stored[0].load(.monotonic), .y = stored[1].load(.monotonic), .z = stored[2].load(.monotonic) };
 }
 
 /// Moves body `index`, or takes it away if `pose` is null, by the next run.
@@ -193,8 +373,21 @@ pub fn configure(simulation: *SteamAudioSimulation, enabled: bool, rate_hz: u32)
     simulation.interval_ns.store(intervalNs(rate_hz), .monotonic);
 }
 
-/// Answers for `slot` at once, so a sound's very first block is already
-/// behind whatever covers it. A few microseconds; not for the audio thread.
+/// Turns the room's reverb and looking for ways round on or off, and sets how
+/// loud the reverb is, 0 to 1.
+pub fn configureReflections(simulation: *SteamAudioSimulation, reverb: bool, reverb_volume: f32, pathing: bool) void {
+    simulation.reverb.enabled.store(reverb, .monotonic);
+    simulation.reverb.volume.store(reverb_volume, .monotonic);
+    simulation.pathing_enabled.store(pathing, .monotonic);
+}
+
+/// Whether the map's bake gives it a room to reverberate in.
+pub fn hasRoom(simulation: *const SteamAudioSimulation) bool {
+    return simulation.room_simulator != null;
+}
+
+/// Answers for `slot` at once, so a sound's very first block is already behind
+/// whatever covers it, and coming the way round. Not for the audio thread.
 pub fn settle(simulation: *SteamAudioSimulation, slot: *Slot) void {
     _ = slot.generation.fetchAdd(1, .monotonic);
     if (!simulation.enabled.load(.monotonic)) return slot.clear();
@@ -206,36 +399,58 @@ pub fn settle(simulation: *SteamAudioSimulation, slot: *Slot) void {
     phonon.iplSourceSetInputs(simulation.settler_source, phonon.IPL_SIMULATIONFLAGS_DIRECT, &inputs);
     phonon.iplSimulatorRunDirect(simulation.settler);
     slot.publish(simulation.settler_source);
+    if (simulation.settle_paths) |*paths| simulation.followPath(paths, slot, slot.generation.load(.monotonic));
 }
 
 /// Logs what runs have cost since the last call.
 pub fn logStats(simulation: *SteamAudioSimulation) void {
-    const runs = simulation.stats_runs.swap(0, .monotonic);
-    const busy_ns = simulation.busy_ns.swap(0, .monotonic);
-    const average_ms = if (runs == 0) 0 else @as(f64, @floatFromInt(busy_ns)) / @as(f64, @floatFromInt(runs)) / 1e6;
-    log.info(.audio, "occlusion: {d} runs, {d:.3} ms on average, slowest {d:.3} ms", .{ runs, average_ms, @as(f64, @floatFromInt(simulation.busy_ns_peak.swap(0, .monotonic))) / 1e6 });
+    simulation.occlusion_cost.logAndReset("occlusion");
+    if (simulation.batch == null) return;
+    simulation.path_cost.logAndReset("paths");
+    simulation.room_cost.logAndReset("room");
 }
 
 fn run(simulation: *SteamAudioSimulation) void {
     while (!simulation.quit.load(.monotonic)) {
         const started = std.Io.Timestamp.now(simulation.io, .awake);
         simulation.runOnce();
-        const spent: u64 = @intCast(started.durationTo(std.Io.Timestamp.now(simulation.io, .awake)).toNanoseconds());
-        _ = simulation.busy_ns.fetchAdd(spent, .monotonic);
-        _ = simulation.busy_ns_peak.fetchMax(spent, .monotonic);
-        _ = simulation.stats_runs.fetchAdd(1, .monotonic);
+        const spent = simulation.nsSince(started);
         _ = simulation.runs.fetchAdd(1, .release);
         const rest = simulation.interval_ns.load(.monotonic) -| spent;
         std.Io.sleep(simulation.io, .fromNanoseconds(@intCast(rest)), .awake) catch return;
     }
 }
 
+fn nsSince(simulation: *const SteamAudioSimulation, started: std.Io.Timestamp) u64 {
+    return @intCast(started.durationTo(std.Io.Timestamp.now(simulation.io, .awake)).toNanoseconds());
+}
+
 fn runOnce(simulation: *SteamAudioSimulation) void {
     simulation.commitPoses();
+    simulation.run_index +%= 1;
+    if (simulation.isTurn(room_interval_ns)) simulation.timed(&simulation.room_cost, updateRoom);
     if (!simulation.enabled.load(.monotonic)) {
         for (&simulation.slots) |*slot| slot.clear();
         return;
     }
+    simulation.timed(&simulation.occlusion_cost, runDirect);
+    if (simulation.isTurn(path_interval_ns)) simulation.timed(&simulation.path_cost, followPaths);
+}
+
+/// Whether this run is due for work done every `interval_ns`, or as near as
+/// the run rate allows.
+fn isTurn(simulation: *const SteamAudioSimulation, interval_ns: u64) bool {
+    const run_ns = simulation.interval_ns.load(.monotonic);
+    return simulation.run_index % @max((interval_ns + run_ns / 2) / run_ns, 1) == 0;
+}
+
+fn timed(simulation: *SteamAudioSimulation, cost: *Cost, comptime work: fn (*SteamAudioSimulation) void) void {
+    const started = std.Io.Timestamp.now(simulation.io, .awake);
+    work(simulation);
+    cost.add(simulation.nsSince(started));
+}
+
+fn runDirect(simulation: *SteamAudioSimulation) void {
     var shared = simulation.sharedInputs();
     phonon.iplSimulatorSetSharedInputs(simulation.simulator, phonon.IPL_SIMULATIONFLAGS_DIRECT, &shared);
     var generations: [slots_max]u32 = undefined;
@@ -251,20 +466,94 @@ fn runOnce(simulation: *SteamAudioSimulation) void {
     }
 }
 
+fn followPaths(simulation: *SteamAudioSimulation) void {
+    const paths = if (simulation.paths) |*own| own else return;
+    for (&simulation.slots) |*slot| {
+        if (slot.in_use.load(.monotonic)) simulation.followPath(paths, slot, slot.generation.load(.monotonic));
+    }
+}
+
+/// Works out how `slot`'s sound gets round what covers it, as asked at `generation`.
+fn followPath(simulation: *SteamAudioSimulation, paths: *SteamAudioPaths, slot: *Slot, generation: u32) void {
+    const covered = slot.occlusion.load(.monotonic) < 1;
+    const found = if (covered and simulation.pathing_enabled.load(.monotonic)) simulation.findPath(paths, slot) else null;
+    if (slot.generation.load(.monotonic) != generation) return;
+    if (found) |path| slot.publishPath(path) else slot.clearPath();
+}
+
+/// The way round for `slot`, with its gains next to going straight to the listener.
+fn findPath(simulation: *SteamAudioSimulation, paths: *SteamAudioPaths, slot: *const Slot) ?SteamAudioPaths.Found {
+    const position = slot.steamPosition();
+    const listener = simulation.listenerPosition();
+    var found = paths.find(position, listener) orelse return null;
+    const emitter: Emitter = .{ .position = .zero, .attenuation = slot.attenuation() };
+    const straight_distance = SteamAudioScene.worldPoint(position).sub(SteamAudioScene.worldPoint(listener)).length();
+    const straight = emitter.gainAt(straight_distance);
+    if (straight == 0) return null;
+    const ratio = emitter.gainAt(@max(found.length, straight_distance)) / straight;
+    for (&found.gains) |*gain| gain.* *= ratio;
+    return found;
+}
+
+/// Looks up the room around the listener, if they have moved since the last time.
+fn updateRoom(simulation: *SteamAudioSimulation) void {
+    if (simulation.room_simulator == null or !simulation.reverb.enabled.load(.monotonic)) return;
+    const position = simulation.listenerPosition();
+    if (simulation.room_position) |last| {
+        if (std.meta.eql(last, position)) return;
+    }
+    simulation.room_position = position;
+    var shared: phonon.IPLSimulationSharedInputs = .{
+        .listener = space(position),
+        .duration = SteamAudioProbes.reverb_seconds,
+        .order = SteamAudioProbes.reverb_order,
+        .irradianceMinDistance = SteamAudioProbes.irradiance_distance_min,
+    };
+    phonon.iplSimulatorSetSharedInputs(simulation.room_simulator, phonon.IPL_SIMULATIONFLAGS_REFLECTIONS, &shared);
+    var inputs: phonon.IPLSimulationInputs = .{
+        .flags = phonon.IPL_SIMULATIONFLAGS_REFLECTIONS,
+        .source = space(position),
+        .reverbScale = @splat(1),
+        .hybridReverbTransitionTime = SteamAudioProbes.reverb_seconds,
+        .hybridReverbOverlapPercent = SteamAudioProbes.reverb_overlap,
+        .baked = phonon.IPL_TRUE,
+        .bakedDataIdentifier = SteamAudioProbes.reverb_layer,
+    };
+    phonon.iplSourceSetInputs(simulation.room_source, phonon.IPL_SIMULATIONFLAGS_REFLECTIONS, &inputs);
+    phonon.iplSimulatorRunReflections(simulation.room_simulator);
+    var outputs: phonon.IPLSimulationOutputs = undefined;
+    phonon.iplSourceGetOutputs(simulation.room_source, phonon.IPL_SIMULATIONFLAGS_REFLECTIONS, &outputs);
+    const reverb = &simulation.reverb;
+    // Empty until a probe has been in reach, as there is no room to show yet.
+    if (outputs.reflections.numChannels == 0) return;
+    for (&reverb.times, outputs.reflections.reverbTimes) |*band, value| band.store(value, .monotonic);
+    for (&reverb.eq, outputs.reflections.eq) |*band, value| band.store(value, .monotonic);
+    reverb.delay.store(outputs.reflections.delay, .monotonic);
+    reverb.channels.store(outputs.reflections.numChannels, .monotonic);
+    reverb.samples.store(outputs.reflections.irSize, .monotonic);
+    reverb.ir.store(outputs.reflections.ir, .monotonic);
+}
+
 fn commitPoses(simulation: *SteamAudioSimulation) void {
     if (!simulation.poses_moved.swap(false, .monotonic)) return;
     simulation.mutex.lockUncancelable(simulation.io);
     defer simulation.mutex.unlock(simulation.io);
     for (simulation.pending_poses, simulation.pending_moved, 0..) |pose, *moved, index| {
-        if (moved.*) simulation.scene.setBodyPose(index, pose);
+        if (moved.*) {
+            simulation.scene.setBodyPose(index, pose);
+            simulation.doors[index].move(pose);
+        }
         moved.* = false;
     }
     simulation.scene.commit();
 }
 
 fn sharedInputs(simulation: *const SteamAudioSimulation) phonon.IPLSimulationSharedInputs {
-    const position: phonon.IPLVector3 = .{ .x = simulation.listener[0].load(.monotonic), .y = simulation.listener[1].load(.monotonic), .z = simulation.listener[2].load(.monotonic) };
-    return .{ .listener = space(position) };
+    return .{ .listener = space(simulation.listenerPosition()) };
+}
+
+fn listenerPosition(simulation: *const SteamAudioSimulation) phonon.IPLVector3 {
+    return .{ .x = simulation.listener[0].load(.monotonic), .y = simulation.listener[1].load(.monotonic), .z = simulation.listener[2].load(.monotonic) };
 }
 
 fn sourceInputs(position: phonon.IPLVector3) phonon.IPLSimulationInputs {
@@ -352,7 +641,7 @@ const TestWorld = struct {
     geometry: *Geometry,
     simulation: *SteamAudioSimulation,
 
-    fn init(map: core.map_format.Map) !TestWorld {
+    fn init(map: core.map_format.Map, bake: bool) !TestWorld {
         var context_settings: phonon.IPLContextSettings = .{ .version = phonon.STEAMAUDIO_VERSION };
         var context: phonon.IPLContext = null;
         try check(phonon.iplContextCreate(&context_settings, &context));
@@ -360,8 +649,10 @@ const TestWorld = struct {
         const geometry: *Geometry = try .create(testing.allocator, map);
         errdefer geometry.destroy();
         const audio_settings: phonon.IPLAudioSettings = .{ .samplingRate = test_sample_rate, .frameSize = test_block_frames };
-        const simulation = try create(testing.allocator, testing.io, context, audio_settings, geometry, 240);
-        simulation.setListener(.{ .x = -2, .y = 0, .z = 0 });
+        const baked = if (bake) try SteamAudioProbes.bake(testing.allocator, context, geometry, test_bake, null) else null;
+        defer if (baked) |bytes| testing.allocator.free(bytes);
+        const simulation = try create(testing.allocator, testing.io, context, audio_settings, geometry, baked, 240);
+        simulation.setTestListener(.{ .x = -2, .y = 0, .z = 0 });
         return .{ .context = context, .geometry = geometry, .simulation = simulation };
     }
 
@@ -380,6 +671,15 @@ const TestWorld = struct {
         return slot.occlusion.load(.monotonic);
     }
 
+    /// Returns once the room has been looked up, however slowly that gets its turn.
+    fn waitForRoom(world: *TestWorld) !void {
+        for (0..2000) |_| {
+            if (world.simulation.reverb.ir.load(.monotonic) != null) return;
+            try std.Io.sleep(testing.io, .fromMilliseconds(1), .awake);
+        }
+        return error.Timeout;
+    }
+
     /// Returns once a whole run has started and finished since the call.
     fn waitForRuns(world: *TestWorld) !void {
         const target = world.simulation.runs.load(.acquire) + 2;
@@ -391,8 +691,12 @@ const TestWorld = struct {
     }
 };
 
+fn setTestListener(simulation: *SteamAudioSimulation, position: Vec3) void {
+    simulation.setListener(position, (Listener{}).axes());
+}
+
 test "a sound in the open is uncovered, and one behind a wall takes the wall's transmission" {
-    var world: TestWorld = try .init(wall_map);
+    var world: TestWorld = try .init(wall_map, false);
     defer world.deinit();
     try testing.expectEqual(1, world.occlusionAt(.{ .x = -4, .y = 0, .z = 0 }));
 
@@ -415,7 +719,7 @@ test "a closed wall lets through exactly its transmission, halved at double its 
     };
     map.collision_triangles = &.{ .{ 0, 1, 2 }, .{ 3, 5, 4 } };
     map.collision_thickness = &.{ 0.2, 0.2 };
-    var world: TestWorld = try .init(map);
+    var world: TestWorld = try .init(map, false);
     defer world.deinit();
     const slot = world.simulation.takeSlot().?;
     defer world.simulation.giveSlot(slot);
@@ -431,7 +735,7 @@ test "a sound fades as it moves behind cover, with no jump from open to shut" {
     };
     var map = wall_map;
     map.collision_vertices = &half_wall;
-    var world: TestWorld = try .init(map);
+    var world: TestWorld = try .init(map, false);
     defer world.deinit();
 
     var last: f32 = 1;
@@ -448,7 +752,7 @@ test "a sound fades as it moves behind cover, with no jump from open to shut" {
 }
 
 test "the simulation thread follows a sound and leaves a slot nobody holds alone" {
-    var world: TestWorld = try .init(wall_map);
+    var world: TestWorld = try .init(wall_map, false);
     defer world.deinit();
     const slot = world.simulation.takeSlot().?;
     slot.place(.{ .x = -4, .y = 0, .z = 0 });
@@ -466,7 +770,7 @@ test "the simulation thread follows a sound and leaves a slot nobody holds alone
 }
 
 test "a door blocks where it is, and not once it has moved aside or broken" {
-    var world: TestWorld = try .init(door_map);
+    var world: TestWorld = try .init(door_map, false);
     defer world.deinit();
     const behind: Vec3 = .{ .x = 4, .y = 0, .z = 0 };
     try testing.expectEqual(0, world.occlusionAt(behind));
@@ -481,24 +785,24 @@ test "a door blocks where it is, and not once it has moved aside or broken" {
     const facing = turned.rotation.rotate(.{ .x = 1, .y = 0, .z = 0 });
     const near_its_edge = turned.apply(.{ .x = 0, .y = 0, .z = 8 });
     const past_its_edge = turned.apply(.{ .x = 0, .y = 0, .z = 12 });
-    world.simulation.setListener(near_its_edge.sub(facing.scale(2)));
+    world.simulation.setTestListener(near_its_edge.sub(facing.scale(2)));
     try testing.expectEqual(0, world.occlusionAt(near_its_edge.add(facing.scale(2))));
-    world.simulation.setListener(past_its_edge.sub(facing.scale(2)));
+    world.simulation.setTestListener(past_its_edge.sub(facing.scale(2)));
     try testing.expectEqual(1, world.occlusionAt(past_its_edge.add(facing.scale(2))));
 
     world.simulation.setBodyPose(0, null);
     try world.waitForRuns();
-    world.simulation.setListener(near_its_edge.sub(facing.scale(2)));
+    world.simulation.setTestListener(near_its_edge.sub(facing.scale(2)));
     try testing.expectEqual(1, world.occlusionAt(near_its_edge.add(facing.scale(2))));
 
-    world.simulation.setListener(.{ .x = -2, .y = 0, .z = 0 });
+    world.simulation.setTestListener(.{ .x = -2, .y = 0, .z = 0 });
     world.simulation.setBodyPose(0, .{});
     try world.waitForRuns();
     try testing.expectEqual(0, world.occlusionAt(behind));
 }
 
 test "turned off, every sound is uncovered at once" {
-    var world: TestWorld = try .init(wall_map);
+    var world: TestWorld = try .init(wall_map, false);
     defer world.deinit();
     const behind: Vec3 = .{ .x = 4, .y = 0, .z = 0 };
     const slot = world.simulation.takeSlot().?;
@@ -512,4 +816,150 @@ test "turned off, every sound is uncovered at once" {
     world.simulation.configure(false, 240);
     try world.waitForRuns();
     try testing.expectEqual(1, slot.occlusion.load(.monotonic));
+}
+
+const test_bake: SteamAudioProbes.Params = .{
+    .probe_spacing = 1.5,
+    .rays = 256,
+    .diffuse_samples = 32,
+    .bounces = 4,
+    .simulated_seconds = 0.5,
+};
+
+/// Two rooms 8 m deep, either side of X = 0, joined by a doorway from Z = 2 to
+/// 4, and the wall they share otherwise solid.
+const two_rooms_vertices = [_]Vec3{
+    .{ .x = -8, .y = 0, .z = -4 }, .{ .x = -8, .y = 0, .z = 4 }, .{ .x = 8, .y = 0, .z = 4 }, .{ .x = 8, .y = 0, .z = -4 },
+    .{ .x = -8, .y = 3, .z = -4 }, .{ .x = -8, .y = 3, .z = 4 }, .{ .x = 8, .y = 3, .z = 4 }, .{ .x = 8, .y = 3, .z = -4 },
+    .{ .x = 0, .y = 0, .z = -4 },  .{ .x = 0, .y = 0, .z = 2 },  .{ .x = 0, .y = 3, .z = 2 }, .{ .x = 0, .y = 3, .z = -4 },
+};
+const two_rooms_triangles = [_][3]u32{
+    .{ 0, 2, 1 },  .{ 0, 3, 2 },
+    .{ 4, 5, 6 },  .{ 4, 6, 7 },
+    .{ 0, 1, 5 },  .{ 0, 5, 4 },
+    .{ 3, 6, 2 },  .{ 3, 7, 6 },
+    .{ 0, 4, 7 },  .{ 0, 7, 3 },
+    .{ 1, 2, 6 },  .{ 1, 6, 5 },
+    .{ 8, 9, 10 }, .{ 8, 10, 11 },
+};
+const two_rooms: core.map_format.Map = .{
+    .materials = &.{.{ .acoustic = concrete }},
+    .collision_vertices = &two_rooms_vertices,
+    .collision_triangles = &two_rooms_triangles,
+};
+/// A door filling the doorway of `two_rooms`, in the world's own space.
+const doorway_vertices = [_]Vec3{
+    .{ .x = 0, .y = 0, .z = 2 }, .{ .x = 0, .y = 0, .z = 4 }, .{ .x = 0, .y = 3, .z = 4 }, .{ .x = 0, .y = 3, .z = 2 },
+};
+const doorway_triangles = [_][3]u32{ .{ 0, 1, 2 }, .{ 0, 2, 3 } };
+
+test "a sound behind a wall arrives from the doorway, quieter for the longer way" {
+    var world: TestWorld = try .init(two_rooms, true);
+    defer world.deinit();
+    world.simulation.setTestListener(.{ .x = -4, .y = 1.5, .z = -3 });
+    const slot = world.simulation.takeSlot().?;
+    defer world.simulation.giveSlot(slot);
+    slot.setAttenuation(.{ .falloff = .inverse });
+    slot.place(.{ .x = 4, .y = 1.5, .z = -3 });
+    world.simulation.settle(slot);
+    try testing.expectEqual(0, slot.occlusion.load(.monotonic));
+    for (&slot.path_gains) |*band| {
+        const gain = band.load(.monotonic);
+        try testing.expect(gain > 0 and gain < 1);
+    }
+    // Straight on is +X; the doorway is well towards +Z of that.
+    try testing.expect(slot.path_direction[2].load(.monotonic) > 0.3);
+    try testing.expect(slot.path_direction[0].load(.monotonic) > 0);
+}
+
+test "a shut door takes its transmission off a path through it, and an open one nothing" {
+    var map = two_rooms;
+    map.movers = &.{.{ .kind = .door, .surface_count = 1, .collision_vertex_count = 4, .collision_triangle_count = 2 }};
+    map.mover_surfaces = &.{.{ .first_index = 0, .index_count = 6, .material = 0 }};
+    map.mover_collision_vertices = &doorway_vertices;
+    map.mover_collision_triangles = &doorway_triangles;
+    var world: TestWorld = try .init(map, true);
+    defer world.deinit();
+    world.simulation.setTestListener(.{ .x = -4, .y = 1.5, .z = -3 });
+    const slot = world.simulation.takeSlot().?;
+    defer world.simulation.giveSlot(slot);
+    slot.setAttenuation(.{ .falloff = .inverse });
+    slot.place(.{ .x = 4, .y = 1.5, .z = -3 });
+
+    world.simulation.settle(slot);
+    const shut = slot.path_gains[1].load(.monotonic);
+    try testing.expect(shut > 0);
+
+    world.simulation.setBodyPose(0, null);
+    try world.waitForRuns();
+    world.simulation.settle(slot);
+    const open = slot.path_gains[1].load(.monotonic);
+    try testing.expect(shut < open * concrete.transmission[1] * 2);
+}
+
+test "a sound in plain sight takes no path" {
+    var world: TestWorld = try .init(two_rooms, true);
+    defer world.deinit();
+    world.simulation.setTestListener(.{ .x = -6, .y = 1.5, .z = 0 });
+    const slot = world.simulation.takeSlot().?;
+    defer world.simulation.giveSlot(slot);
+    slot.place(.{ .x = -3, .y = 1.5, .z = 0 });
+    world.simulation.settle(slot);
+    try testing.expectEqual(1, slot.occlusion.load(.monotonic));
+    try testing.expectEqual(0, slot.path_gains[0].load(.monotonic));
+}
+
+test "turning paths off leaves a covered sound with only what passes through" {
+    var world: TestWorld = try .init(two_rooms, true);
+    defer world.deinit();
+    world.simulation.configureReflections(true, 1, false);
+    world.simulation.setTestListener(.{ .x = -4, .y = 1.5, .z = -3 });
+    const slot = world.simulation.takeSlot().?;
+    defer world.simulation.giveSlot(slot);
+    slot.place(.{ .x = 4, .y = 1.5, .z = -3 });
+    world.simulation.settle(slot);
+    try testing.expectEqual(0, slot.path_gains[0].load(.monotonic));
+}
+
+test "the room around the listener is found from the bake, and a map without one has none" {
+    var baked_world: TestWorld = try .init(two_rooms, true);
+    defer baked_world.deinit();
+    try testing.expect(baked_world.simulation.hasRoom());
+    baked_world.simulation.setTestListener(.{ .x = -4, .y = 1.5, .z = 0 });
+    try baked_world.waitForRoom();
+    const reverb = &baked_world.simulation.reverb;
+    try testing.expectEqual(SteamAudioProbes.reverb_channels, reverb.channels.load(.monotonic));
+    try testing.expect(reverb.times[0].load(.monotonic) > 0);
+
+    var plain_world: TestWorld = try .init(two_rooms, false);
+    defer plain_world.deinit();
+    try testing.expect(!plain_world.simulation.hasRoom());
+}
+
+test "the shared reverb rings on after what fed it has stopped" {
+    var world: TestWorld = try .init(two_rooms, true);
+    defer world.deinit();
+    world.simulation.setTestListener(.{ .x = -4, .y = 1.5, .z = 0 });
+    try world.waitForRoom();
+
+    var audio_settings: phonon.IPLAudioSettings = .{ .samplingRate = test_sample_rate, .frameSize = test_block_frames };
+    var hrtf_settings: phonon.IPLHRTFSettings = .{ .type = phonon.IPL_HRTFTYPE_DEFAULT, .volume = 1, .normType = phonon.IPL_HRTFNORMTYPE_NONE };
+    var hrtf: phonon.IPLHRTF = null;
+    try check(phonon.iplHRTFCreate(world.context, &audio_settings, &hrtf_settings, &hrtf));
+    defer phonon.iplHRTFRelease(&hrtf);
+    var room: SteamAudioRoom = undefined;
+    try room.init(world.context, hrtf, audio_settings, world.simulation);
+    defer room.deinit();
+    const effect = room.effect();
+
+    var frames: [test_block_frames * 2]f32 = @splat(0);
+    @memset(frames[0..32], 1);
+    effect.process(effect.ctx, &frames, frames[0..0]);
+    var loudest: f32 = 0;
+    for (0..64) |_| {
+        @memset(&frames, 0);
+        effect.process(effect.ctx, &frames, frames[0..0]);
+        for (frames) |sample| loudest = @max(loudest, @abs(sample));
+    }
+    try testing.expect(loudest > 1e-4);
 }

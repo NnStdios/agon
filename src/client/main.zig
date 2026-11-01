@@ -233,7 +233,8 @@ pub fn main(init: std.process.Init) u8 {
     var audio_output: platform.AudioOutput = .{};
     // Windows stays on miniaudio, whose WASAPI path can already ask for short periods.
     if (builtin.os.tag == .linux) sound.useNativeOutput(nativeOutput(&audio_output));
-    sound.setMap(map.data);
+    var acoustics_path_buffer: [core.vfs_path.max_path_len]u8 = undefined;
+    sound.setMap(map.data, std.fmt.bufPrint(&acoustics_path_buffer, "{s}/{s}/{s}", .{ sim.Map.folder, LocalServer.map_name, core.acoustics_format.file_name }) catch null);
     sound.start() catch |err| core.log.warn(.client, "no sound: cannot start the audio thread: {t}", .{err});
     // After `module_loader`, whose mounts its worker reads.
     defer sound.deinit();

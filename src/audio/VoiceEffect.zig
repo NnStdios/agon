@@ -6,5 +6,6 @@ const VoiceEffect = @This();
 
 ctx: *anyopaque,
 /// Changes interleaved stereo `frames` in place, always one whole mix block.
-/// Runs on the audio thread, so it must not lock or allocate.
-process: *const fn (ctx: *anyopaque, frames: []f32) void,
+/// `send` is empty, or as long as `frames` and silent, for what the voice sends
+/// to the room's reverb. Runs on the audio thread, so it must not lock or allocate.
+process: *const fn (ctx: *anyopaque, frames: []f32, send: []f32) void,

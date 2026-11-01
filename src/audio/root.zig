@@ -21,5 +21,6 @@ test {
     _ = @import("PcmReader.zig");
     _ = @import("Sound.zig");
     _ = @import("SteamAudio.zig");
+    _ = @import("SteamAudioPaths.zig");
     _ = @import("SteamAudioSimulation.zig");
 }

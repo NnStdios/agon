@@ -256,6 +256,16 @@ fn addAssetCompiler(b: *std.Build) *std.Build.Step.Compile {
     // For the tests: the file reader the game uses, and a real source.
     module.addImport("ogg_opus", b.createModule(.{ .root_source_file = b.path("src/audio/OggOpus.zig"), .target = host, .optimize = .safe }));
     module.addImport("test_flac", embedFile(b, test_flac_source));
+    // The bake shares the game's code, so what it writes is what the game reads.
+    module.addImport("steam_audio_probes", b.createModule(.{
+        .root_source_file = b.path("src/audio/SteamAudioProbes.zig"),
+        .target = host,
+        .optimize = .safe,
+        .imports = &.{
+            .{ .name = "core", .module = core },
+            .{ .name = "phonon", .module = steamAudioModule(b, host) },
+        },
+    }));
     return b.addExecutable(.{ .name = "assetc", .root_module = module });
 }
 

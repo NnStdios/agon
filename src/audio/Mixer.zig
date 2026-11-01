@@ -12,6 +12,7 @@ const Emitter = @import("Emitter.zig");
 const Geometry = @import("Geometry.zig");
 const Limiter = @import("Limiter.zig");
 const Listener = @import("Listener.zig");
+const VoiceEffect = @import("VoiceEffect.zig");
 const NativeOutput = @import("NativeOutput.zig");
 const Sound = @import("Sound.zig");
 const Spatializer = @import("Spatializer.zig");
@@ -206,6 +207,8 @@ device: ?*zaudio.Device = null,
 native: ?NativeOutput = null,
 pump: ?*Pump = null,
 spatializer: ?Spatializer,
+/// Where every voice sends to reach the room's reverb; null with no room.
+room: ?*EffectNode = null,
 output_mode: OutputMode,
 listener: Listener = .{},
 /// Counts sounds started, to tell oldest from newest.
@@ -350,6 +353,7 @@ pub fn deinit(mixer: *Mixer) void {
     if (mixer.device) |device| device.destroy();
     if (mixer.pump) |pump| mixer.gpa.destroy(pump);
     mixer.stopAll();
+    mixer.dropRoom();
     mixer.voices.deinit(mixer.gpa);
     mixer.virtual.deinit(mixer.gpa);
     var entries = mixer.sounds.iterator();
@@ -417,7 +421,11 @@ pub fn play(mixer: *Mixer, id: VoiceId, path: []const u8, options: PlayOptions) 
 /// Call it regularly, about 20 times a second.
 pub fn updateVoices(mixer: *Mixer) void {
     if (mixer.spatializer) |spatializer| {
-        if (spatializer.vtable.hrtfChanged(spatializer.ctx)) mixer.placeVoicesAfresh();
+        if (spatializer.vtable.hrtfChanged(spatializer.ctx)) {
+            mixer.dropRoom();
+            mixer.createRoom();
+            mixer.placeVoicesAfresh();
+        }
     }
     mixer.freeFinishedVoices();
     mixer.forgetFinishedTracks();
@@ -592,9 +600,10 @@ fn routeThroughSpatializer(mixer: *Mixer, voice: *Voice) (Spatializer.Error || s
     const spatializer = mixer.spatializer.?; // `usesSpatializer` said so
     const spatial = try spatializer.vtable.acquire(spatializer.ctx);
     errdefer spatializer.vtable.release(spatializer.ctx, spatial);
-    const effects: *EffectNode = try .create(mixer.gpa, mixer.engine.asNodeGraphMut(), &.{spatial.effect});
+    const effects: *EffectNode = try .create(mixer.gpa, mixer.engine.asNodeGraphMut(), &.{spatial.effect}, mixer.room != null);
     errdefer effects.destroy();
     try effects.node.attachOutputBus(0, mixer.groups.get(voice.track.channel).asNodeMut(), 0);
+    if (mixer.room) |room| try effects.node.attachOutputBus(EffectNode.send_bus, room.node, 0);
     voice.precise = voice.track.priority == .critical and mixer.preciseVoices() < precise_voices_max;
     spatial.place(spatial.ctx, mixer.placement(voice.*));
     spatial.settle(spatial.ctx);
@@ -649,7 +658,7 @@ fn placement(mixer: *const Mixer, voice: Voice) Spatializer.Placement {
         .precise = voice.precise,
         .panned = mixer.output_mode == .speakers,
         .position = emitter.position,
-        .listener_position = mixer.listener.position,
+        .attenuation = emitter.attenuation,
     };
 }
 
@@ -722,6 +731,7 @@ pub fn setListener(mixer: *Mixer, listener: Listener) void {
     mixer.listener = listener;
     mixer.engine.setListenerPosition(0, miniaudioVector(listener.position));
     mixer.engine.setListenerDirection(0, miniaudioVector(listener.forward));
+    if (mixer.spatializer) |spatializer| spatializer.vtable.setListener(spatializer.ctx, listener);
     for (mixer.voices.items) |voice| {
         if (voice.spatial) |spatial| spatial.place(spatial.ctx, mixer.placement(voice));
     }
@@ -735,12 +745,60 @@ pub fn setOutputMode(mixer: *Mixer, mode: OutputMode) void {
 }
 
 /// Replaces what sound can hit, or clears it. `geometry` is only read during
-/// the call, which takes a while for a big map.
-pub fn setGeometry(mixer: *Mixer, geometry: ?*const Geometry) void {
+/// the call, which takes a while for a big map. `acoustics_path` names the
+/// world's baked sound in the VFS; it plays with occlusion alone if there is none.
+pub fn setGeometry(mixer: *Mixer, geometry: ?*const Geometry, acoustics_path: ?[]const u8) void {
     const spatializer = mixer.spatializer orelse return;
     for (mixer.voices.items) |*voice| mixer.stopUsingSpatializer(voice);
-    spatializer.vtable.setGeometry(spatializer.ctx, geometry);
+    mixer.dropRoom();
+    var acoustics = if (geometry) |world| if (acoustics_path) |path| mixer.readAcoustics(world, path) else null else null;
+    defer if (acoustics) |*file| file.deinit(mixer.gpa);
+    spatializer.vtable.setGeometry(spatializer.ctx, geometry, acoustics);
+    spatializer.vtable.setListener(spatializer.ctx, mixer.listener);
+    mixer.createRoom();
     mixer.placeVoicesAfresh();
+}
+
+/// The baked sound at `path`, if there is any and it was baked from `world`.
+fn readAcoustics(mixer: *Mixer, world: *const Geometry, path: []const u8) ?core.acoustics_format.Acoustics {
+    const bytes = mixer.vfs.read(path, mixer.gpa) orelse {
+        log.info(.audio, "no baked sound at {s}: playing with occlusion alone", .{path});
+        return null;
+    };
+    defer mixer.gpa.free(bytes);
+    var acoustics = core.acoustics_format.decode(mixer.gpa, bytes) catch |err| {
+        log.warn(.audio, "cannot read {s}: {t}", .{ path, err });
+        return null;
+    };
+    if (acoustics.header[0].world_hash != world.worldHash()) {
+        log.warn(.audio, "{s} was baked from another version of this map: playing with occlusion alone", .{path});
+        acoustics.deinit(mixer.gpa);
+        return null;
+    }
+    return acoustics;
+}
+
+/// Makes the node every voice sends to, if the spatializer has a room for this
+/// world. Its reverb goes out with the effects, under their volume.
+fn createRoom(mixer: *Mixer) void {
+    const spatializer = mixer.spatializer orelse return;
+    const effect = spatializer.vtable.room(spatializer.ctx) orelse return;
+    const room: *EffectNode = EffectNode.create(mixer.gpa, mixer.engine.asNodeGraphMut(), &.{effect}, false) catch |err| {
+        log.warn(.audio, "no reverb: {t}", .{err});
+        return;
+    };
+    room.node.attachOutputBus(0, mixer.groups.get(.effects).asNodeMut(), 0) catch |err| {
+        log.warn(.audio, "no reverb: {t}", .{err});
+        room.destroy();
+        return;
+    };
+    mixer.room = room;
+}
+
+fn dropRoom(mixer: *Mixer) void {
+    const room = mixer.room orelse return;
+    room.destroy();
+    mixer.room = null;
 }
 
 /// Moves a body of the geometry, or takes it away if `pose` is null.
@@ -753,6 +811,13 @@ pub fn setBodyPose(mixer: *Mixer, index: usize, pose: ?core.math.Pose) void {
 pub fn setOcclusion(mixer: *Mixer, enabled: bool, rate_hz: u32) void {
     const spatializer = mixer.spatializer orelse return;
     spatializer.vtable.setOcclusion(spatializer.ctx, enabled, rate_hz);
+}
+
+/// Turns the room's reverb and sound going round things on or off, and sets
+/// how loud the reverb is, 0 to 1.
+pub fn setReflections(mixer: *Mixer, reverb: bool, reverb_volume: f32, pathing: bool) void {
+    const spatializer = mixer.spatializer orelse return;
+    spatializer.vtable.setReflections(spatializer.ctx, reverb, reverb_volume, pathing);
 }
 
 /// Starts switching to the SOFA file at `path`, given without its extension,
@@ -1513,8 +1578,11 @@ const RightEarOnly = struct {
         .useHrtf = useHrtf,
         .hrtfChanged = hrtfChanged,
         .setGeometry = ignoreGeometry,
+        .setListener = ignoreListener,
         .setBodyPose = ignoreBodyPose,
         .setOcclusion = ignoreOcclusion,
+        .setReflections = ignoreReflections,
+        .room = noRoom,
         .logStats = ignoreStats,
     };
 
@@ -1529,7 +1597,15 @@ const RightEarOnly = struct {
 
     fn useHrtf(_: *anyopaque, _: ?[]const u8) void {}
 
-    fn ignoreGeometry(_: *anyopaque, _: ?*const Geometry) void {}
+    fn ignoreGeometry(_: *anyopaque, _: ?*const Geometry, _: ?core.acoustics_format.Acoustics) void {}
+
+    fn ignoreListener(_: *anyopaque, _: Listener) void {}
+
+    fn ignoreReflections(_: *anyopaque, _: bool, _: f32, _: bool) void {}
+
+    fn noRoom(_: *anyopaque) ?VoiceEffect {
+        return null;
+    }
 
     fn ignoreBodyPose(_: *anyopaque, _: usize, _: ?core.math.Pose) void {}
 
@@ -1548,10 +1624,63 @@ const RightEarOnly = struct {
         spatializer.places += 1;
     }
 
-    fn process(_: *anyopaque, frames: []f32) void {
+    fn ignorePlace(_: *anyopaque, _: Spatializer.Placement) void {}
+
+    fn process(_: *anyopaque, frames: []f32, _: []f32) void {
         for (0..frames.len / mix_channels) |frame| frames[frame * mix_channels] = 0;
     }
 };
+
+/// Sends a voice to the room and nothing straight on, and the room passes it
+/// on, so anything heard came through the send.
+const SendOnly = struct {
+    room_runs: u32 = 0,
+
+    const vtable: Spatializer.VTable = vtable: {
+        var table = RightEarOnly.vtable;
+        table.acquire = acquire;
+        table.release = release;
+        table.room = room;
+        break :vtable table;
+    };
+
+    fn acquire(ctx: *anyopaque) Spatializer.Error!Spatializer.Voice {
+        return .{ .ctx = ctx, .effect = .{ .ctx = ctx, .process = process }, .place = RightEarOnly.ignorePlace, .settle = RightEarOnly.settle };
+    }
+
+    fn release(_: *anyopaque, _: Spatializer.Voice) void {}
+
+    fn process(_: *anyopaque, frames: []f32, send: []f32) void {
+        @memcpy(send, frames);
+        @memset(frames, 0);
+    }
+
+    fn room(ctx: *anyopaque) ?VoiceEffect {
+        return .{ .ctx = ctx, .process = roomProcess };
+    }
+
+    fn roomProcess(ctx: *anyopaque, _: []f32, _: []f32) void {
+        const spatializer: *SendOnly = @ptrCast(@alignCast(ctx));
+        spatializer.room_runs += 1;
+    }
+};
+
+test "what a voice sends reaches the room's node and out through the effects" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var spatializer: SendOnly = .{};
+    var mixer: Mixer = try .init(testing.allocator, &game.vfs, .{ .output = .none, .spatializer = .{ .ctx = &spatializer, .vtable = &SendOnly.vtable } });
+    defer mixer.deinit();
+    mixer.setGeometry(null, null);
+    try testing.expect(mixer.room != null);
+
+    mixer.play(1, "/tone", .{ .emitter = .{ .position = .{ .x = 0, .y = 0, .z = 1 } }, .loop = true });
+    const ears = try settledEars(&mixer);
+    try testing.expect(spatializer.room_runs > 0);
+    try testing.expect(ears.left > 0);
+    try testing.expect(ears.right > 0);
+}
 
 test "a voice's effects run between it and its channel, whichever spatializer gives them" {
     var game: TestGame = undefined;
@@ -1638,8 +1767,8 @@ fn rms(samples: []const f32) f32 {
 fn firstBlockThrough(mixer: *Mixer, transmission: [3]f32) !f32 {
     const geometry = try wallGeometry(transmission);
     defer geometry.destroy();
-    mixer.setGeometry(geometry);
-    defer mixer.setGeometry(null);
+    mixer.setGeometry(geometry, null);
+    defer mixer.setGeometry(null, null);
     mixer.play(1, "/tone", .{ .loop = true, .emitter = .{ .position = .{ .x = 4, .y = 0, .z = 0 } } });
     defer mixer.stopAll();
     var out: [default_period_frames * mix_channels]f32 = undefined;

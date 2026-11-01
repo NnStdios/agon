@@ -5,9 +5,12 @@ const std = @import("std");
 const core = @import("core");
 const phonon = @import("phonon");
 const Geometry = @import("Geometry.zig");
+const Listener = @import("Listener.zig");
 const Spatializer = @import("Spatializer.zig");
+const SteamAudioRoom = @import("SteamAudioRoom.zig");
 const SteamAudioSimulation = @import("SteamAudioSimulation.zig");
 const SteamAudioVoice = @import("SteamAudioVoice.zig");
+const VoiceEffect = @import("VoiceEffect.zig");
 
 const log = core.log;
 
@@ -45,6 +48,11 @@ next_source: ?HrtfSource = null,
 simulation: ?*SteamAudioSimulation = null,
 occlusion_enabled: bool = true,
 occlusion_rate_hz: u32 = occlusion_rate_hz_default,
+reverb_enabled: bool = true,
+reverb_volume: f32 = 1,
+pathing_enabled: bool = true,
+/// The reverb every voice sends to; null until `room` is first asked for one.
+current_room: ?*SteamAudioRoom = null,
 
 const vtable: Spatializer.VTable = .{
     .acquire = acquire,
@@ -52,8 +60,11 @@ const vtable: Spatializer.VTable = .{
     .useHrtf = useHrtf,
     .hrtfChanged = hrtfChanged,
     .setGeometry = setGeometry,
+    .setListener = setListener,
     .setBodyPose = setBodyPose,
     .setOcclusion = setOcclusion,
+    .setReflections = setReflections,
+    .room = room,
     .logStats = logStats,
 };
 
@@ -82,6 +93,7 @@ pub fn create(gpa: std.mem.Allocator, io: std.Io, frame_size: u32) Error!*SteamA
 }
 
 pub fn destroy(steam_audio: *SteamAudio) void {
+    steam_audio.dropRoom();
     if (steam_audio.simulation) |simulation| simulation.destroy();
     if (steam_audio.loader) |loader| {
         loader.join();
@@ -198,17 +210,63 @@ fn hrtfChanged(ctx: *anyopaque) bool {
     return true;
 }
 
-fn setGeometry(ctx: *anyopaque, geometry: ?*const Geometry) void {
+fn setGeometry(ctx: *anyopaque, geometry: ?*const Geometry, acoustics: ?core.acoustics_format.Acoustics) void {
     const steam_audio = of(ctx);
+    steam_audio.dropRoom();
     if (steam_audio.simulation) |simulation| simulation.destroy();
     steam_audio.simulation = null;
     const new_geometry = geometry orelse return;
-    const simulation = SteamAudioSimulation.create(steam_audio.gpa, steam_audio.io, steam_audio.context, steam_audio.audio_settings, new_geometry, steam_audio.occlusion_rate_hz) catch |err| {
+    const baked: ?[]const u8 = if (acoustics) |file| if (file.header[0].kind == .steam_audio) file.data else null else null;
+    const simulation = SteamAudioSimulation.create(steam_audio.gpa, steam_audio.io, steam_audio.context, steam_audio.audio_settings, new_geometry, baked, steam_audio.occlusion_rate_hz) catch |err| {
         log.warn(.audio, "sounds will not be covered by walls: {t}", .{err});
         return;
     };
     simulation.configure(steam_audio.occlusion_enabled, steam_audio.occlusion_rate_hz);
+    simulation.configureReflections(steam_audio.reverb_enabled, steam_audio.reverb_volume, steam_audio.pathing_enabled);
     steam_audio.simulation = simulation;
+}
+
+fn setListener(ctx: *anyopaque, listener: Listener) void {
+    const simulation = of(ctx).simulation orelse return;
+    simulation.setListener(listener.position, listener.axes());
+}
+
+fn setReflections(ctx: *anyopaque, reverb: bool, reverb_volume: f32, pathing: bool) void {
+    const steam_audio = of(ctx);
+    steam_audio.reverb_enabled = reverb;
+    steam_audio.reverb_volume = reverb_volume;
+    steam_audio.pathing_enabled = pathing;
+    if (steam_audio.simulation) |simulation| simulation.configureReflections(reverb, reverb_volume, pathing);
+}
+
+fn room(ctx: *anyopaque) ?VoiceEffect {
+    const steam_audio = of(ctx);
+    const simulation = steam_audio.simulation orelse return null;
+    if (!simulation.hasRoom()) return null;
+    if (steam_audio.current_room) |current| {
+        if (current.hrtf == steam_audio.hrtf) return current.effect();
+        steam_audio.dropRoom();
+    }
+    const created = steam_audio.createRoom(simulation) catch |err| {
+        log.warn(.audio, "no reverb: {t}", .{err});
+        return null;
+    };
+    steam_audio.current_room = created;
+    return created.effect();
+}
+
+fn createRoom(steam_audio: *SteamAudio, simulation: *SteamAudioSimulation) Error!*SteamAudioRoom {
+    const created = try steam_audio.gpa.create(SteamAudioRoom);
+    errdefer steam_audio.gpa.destroy(created);
+    try created.init(steam_audio.context, steam_audio.hrtf, steam_audio.audio_settings, simulation);
+    return created;
+}
+
+fn dropRoom(steam_audio: *SteamAudio) void {
+    const current = steam_audio.current_room orelse return;
+    current.deinit();
+    steam_audio.gpa.destroy(current);
+    steam_audio.current_room = null;
 }
 
 fn setBodyPose(ctx: *anyopaque, index: usize, pose: ?core.math.Pose) void {
@@ -285,7 +343,7 @@ const EarLevels = struct {
 fn hear(steam_audio: *SteamAudio, direction: core.math.Vec3) !EarLevels {
     const handle = try acquire(steam_audio);
     defer release(steam_audio, handle);
-    handle.place(handle.ctx, .{ .direction = direction, .distance = 1, .gain = 1, .precise = true, .panned = false, .position = .zero, .listener_position = .zero });
+    handle.place(handle.ctx, .{ .direction = direction, .distance = 1, .gain = 1, .precise = true, .panned = false, .position = .zero, .attenuation = .{} });
     var random: std.Random.DefaultPrng = .init(1);
     var sums: [4]f32 = @splat(0);
     var last: [2]f32 = @splat(0);
@@ -296,7 +354,7 @@ fn hear(steam_audio: *SteamAudio, direction: core.math.Vec3) !EarLevels {
             frames[frame * 2] = sample;
             frames[frame * 2 + 1] = sample;
         }
-        handle.effect.process(handle.effect.ctx, &frames);
+        handle.effect.process(handle.effect.ctx, &frames, frames[0..0]);
         if (block == 0) continue;
         for (0..test_frames) |frame| {
             for (0..2) |ear| {
@@ -334,14 +392,14 @@ test "a released voice starts over, with nothing left of its last sound" {
 
     const first = try acquire(steam_audio);
     var frames: [test_frames * 2]f32 = @splat(0.5);
-    first.effect.process(first.effect.ctx, &frames);
+    first.effect.process(first.effect.ctx, &frames, frames[0..0]);
     release(steam_audio, first);
 
     const second = try acquire(steam_audio);
     defer release(steam_audio, second);
     try testing.expectEqual(first.ctx, second.ctx);
     @memset(&frames, 0);
-    second.effect.process(second.effect.ctx, &frames);
+    second.effect.process(second.effect.ctx, &frames, frames[0..0]);
     for (frames) |sample| try testing.expectApproxEqAbs(0, sample, 1e-6);
 }
 
@@ -352,7 +410,7 @@ test "a block of the wrong size passes through untouched" {
     defer release(steam_audio, voice);
 
     var frames: [test_frames]f32 = @splat(0.5);
-    voice.effect.process(voice.effect.ctx, &frames);
+    voice.effect.process(voice.effect.ctx, &frames, frames[0..0]);
     for (frames) |sample| try testing.expectEqual(0.5, sample);
 }
 

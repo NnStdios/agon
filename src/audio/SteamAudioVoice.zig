@@ -2,6 +2,7 @@
 //! covers it, then HRTF, or panning on speakers.
 
 const std = @import("std");
+const core = @import("core");
 const phonon = @import("phonon");
 const Spatializer = @import("Spatializer.zig");
 const SteamAudioSimulation = @import("SteamAudioSimulation.zig");
@@ -10,6 +11,8 @@ const VoiceEffect = @import("VoiceEffect.zig");
 /// Created and destroyed off the audio thread, as both allocate; `process`
 /// neither allocates nor locks. Holds its own reference to `hrtf`.
 const SteamAudioVoice = @This();
+
+const Vec3 = core.math.Vec3;
 
 const bands = phonon.IPL_NUM_BANDS;
 const channels = 2;
@@ -43,6 +46,9 @@ cover_is_new: std.atomic.Value(bool) = .init(false),
 /// What the audio thread last applied, fading towards the slot's values.
 occlusion: f32 = 1,
 transmission: [bands]f32 = @splat(1),
+/// Likewise for the way round; see `SteamAudioSimulation.Slot`.
+path_gains: [bands]f32 = @splat(0),
+path_direction: Vec3 = .zero,
 /// How far `occlusion` and `transmission` close on their target in one block.
 cover_rate: f32,
 
@@ -85,6 +91,8 @@ pub fn reset(voice: *SteamAudioVoice) void {
     phonon.iplDirectEffectReset(voice.direct);
     voice.occlusion = 1;
     voice.transmission = @splat(1);
+    voice.path_gains = @splat(0);
+    voice.path_direction = .zero;
 }
 
 pub fn effect(voice: *SteamAudioVoice) VoiceEffect {
@@ -121,8 +129,10 @@ pub fn place(voice: *SteamAudioVoice, placement: Spatializer.Placement) void {
     voice.gain.store(placement.gain, .monotonic);
     voice.panned.store(placement.panned, .monotonic);
     if (voice.simulation) |simulation| {
-        simulation.setListener(placement.listener_position);
-        voice.slot.?.place(placement.position); // set together by `attach`
+        const slot = voice.slot.?; // set together by `attach`
+        slot.place(placement.position);
+        slot.setAttenuation(placement.attenuation);
+        simulation.reverb.panned.store(placement.panned, .monotonic);
     }
     voice.interpolation.store(if (placement.precise) phonon.IPL_HRTFINTERPOLATION_BILINEAR else phonon.IPL_HRTFINTERPOLATION_NEAREST, .monotonic);
     var model: phonon.IPLAirAbsorptionModel = .{};
@@ -131,7 +141,7 @@ pub fn place(voice: *SteamAudioVoice, placement: Spatializer.Placement) void {
     for (&voice.air_absorption, absorption) |*band, value| band.store(value, .monotonic);
 }
 
-fn process(ctx: *anyopaque, frames: []f32) void {
+fn process(ctx: *anyopaque, frames: []f32, send: []f32) void {
     const voice: *SteamAudioVoice = @ptrCast(@alignCast(ctx));
     // Steam Audio only takes whole blocks. The graph only makes them, so this is a guard.
     if (frames.len != voice.frame_size * channels) return;
@@ -143,16 +153,26 @@ fn process(ctx: *anyopaque, frames: []f32) void {
         .distanceAttenuation = voice.gain.load(.monotonic),
     };
     for (&direct_params.airAbsorption, &voice.air_absorption) |*band, *value| band.* = value.load(.monotonic);
+    var direction: phonon.IPLVector3 = .{ .x = voice.direction[0].load(.monotonic), .y = voice.direction[1].load(.monotonic), .z = voice.direction[2].load(.monotonic) };
     if (voice.slot) |slot| {
         voice.updateCover(slot);
+        const heard = voice.heardNow();
         direct_params.flags |= phonon.IPL_DIRECTEFFECTFLAGS_APPLYOCCLUSION | phonon.IPL_DIRECTEFFECTFLAGS_APPLYTRANSMISSION;
         direct_params.transmissionType = phonon.IPL_TRANSMISSIONTYPE_FREQDEPENDENT;
-        direct_params.occlusion = voice.occlusion;
-        direct_params.transmission = voice.transmission;
+        direct_params.occlusion = 0;
+        direct_params.transmission = heard.gains;
+        if (heard.around > 0) direction = voice.steer(direction, heard);
     }
     _ = phonon.iplDirectEffectApply(voice.direct, &direct_params, &voice.mono, &voice.filtered);
 
-    const direction: phonon.IPLVector3 = .{ .x = voice.direction[0].load(.monotonic), .y = voice.direction[1].load(.monotonic), .z = voice.direction[2].load(.monotonic) };
+    if (send.len == frames.len) {
+        const filtered = voice.filtered.data[0];
+        for (0..voice.frame_size) |frame| {
+            send[frame * channels] = filtered[frame];
+            send[frame * channels + 1] = filtered[frame];
+        }
+    }
+
     if (voice.panned.load(.monotonic)) {
         var panning_params: phonon.IPLPanningEffectParams = .{ .direction = direction };
         _ = phonon.iplPanningEffectApply(voice.panning, &panning_params, &voice.filtered, &voice.ears);
@@ -178,6 +198,52 @@ fn updateCover(voice: *SteamAudioVoice, slot: *const SteamAudioSimulation.Slot) 
     const rate: f32 = if (voice.cover_is_new.swap(false, .monotonic)) 1 else voice.cover_rate;
     voice.occlusion += (slot.occlusion.load(.monotonic) - voice.occlusion) * rate;
     for (&voice.transmission, &slot.transmission) |*now, *target| now.* += (target.load(.monotonic) - now.*) * rate;
+    for (&voice.path_gains, &slot.path_gains) |*now, *target| now.* += (target.load(.monotonic) - now.*) * rate;
+    const direction: Vec3 = .{ .x = slot.path_direction[0].load(.monotonic), .y = slot.path_direction[1].load(.monotonic), .z = slot.path_direction[2].load(.monotonic) };
+    voice.path_direction = voice.path_direction.add(direction.sub(voice.path_direction).scale(rate));
+}
+
+const Heard = struct {
+    /// What is left of each band, whichever way it came.
+    gains: [bands]f32,
+    /// How much arrives straight through or past what covers it, as power.
+    straight: f32,
+    /// How much arrives the way round, as power.
+    around: f32,
+};
+
+/// Splits what gets through by the way it came. The way round only counts
+/// where cover stops the sound going straight, so it fades in at a corner, and
+/// the louder way sets each band so a door in line does not count twice.
+fn heardNow(voice: *const SteamAudioVoice) Heard {
+    var heard: Heard = .{ .gains = undefined, .straight = 0, .around = 0 };
+    for (&heard.gains, voice.transmission, voice.path_gains) |*gain, transmission, path| {
+        const straight = voice.occlusion + (1 - voice.occlusion) * transmission;
+        const around = (1 - voice.occlusion) * path;
+        gain.* = @min(@max(straight, around), 1);
+        heard.straight += straight * straight;
+        heard.around += around * around;
+    }
+    return heard;
+}
+
+/// Where the sound seems to come from: `straight`, turned towards the way
+/// round as far as that is what is heard. One direction keeps one sharp HRTF
+/// rather than a blurred sound field, and needs no second effect per voice.
+fn steer(voice: *const SteamAudioVoice, straight: phonon.IPLVector3, heard: Heard) phonon.IPLVector3 {
+    const simulation = voice.simulation orelse return straight;
+    const seen = simulation.listenerAxes().apply(voice.path_direction);
+    const total = heard.straight + heard.around;
+    const straight_share = heard.straight / total;
+    const around_share = heard.around / total;
+    const blended: Vec3 = .{
+        .x = straight.x * straight_share + seen.x * around_share,
+        .y = straight.y * straight_share + seen.y * around_share,
+        .z = straight.z * straight_share - seen.z * around_share,
+    };
+    if (blended.lengthSq() == 0) return straight;
+    const unit = blended.normalized();
+    return .{ .x = unit.x, .y = unit.y, .z = unit.z };
 }
 
 fn check(status: phonon.IPLerror) Error!void {

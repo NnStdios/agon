@@ -52,6 +52,8 @@ const orbit_period = 4;
 const Move = struct { id: VoiceId, emitter: Emitter };
 const BodyMove = struct { index: usize, pose: ?Pose };
 const Occlusion = struct { enabled: bool, rate_hz: u32 };
+const Reflections = struct { reverb: bool, reverb_volume: f32, pathing: bool };
+const MapGeometry = struct { geometry: *Geometry, acoustics_path: ?[]u8 };
 
 /// One body of the map: the newest pose from `setBodyPose`, kept here so only
 /// a real change wakes the worker.
@@ -67,9 +69,10 @@ const Command = union(enum) {
     output_mode: OutputMode,
     /// Empty for the built-in one.
     hrtf: []u8,
-    geometry: *Geometry,
+    geometry: MapGeometry,
     body_pose: BodyMove,
     occlusion: Occlusion,
+    reflections: Reflections,
     move: Move,
     voice_volume: struct { id: VoiceId, volume: f32 },
     voice_pitch: struct { id: VoiceId, pitch: f32 },
@@ -81,8 +84,11 @@ const Command = union(enum) {
         switch (command) {
             .play => |play_command| gpa.free(play_command.path),
             .preload, .hrtf => |path| gpa.free(path),
-            .geometry => |geometry| geometry.destroy(),
-            .stop_all, .volumes, .dynamics, .listener, .output_mode, .body_pose, .occlusion, .move, .voice_volume, .voice_pitch, .log_stats, .update_voices, .quit => {},
+            .geometry => |map| {
+                map.geometry.destroy();
+                if (map.acoustics_path) |path| gpa.free(path);
+            },
+            .stop_all, .volumes, .dynamics, .listener, .output_mode, .body_pose, .occlusion, .reflections, .move, .voice_volume, .voice_pitch, .log_stats, .update_voices, .quit => {},
         }
     }
 };
@@ -227,12 +233,18 @@ pub fn setListener(audio: *Audio, listener: Listener) void {
 }
 
 /// Gives sound the map to be blocked by, replacing any before it, with each
-/// mover as a body. `map` is only read during the call; the slow part happens
-/// on the worker.
-pub fn setMap(audio: *Audio, map: core.map_format.Map) void {
+/// mover as a body. `acoustics_path` names its baked sound in the VFS, if it
+/// may have any. Both are only read during the call; the slow part happens on
+/// the worker.
+pub fn setMap(audio: *Audio, map: core.map_format.Map, acoustics_path: ?[]const u8) void {
     const geometry: *Geometry = Geometry.create(audio.gpa, map) catch return logOutOfMemory();
+    const owned_path = if (acoustics_path) |path| audio.gpa.dupe(u8, path) catch {
+        geometry.destroy();
+        return logOutOfMemory();
+    } else null;
     const bodies = audio.gpa.alloc(Body, geometry.bodies.len) catch {
         geometry.destroy();
+        if (owned_path) |path| audio.gpa.free(path);
         return logOutOfMemory();
     };
     for (bodies, geometry.body_poses) |*body, pose| body.* = .{ .pose = pose };
@@ -242,7 +254,7 @@ pub fn setMap(audio: *Audio, map: core.map_format.Map) void {
     audio.bodies_moved = false;
     audio.mutex.unlock(audio.io);
     audio.gpa.free(old_bodies);
-    audio.push(.{ .geometry = geometry }, .always);
+    audio.push(.{ .geometry = .{ .geometry = geometry, .acoustics_path = owned_path } }, .always);
 }
 
 /// Moves a mover for sound, or takes it away if `pose` is null. Call as often
@@ -358,6 +370,27 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .step = 15,
     });
     _ = try cvars.register(.{
+        .name = "audio_reverb",
+        .description = "Rooms ring with the sounds in them, each by its size and materials",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = true },
+    });
+    _ = try cvars.register(.{
+        .name = "audio_reverb_volume",
+        .description = "How loud a room rings, 0 to 1",
+        .flags = .initOne(.client),
+        .default = .{ .floating = 1 },
+        .min = 0,
+        .max = 1,
+        .step = 0.05,
+    });
+    _ = try cvars.register(.{
+        .name = "audio_pathing",
+        .description = "Sounds behind walls arrive from the doorway they came through",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = true },
+    });
+    _ = try cvars.register(.{
         .name = "audio_period_frames",
         .description = "Frames in each block of audio, lower for less delay; applies on restart",
         .flags = .initOne(.client),
@@ -390,11 +423,15 @@ pub fn watchCvars(audio: *Audio, cvars: *core.CvarRegistry) core.CvarRegistry.Er
     try cvars.addCallback("audio_hrtf", .{ .ctx = audio, .function = onHrtfChanged });
     try cvars.addCallback("audio_occlusion", .{ .ctx = audio, .function = onOcclusionChanged });
     try cvars.addCallback("audio_occlusion_rate_hz", .{ .ctx = audio, .function = onOcclusionChanged });
+    try cvars.addCallback("audio_reverb", .{ .ctx = audio, .function = onReflectionsChanged });
+    try cvars.addCallback("audio_reverb_volume", .{ .ctx = audio, .function = onReflectionsChanged });
+    try cvars.addCallback("audio_pathing", .{ .ctx = audio, .function = onReflectionsChanged });
     audio.syncVolumes(cvars);
     audio.syncDynamics(cvars);
     audio.syncOutputMode(cvars);
     audio.syncHrtf(cvars);
     audio.syncOcclusion(cvars);
+    audio.syncReflections(cvars);
 }
 
 fn onOutputModeChanged(ctx: ?*anyopaque, _: *const core.Cvar, _: core.Cvar.Value) void {
@@ -417,6 +454,20 @@ fn syncOcclusion(audio: *Audio, cvars: *const core.CvarRegistry) void {
     const enabled = (cvars.get("audio_occlusion") orelse unreachable).value.boolean;
     const rate_hz = (cvars.get("audio_occlusion_rate_hz") orelse unreachable).value.integer;
     audio.push(.{ .occlusion = .{ .enabled = enabled, .rate_hz = @intCast(rate_hz) } }, .always);
+}
+
+fn onReflectionsChanged(ctx: ?*anyopaque, _: *const core.Cvar, _: core.Cvar.Value) void {
+    const audio = of(ctx);
+    audio.syncReflections(audio.cvars.?); // `watchCvars` sets it before adding this callback
+}
+
+fn syncReflections(audio: *Audio, cvars: *const core.CvarRegistry) void {
+    // All are registered by registerCvars.
+    audio.push(.{ .reflections = .{
+        .reverb = (cvars.get("audio_reverb") orelse unreachable).value.boolean,
+        .reverb_volume = @floatCast((cvars.get("audio_reverb_volume") orelse unreachable).value.floating),
+        .pathing = (cvars.get("audio_pathing") orelse unreachable).value.boolean,
+    } }, .always);
 }
 
 fn syncOutputMode(audio: *Audio, cvars: *const core.CvarRegistry) void {
@@ -566,9 +617,10 @@ fn run(audio: *Audio) void {
             .listener => |listener| target.setListener(listener),
             .output_mode => |mode| target.setOutputMode(mode),
             .hrtf => |path| target.setHrtf(path),
-            .geometry => |geometry| target.setGeometry(geometry),
+            .geometry => |map| target.setGeometry(map.geometry, map.acoustics_path),
             .body_pose => |move| target.setBodyPose(move.index, move.pose),
             .occlusion => |occlusion| target.setOcclusion(occlusion.enabled, occlusion.rate_hz),
+            .reflections => |reflections| target.setReflections(reflections.reverb, reflections.reverb_volume, reflections.pathing),
             .move => |move| target.moveVoice(move.id, move.emitter),
             .voice_volume => |change| target.setVoiceVolume(change.id, change.volume),
             .voice_pitch => |change| target.setVoicePitch(change.id, change.pitch),
@@ -641,10 +693,10 @@ test "a volume set before a play reaches the worker first, however soon the play
     try cvars.setFromString("audio_volume_music", "0");
     _ = audio.play("/sound", .{});
 
-    try testing.expectEqual(5, audio.commands.items.len);
+    try testing.expectEqual(6, audio.commands.items.len);
     try testing.expectEqual(0.25, audio.commands.items[0].volumes.master);
-    try testing.expectEqual(0, audio.commands.items[3].volumes.music);
-    try testing.expect(audio.commands.items[4] == .play);
+    try testing.expectEqual(0, audio.commands.items[4].volumes.music);
+    try testing.expect(audio.commands.items[5] == .play);
 }
 
 test "the worker takes only the newest listener, ahead of anything queued" {
@@ -709,7 +761,7 @@ test "only a change of pose reaches the worker, and only the newest" {
     defer audio.deinit();
     audio.setMap(.{
         .movers = &.{.{ .kind = .door, .start = .{ .position = .{ .x = 1, .y = 0, .z = 0 } } }},
-    });
+    }, null);
     audio.take().deinit(testing.allocator); // the geometry
 
     audio.setBodyPose(0, .{ .position = .{ .x = 1, .y = 0, .z = 0 } });

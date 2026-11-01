@@ -88,6 +88,11 @@ pub fn point(position: Vec3) phonon.IPLVector3 {
     return .{ .x = position.x, .y = position.y, .z = -position.z };
 }
 
+/// A position in Steam Audio's frame, in the world.
+pub fn worldPoint(position: phonon.IPLVector3) Vec3 {
+    return .{ .x = position.x, .y = position.y, .z = -position.z };
+}
+
 fn transform(pose: Pose) phonon.IPLMatrix4x4 {
     const right = point(pose.rotation.rotate(.{ .x = 1, .y = 0, .z = 0 }));
     const up = point(pose.rotation.rotate(.{ .x = 0, .y = 1, .z = 0 }));

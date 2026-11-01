@@ -11,6 +11,7 @@ const core = @import("core");
 const gltf = @import("gltf.zig");
 const tangents = @import("tangents.zig");
 const lighting = @import("lighting.zig");
+const acoustics_bake = @import("acoustics_bake.zig");
 const material_textures = @import("material_textures.zig");
 const cgltf = gltf.cgltf;
 const format = core.map_format;
@@ -61,6 +62,8 @@ pub const Imported = struct {
     textures: []material_textures.Texture,
     /// From the scene's custom properties; `lightmap_image` is owned by that allocator.
     lighting: lighting.Settings,
+    /// From the scene's custom properties too.
+    acoustics_bake: acoustics_bake.Settings,
     /// Whether every render vertex has authored lightmap UVs (a second UV map).
     has_lightmap_uvs: bool,
 
@@ -96,7 +99,7 @@ fn importData(allocator: std.mem.Allocator, data: *cgltf.Data, texture_folder: [
     for (slice(cgltf.Node, data.nodes, data.nodes_count)) |*node| try builder.addNode(node);
     if (builder.collision_triangles.items.len == 0) return fail(diagnostics, "the map has no collision mesh", .{});
     const settings = try readSceneSettings(allocator, data, diagnostics);
-    errdefer if (settings.lightmap_image) |path| allocator.free(path);
+    errdefer if (settings.lighting.lightmap_image) |path| allocator.free(path);
     const has_lightmap_uvs = builder.render_primitives > 0 and builder.render_primitives_with_uv2 == builder.render_primitives;
     if (builder.render_primitives_with_uv2 > 0 and !has_lightmap_uvs) {
         try diagnostics.print("only some meshes have a second UV map, so the lightmap UVs are generated instead\n", .{});
@@ -104,7 +107,7 @@ fn importData(allocator: std.mem.Allocator, data: *cgltf.Data, texture_folder: [
     var map = try builder.finish();
     errdefer map.deinit(allocator);
     std.debug.assert(format.validate(map));
-    return .{ .map = map, .textures = try builder.textures.finish(), .lighting = settings, .has_lightmap_uvs = has_lightmap_uvs };
+    return .{ .map = map, .textures = try builder.textures.finish(), .lighting = settings.lighting, .acoustics_bake = settings.acoustics_bake, .has_lightmap_uvs = has_lightmap_uvs };
 }
 
 /// What a node's custom properties ask of the importer.
@@ -641,8 +644,13 @@ fn acousticName(parsed: std.json.Parsed(std.json.Value), name: []const u8, diagn
 /// The lighting choices in the scene's custom properties (see
 /// `doc/MAPS.md`), with defaults for the ones it lacks. The result's
 /// `lightmap_image` is allocated with `allocator`.
-fn readSceneSettings(allocator: std.mem.Allocator, data: *const cgltf.Data, diagnostics: *std.Io.Writer) Error!lighting.Settings {
-    var settings: lighting.Settings = .{};
+const SceneSettings = struct {
+    lighting: lighting.Settings = .{},
+    acoustics_bake: acoustics_bake.Settings = .{},
+};
+
+fn readSceneSettings(allocator: std.mem.Allocator, data: *const cgltf.Data, diagnostics: *std.Io.Writer) Error!SceneSettings {
+    var settings: SceneSettings = .{};
     const scene = data.scene orelse (if (data.scenes_count > 0) &data.scenes.?[0] else return settings);
     const parsed = try parseExtras(allocator, "(scene)", std.mem.span(gltf.extrasJson(scene.extras) orelse ""), diagnostics) orelse return settings;
     defer parsed.deinit();
@@ -659,22 +667,32 @@ fn readSceneSettings(allocator: std.mem.Allocator, data: *const cgltf.Data, diag
                 .string => |text| text,
                 else => return fail(diagnostics, "scene: 'lighting' must be text: bake, external, or none", .{}),
             };
-            settings.mode = std.meta.stringToEnum(lighting.Mode, text) orelse return fail(diagnostics, "scene: 'lighting' must be bake, external, or none, not '{s}'", .{text});
+            settings.lighting.mode = std.meta.stringToEnum(lighting.Mode, text) orelse return fail(diagnostics, "scene: 'lighting' must be bake, external, or none, not '{s}'", .{text});
         } else if (std.mem.eql(u8, key, "lightmap_image")) {
             const text = switch (value) {
                 .string => |text| text,
                 else => return fail(diagnostics, "scene: 'lightmap_image' must be text (a path beside the glTF)", .{}),
             };
-            if (settings.lightmap_image) |old| allocator.free(old);
-            settings.lightmap_image = try allocator.dupe(u8, text);
+            if (settings.lighting.lightmap_image) |old| allocator.free(old);
+            settings.lighting.lightmap_image = try allocator.dupe(u8, text);
         } else if (std.mem.eql(u8, key, "sky_color")) {
-            settings.sky_color = try colorProperty(key, value, diagnostics);
+            settings.lighting.sky_color = try colorProperty(key, value, diagnostics);
         } else if (std.mem.eql(u8, key, "lightmap_texel_size")) {
-            settings.texel_size = try positiveProperty(key, value, diagnostics);
+            settings.lighting.texel_size = try positiveProperty(key, value, diagnostics);
         } else if (std.mem.eql(u8, key, "light_probe_spacing")) {
-            settings.probes.spacing = try positiveProperty(key, value, diagnostics);
+            settings.lighting.probes.spacing = try positiveProperty(key, value, diagnostics);
+        } else if (std.mem.eql(u8, key, "sound_bake")) {
+            const text = switch (value) {
+                .string => |text| text,
+                else => return fail(diagnostics, "scene: 'sound_bake' must be text: bake or none", .{}),
+            };
+            settings.acoustics_bake.mode = std.meta.stringToEnum(acoustics_bake.Mode, text) orelse return fail(diagnostics, "scene: 'sound_bake' must be bake or none, not '{s}'", .{text});
+        } else if (std.mem.eql(u8, key, "sound_probe_spacing")) {
+            settings.acoustics_bake.params.probe_spacing = try positiveProperty(key, value, diagnostics);
+        } else if (std.mem.eql(u8, key, "sound_probe_height")) {
+            settings.acoustics_bake.params.probe_height = try positiveProperty(key, value, diagnostics);
         } else if (std.mem.eql(u8, key, "lightmap_bounces")) {
-            settings.bake.bounces = std.math.cast(u8, @as(i64, @intFromFloat(try numberProperty(key, value, diagnostics)))) orelse
+            settings.lighting.bake.bounces = std.math.cast(u8, @as(i64, @intFromFloat(try numberProperty(key, value, diagnostics)))) orelse
                 return fail(diagnostics, "scene: 'lightmap_bounces' must be 0 to 255", .{});
         } else if (value != .object) {
             // Groups of properties (objects) are Blender add-ons' scene settings, not misspellings.

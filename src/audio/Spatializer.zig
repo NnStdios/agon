@@ -3,7 +3,9 @@
 //! output mode asks for speakers, `Mixer` pans with miniaudio's own panner.
 
 const core = @import("core");
+const Emitter = @import("Emitter.zig");
 const Geometry = @import("Geometry.zig");
+const Listener = @import("Listener.zig");
 const VoiceEffect = @import("VoiceEffect.zig");
 
 /// Copies freely; `ctx` must outlive every copy.
@@ -23,8 +25,8 @@ pub const Placement = struct {
     panned: bool,
     /// Where the sound is in the world, to find what covers it.
     position: core.math.Vec3,
-    /// Where the listener is in the world, to find what covers the sound.
-    listener_position: core.math.Vec3,
+    /// How the sound fades with distance, to weigh a longer way round.
+    attenuation: Emitter.Attenuation,
 };
 
 /// One voice's spatialization.
@@ -51,12 +53,22 @@ pub const VTable = struct {
     /// True once, when a switch has finished and every voice must be re-acquired.
     hrtfChanged: *const fn (ctx: *anyopaque) bool,
     /// Replaces what sound can hit, which is only read during the call, or
-    /// clears it. May take a while. Every voice must be released first.
-    setGeometry: *const fn (ctx: *anyopaque, geometry: ?*const Geometry) void,
+    /// clears it, with baked sound for that world if there is any. May take a
+    /// while. Every voice must be released first, and the `room` node gone.
+    setGeometry: *const fn (ctx: *anyopaque, geometry: ?*const Geometry, acoustics: ?core.acoustics_format.Acoustics) void,
+    /// Moves the ears, in the world.
+    setListener: *const fn (ctx: *anyopaque, listener: Listener) void,
     /// Moves a body of the geometry, or takes it away if `pose` is null.
     setBodyPose: *const fn (ctx: *anyopaque, index: usize, pose: ?core.math.Pose) void,
     /// Turns working out what covers sounds on or off, and sets how often it runs.
     setOcclusion: *const fn (ctx: *anyopaque, enabled: bool, rate_hz: u32) void,
+    /// Turns the room's reverb and sound going round things on or off, and
+    /// sets how loud the reverb is, 0 to 1.
+    setReflections: *const fn (ctx: *anyopaque, reverb: bool, reverb_volume: f32, pathing: bool) void,
+    /// The effect for the node every voice's send feeds, or null if this world
+    /// has no room. The effect is good until the next call or `setGeometry`,
+    /// so remove its node first. Ask again after `hrtfChanged`.
+    room: *const fn (ctx: *anyopaque) ?VoiceEffect,
     /// Logs what spatializing has cost since the last call.
     logStats: *const fn (ctx: *anyopaque) void,
 };

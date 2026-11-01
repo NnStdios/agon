@@ -53,6 +53,9 @@ pub const built_data = @import("built_data.zig");
 /// The packed, versioned map format the game loads.
 pub const map_format = @import("map_format.zig");
 
+/// A map's baked sound.
+pub const acoustics_format = @import("acoustics_format.zig");
+
 test {
     _ = &log;
     _ = &math;
@@ -69,6 +72,7 @@ test {
     _ = &material_format;
     _ = &model_format;
     _ = &map_format;
+    _ = &acoustics_format;
 }
 
 test "zmath compiles on this Zig version" {

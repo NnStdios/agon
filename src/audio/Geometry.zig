@@ -26,7 +26,21 @@ pub const Mesh = struct {
     triangles: []const [3]u32 = &.{},
     /// One per triangle, an index into `Geometry.surfaces`.
     surfaces: []const u32 = &.{},
+
+    /// The smallest box round the mesh, or null if it has no triangles.
+    pub fn bounds(mesh: Mesh) ?Box {
+        if (mesh.triangles.len == 0) return null;
+        var box: Box = .{ .min = mesh.vertices[0], .max = mesh.vertices[0] };
+        for (mesh.vertices[1..]) |vertex| {
+            box.min = .{ .x = @min(box.min.x, vertex.x), .y = @min(box.min.y, vertex.y), .z = @min(box.min.z, vertex.z) };
+            box.max = .{ .x = @max(box.max.x, vertex.x), .y = @max(box.max.y, vertex.y), .z = @max(box.max.z, vertex.z) };
+        }
+        return box;
+    }
 };
+
+/// An axis-aligned box.
+pub const Box = struct { min: Vec3, max: Vec3 };
 
 /// Thicknesses this many steps per doubling count as one, so a map stays at a
 /// few surfaces: a step is 1.5 dB.
@@ -132,6 +146,30 @@ fn bodyMesh(table: *SurfaceTable, map: format.Map, mover: format.Mover) std.mem.
     return solidMesh(table, vertices, triangles, triangle_materials, thicknesses);
 }
 
+/// Tells apart worlds that sound differently, so a bake of another one can be
+/// refused. Changes with any triangle or surface, and not with movers.
+pub fn worldHash(geometry: *const Geometry) u64 {
+    var hasher: std.hash.Wyhash = .init(0);
+    hasher.update(std.mem.sliceAsBytes(geometry.world.vertices));
+    hasher.update(std.mem.sliceAsBytes(geometry.world.triangles));
+    hasher.update(std.mem.sliceAsBytes(geometry.world.surfaces));
+    for (geometry.surfaces) |surface| {
+        const acoustic = surface.acoustic;
+        hasher.update(std.mem.sliceAsBytes(&acoustic.absorption));
+        hasher.update(std.mem.asBytes(&acoustic.scattering));
+        hasher.update(std.mem.sliceAsBytes(&acoustic.transmission));
+    }
+    return hasher.final();
+}
+
+/// What a sound keeps on passing through body `index`, or null if it has no
+/// solid part. Its first triangle speaks for all of it.
+pub fn bodyTransmission(geometry: *const Geometry, index: usize) ?[3]f32 {
+    const surfaces = geometry.bodies[index].surfaces;
+    if (surfaces.len == 0) return null;
+    return geometry.surfaces[surfaces[0]].acoustic.transmission;
+}
+
 const testing = std.testing;
 
 test "triangles keep their material, unnamed ones are generic, and sound-letting ones are gone" {
@@ -212,4 +250,33 @@ test "a body's triangles take their surface's material and its pose starts at th
     try testing.expectEqual(surfaces[0], surfaces[1]);
     try testing.expectEqual(0.5, geometry.surfaces[surfaces[2]].acoustic.scattering);
     try testing.expectEqual(start, geometry.body_poses[0]);
+}
+
+test "a world's hash follows its triangles and what they are made of, not its movers" {
+    const map: format.Map = .{
+        .materials = &.{.{ .acoustic = .{ .scattering = 0.5 } }},
+        .collision_vertices = &.{ .zero, .{ .x = 1, .y = 0, .z = 0 }, .{ .x = 0, .y = 1, .z = 0 } },
+        .collision_triangles = &.{.{ 0, 1, 2 }},
+        .collision_materials = &.{0},
+    };
+    const geometry: *Geometry = try .create(testing.allocator, map);
+    defer geometry.destroy();
+
+    var moved = map;
+    moved.collision_vertices = &.{ .zero, .{ .x = 2, .y = 0, .z = 0 }, .{ .x = 0, .y = 1, .z = 0 } };
+    const moved_geometry: *Geometry = try .create(testing.allocator, moved);
+    defer moved_geometry.destroy();
+    try testing.expect(geometry.worldHash() != moved_geometry.worldHash());
+
+    var softer = map;
+    softer.materials = &.{.{ .acoustic = .{ .scattering = 0.25 } }};
+    const softer_geometry: *Geometry = try .create(testing.allocator, softer);
+    defer softer_geometry.destroy();
+    try testing.expect(geometry.worldHash() != softer_geometry.worldHash());
+
+    var with_door = map;
+    with_door.movers = &.{.{ .kind = .door }};
+    const door_geometry: *Geometry = try .create(testing.allocator, with_door);
+    defer door_geometry.destroy();
+    try testing.expectEqual(geometry.worldHash(), door_geometry.worldHash());
 }

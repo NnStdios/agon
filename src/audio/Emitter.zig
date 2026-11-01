@@ -9,7 +9,7 @@ const Vec3 = core.math.Vec3;
 pub const Emitter = @This();
 
 /// How a sound fades between `distance_min` and `distance_max`.
-pub const Falloff = enum {
+pub const Falloff = enum(u8) {
     /// Straight down, reaching silence at `distance_max`.
     linear,
     /// Falls quickly at first, then slowly, roughly halving as distance doubles.

@@ -13,6 +13,7 @@ const lighting = @import("lighting.zig");
 const map_import = @import("map_import.zig");
 const material_textures = @import("material_textures.zig");
 const acoustics = @import("acoustics.zig");
+const acoustics_bake = @import("acoustics_bake.zig");
 const opus_encode = @import("opus_encode.zig");
 const sound_import = @import("sound_import.zig");
 const tangents = @import("tangents.zig");
@@ -142,6 +143,11 @@ fn writeMap(arena: std.mem.Allocator, io: std.Io, input: [:0]const u8, output_fo
     const lit = try lighting.apply(arena, io, &imported.map, imported.lighting, imported.has_lightmap_uvs, try materialColors(arena, imported, texture_colors), input_folder, lightmap_path, diagnostics);
     try inputs.appendSlice(arena, lit.inputs);
     if (lit.ktx2) |ktx2| try folder.writeFile(io, .{ .sub_path = lightmap_path, .data = ktx2 });
+
+    if (try acoustics_bake.bake(arena, imported.map, imported.acoustics_bake, diagnostics)) |baked| {
+        const acoustics_path = try std.fmt.allocPrint(arena, "{s}/{s}", .{ name, core.acoustics_format.file_name });
+        try folder.writeFile(io, .{ .sub_path = acoustics_path, .data = baked });
+    }
 
     const map_file = try std.fmt.allocPrint(arena, "{s}{s}", .{ name, core.map_format.extension });
     try folder.writeFile(io, .{ .sub_path = map_file, .data = try core.map_format.encode(arena, imported.map) });
