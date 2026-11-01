@@ -45,14 +45,16 @@ const texture_sources = [_][]const u8{ test_texture_source, "assets/dev/muzzle_f
 
 /// Every sound, installed under `built_data_dir` at its own path: unchanged,
 /// or with `-Dopus-sounds` as Opus when it is FLAC or WAV.
-const sound_sources = [_][]const u8{ test_flac_source, test_opus_source };
-/// Two shapes of head, small enough to ship: SADIE II's human subject H12, and
-/// CIPIC's subject 124. SADIE's D1 dummy head is 37 MB and takes a second to load.
-const hrtf_files = [_][]const u8{ "sadie_h12.sofa", "cipic_124.sofa" };
+const sound_sources = [_][]const u8{ test_flac_source, test_opus_source, test_noise_source };
+/// SADIE II's human subject H12, covering every direction. CIPIC's subject 124
+/// has nothing below -50 deg, and SADIE's D1 dummy head is 37 MB and slow to load.
+const hrtf_files = [_][]const u8{"sadie_h12.sofa"};
 
 /// The sounds the audio tests decode.
 const test_flac_source = "assets/dev/test_tone.flac";
 const test_opus_source = "assets/dev/test_tone_opus.opus";
+/// Pink noise for hearing placement with `audio_play_orbit`: a tone has no highs to place by.
+const test_noise_source = "assets/dev/test_noise.flac";
 
 /// `-Dopus-bitrate`'s default, kbit/s: `sound_import.default_bitrate_kbps`.
 const opus_bitrate_kbps_default = 96;
