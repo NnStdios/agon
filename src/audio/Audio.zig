@@ -45,6 +45,8 @@ const Command = union(enum) {
     dynamics: Dynamics,
     listener: Listener,
     move: Move,
+    voice_volume: struct { id: VoiceId, volume: f32 },
+    voice_pitch: struct { id: VoiceId, pitch: f32 },
     log_stats,
     update_voices,
     quit,
@@ -53,7 +55,7 @@ const Command = union(enum) {
         switch (command) {
             .play => |play_command| gpa.free(play_command.path),
             .preload => |path| gpa.free(path),
-            .stop_all, .volumes, .dynamics, .listener, .move, .log_stats, .update_voices, .quit => {},
+            .stop_all, .volumes, .dynamics, .listener, .move, .voice_volume, .voice_pitch, .log_stats, .update_voices, .quit => {},
         }
     }
 };
@@ -160,6 +162,17 @@ pub fn preload(audio: *Audio, path: []const u8) void {
 }
 
 /// Stops everything playing.
+/// Changes a playing sound's own volume, linear. Ignored once it has ended.
+pub fn setVoiceVolume(audio: *Audio, id: VoiceId, volume: f32) void {
+    audio.push(.{ .voice_volume = .{ .id = id, .volume = volume } }, .unless_full);
+}
+
+/// Changes a playing sound's pitch. Ignored once it has ended, and for one
+/// that started at a pitch of 1 without `PlayOptions.pitch_varies`.
+pub fn setVoicePitch(audio: *Audio, id: VoiceId, pitch: f32) void {
+    audio.push(.{ .voice_pitch = .{ .id = id, .pitch = pitch } }, .unless_full);
+}
+
 pub fn stopAll(audio: *Audio) void {
     audio.orbit = null;
     audio.push(.stop_all, .unless_full);
@@ -256,7 +269,7 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
 
 /// Registers the sound commands; `audio` must outlive `commands`.
 pub fn registerCommands(audio: *Audio, commands: *core.CommandRegistry) core.CommandRegistry.Error!void {
-    try commands.register(.{ .name = "audio_play", .description = "play a sound once: audio_play <path without extension>", .handler = cmdPlay, .ctx = audio });
+    try commands.register(.{ .name = "audio_play", .description = "play a sound once: audio_play <path without extension> [pitch]", .handler = cmdPlay, .ctx = audio });
     try commands.register(.{ .name = "audio_play_music", .description = "loop a sound as music, until audio_stop: audio_play_music <path without extension>", .handler = cmdPlayMusic, .ctx = audio });
     try commands.register(.{ .name = "audio_play_here", .description = "loop a sound at the camera's position, until audio_stop: audio_play_here <path without extension>", .handler = cmdPlayHere, .ctx = audio });
     try commands.register(.{ .name = "audio_play_orbit", .description = "loop a sound circling the camera, until audio_stop: audio_play_orbit <path without extension>", .handler = cmdPlayOrbit, .ctx = audio });
@@ -388,6 +401,8 @@ fn run(audio: *Audio) void {
             .dynamics => |dynamics| target.setDynamics(dynamics),
             .listener => |listener| target.setListener(listener),
             .move => |move| target.moveVoice(move.id, move.emitter),
+            .voice_volume => |change| target.setVoiceVolume(change.id, change.volume),
+            .voice_pitch => |change| target.setVoicePitch(change.id, change.pitch),
             .log_stats => target.logStats(),
             .update_voices => target.updateVoices(),
             .quit => unreachable, // returned above
@@ -396,8 +411,9 @@ fn run(audio: *Audio) void {
 }
 
 fn cmdPlay(_: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) core.CommandRegistry.RunError!void {
-    if (args.len != 1) return out.writeAll("usage: audio_play <path without extension>\n");
-    _ = playArgument(of(ctx), args[0], .{}, out);
+    if (args.len == 0 or args.len > 2) return out.writeAll("usage: audio_play <path without extension> [pitch]\n");
+    const pitch = if (args.len == 2) std.fmt.parseFloat(f32, args[1]) catch return out.writeAll("audio_play: pitch must be a number\n") else 1;
+    _ = playArgument(of(ctx), args[0], .{ .pitch = pitch }, out);
 }
 
 fn cmdPlayMusic(_: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) core.CommandRegistry.RunError!void {

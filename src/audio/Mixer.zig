@@ -85,6 +85,13 @@ pub const Config = struct {
 pub const PlayOptions = struct {
     channel: Channel = .effects,
     priority: Priority = .normal,
+    /// Its own loudness, linear, on top of its channel's volume.
+    volume: f32 = 1,
+    /// Speed and pitch together: 2 is an octave up and twice as fast. Anything
+    /// but 1 costs this voice a resampler; at 1 it costs nothing.
+    pitch: f32 = 1,
+    /// Keep the resampler even at a pitch of 1, so `setVoicePitch` can change it.
+    pitch_varies: bool = false,
     /// Start over at the end, until `stopAll`.
     loop: bool = false,
     /// Where it plays from, panned and faded around the listener. Null plays
@@ -100,9 +107,13 @@ const Track = struct {
     priority: Priority,
     channel: Channel,
     loop: bool,
+    volume: f32,
+    pitch: f32,
+    /// Runs through miniaudio's resampler, which is what lets its pitch change.
+    resampled: bool,
     emitter: ?Emitter,
     source: *const Sound,
-    /// Mix time of its first frame.
+    /// Mix time of its first frame, as if it had always played at `pitch`.
     started_frame: u64,
 };
 
@@ -136,6 +147,9 @@ pub const virtual_voices_max = 512;
 const fading_voices_max = 16;
 /// Long enough to hide the cut, 5 ms, and short enough to keep voices free.
 const fade_frames = 240;
+/// What miniaudio's resampler handles without the sound falling apart.
+const pitch_min = 0.05;
+const pitch_max = 8;
 /// Tracks brought back per `updateVoices`, so a crowd arriving costs no spike.
 const promotions_per_update_max = 4;
 /// How much louder a silent track must be than the one it replaces: without
@@ -149,8 +163,8 @@ pub const default_period_frames = 128;
 const mix_channels = 2;
 const mix_sample_rate = Sound.sample_rate;
 const mix_sample_rate_float: f32 = mix_sample_rate;
-/// No voice changes pitch, and sounds are already at the mix rate: skipping
-/// the pitch path takes out the mix's single largest cost.
+/// Sounds are already at the mix rate, so a voice only needs the pitch path,
+/// the mix's largest cost, when it asks for one: see `PlayOptions.pitch`.
 const sound_flags: zaudio.Sound.Flags = .{ .no_pitch = true, .no_spatialization = true };
 
 gpa: std.mem.Allocator,
@@ -352,6 +366,9 @@ pub fn play(mixer: *Mixer, id: VoiceId, path: []const u8, options: PlayOptions) 
         .priority = options.priority,
         .channel = options.channel,
         .loop = options.loop,
+        .volume = options.volume,
+        .pitch = std.math.clamp(options.pitch, pitch_min, pitch_max),
+        .resampled = options.pitch != 1 or options.pitch_varies,
         .emitter = if (options.channel == .ui) null else options.emitter,
         .source = source,
         .started_frame = mixer.now(),
@@ -396,25 +413,25 @@ fn audibleVoices(mixer: *const Mixer) usize {
     return count;
 }
 
-/// How loud a sound is at the listener, ignoring volumes, to rank voices.
-fn gainHeard(mixer: *const Mixer, emitter: ?Emitter) f32 {
-    const source = emitter orelse return 1;
-    return source.gainAt(source.position.sub(mixer.listener.position).length());
+/// How loud a sound is at the listener, ignoring channel volumes, to rank voices.
+fn gainHeard(mixer: *const Mixer, track: Track) f32 {
+    const source = track.emitter orelse return track.volume;
+    return track.volume * source.gainAt(source.position.sub(mixer.listener.position).length());
 }
 
 /// Whether `a` should be heard ahead of `b`: priority, then loudness, then the
 /// newer one.
 fn outranks(mixer: *const Mixer, a: Track, b: Track) bool {
     if (a.priority != b.priority) return @backingInt(a.priority) > @backingInt(b.priority);
-    const a_gain = mixer.gainHeard(a.emitter);
-    const b_gain = mixer.gainHeard(b.emitter);
+    const a_gain = mixer.gainHeard(a);
+    const b_gain = mixer.gainHeard(b);
     if (a_gain != b_gain) return a_gain > b_gain;
     return a.sequence > b.sequence;
 }
 
 fn worthSwapping(mixer: *const Mixer, silent: Track, heard: Track) bool {
     if (silent.priority != heard.priority) return @backingInt(silent.priority) > @backingInt(heard.priority);
-    return mixer.gainHeard(silent.emitter) > mixer.gainHeard(heard.emitter) * swap_gain_ratio;
+    return mixer.gainHeard(silent) > mixer.gainHeard(heard) * swap_gain_ratio;
 }
 
 /// The voice that matters least. Only call with one audible.
@@ -443,16 +460,28 @@ fn lowestTrack(mixer: *const Mixer) usize {
     return lowest;
 }
 
+fn framesPlayed(mixer: *const Mixer, track: Track) u64 {
+    const elapsed: f64 = @floatFromInt(mixer.now() - track.started_frame);
+    return @intFromFloat(elapsed * track.pitch);
+}
+
 fn hasEnded(mixer: *const Mixer, track: Track) bool {
-    if (track.loop) return false;
-    return mixer.now() - track.started_frame >= track.source.frames;
+    return !track.loop and mixer.framesPlayed(track) >= track.source.frames;
 }
 
 /// Frames into its sound that `track` has reached.
 fn position(mixer: *const Mixer, track: Track) u64 {
-    const elapsed = mixer.now() - track.started_frame;
-    if (!track.loop) return elapsed;
-    return if (track.source.frames == 0) 0 else elapsed % track.source.frames;
+    const played = mixer.framesPlayed(track);
+    if (!track.loop) return played;
+    return if (track.source.frames == 0) 0 else played % track.source.frames;
+}
+
+/// Changes `track`'s pitch without moving where it has reached.
+fn repitch(mixer: *const Mixer, track: *Track, pitch: f32) void {
+    const played: f64 = @floatFromInt(mixer.framesPlayed(track.*));
+    const elapsed: u64 = @intFromFloat(played / pitch);
+    track.started_frame = mixer.now() -| elapsed;
+    track.pitch = pitch;
 }
 
 fn keepSilently(mixer: *Mixer, track: Track) void {
@@ -498,13 +527,44 @@ fn startVoice(mixer: *Mixer, track: Track) (Sound.LoadError || zaudio.Error)!voi
     if (reached > 0) try reader.dataSource().seekToPCMFrame(reached);
     var flags = sound_flags;
     flags.no_spatialization = track.emitter == null;
+    flags.no_pitch = !track.resampled;
     const voice = try mixer.engine.createSoundFromDataSource(reader.dataSource(), flags, mixer.groups.get(track.channel));
     errdefer voice.destroy();
     voice.setLooping(track.loop);
+    voice.setVolume(track.volume);
+    if (track.resampled) voice.setPitch(track.pitch);
     if (track.emitter) |placed| place(voice, placed);
     if (reached > 0) voice.setFadeInPcmFrames(0, 1, fade_frames);
     try voice.start();
     mixer.voices.appendAssumeCapacity(.{ .track = track, .sound = voice, .reader = reader });
+}
+
+/// Changes a sound's own volume, heard or not. Ignored once it has ended.
+pub fn setVoiceVolume(mixer: *Mixer, id: VoiceId, volume: f32) void {
+    for (mixer.voices.items) |*voice| {
+        if (voice.track.id != id or voice.stopping) continue;
+        voice.sound.setVolume(volume);
+        voice.track.volume = volume;
+        return;
+    }
+    for (mixer.virtual.items) |*track| {
+        if (track.id == id) track.volume = volume;
+    }
+}
+
+/// Changes a sound's pitch, heard or not. Ignored once it has ended, and for
+/// one that started at a pitch of 1 without `PlayOptions.pitch_varies`.
+pub fn setVoicePitch(mixer: *Mixer, id: VoiceId, pitch: f32) void {
+    const clamped = std.math.clamp(pitch, pitch_min, pitch_max);
+    for (mixer.voices.items) |*voice| {
+        if (voice.track.id != id or voice.stopping or !voice.track.resampled) continue;
+        voice.sound.setPitch(clamped);
+        mixer.repitch(&voice.track, clamped);
+        return;
+    }
+    for (mixer.virtual.items) |*track| {
+        if (track.id == id and track.resampled) mixer.repitch(track, clamped);
+    }
 }
 
 /// Moves a sound in play, heard or not. Ignored once it has ended, and for one
@@ -819,6 +879,100 @@ test "a sound on top of the listener plays, with nothing to pan by" {
     const ears = try settledEars(&mixer);
     try testing.expect(ears.left > 0.1);
     try testing.expectApproxEqAbs(ears.left, ears.right, 1e-6);
+}
+
+/// Sign changes per second in the left channel, which tracks a tone's pitch.
+fn crossingsIn(samples: []const f32) usize {
+    var crossings: usize = 0;
+    var frame: usize = mix_channels;
+    while (frame < samples.len) : (frame += mix_channels) {
+        crossings += @intFromBool((samples[frame] < 0) != (samples[frame - mix_channels] < 0));
+    }
+    return crossings;
+}
+
+test "a sound's own volume scales it, and can change while it plays" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var mixer = try Mixer.init(testing.allocator, &game.vfs, .{ .output = .none });
+    defer mixer.deinit();
+
+    var out: [2400]f32 = undefined;
+    mixer.play(1, "/tone", .{ .channel = .music, .loop = true });
+    for (0..2) |_| try mixer.mix(&out);
+    const full = loudest(&out);
+    mixer.stopAll();
+
+    mixer.play(2, "/tone", .{ .channel = .music, .loop = true, .volume = 0.25 });
+    for (0..2) |_| try mixer.mix(&out);
+    try testing.expectApproxEqRel(full * 0.25, loudest(&out), 0.05);
+
+    mixer.setVoiceVolume(2, 0);
+    for (0..2) |_| try mixer.mix(&out);
+    try testing.expect(loudest(&out) < 1e-3);
+}
+
+test "a sound at twice the pitch sounds an octave up and ends in half the time" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var mixer = try Mixer.init(testing.allocator, &game.vfs, .{ .output = .none });
+    defer mixer.deinit();
+
+    var out: [4800]f32 = undefined;
+    mixer.play(1, "/tone", .{ .channel = .music });
+    try mixer.mix(&out);
+    const normal = crossingsIn(&out);
+    mixer.stopAll();
+
+    mixer.play(2, "/tone", .{ .channel = .music, .pitch = 2 });
+    try mixer.mix(&out);
+    try testing.expectApproxEqRel(@as(f32, @floatFromInt(normal * 2)), @as(f32, @floatFromInt(crossingsIn(&out))), 0.1);
+
+    const length = mixer.voices.items[0].track.source.frames;
+    while (mixer.framesPlayed(mixer.voices.items[0].track) < length + 2400) try mixer.mix(&out);
+    mixer.freeFinishedVoices();
+    try testing.expectEqual(0, mixer.voices.items.len);
+}
+
+test "a sound only pays for the pitch path when it asks for it" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var mixer = try Mixer.init(testing.allocator, &game.vfs, .{ .output = .none });
+    defer mixer.deinit();
+
+    mixer.play(1, "/tone", .{});
+    mixer.play(2, "/tone", .{ .pitch = 1.1 });
+    mixer.play(3, "/tone", .{ .pitch_varies = true });
+    try testing.expect(!mixer.voices.items[0].track.resampled);
+    try testing.expect(mixer.voices.items[1].track.resampled);
+    try testing.expect(mixer.voices.items[2].track.resampled);
+
+    mixer.setVoicePitch(1, 2);
+    try testing.expectEqual(1, mixer.voices.items[0].track.pitch);
+    mixer.setVoicePitch(3, 2);
+    try testing.expectEqual(2, mixer.voices.items[2].track.pitch);
+}
+
+test "a silent pitched sound keeps time at its own speed" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var mixer = try Mixer.init(testing.allocator, &game.vfs, .{ .output = .none });
+    defer mixer.deinit();
+
+    for (0..voices_max) |_| mixer.play(0, "/tone", .{ .loop = true, .priority = .critical });
+    mixer.play(1, "/tone", .{ .pitch = 0.5, .pitch_varies = true });
+    const track = &mixer.virtual.items[0];
+    var out: [4800]f32 = undefined;
+    for (0..4) |_| try mixer.mix(&out);
+    const before = mixer.framesPlayed(track.*);
+    try testing.expectApproxEqRel(@as(f32, 4800), @as(f32, @floatFromInt(before)), 0.01);
+
+    mixer.setVoicePitch(1, 2);
+    try testing.expectApproxEqRel(@as(f32, @floatFromInt(before)), @as(f32, @floatFromInt(mixer.framesPlayed(track.*))), 0.01);
 }
 
 test "the mix runs on blocks of exactly the size asked for" {

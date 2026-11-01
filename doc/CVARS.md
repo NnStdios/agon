@@ -188,7 +188,7 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `unbind_all` | Remove every key's binding; the saved `config.cfg` starts with it |
 | `clear` | Empty the console's scrollback |
 | `quit` | Dedicated server: disconnect every player and stop |
-| `audio_play <path>` | Play a sound once; the path has no extension, so any format serves |
+| `audio_play <path> [pitch]` | Play a sound once; the path has no extension, so any format serves |
 | `audio_play_music <path>` | Loop a sound on the music volume until `audio_stop` |
 | `audio_play_here <path>` | Loop a sound at the camera's position until `audio_stop`, to walk around it |
 | `audio_play_orbit <path>` | Loop a sound circling the camera until `audio_stop`, to hear it pan |
