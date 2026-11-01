@@ -639,6 +639,7 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
 - [ ] **8B.7 Reverb from covered sounds**
   - Files: `src/audio/SteamAudioVoice.zig`, `doc/ARCHITECTURE.md`.
   - Do: `process` fills `send` from `filtered`, after occlusion and transmission, so a fully covered sound with no path feeds the reverb nothing. Decide with the human how much a covered sound feeds the room the listener stands in, as a share of the sound before cover, and whether the reverb stays the listener's room only (see "The sound's own room" in `ROADMAP.md`).
+  - Decided with the human: a fully covered sound feeds 25% of itself (`audio_reverb_covered_share`) with its highs cut, and the reverb stays the listener's room only.
   - Done when: a test shows a fully covered sound still reaches the send at the agreed level; the human hears a sound behind a wall stay present while walking along that wall.
 
 - [ ] **8B.8 Paths that hold up at close range** `PLAN FIRST`

@@ -182,6 +182,7 @@ const other = [_]Item{
     .{ .cvar = "audio_occlusion_rate_hz" },
     .{ .cvar = "audio_reverb" },
     .{ .cvar = "audio_reverb_volume" },
+    .{ .cvar = "audio_reverb_covered_share" },
     .{ .cvar = "audio_pathing" },
     .{ .cvar = "audio_period_frames" },
     .{ .cvar = "console_log_level" },

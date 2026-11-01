@@ -48,9 +48,7 @@ next_source: ?HrtfSource = null,
 simulation: ?*SteamAudioSimulation = null,
 occlusion_enabled: bool = true,
 occlusion_rate_hz: u32 = occlusion_rate_hz_default,
-reverb_enabled: bool = true,
-reverb_volume: f32 = 1,
-pathing_enabled: bool = true,
+reflections: Spatializer.Reflections = .{},
 /// The reverb every voice sends to; null until `room` is first asked for one.
 current_room: ?*SteamAudioRoom = null,
 
@@ -222,7 +220,7 @@ fn setGeometry(ctx: *anyopaque, geometry: ?*const Geometry, acoustics: ?core.aco
         return;
     };
     simulation.configure(steam_audio.occlusion_enabled, steam_audio.occlusion_rate_hz);
-    simulation.configureReflections(steam_audio.reverb_enabled, steam_audio.reverb_volume, steam_audio.pathing_enabled);
+    simulation.configureReflections(steam_audio.reflections);
     steam_audio.simulation = simulation;
 }
 
@@ -231,12 +229,10 @@ fn setListener(ctx: *anyopaque, listener: Listener) void {
     simulation.setListener(listener.position, listener.axes());
 }
 
-fn setReflections(ctx: *anyopaque, reverb: bool, reverb_volume: f32, pathing: bool) void {
+fn setReflections(ctx: *anyopaque, reflections: Spatializer.Reflections) void {
     const steam_audio = of(ctx);
-    steam_audio.reverb_enabled = reverb;
-    steam_audio.reverb_volume = reverb_volume;
-    steam_audio.pathing_enabled = pathing;
-    if (steam_audio.simulation) |simulation| simulation.configureReflections(reverb, reverb_volume, pathing);
+    steam_audio.reflections = reflections;
+    if (steam_audio.simulation) |simulation| simulation.configureReflections(reflections);
 }
 
 fn room(ctx: *anyopaque) ?VoiceEffect {

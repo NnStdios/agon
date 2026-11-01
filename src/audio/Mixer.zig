@@ -814,11 +814,10 @@ pub fn setOcclusion(mixer: *Mixer, enabled: bool, rate_hz: u32) void {
     spatializer.vtable.setOcclusion(spatializer.ctx, enabled, rate_hz);
 }
 
-/// Turns the room's reverb and sound going round things on or off, and sets
-/// how loud the reverb is, 0 to 1.
-pub fn setReflections(mixer: *Mixer, reverb: bool, reverb_volume: f32, pathing: bool) void {
+/// Sets how rooms ring and whether sound goes round things.
+pub fn setReflections(mixer: *Mixer, reflections: Spatializer.Reflections) void {
     const spatializer = mixer.spatializer orelse return;
-    spatializer.vtable.setReflections(spatializer.ctx, reverb, reverb_volume, pathing);
+    spatializer.vtable.setReflections(spatializer.ctx, reflections);
 }
 
 /// Starts switching to the SOFA file at `path`, given without its extension,
@@ -1602,7 +1601,7 @@ const RightEarOnly = struct {
 
     fn ignoreListener(_: *anyopaque, _: Listener) void {}
 
-    fn ignoreReflections(_: *anyopaque, _: bool, _: f32, _: bool) void {}
+    fn ignoreReflections(_: *anyopaque, _: Spatializer.Reflections) void {}
 
     fn noRoom(_: *anyopaque) ?VoiceEffect {
         return null;

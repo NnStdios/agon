@@ -6,6 +6,7 @@ const std = @import("std");
 const core = @import("core");
 const Geometry = @import("Geometry.zig");
 const Mixer = @import("Mixer.zig");
+const Spatializer = @import("Spatializer.zig");
 const SteamAudio = @import("SteamAudio.zig");
 
 const log = core.log;
@@ -52,7 +53,6 @@ const orbit_period = 4;
 const Move = struct { id: VoiceId, emitter: Emitter };
 const BodyMove = struct { index: usize, pose: ?Pose };
 const Occlusion = struct { enabled: bool, rate_hz: u32 };
-const Reflections = struct { reverb: bool, reverb_volume: f32, pathing: bool };
 const MapGeometry = struct { geometry: *Geometry, acoustics_path: ?[]u8 };
 
 /// One body of the map: the newest pose from `setBodyPose`, kept here so only
@@ -72,7 +72,7 @@ const Command = union(enum) {
     geometry: MapGeometry,
     body_pose: BodyMove,
     occlusion: Occlusion,
-    reflections: Reflections,
+    reflections: Spatializer.Reflections,
     move: Move,
     voice_volume: struct { id: VoiceId, volume: f32 },
     voice_pitch: struct { id: VoiceId, pitch: f32 },
@@ -385,6 +385,15 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .step = 0.05,
     });
     _ = try cvars.register(.{
+        .name = "audio_reverb_covered_share",
+        .description = "How much a sound behind a wall still rings your room, 0 to 1 of the same sound in the open",
+        .flags = .initOne(.client),
+        .default = .{ .floating = 0.25 },
+        .min = 0,
+        .max = 1,
+        .step = 0.05,
+    });
+    _ = try cvars.register(.{
         .name = "audio_pathing",
         .description = "Sounds behind walls arrive from the doorway they came through",
         .flags = .initOne(.client),
@@ -425,6 +434,7 @@ pub fn watchCvars(audio: *Audio, cvars: *core.CvarRegistry) core.CvarRegistry.Er
     try cvars.addCallback("audio_occlusion_rate_hz", .{ .ctx = audio, .function = onOcclusionChanged });
     try cvars.addCallback("audio_reverb", .{ .ctx = audio, .function = onReflectionsChanged });
     try cvars.addCallback("audio_reverb_volume", .{ .ctx = audio, .function = onReflectionsChanged });
+    try cvars.addCallback("audio_reverb_covered_share", .{ .ctx = audio, .function = onReflectionsChanged });
     try cvars.addCallback("audio_pathing", .{ .ctx = audio, .function = onReflectionsChanged });
     audio.syncVolumes(cvars);
     audio.syncDynamics(cvars);
@@ -466,6 +476,7 @@ fn syncReflections(audio: *Audio, cvars: *const core.CvarRegistry) void {
     audio.push(.{ .reflections = .{
         .reverb = (cvars.get("audio_reverb") orelse unreachable).value.boolean,
         .reverb_volume = @floatCast((cvars.get("audio_reverb_volume") orelse unreachable).value.floating),
+        .reverb_covered_share = @floatCast((cvars.get("audio_reverb_covered_share") orelse unreachable).value.floating),
         .pathing = (cvars.get("audio_pathing") orelse unreachable).value.boolean,
     } }, .always);
 }
@@ -620,7 +631,7 @@ fn run(audio: *Audio) void {
             .geometry => |map| target.setGeometry(map.geometry, map.acoustics_path),
             .body_pose => |move| target.setBodyPose(move.index, move.pose),
             .occlusion => |occlusion| target.setOcclusion(occlusion.enabled, occlusion.rate_hz),
-            .reflections => |reflections| target.setReflections(reflections.reverb, reflections.reverb_volume, reflections.pathing),
+            .reflections => |reflections| target.setReflections(reflections),
             .move => |move| target.moveVoice(move.id, move.emitter),
             .voice_volume => |change| target.setVoiceVolume(change.id, change.volume),
             .voice_pitch => |change| target.setVoicePitch(change.id, change.pitch),

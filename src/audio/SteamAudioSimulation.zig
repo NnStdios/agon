@@ -9,10 +9,12 @@ const phonon = @import("phonon");
 const Emitter = @import("Emitter.zig");
 const Geometry = @import("Geometry.zig");
 const Listener = @import("Listener.zig");
+const Spatializer = @import("Spatializer.zig");
 const SteamAudioPaths = @import("SteamAudioPaths.zig");
 const SteamAudioProbes = @import("SteamAudioProbes.zig");
 const SteamAudioRoom = @import("SteamAudioRoom.zig");
 const SteamAudioScene = @import("SteamAudioScene.zig");
+const SteamAudioVoice = @import("SteamAudioVoice.zig");
 
 const log = core.log;
 const Pose = core.math.Pose;
@@ -133,6 +135,8 @@ pub const Reverb = struct {
     samples: std.atomic.Value(i32) = .init(0),
     enabled: std.atomic.Value(bool) = .init(true),
     volume: std.atomic.Value(f32) = .init(1),
+    /// See `Spatializer.Reflections.reverb_covered_share`.
+    covered_share: std.atomic.Value(f32) = .init(0.25),
     /// Through speakers: pan it, as an HRTF is wrong there.
     panned: std.atomic.Value(bool) = .init(false),
 };
@@ -373,12 +377,12 @@ pub fn configure(simulation: *SteamAudioSimulation, enabled: bool, rate_hz: u32)
     simulation.interval_ns.store(intervalNs(rate_hz), .monotonic);
 }
 
-/// Turns the room's reverb and looking for ways round on or off, and sets how
-/// loud the reverb is, 0 to 1.
-pub fn configureReflections(simulation: *SteamAudioSimulation, reverb: bool, reverb_volume: f32, pathing: bool) void {
-    simulation.reverb.enabled.store(reverb, .monotonic);
-    simulation.reverb.volume.store(reverb_volume, .monotonic);
-    simulation.pathing_enabled.store(pathing, .monotonic);
+/// Sets how the room rings and whether sounds look for ways round.
+pub fn configureReflections(simulation: *SteamAudioSimulation, reflections: Spatializer.Reflections) void {
+    simulation.reverb.enabled.store(reflections.reverb, .monotonic);
+    simulation.reverb.volume.store(reflections.reverb_volume, .monotonic);
+    simulation.reverb.covered_share.store(reflections.reverb_covered_share, .monotonic);
+    simulation.pathing_enabled.store(reflections.pathing, .monotonic);
 }
 
 /// Whether the map's bake gives it a room to reverberate in.
@@ -614,6 +618,7 @@ const Acoustic = core.material_format.Acoustic;
 const concrete: Acoustic = .{ .transmission = .{ 0.015, 0.002, 0.001 } };
 const test_block_frames = 128;
 const test_sample_rate = 48000;
+const test_audio_settings: phonon.IPLAudioSettings = .{ .samplingRate = test_sample_rate, .frameSize = test_block_frames };
 
 /// A wall 20 m wide and tall across X = 0, of `concrete`.
 const wall_vertices = [_]Vec3{
@@ -660,6 +665,15 @@ const TestWorld = struct {
         world.simulation.destroy();
         world.geometry.destroy();
         phonon.iplContextRelease(&world.context);
+    }
+
+    /// The caller releases it.
+    fn createHrtf(world: *TestWorld) !phonon.IPLHRTF {
+        var audio_settings = test_audio_settings;
+        var hrtf_settings: phonon.IPLHRTFSettings = .{ .type = phonon.IPL_HRTFTYPE_DEFAULT, .volume = 1, .normType = phonon.IPL_HRTFNORMTYPE_NONE };
+        var hrtf: phonon.IPLHRTF = null;
+        try check(phonon.iplHRTFCreate(world.context, &audio_settings, &hrtf_settings, &hrtf));
+        return hrtf;
     }
 
     /// What `settle` says of a sound at `position`.
@@ -912,7 +926,7 @@ test "a sound in plain sight takes no path" {
 test "turning paths off leaves a covered sound with only what passes through" {
     var world: TestWorld = try .init(two_rooms, true);
     defer world.deinit();
-    world.simulation.configureReflections(true, 1, false);
+    world.simulation.configureReflections(.{ .pathing = false });
     world.simulation.setTestListener(.{ .x = -4, .y = 1.5, .z = -3 });
     const slot = world.simulation.takeSlot().?;
     defer world.simulation.giveSlot(slot);
@@ -942,13 +956,10 @@ test "the shared reverb rings on after what fed it has stopped" {
     world.simulation.setTestListener(.{ .x = -4, .y = 1.5, .z = 0 });
     try world.waitForRoom();
 
-    var audio_settings: phonon.IPLAudioSettings = .{ .samplingRate = test_sample_rate, .frameSize = test_block_frames };
-    var hrtf_settings: phonon.IPLHRTFSettings = .{ .type = phonon.IPL_HRTFTYPE_DEFAULT, .volume = 1, .normType = phonon.IPL_HRTFNORMTYPE_NONE };
-    var hrtf: phonon.IPLHRTF = null;
-    try check(phonon.iplHRTFCreate(world.context, &audio_settings, &hrtf_settings, &hrtf));
+    var hrtf = try world.createHrtf();
     defer phonon.iplHRTFRelease(&hrtf);
     var room: SteamAudioRoom = undefined;
-    try room.init(world.context, hrtf, audio_settings, world.simulation);
+    try room.init(world.context, hrtf, test_audio_settings, world.simulation);
     defer room.deinit();
     const effect = room.effect();
 
@@ -962,4 +973,119 @@ test "the shared reverb rings on after what fed it has stopped" {
         for (frames) |sample| loudest = @max(loudest, @abs(sample));
     }
     try testing.expect(loudest > 1e-4);
+}
+
+/// One voice in a `TestWorld`, playing a steady tone, with distance taken out
+/// so only what covers it changes its level.
+const TestVoice = struct {
+    voice: SteamAudioVoice,
+    hrtf: phonon.IPLHRTF,
+
+    /// Fills in `test_voice`, which must not move until `deinit`.
+    fn init(test_voice: *TestVoice, world: *TestWorld) !void {
+        test_voice.hrtf = try world.createHrtf();
+        errdefer phonon.iplHRTFRelease(&test_voice.hrtf);
+        try test_voice.voice.init(world.context, test_voice.hrtf, test_audio_settings);
+        test_voice.voice.attach(world.simulation);
+    }
+
+    fn deinit(test_voice: *TestVoice) void {
+        test_voice.voice.detach();
+        test_voice.voice.deinit();
+        phonon.iplHRTFRelease(&test_voice.hrtf);
+    }
+
+    /// How loud a tone of `hz` at `position` comes out, with 1 the tone itself.
+    fn levels(test_voice: *TestVoice, position: Vec3, hz: f32) Levels {
+        const voice = &test_voice.voice;
+        voice.place(.{ .direction = .{ .x = 0, .y = 0, .z = 1 }, .distance = 0, .gain = 1, .precise = false, .panned = false, .position = position, .attenuation = .{}, .centre_radius = 0 });
+        voice.settle();
+        const effect = voice.effect();
+        const settling_blocks = 32;
+        const measured_blocks = 32;
+        var frame_number: u32 = 0;
+        var send_sum: f32 = 0;
+        var ears_sum: f32 = 0;
+        var input_sum: f32 = 0;
+        for (0..settling_blocks + measured_blocks) |block| {
+            var frames: [test_block_frames * 2]f32 = undefined;
+            var send: [test_block_frames * 2]f32 = undefined;
+            var input_block: f32 = 0;
+            for (0..test_block_frames) |frame| {
+                const seconds = @as(f32, @floatFromInt(frame_number)) / test_sample_rate;
+                const sample = @sin(2 * std.math.pi * hz * seconds);
+                frames[frame * 2] = sample;
+                frames[frame * 2 + 1] = sample;
+                input_block += sample * sample;
+                frame_number += 1;
+            }
+            effect.process(effect.ctx, &frames, &send);
+            if (block < settling_blocks) continue;
+            input_sum += input_block;
+            for (0..test_block_frames) |frame| {
+                send_sum += send[frame * 2] * send[frame * 2];
+                ears_sum += (frames[frame * 2] * frames[frame * 2] + frames[frame * 2 + 1] * frames[frame * 2 + 1]) / 2;
+            }
+        }
+        return .{ .send = @sqrt(send_sum / input_sum), .ears = @sqrt(ears_sum / input_sum) };
+    }
+
+    const Levels = struct { send: f32, ears: f32 };
+};
+
+const low_tone_hz = 100;
+const high_tone_hz = 14000;
+
+test "a fully covered sound still feeds the room its share, muffled, while the ears stay covered" {
+    var world: TestWorld = try .init(wall_map, false);
+    defer world.deinit();
+    var test_voice: TestVoice = undefined;
+    try test_voice.init(&world);
+    defer test_voice.deinit();
+    const open: Vec3 = .{ .x = -4, .y = 0, .z = 0 };
+    const behind: Vec3 = .{ .x = 4, .y = 0, .z = 0 };
+
+    const open_low = test_voice.levels(open, low_tone_hz);
+    const covered_low = test_voice.levels(behind, low_tone_hz);
+    try testing.expectApproxEqRel(1, open_low.send, 0.05);
+    try testing.expectApproxEqRel(0.25, covered_low.send / open_low.send, 0.1);
+    try testing.expect(covered_low.ears < open_low.ears * 0.03);
+
+    const open_high = test_voice.levels(open, high_tone_hz);
+    const covered_high = test_voice.levels(behind, high_tone_hz);
+    try testing.expect(covered_high.send / open_high.send < covered_low.send / open_low.send * 0.5);
+    try testing.expect(covered_high.send > 0);
+}
+
+test "the covered share follows its setting, from nothing to the whole sound" {
+    var world: TestWorld = try .init(wall_map, false);
+    defer world.deinit();
+    var test_voice: TestVoice = undefined;
+    try test_voice.init(&world);
+    defer test_voice.deinit();
+    const behind: Vec3 = .{ .x = 4, .y = 0, .z = 0 };
+
+    world.simulation.configureReflections(.{ .reverb_covered_share = 0 });
+    try testing.expect(test_voice.levels(behind, low_tone_hz).send < 0.03);
+    world.simulation.configureReflections(.{ .reverb_covered_share = 1 });
+    try testing.expectApproxEqRel(1, test_voice.levels(behind, low_tone_hz).send, 0.05);
+}
+
+test "walking along a wall, a sound behind it never drops below its share of the room" {
+    var world: TestWorld = try .init(two_rooms, true);
+    defer world.deinit();
+    var test_voice: TestVoice = undefined;
+    try test_voice.init(&world);
+    defer test_voice.deinit();
+    const behind: Vec3 = .{ .x = 4, .y = 1.5, .z = -3 };
+
+    for ([_]f32{ -0.05, -0.5, -1.5, -3 }) |x| {
+        var z: f32 = -3.75;
+        while (z <= 3.75) : (z += 0.25) {
+            world.simulation.setTestListener(.{ .x = x, .y = 1.5, .z = z });
+            const send = test_voice.levels(behind, low_tone_hz).send;
+            try testing.expect(send > 0.22);
+            try testing.expect(send < 1.05);
+        }
+    }
 }

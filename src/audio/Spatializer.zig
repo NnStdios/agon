@@ -40,6 +40,19 @@ pub const Placement = struct {
     }
 };
 
+/// How rooms ring and sound finds its way round things.
+pub const Reflections = struct {
+    /// Whether rooms ring at all.
+    reverb: bool = true,
+    /// How loud a room rings, 0 to 1.
+    reverb_volume: f32 = 1,
+    /// How much a fully covered sound still feeds the room, as a share of the
+    /// same sound uncovered, 0 to 1.
+    reverb_covered_share: f32 = 0.25,
+    /// Whether sounds behind walls look for a way round.
+    pathing: bool = true,
+};
+
 /// One voice's spatialization.
 pub const Voice = struct {
     ctx: *anyopaque,
@@ -73,9 +86,8 @@ pub const VTable = struct {
     setBodyPose: *const fn (ctx: *anyopaque, index: usize, pose: ?core.math.Pose) void,
     /// Turns working out what covers sounds on or off, and sets how often it runs.
     setOcclusion: *const fn (ctx: *anyopaque, enabled: bool, rate_hz: u32) void,
-    /// Turns the room's reverb and sound going round things on or off, and
-    /// sets how loud the reverb is, 0 to 1.
-    setReflections: *const fn (ctx: *anyopaque, reverb: bool, reverb_volume: f32, pathing: bool) void,
+    /// Sets how rooms ring and whether sound goes round things.
+    setReflections: *const fn (ctx: *anyopaque, reflections: Reflections) void,
     /// The effect for the node every voice's send feeds, or null if this world
     /// has no room. The effect is good until the next call or `setGeometry`,
     /// so remove its node first. Ask again after `hrtfChanged`.

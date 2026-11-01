@@ -18,6 +18,9 @@ const bands = phonon.IPL_NUM_BANDS;
 const channels = 2;
 /// How long cover takes to change, seconds: long enough to hide simulation runs.
 const cover_time_constant = 0.03;
+/// What a wall leaves of each band of a covered sound's send, before the
+/// share: fixed rather than by material, so it reads as next door on any wall.
+const covered_send_tone: [bands]f32 = .{ 1, 0.5, 0.25 };
 
 pub const Error = error{SteamAudioFailed};
 
@@ -26,9 +29,11 @@ hrtf: phonon.IPLHRTF,
 binaural: phonon.IPLBinauralEffect = null,
 panning: phonon.IPLPanningEffect = null,
 direct: phonon.IPLDirectEffect = null,
+send_direct: phonon.IPLDirectEffect = null,
 frame_size: u32,
 mono: phonon.IPLAudioBuffer = .{},
 filtered: phonon.IPLAudioBuffer = .{},
+send_filtered: phonon.IPLAudioBuffer = .{},
 ears: phonon.IPLAudioBuffer = .{},
 /// Written off the audio thread and read on it. Torn between fields for one
 /// block at most, which nobody can hear.
@@ -70,15 +75,19 @@ pub fn init(voice: *SteamAudioVoice, context: phonon.IPLContext, hrtf: phonon.IP
     try check(phonon.iplPanningEffectCreate(context, &settings, &panning_settings, &voice.panning));
     var direct_settings: phonon.IPLDirectEffectSettings = .{ .numChannels = 1 };
     try check(phonon.iplDirectEffectCreate(context, &settings, &direct_settings, &voice.direct));
+    try check(phonon.iplDirectEffectCreate(context, &settings, &direct_settings, &voice.send_direct));
     try check(phonon.iplAudioBufferAllocate(context, 1, audio_settings.frameSize, &voice.mono));
     try check(phonon.iplAudioBufferAllocate(context, 1, audio_settings.frameSize, &voice.filtered));
+    try check(phonon.iplAudioBufferAllocate(context, 1, audio_settings.frameSize, &voice.send_filtered));
     try check(phonon.iplAudioBufferAllocate(context, channels, audio_settings.frameSize, &voice.ears));
 }
 
 pub fn deinit(voice: *SteamAudioVoice) void {
     if (voice.ears.data != null) phonon.iplAudioBufferFree(voice.context, &voice.ears);
+    if (voice.send_filtered.data != null) phonon.iplAudioBufferFree(voice.context, &voice.send_filtered);
     if (voice.filtered.data != null) phonon.iplAudioBufferFree(voice.context, &voice.filtered);
     if (voice.mono.data != null) phonon.iplAudioBufferFree(voice.context, &voice.mono);
+    if (voice.send_direct != null) phonon.iplDirectEffectRelease(&voice.send_direct);
     if (voice.direct != null) phonon.iplDirectEffectRelease(&voice.direct);
     if (voice.panning != null) phonon.iplPanningEffectRelease(&voice.panning);
     if (voice.binaural != null) phonon.iplBinauralEffectRelease(&voice.binaural);
@@ -90,6 +99,7 @@ pub fn reset(voice: *SteamAudioVoice) void {
     phonon.iplBinauralEffectReset(voice.binaural);
     phonon.iplPanningEffectReset(voice.panning);
     phonon.iplDirectEffectReset(voice.direct);
+    phonon.iplDirectEffectReset(voice.send_direct);
     voice.occlusion = 1;
     voice.transmission = @splat(1);
     voice.path_gains = @splat(0);
@@ -167,13 +177,7 @@ fn process(ctx: *anyopaque, frames: []f32, send: []f32) void {
     }
     _ = phonon.iplDirectEffectApply(voice.direct, &direct_params, &voice.mono, &voice.filtered);
 
-    if (send.len == frames.len) {
-        const filtered = voice.filtered.data[0];
-        for (0..voice.frame_size) |frame| {
-            send[frame * channels] = filtered[frame];
-            send[frame * channels + 1] = filtered[frame];
-        }
-    }
+    if (send.len == frames.len) voice.fillSend(send, direct_params);
 
     const spatial_amount = voice.spatial_amount.load(.monotonic);
     if (voice.panned.load(.monotonic)) {
@@ -196,6 +200,29 @@ fn process(ctx: *anyopaque, frames: []f32, send: []f32) void {
     for (0..voice.frame_size) |frame| {
         frames[frame * channels] = left[frame];
         frames[frame * channels + 1] = right[frame];
+    }
+}
+
+/// Feeds the room what `direct_params` lets through, topped up by the covered
+/// share, so a sound nothing reaches the listener from still rings the room.
+fn fillSend(voice: *SteamAudioVoice, send: []f32, direct_params: phonon.IPLDirectEffectParams) void {
+    const simulation = voice.simulation orelse {
+        writeSend(send, voice.filtered.data[0], voice.frame_size);
+        return;
+    };
+    const reverb = &simulation.reverb;
+    if (!reverb.enabled.load(.monotonic)) return;
+    var send_params = direct_params;
+    const share = reverb.covered_share.load(.monotonic);
+    for (&send_params.transmission, covered_send_tone) |*gain, tone| gain.* += (1 - gain.*) * share * tone;
+    _ = phonon.iplDirectEffectApply(voice.send_direct, &send_params, &voice.mono, &voice.send_filtered);
+    writeSend(send, voice.send_filtered.data[0], voice.frame_size);
+}
+
+fn writeSend(send: []f32, mono: [*c]const f32, frame_count: u32) void {
+    for (0..frame_count) |frame| {
+        send[frame * channels] = mono[frame];
+        send[frame * channels + 1] = mono[frame];
     }
 }
 
