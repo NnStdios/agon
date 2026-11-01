@@ -1,7 +1,8 @@
 //! Turns a sound into what each ear hears, as a `VoiceEffect` per voice. Plain
-//! data crosses it, so `SteamAudio` can be swapped out; with none, or when the
-//! output mode asks for speakers, `Mixer` pans with miniaudio's own panner.
+//! data crosses it, so `SteamAudio` can be swapped out; with none, `Mixer` pans
+//! with miniaudio's own panner.
 
+const std = @import("std");
 const core = @import("core");
 const Emitter = @import("Emitter.zig");
 const Geometry = @import("Geometry.zig");
@@ -10,6 +11,11 @@ const VoiceEffect = @import("VoiceEffect.zig");
 
 /// Copies freely; `ctx` must outlive every copy.
 const Spatializer = @This();
+
+/// Metres from a sound at which it starts to centre in the head, so walking
+/// through it has no flip. Less than `player_width`, so a player beside you
+/// stays exactly placed.
+pub const centre_radius: f32 = 0.5;
 
 /// Where a sound is, as the listener hears it.
 pub const Placement = struct {
@@ -27,6 +33,13 @@ pub const Placement = struct {
     position: core.math.Vec3,
     /// How the sound fades with distance, to weigh a longer way round.
     attenuation: Emitter.Attenuation,
+
+    /// How much `direction` counts, from 0 in the middle of the head to 1 at
+    /// `centre_radius` and beyond. Eased, so the edge of the radius is not heard.
+    pub fn spatialAmount(placement: Placement) f32 {
+        const t = std.math.clamp(placement.distance / centre_radius, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
 };
 
 /// One voice's spatialization.

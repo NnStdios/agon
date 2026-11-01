@@ -386,6 +386,89 @@ test "the ears hear front from back, above from below, and left from right" {
     try testing.expect(@abs(above.treble() / below.treble() - 1) > 0.1);
 }
 
+const sweep_step = 0.01;
+const sweep_steps = 300;
+/// Moving one `sweep_step` must not change an ear by more than this share of the louder one.
+const sweep_step_max = 0.05;
+
+/// The largest change in either ear between neighbouring spots, as a ratio of
+/// the louder one, walking a listener along `axis` past a sound `offset` away.
+fn sweepPast(steam_audio: *SteamAudio, axis: core.math.Vec3, offset: core.math.Vec3, panned: bool, precise: bool) !f32 {
+    const handle = try acquire(steam_audio);
+    defer release(steam_audio, handle);
+    var worst: f32 = 0;
+    var previous: ?[2]f32 = null;
+    for (0..sweep_steps + 1) |step| {
+        const along = (@as(f32, @floatFromInt(step)) - sweep_steps / 2) * sweep_step;
+        const towards = axis.scale(along).add(offset);
+        const distance = towards.length();
+        const direction = if (distance > 0) towards.normalized() else axis;
+        handle.place(handle.ctx, .{ .direction = direction, .distance = distance, .gain = 1, .precise = precise, .panned = panned, .position = .zero, .attenuation = .{} });
+        // The same noise at every spot, so only the placement changes the levels.
+        var random: std.Random.DefaultPrng = .init(1);
+        var sums: [2]f32 = @splat(0);
+        for (0..test_blocks) |block| {
+            var frames: [test_frames * 2]f32 = undefined;
+            for (0..test_frames) |frame| {
+                const sample = random.random().floatNorm(f32) * 0.1;
+                frames[frame * 2] = sample;
+                frames[frame * 2 + 1] = sample;
+            }
+            handle.effect.process(handle.effect.ctx, &frames, frames[0..0]);
+            if (block == 0) continue;
+            for (0..test_frames) |frame| {
+                sums[0] += frames[frame * 2] * frames[frame * 2];
+                sums[1] += frames[frame * 2 + 1] * frames[frame * 2 + 1];
+            }
+        }
+        const levels: [2]f32 = .{ @sqrt(sums[0]), @sqrt(sums[1]) };
+        if (previous) |last| {
+            const louder = @max(levels[0], levels[1]);
+            for (levels, last) |now, then| worst = @max(worst, @abs(now - then) / louder);
+        }
+        previous = levels;
+    }
+    return worst;
+}
+
+test "walking through a sound moves both ears a little at a time" {
+    const steam_audio: *SteamAudio = try .create(testing.allocator, testing.io, test_frames);
+    defer steam_audio.destroy();
+
+    const axes = [_]core.math.Vec3{ .{ .x = 1, .y = 0, .z = 0 }, .{ .x = 0, .y = 0, .z = 1 }, .{ .x = 0, .y = 1, .z = 0 } };
+    for (axes) |axis| {
+        for ([_]bool{ false, true }) |panned| {
+            try testing.expect(try sweepPast(steam_audio, axis, .zero, panned, false) < sweep_step_max);
+        }
+    }
+}
+
+test "walking under a sound does not flip it from one side to the other" {
+    const steam_audio: *SteamAudio = try .create(testing.allocator, testing.io, test_frames);
+    defer steam_audio.destroy();
+
+    const axis: core.math.Vec3 = .{ .x = 1, .y = 0, .z = 0 };
+    const overhead: core.math.Vec3 = .{ .x = 0, .y = 2, .z = 0 };
+    try testing.expect(try sweepPast(steam_audio, axis, overhead, true, false) < sweep_step_max);
+    try testing.expect(try sweepPast(steam_audio, axis, overhead, false, true) < sweep_step_max);
+}
+
+test "in the middle of a sound both ears hear it alike" {
+    const steam_audio: *SteamAudio = try .create(testing.allocator, testing.io, test_frames);
+    defer steam_audio.destroy();
+    const handle = try acquire(steam_audio);
+    defer release(steam_audio, handle);
+
+    for ([_]bool{ false, true }) |panned| {
+        handle.place(handle.ctx, .{ .direction = .{ .x = 1, .y = 0, .z = 0 }, .distance = 0, .gain = 1, .precise = false, .panned = panned, .position = .zero, .attenuation = .{} });
+        for (0..test_blocks) |_| {
+            var frames: [test_frames * 2]f32 = @splat(0.5);
+            handle.effect.process(handle.effect.ctx, &frames, frames[0..0]);
+            for (0..test_frames) |frame| try testing.expectApproxEqAbs(frames[frame * 2], frames[frame * 2 + 1], 1e-3);
+        }
+    }
+}
+
 test "a released voice starts over, with nothing left of its last sound" {
     const steam_audio: *SteamAudio = try .create(testing.allocator, testing.io, test_frames);
     defer steam_audio.destroy();

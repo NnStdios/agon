@@ -34,6 +34,7 @@ ears: phonon.IPLAudioBuffer = .{},
 /// block at most, which nobody can hear.
 direction: [3]std.atomic.Value(f32) = .{ .init(0), .init(0), .init(-1) },
 gain: std.atomic.Value(f32) = .init(1),
+spatial_amount: std.atomic.Value(f32) = .init(1),
 air_absorption: [bands]std.atomic.Value(f32) = @splat(.init(1)),
 interpolation: std.atomic.Value(phonon.IPLHRTFInterpolation) = .init(phonon.IPL_HRTFINTERPOLATION_NEAREST),
 panned: std.atomic.Value(bool) = .init(false),
@@ -127,6 +128,7 @@ pub fn place(voice: *SteamAudioVoice, placement: Spatializer.Placement) void {
     voice.direction[1].store(placement.direction.y, .monotonic);
     voice.direction[2].store(-placement.direction.z, .monotonic);
     voice.gain.store(placement.gain, .monotonic);
+    voice.spatial_amount.store(placement.spatialAmount(), .monotonic);
     voice.panned.store(placement.panned, .monotonic);
     if (voice.simulation) |simulation| {
         const slot = voice.slot.?; // set together by `attach`
@@ -173,17 +175,21 @@ fn process(ctx: *anyopaque, frames: []f32, send: []f32) void {
         }
     }
 
+    const spatial_amount = voice.spatial_amount.load(.monotonic);
     if (voice.panned.load(.monotonic)) {
-        var panning_params: phonon.IPLPanningEffectParams = .{ .direction = direction };
+        var panning_params: phonon.IPLPanningEffectParams = .{ .direction = panDirection(direction, spatial_amount) };
         _ = phonon.iplPanningEffectApply(voice.panning, &panning_params, &voice.filtered, &voice.ears);
     } else {
         var binaural_params: phonon.IPLBinauralEffectParams = .{
             .direction = direction,
             .interpolation = voice.interpolation.load(.monotonic),
-            .spatialBlend = 1,
+            .spatialBlend = spatial_amount,
             .hrtf = voice.hrtf,
         };
-        _ = phonon.iplBinauralEffectApply(voice.binaural, &binaural_params, &voice.filtered, &voice.ears);
+        // Nearest interpolation ignores `spatialBlend` on a mono input, so give it the sound twice.
+        var both_channels = [channels][*c]f32{ voice.filtered.data[0], voice.filtered.data[0] };
+        var input: phonon.IPLAudioBuffer = .{ .numChannels = channels, .numSamples = voice.filtered.numSamples, .data = &both_channels };
+        _ = phonon.iplBinauralEffectApply(voice.binaural, &binaural_params, &input, &voice.ears);
     }
     const left = voice.ears.data[0];
     const right = voice.ears.data[1];
@@ -244,6 +250,15 @@ fn steer(voice: *const SteamAudioVoice, straight: phonon.IPLVector3, heard: Hear
     if (blended.lengthSq() == 0) return straight;
     const unit = blended.normalized();
     return .{ .x = unit.x, .y = unit.y, .z = unit.z };
+}
+
+/// The direction to pan `direction` by, with its sideways part scaled by
+/// `spatial_amount`. Stereo panning only reads the angle in the horizontal
+/// plane, which also flips under a sound overhead, so this keeps the true
+/// sideways part rather than handing that angle over as it is.
+fn panDirection(direction: phonon.IPLVector3, spatial_amount: f32) phonon.IPLVector3 {
+    const side = direction.x * spatial_amount;
+    return .{ .x = side, .y = 0, .z = -@sqrt(1 - @min(side * side, 1)) };
 }
 
 fn check(status: phonon.IPLerror) Error!void {
