@@ -417,7 +417,7 @@ test "a solid wall lets through its transmission to the power of 1.5, as Steam A
     defer world.deinit();
     const slot = world.simulation.takeSlot().?;
     defer world.simulation.giveSlot(slot);
-    slot.place(.{ .x = 4, .y = 1, .z = 0.5 });
+    slot.place(.{ .x = 4, .y = 1, .z = 5 });
     world.simulation.settle(slot);
     try testing.expectApproxEqRel(std.math.pow(f32, concrete.transmission[0], 1.5), slot.transmission[0].load(.monotonic), 1e-3);
 }
