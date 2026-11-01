@@ -16,7 +16,7 @@ pub const file_name = "acoustics.agac";
 /// Who can read `Acoustics.data`, so a spatializer can tell its own.
 pub const Kind = enum(u32) {
     /// A serialized Steam Audio probe batch, written by `iplProbeBatchSave`
-    /// with a reverb layer and a pathing layer.
+    /// with a reverb layer.
     steam_audio,
 };
 

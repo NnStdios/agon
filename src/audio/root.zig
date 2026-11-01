@@ -11,6 +11,8 @@ test {
     _ = @import("Audio.zig");
     _ = @import("BusNode.zig");
     _ = @import("Compressor.zig");
+    _ = @import("CornerGraph.zig");
+    _ = @import("Door.zig");
     _ = @import("Ducker.zig");
     _ = @import("Geometry.zig");
     _ = @import("Listener.zig");
@@ -19,8 +21,9 @@ test {
     _ = @import("OggOpus.zig");
     _ = @import("OpusReader.zig");
     _ = @import("PcmReader.zig");
+    _ = @import("Routes.zig");
     _ = @import("Sound.zig");
     _ = @import("SteamAudio.zig");
-    _ = @import("SteamAudioPaths.zig");
     _ = @import("SteamAudioSimulation.zig");
+    _ = @import("TriangleTree.zig");
 }

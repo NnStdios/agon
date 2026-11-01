@@ -179,7 +179,7 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `audio_reverb` | true | Rooms ring with the sounds in them, each by its size and materials; needs a map with baked sound |
 | `audio_reverb_volume` | 1 | How loud a room rings, 0 to 1 |
 | `audio_reverb_covered_share` | 0.25 | How much a sound behind a wall still rings your room, 0 to 1 of the same sound in the open, with its highs cut as a wall would |
-| `audio_pathing` | true | Sounds behind walls arrive from the doorway they came through; needs a map with baked sound |
+| `audio_pathing` | true | Sounds behind walls come round the corners they reach you by, up to two ways at once |
 | `audio_period_frames` | 128 | Frames in each block of audio, 64 to 4096, lower for less delay; applies on restart |
 | `console_log_level` | 1 | Lowest log level the console shows: 0 debug, 1 info, 2 warn, 3 error |
 

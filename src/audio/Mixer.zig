@@ -1757,6 +1757,56 @@ fn wallGeometry(transmission: [3]f32) !*Geometry {
     });
 }
 
+/// What each ear hears at `spot`, facing `forward`, once the sound has had
+/// time to find its way round, with the world going on at game speed.
+fn earsAfterMoving(mixer: *Mixer, spot: core.math.Vec3, forward: core.math.Vec3) !Ears {
+    mixer.setListener(.{ .position = spot, .forward = forward });
+    var out: [default_period_frames * mix_channels * 8]f32 = undefined;
+    for (0..4) |_| {
+        try mixer.mix(&out);
+        try std.Io.sleep(testing.io, .fromMilliseconds(20), .awake);
+    }
+    // Long enough for several rounds of a looping note that dies away.
+    var heard: [default_period_frames * mix_channels * 8 * 32]f32 = undefined;
+    for (0..32) |round| {
+        try mixer.mix(&out);
+        @memcpy(heard[round * out.len ..][0..out.len], &out);
+    }
+    return rmsPerEar(&heard);
+}
+
+test "walking behind a wall, what reaches the ears has no cliff, on the way to its end" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const geometry: *Geometry = try .create(testing.allocator, try @import("test_map.zig").create(arena.allocator()));
+    defer geometry.destroy();
+    var started = try startSteamAudio(&game);
+    defer started.steam_audio.destroy();
+    defer started.mixer.deinit();
+    const mixer = &started.mixer;
+    mixer.setGeometry(geometry, null);
+    defer mixer.setGeometry(null, null);
+    const spawn: core.math.Vec3 = .{ .x = 3, .y = 1.65, .z = -12 };
+    const facing_wall: core.math.Vec3 = .{ .x = 0, .y = 0, .z = -1 };
+    mixer.setListener(.{ .position = spawn });
+    mixer.play(1, "/tone", .{ .loop = true, .emitter = .{ .position = spawn, .attenuation = .{ .distance_max = 64 } } });
+    defer mixer.stopAll();
+
+    var last_db: ?f32 = null;
+    for (0..24) |step| {
+        const x = -2.9 + @as(f32, @floatFromInt(step)) * 0.15;
+        const ears = try earsAfterMoving(mixer, .{ .x = x, .y = 1.65, .z = -8.8 }, facing_wall);
+        const db = 10 * std.math.log10(@max(ears.left * ears.left + ears.right * ears.right, 1e-12));
+        if (last_db) |last| try testing.expect(@abs(db - last) < 4);
+        last_db = db;
+        // Facing -Z, the end of the wall at +X is to the listener's left.
+        try testing.expect(ears.left > ears.right);
+    }
+}
+
 fn rms(samples: []const f32) f32 {
     const ears = rmsPerEar(samples);
     return @sqrt((ears.left * ears.left + ears.right * ears.right) / 2);

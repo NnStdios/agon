@@ -145,15 +145,15 @@ All optional. Add them under **Scene Properties > Custom Properties > New**, the
 | `lightmap_texel_size` | Float | 0.25 | World size of one lightmap texel, m. Smaller is sharper and takes longer to bake. |
 | `lightmap_bounces` | Integer | 2 | Times light bounces between surfaces; 0 is direct light and sky only. |
 | `light_probe_spacing` | Float | 1.5 | Distance between light probes, m. Smaller follows shadows on players more closely and takes longer to bake. |
-| `sound_bake` | String | `bake` | `bake` works out how the map's rooms ring and how sound finds its way round walls; `none` leaves the map with occlusion alone. |
-| `sound_probe_spacing` | Float | 2 | Distance between sound probes, m. Smaller follows rooms more closely and takes much longer to bake: paths are worked out between every pair of probes. |
+| `sound_bake` | String | `bake` | `bake` works out how the map's rooms ring; `none` leaves the map with no reverb. |
+| `sound_probe_spacing` | Float | 2 | Distance between sound probes, m. Smaller follows rooms more closely and takes much longer to bake. |
 | `sound_probe_height` | Float | 1.5 | Height of sound probes above each floor, m: about a player's ears. |
 
 Unknown scene properties are reported as warnings; groups of properties (add-ons' scene settings) are ignored.
 
 ### Baked sound
 
-The build places sound probes over every floor by itself and writes `<map>/acoustics.agac` beside the map. From it, the game gives each room its own reverb and has sounds behind a wall arrive from the doorway they came through. Doors and other movers stay out of the bake, so a path runs through a doorway whether or not its door is open; in game, a shut door takes its own transmission off any path through it. A map with no such file, or one baked before its walls or acoustic materials last changed, still plays with occlusion alone. Steam Audio's own baker, in any tool, can write the probe data the file holds (`core/acoustics_format.zig`).
+The build places sound probes over every floor by itself and writes `<map>/acoustics.agac` beside the map. From it, the game gives each room its own reverb. A map with no such file, or one baked before its walls or acoustic materials last changed, has no reverb. Sounds behind a wall coming round its corners need no bake: the game finds those ways from the collision geometry as it loads a map. A shut door counts as a long way round, so sound takes any open way first. Steam Audio's own baker, in any tool, can write the probe data the file holds (`core/acoustics_format.zig`).
 
 ### Lightmap UVs
 

@@ -1,6 +1,5 @@
-//! Baked sound data as Steam Audio holds it: a probe batch with a reverb layer
-//! and a pathing layer. `assetc` bakes it and the game loads it, both from here,
-//! so the two always agree. Movers stay out of a bake, so paths run through doorways.
+//! Baked sound data as Steam Audio holds it: a probe batch with a reverb layer.
+//! `assetc` bakes it and the game loads it, both from here, so the two always agree.
 
 const std = @import("std");
 const core = @import("core");
@@ -27,14 +26,6 @@ pub const irradiance_distance_min: f32 = 1;
 /// The room around the listener: with the sound at the listener's own probe,
 /// the only reflections a bake can hold for sounds that move.
 pub const reverb_layer: phonon.IPLBakedDataIdentifier = .{ .type = phonon.IPL_BAKEDDATATYPE_REFLECTIONS, .variation = phonon.IPL_BAKEDDATAVARIATION_REVERB };
-pub const path_layer: phonon.IPLBakedDataIdentifier = .{ .type = phonon.IPL_BAKEDDATATYPE_PATHING, .variation = phonon.IPL_BAKEDDATAVARIATION_DYNAMIC };
-
-/// Sizes a sphere round a probe when testing whether two probes see each other, m.
-pub const visibility_radius: f32 = 1;
-/// Share of rays between two probes that must get through for them to see each other.
-pub const visibility_threshold: f32 = 0.1;
-/// Probes further apart than this never see each other directly, m.
-pub const visibility_range: f32 = 50;
 
 /// How a bake trades quality for time.
 pub const Params = struct {
@@ -51,10 +42,6 @@ pub const Params = struct {
     /// Seconds of reverb measured to find how long it rings, though only
     /// `reverb_seconds` of it is kept.
     simulated_seconds: f32 = 2,
-    /// Points per probe when testing whether two probes see each other.
-    visibility_samples: u32 = 4,
-    /// Longest path sound follows, m.
-    path_range: f32 = 100,
     thread_count: u32 = 1,
 };
 
@@ -112,19 +99,6 @@ pub fn bake(gpa: std.mem.Allocator, context: phonon.IPLContext, geometry: *const
         .bakeBatchSize = 1,
     };
     phonon.iplReflectionsBakerBake(context, &reflections, null, null);
-
-    var paths: phonon.IPLPathBakeParams = .{
-        .scene = scene.scene,
-        .probeBatch = batch,
-        .identifier = path_layer,
-        .numSamples = @intCast(params.visibility_samples),
-        .radius = visibility_radius,
-        .threshold = visibility_threshold,
-        .visRange = visibility_range,
-        .pathRange = params.path_range,
-        .numThreads = @intCast(params.thread_count),
-    };
-    phonon.iplPathBakerBake(context, &paths, null, null);
 
     var settings: phonon.IPLSerializedObjectSettings = .{};
     var serialized: phonon.IPLSerializedObject = null;
