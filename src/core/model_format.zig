@@ -18,7 +18,7 @@ const Mat4 = math.Mat4;
 pub const magic = "AGNM".*;
 
 /// Bumped whenever the layout changes; `decode` refuses any other version.
-pub const version: u16 = 2;
+pub const version: u16 = 3;
 
 /// File extension of packed models.
 pub const extension = ".agm";

@@ -47,6 +47,14 @@ A surface's colour is its material's base colour times its base colour image tim
 - **Everything else:** normal maps, metallic and roughness, emission, and alpha masks work as on models; see `doc/MODELS.md`. Tick **Tangents** in the export settings when using normal maps. Lightmaps hold no direction, so normal maps only show under dynamic lights. Emission lights nothing else, and an alpha mask's holes still cast a solid shadow in the bake.
 - Untextured surfaces show a 1 m grid, for judging distance and speed.
 
+### Acoustic materials
+
+A material's String custom property **`acoustic`** (Material tab, Custom Properties) picks how its surfaces change sound passing through or reflecting off them. Sound uses the collision mesh, so a `no_collision` surface does not block it. A misspelt preset stops the build; a material without the property is `generic`.
+
+Presets: `generic`, `brick`, `concrete`, `ceramic`, `gravel`, `carpet`, `glass`, `plaster`, `wood`, `wood_thin`, `metal`, `rock`, and `none`.
+
+Wall thickness is not simulated: a thin wall is a preset such as `wood_thin`, not thinner geometry. Use `none` on invisible walls and other surfaces sound should pass as if they were not there. Tick **Custom Properties** in the export settings, as for every other property here. These change how a surface sounds to what is behind it; the sounds a surface makes, such as footsteps, are separate.
+
 ### Collision properties
 
 To change how a mesh object behaves, give it a checkbox: **Object Properties > Custom Properties > New**, then the gear icon: set **Type** to Boolean, name it, and tick it.

@@ -18,7 +18,7 @@ const Pose = math.Pose;
 pub const magic = "AGMP".*;
 
 /// Bumped whenever the layout changes; `decode` refuses any other version.
-pub const version: u16 = 6;
+pub const version: u16 = 7;
 
 /// File extension of packed maps.
 pub const extension = ".agmap";
@@ -185,6 +185,9 @@ pub const Map = struct {
     collision_vertices: []const Vec3 = &.{},
     /// Each an index into `collision_vertices`, wound like `Surface` triangles.
     collision_triangles: []const [3]u32 = &.{},
+    /// What each of `collision_triangles` is made of, as an index into
+    /// `materials` or `none`; empty when none of them say.
+    collision_materials: []const u32 = &.{},
     entities: []const Entity = &.{},
     lights: []const Light = &.{},
     /// None, or one grid for `probes`.
@@ -245,6 +248,8 @@ pub fn validate(map: Map) bool {
     for (map.collision_triangles) |triangle| {
         for (triangle) |index| if (index >= map.collision_vertices.len) return false;
     }
+    if (map.collision_materials.len != 0 and map.collision_materials.len != map.collision_triangles.len) return false;
+    for (map.collision_materials) |material| if (!optionalInRange(material, map.materials.len)) return false;
     for (map.entities) |entity| {
         if (!strInRange(map, entity.class) or !strInRange(map, entity.properties)) return false;
     }
@@ -309,6 +314,7 @@ const sample: Map = .{
         .{ .x = 1, .y = 0, .z = 1 },   .{ .x = -1, .y = 0, .z = 1 },
     },
     .collision_triangles = &.{ .{ 0, 2, 1 }, .{ 0, 3, 2 } },
+    .collision_materials = &.{ 0, none },
     .entities = &.{.{
         .class = .{ .offset = 26, .len = 12 },
         .position = .{ .x = 0, .y = 0, .z = 0.5 },
@@ -471,6 +477,13 @@ test "out-of-range map references are invalid" {
     try expectInvalid(map);
     map = sample;
     map.collision_triangles = &.{.{ 0, 4, 1 }};
+    map.collision_materials = &.{};
+    try expectInvalid(map);
+    map = sample;
+    map.collision_materials = &.{0};
+    try expectInvalid(map);
+    map = sample;
+    map.collision_materials = &.{ 0, 1 };
     try expectInvalid(map);
     map = sample;
     map.entities = &.{.{ .class = .{ .offset = std.math.maxInt(u32), .len = 1 }, .position = .{ .x = 0, .y = 0, .z = 0 } }};

@@ -12,6 +12,7 @@ const gltf = @import("gltf.zig");
 const tangents = @import("tangents.zig");
 const lighting = @import("lighting.zig");
 const material_textures = @import("material_textures.zig");
+const acoustic_presets = @import("acoustic_presets.zig");
 const cgltf = gltf.cgltf;
 const format = core.map_format;
 const Map = format.Map;
@@ -24,6 +25,8 @@ const unsupported = gltf.unsupported;
 const slice = gltf.slice;
 const indexOf = gltf.indexOf;
 
+/// Custom property of a material naming how it changes sound; see `doc/MAPS.md`.
+const acoustic_property = "acoustic";
 /// Custom property naming a node's entity class; see `doc/MAPS.md`.
 const class_property = "class";
 /// Custom property of a mesh drawn but not collided with.
@@ -134,6 +137,7 @@ const Builder = struct {
     sources: []SurfaceSource,
     collision_vertices: std.ArrayList(Vec3) = .empty,
     collision_triangles: std.ArrayList([3]u32) = .empty,
+    collision_materials: std.ArrayList(u32) = .empty,
     entities: std.ArrayList(format.Entity) = .empty,
     lights: std.ArrayList(format.Light) = .empty,
     movers: std.ArrayList(format.Mover) = .empty,
@@ -165,6 +169,7 @@ const Builder = struct {
         allocator.free(builder.sources);
         builder.collision_vertices.deinit(allocator);
         builder.collision_triangles.deinit(allocator);
+        builder.collision_materials.deinit(allocator);
         builder.entities.deinit(allocator);
         builder.lights.deinit(allocator);
         builder.movers.deinit(allocator);
@@ -215,6 +220,7 @@ const Builder = struct {
         errdefer map.deinit(allocator);
         map.collision_vertices = try gltf.weld(allocator, builder.collision_vertices.items, builder.collision_triangles.items);
         map.collision_triangles = try builder.collision_triangles.toOwnedSlice(allocator);
+        map.collision_materials = try builder.collision_materials.toOwnedSlice(allocator);
         map.strings = try builder.strings.toOwnedSlice(allocator);
         map.vertices = try vertices.toOwnedSlice(allocator);
         map.indices = try indices.toOwnedSlice(allocator);
@@ -245,6 +251,7 @@ const Builder = struct {
         for (slice(cgltf.Material, builder.data.materials, builder.data.materials_count)) |*material| {
             var packed_material = try builder.textures.pack(material, builder, string);
             packed_material.double_sided = @intFromBool(drawsBothSides(packed_material));
+            packed_material.acoustic = try readAcoustic(builder.allocator, material, builder.diagnostics);
             try builder.materials.append(builder.allocator, packed_material);
         }
     }
@@ -396,6 +403,7 @@ const Builder = struct {
             const triangles = std.mem.bytesAsSlice([3]u32, std.mem.sliceAsBytes(indices));
             for (triangles) |triangle| {
                 try builder.collision_triangles.append(allocator, .{ first_vertex + triangle[0], first_vertex + triangle[1], first_vertex + triangle[2] });
+                try builder.collision_materials.append(allocator, if (materialIndex(builder.data, primitive.material)) |index| @intCast(index) else format.none);
             }
         }
     }
@@ -610,6 +618,23 @@ fn flag(name: []const u8, key: []const u8, value: std.json.Value, diagnostics: *
     };
 }
 
+/// How `material` changes sound, from its custom properties.
+fn readAcoustic(allocator: std.mem.Allocator, material: *const cgltf.Material, diagnostics: *std.Io.Writer) Error!core.material_format.Acoustic {
+    const name = if (material.name) |text| std.mem.span(text) else "(unnamed)";
+    const parsed = try parseExtras(allocator, name, std.mem.span(gltf.extrasJson(material.extras) orelse ""), diagnostics) orelse return .{};
+    defer parsed.deinit();
+    const object = switch (parsed.value) {
+        .object => |object| object,
+        else => return fail(diagnostics, "material '{s}': its custom properties are not a JSON object", .{name}),
+    };
+    const preset = object.get(acoustic_property) orelse return .{};
+    const preset_name = switch (preset) {
+        .string => |text| text,
+        else => return fail(diagnostics, "material '{s}': '" ++ acoustic_property ++ "' must be text (a String property)", .{name}),
+    };
+    return acoustic_presets.find(preset_name) orelse fail(diagnostics, "material '{s}': there is no acoustic preset '{s}'", .{ name, preset_name });
+}
+
 /// The lighting choices in the scene's custom properties (see
 /// `doc/MAPS.md`), with defaults for the ones it lacks. The result's
 /// `lightmap_image` is allocated with `allocator`.
@@ -809,6 +834,52 @@ test "a mesh node of a mover's class leaves the world and moves in its own space
     // Blender's +90 deg about Z takes its +X to its +Y: our -X to our -Z.
     try expectVec3(.{ .x = 0, .y = 0, .z = -1 }, gate.end.rotation.rotate(.{ .x = -1, .y = 0, .z = 0 }));
     try testing.expect(format.validate(map));
+}
+
+/// `importTestMap` of one triangle, with `extras` on its material.
+fn importWithMaterialExtras(extras: []const u8, diagnostics: *std.Io.Writer.Allocating) !Map {
+    const text = try testGltf(testing.allocator, "{\"name\":\"tri\",\"mesh\":0}", "");
+    defer testing.allocator.free(text);
+    const replacement = try std.fmt.allocPrint(testing.allocator, "\"name\":\"paint\",\"extras\":{s},", .{extras});
+    defer testing.allocator.free(replacement);
+    const edited = try std.mem.replaceOwned(u8, testing.allocator, text, "\"name\":\"paint\",", replacement);
+    defer testing.allocator.free(edited);
+    const imported = try importBytes(testing.allocator, edited, test_texture_folder, &diagnostics.writer);
+    material_textures.free(testing.allocator, imported.textures);
+    return imported.map;
+}
+
+test "a material's acoustic property picks a preset for its collision triangles" {
+    var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer diagnostics.deinit();
+    var map = try importWithMaterialExtras("{\"acoustic\":\"wood_thin\"}", &diagnostics);
+    defer map.deinit(testing.allocator);
+    try testing.expectEqual(acoustic_presets.find("wood_thin").?, map.materials[0].acoustic);
+    try testing.expectEqualSlices(u32, &.{0}, map.collision_materials);
+}
+
+test "a material without the acoustic property is generic" {
+    var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer diagnostics.deinit();
+    var map = try importTestMap("{\"name\":\"tri\",\"mesh\":0}", &diagnostics);
+    defer map.deinit(testing.allocator);
+    try testing.expectEqual(acoustic_presets.find("generic").?, map.materials[0].acoustic);
+}
+
+test "the none preset stops a surface blocking sound" {
+    var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer diagnostics.deinit();
+    var map = try importWithMaterialExtras("{\"acoustic\":\"none\"}", &diagnostics);
+    defer map.deinit(testing.allocator);
+    try testing.expectEqual(0, map.materials[0].acoustic.blocks_sound);
+}
+
+test "a misspelt or non-text acoustic property is refused" {
+    var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer diagnostics.deinit();
+    try testing.expectError(error.InvalidGltf, importWithMaterialExtras("{\"acoustic\":\"concret\"}", &diagnostics));
+    try testing.expect(std.mem.indexOf(u8, diagnostics.written(), "concret") != null);
+    try testing.expectError(error.InvalidGltf, importWithMaterialExtras("{\"acoustic\":1.0}", &diagnostics));
 }
 
 test "only masked map materials stay double-sided" {

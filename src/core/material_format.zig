@@ -9,6 +9,19 @@ pub const Str = packed_sections.Str;
 
 pub const AlphaMode = enum(u32) { @"opaque", mask, blend };
 
+/// How a surface changes sound, at 400 Hz, 2.5 kHz, and 15 kHz. The defaults
+/// are a generic solid. Fractions of the sound's energy, 0 to 1.
+pub const Acoustic = extern struct {
+    /// Taken in by the surface as sound reflects off it.
+    absorption: [3]f32 = .{ 0.1, 0.2, 0.3 },
+    /// Of what reflects, how much goes off in random directions.
+    scattering: f32 = 0.05,
+    /// Passed through to the other side.
+    transmission: [3]f32 = .{ 0.1, 0.05, 0.03 },
+    /// 0 leaves the surface out of what sound can hit, such as an invisible wall.
+    blocks_sound: u32 = 1,
+};
+
 pub const Material = extern struct {
     name: Str = .empty,
     /// Linear RGBA multiplier.
@@ -32,6 +45,7 @@ pub const Material = extern struct {
     alpha_cutoff: f32 = 0.5,
     /// 1 draws back faces too.
     double_sided: u32 = 0,
+    acoustic: Acoustic = .{},
 };
 
 /// The material's image paths, in a fixed order.
