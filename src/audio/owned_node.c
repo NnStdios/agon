@@ -5,10 +5,10 @@
 typedef struct {
     ma_node_base base;
     void* owner;
-} agon_bus_node;
+} agon_owned_node;
 
-ma_result agonBusNodeCreate(ma_node_graph* graph, const ma_node_config* config, void* owner, ma_node** out) {
-    agon_bus_node* node = (agon_bus_node*)ma_malloc(sizeof(agon_bus_node), NULL);
+ma_result agonOwnedNodeCreate(ma_node_graph* graph, const ma_node_config* config, void* owner, ma_node** out) {
+    agon_owned_node* node = (agon_owned_node*)ma_malloc(sizeof(agon_owned_node), NULL);
     if (node == NULL) return MA_OUT_OF_MEMORY;
     node->owner = owner;
     ma_result result = ma_node_init(graph, config, NULL, node);
@@ -20,11 +20,11 @@ ma_result agonBusNodeCreate(ma_node_graph* graph, const ma_node_config* config, 
     return MA_SUCCESS;
 }
 
-void agonBusNodeDestroy(ma_node* node) {
+void agonOwnedNodeDestroy(ma_node* node) {
     ma_node_uninit(node, NULL);
     ma_free(node, NULL);
 }
 
-void* agonBusNodeOwner(ma_node* node) {
-    return ((agon_bus_node*)node)->owner;
+void* agonOwnedNodeOwner(ma_node* node) {
+    return ((agon_owned_node*)node)->owner;
 }

@@ -40,9 +40,9 @@ const vtable: zaudio.Node.VTable = .{
     .flags = .{ .continuous_processing = true },
 };
 
-extern fn agonBusNodeCreate(graph: *zaudio.NodeGraph, config: *const zaudio.Node.Config, owner: *anyopaque, out: *?*zaudio.Node) zaudio.Result;
-extern fn agonBusNodeDestroy(node: *zaudio.Node) void;
-extern fn agonBusNodeOwner(node: *zaudio.Node) *anyopaque;
+extern fn agonOwnedNodeCreate(graph: *zaudio.NodeGraph, config: *const zaudio.Node.Config, owner: *anyopaque, out: *?*zaudio.Node) zaudio.Result;
+extern fn agonOwnedNodeDestroy(node: *zaudio.Node) void;
+extern fn agonOwnedNodeOwner(node: *zaudio.Node) *anyopaque;
 
 /// Adds a bus to `graph`, unconnected. Free with `destroy`, before the graph.
 pub fn create(gpa: std.mem.Allocator, graph: *zaudio.NodeGraph, chain: Chain) (std.mem.Allocator.Error || zaudio.Error)!*BusNode {
@@ -54,18 +54,18 @@ pub fn create(gpa: std.mem.Allocator, graph: *zaudio.NodeGraph, chain: Chain) (s
     config.input_channels = &bus_channels;
     config.output_channels = &bus_channels;
     var node: ?*zaudio.Node = null;
-    try zaudio.maybeError(agonBusNodeCreate(graph, &config, bus, &node));
+    try zaudio.maybeError(agonOwnedNodeCreate(graph, &config, bus, &node));
     bus.* = .{ .gpa = gpa, .node = node.?, .chain = chain };
     return bus;
 }
 
 pub fn destroy(bus: *BusNode) void {
-    agonBusNodeDestroy(bus.node);
+    agonOwnedNodeDestroy(bus.node);
     bus.gpa.destroy(bus);
 }
 
 fn onProcess(node: *zaudio.Node, frames_in: ?*[*]const f32, _: ?*u32, frames_out: *[*]f32, frame_count_out: *u32) callconv(.c) void {
-    const bus: *BusNode = @ptrCast(@alignCast(agonBusNodeOwner(node)));
+    const bus: *BusNode = @ptrCast(@alignCast(agonOwnedNodeOwner(node)));
     const out = frames_out.*[0 .. frame_count_out.* * channels];
     std.mem.copyForwards(f32, out, frames_in.?.*[0..out.len]); // input is never null without allow_null_input
     bus.process(out);

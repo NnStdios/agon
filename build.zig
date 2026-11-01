@@ -46,6 +46,9 @@ const texture_sources = [_][]const u8{ test_texture_source, "assets/dev/muzzle_f
 /// Every sound, installed under `built_data_dir` at its own path: unchanged,
 /// or with `-Dopus-sounds` as Opus when it is FLAC or WAV.
 const sound_sources = [_][]const u8{ test_flac_source, test_opus_source };
+/// Two shapes of head, small enough to ship: SADIE II's human subject H12, and
+/// CIPIC's subject 124. SADIE's D1 dummy head is 37 MB and takes a second to load.
+const hrtf_files = [_][]const u8{ "sadie_h12.sofa", "cipic_124.sofa" };
 
 /// The sounds the audio tests decode.
 const test_flac_source = "assets/dev/test_tone.flac";
@@ -140,11 +143,13 @@ pub fn build(b: *std.Build) void {
     audio_mod.linkLibrary(zaudio.artifact("miniaudio"));
     audio_mod.link_libc = true;
     audio_mod.addIncludePath(zaudio.path("libs/miniaudio"));
-    audio_mod.addCSourceFile(.{ .file = b.path("src/audio/bus_node.c"), .flags = &.{"-std=c99"} });
+    audio_mod.addCSourceFile(.{ .file = b.path("src/audio/owned_node.c"), .flags = &.{"-std=c99"} });
     // Leave its deep-plc, dred, and osce options unset; see UPSTREAM.md.
     audio_mod.addImport("opus", b.dependency("opus", .{ .target = target, .optimize = c_libraries_optimize }).module("opus"));
+    audio_mod.addImport("phonon", steamAudioModule(b, target));
     audio_mod.addImport("test_flac", embedFile(b, test_flac_source));
     audio_mod.addImport("test_opus", embedFile(b, test_opus_source));
+    audio_mod.addImport("test_sofa", embedLazyFile(b, b.dependency("steam_audio", .{}).path("core/data/hrtf/cipic_124.sofa"), "cipic_124.sofa"));
 
     const client_mod = b.createModule(.{
         .root_source_file = b.path("src/client/main.zig"),
@@ -191,6 +196,7 @@ pub fn build(b: *std.Build) void {
     const opus_sounds = b.option(bool, "opus-sounds", "Convert every FLAC and WAV sound to Opus, for builds short on space (default: off)") orelse false;
     const opus_bitrate = b.option(u32, "opus-bitrate", "Bitrate of sounds converted by -Dopus-sounds, kbit/s, 6 to 510 (default: 96)") orelse opus_bitrate_kbps_default;
     for (sound_sources) |source| installSound(b, assetc, source, if (opus_sounds) opus_bitrate else null);
+    installHrtfs(b);
     addBenchmark(b, target, optimize, &layer_mods, assetc);
     const assetc_tests = b.addTest(.{ .root_module = assetc.root_module });
     test_step.dependOn(&b.addRunArtifact(assetc_tests).step);
@@ -288,6 +294,200 @@ fn xatlasModule(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Modu
     module.linkLibrary(library);
     return module;
 }
+
+/// Steam Audio's `core` sources. Everything in its CMake list but the proprietary
+/// IPP, the Apple-only vDSP, the unused FFTS, and the AVX `float8_` paths, which
+/// it can only run under IPP, so they would gain nothing here.
+const steam_audio_sources = [_][]const u8{
+    "air_absorption.cpp",
+    "ambisonics_binaural_effect.cpp",
+    "ambisonics_decode_effect.cpp",
+    "ambisonics_encode_effect.cpp",
+    "ambisonics_panning_effect.cpp",
+    "ambisonics_rotate_effect.cpp",
+    "api_advanced_simulation.cpp",
+    "api_ambisonics_binaural_effect.cpp",
+    "api_ambisonics_decode_effect.cpp",
+    "api_ambisonics_encode_effect.cpp",
+    "api_ambisonics_panning_effect.cpp",
+    "api_ambisonics_rotate_effect.cpp",
+    "api_audio_buffer.cpp",
+    "api_baking.cpp",
+    "api_binaural_effect.cpp",
+    "api_context.cpp",
+    "api_direct_effect.cpp",
+    "api_embree_device.cpp",
+    "api_energy_field.cpp",
+    "api_geometry.cpp",
+    "api_hrtf.cpp",
+    "api_impulse_response.cpp",
+    "api_indirect_effect.cpp",
+    "api_opencl_device.cpp",
+    "api_panning_effect.cpp",
+    "api_path_effect.cpp",
+    "api_probes.cpp",
+    "api_radeonrays_device.cpp",
+    "api_reconstructor.cpp",
+    "api_scene.cpp",
+    "api_serialized_object.cpp",
+    "api_simulator.cpp",
+    "api_tan_device.cpp",
+    "api_validation_layer.cpp",
+    "api_virtual_surround_effect.cpp",
+    "array_math.cpp",
+    "audio_buffer.cpp",
+    "baked_reflection_data.cpp",
+    "baked_reflection_simulator.cpp",
+    "bands.cpp",
+    "binaural_effect.cpp",
+    "bvh.cpp",
+    "context.cpp",
+    "custom_scene.cpp",
+    "delay.cpp",
+    "delay_effect.cpp",
+    "deviation.cpp",
+    "direct_effect.cpp",
+    "directivity.cpp",
+    "direct_simulator.cpp",
+    "distance_attenuation.cpp",
+    "energy_field.cpp",
+    "energy_field_factory.cpp",
+    "eq_effect.cpp",
+    "gain_effect.cpp",
+    "hrtf.cpp",
+    "hrtf_database.cpp",
+    "hrtf_map.cpp",
+    "hrtf_map_factory.cpp",
+    "hybrid_reverb_effect.cpp",
+    "hybrid_reverb_estimator.cpp",
+    "iir.cpp",
+    "impulse_response.cpp",
+    "impulse_response_factory.cpp",
+    "indirect_effect.cpp",
+    "instanced_mesh.cpp",
+    "job_graph.cpp",
+    "library.cpp",
+    "log.cpp",
+    "math_functions.cpp",
+    "memory_allocator.cpp",
+    "mesh.cpp",
+    "null_profiler.cpp",
+    "overlap_add_convolution_effect.cpp",
+    "overlap_save_convolution_effect.cpp",
+    "panning_effect.cpp",
+    "path_data.cpp",
+    "path_effect.cpp",
+    "path_finder.cpp",
+    "path_simulator.cpp",
+    "path_visibility.cpp",
+    "pffft_fft.cpp",
+    "probe_batch.cpp",
+    "probe_generator.cpp",
+    "probe_manager.cpp",
+    "probe_tree.cpp",
+    "profiler.cpp",
+    "ray.cpp",
+    "reconstructor.cpp",
+    "reconstructor_factory.cpp",
+    "reflection_baker.cpp",
+    "reflection_simulator.cpp",
+    "reflection_simulator_factory.cpp",
+    "reverb_effect.cpp",
+    "reverb_estimator.cpp",
+    "sampling.cpp",
+    "scene.cpp",
+    "scene_factory.cpp",
+    "serialized_object.cpp",
+    "sh.cpp",
+    "simulation_data.cpp",
+    "simulation_manager.cpp",
+    "sofa_hrtf_map.cpp",
+    "speaker_layout.cpp",
+    "static_mesh.cpp",
+    "thread_pool.cpp",
+    "virtual_surround_effect.cpp",
+    "window_function.cpp",
+    "sh/spherical_harmonics.cc",
+};
+
+/// The parts of libmysofa that read a SOFA file.
+const mysofa_sources = [_][]const u8{
+    "hrtf/reader.c",
+    "hdf/superblock.c",
+    "hdf/dataobject.c",
+    "hdf/btree.c",
+    "hdf/fractalhead.c",
+    "hdf/gunzip.c",
+    "hdf/gcol.c",
+    "hrtf/check.c",
+    "hrtf/spherical.c",
+    "hrtf/lookup.c",
+    "hrtf/tools.c",
+    "hrtf/kdtree.c",
+    "hrtf/neighbors.c",
+    "hrtf/interpolate.c",
+    "hrtf/resample.c",
+    "hrtf/loudness.c",
+    "hrtf/minphase.c",
+    "hrtf/easy.c",
+    "hrtf/cache.c",
+    "resampler/speex_resampler.c",
+};
+
+/// Steam Audio with PFFFT, libmysofa, and zlib, built from source with its C API
+/// translated to Zig. Always ReleaseFast with no sanitizers, even in Debug: it
+/// runs about 30 times slower otherwise, and UBSan stops on its code.
+fn steamAudioModule(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Module {
+    const steam_audio = b.dependency("steam_audio", .{});
+    const source = steam_audio.path("core/src/core");
+    const pffft = b.dependency("pffft", .{}).path("");
+    const mysofa = b.dependency("libmysofa", .{}).path("src");
+    const zlib = b.dependency("zlib", .{ .target = target, .optimize = .ReleaseFast });
+    const headers = b.addWriteFiles();
+    _ = headers.add("phonon_version.h", steam_audio_version_header);
+    _ = headers.add("config.h", "#define CMAKE_INSTALL_PREFIX \"\"\n#define CPACK_PACKAGE_VERSION_MAJOR 1\n#define CPACK_PACKAGE_VERSION_MINOR 3\n#define CPACK_PACKAGE_VERSION_PATCH 3\n");
+    _ = headers.add("mysofa_export.h", "#define MYSOFA_EXPORT\n");
+
+    const module = b.createModule(.{ .target = target, .optimize = .ReleaseFast, .link_libc = true, .link_libcpp = true, .sanitize_c = .off });
+    for ([_]std.Build.LazyPath{
+        source,
+        source.path(b, "sh"),
+        headers.getDirectory(),
+        b.path("src/audio/phonon_schemas"),
+        b.dependency("flatbuffers", .{}).path("include"),
+        pffft,
+        mysofa.path(b, "hrtf"),
+    }) |include| module.addIncludePath(include);
+    module.linkLibrary(zlib.artifact("z"));
+    module.addCSourceFiles(.{
+        .root = source,
+        .files = &steam_audio_sources,
+        .flags = &.{ "-std=c++17", "-include", steam_audio.builder.root.joinString(b.allocator, "core/src/core/pch.h") catch @panic("OOM"), "-DSTEAMAUDIO_BUILDING_CORE", "-DNDEBUG", "-fno-sanitize=undefined" },
+    });
+    module.addCSourceFiles(.{ .root = pffft, .files = &.{ "pffft.c", "pffft_common.c" }, .flags = &.{ "-D_USE_MATH_DEFINES", "-D_GNU_SOURCE", "-DNDEBUG" } });
+    module.addCSourceFiles(.{ .root = mysofa, .files = &mysofa_sources, .flags = &.{ "-std=c99", "-D_GNU_SOURCE", "-DNDEBUG", "-DHAVE_STDARG_H", "-DHAVE_UNISTD_H" } });
+    if (target.result.os.tag == .windows) module.addCMacro("UNICODE", "1");
+    const library = b.addLibrary(.{ .name = "phonon", .root_module = module });
+
+    const translate = b.addTranslateC(.{
+        .root_source_file = source.path(b, "phonon.h"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .link_libc = true,
+    });
+    translate.addIncludePath(headers.getDirectory());
+    const translated = translate.createModule();
+    translated.linkLibrary(library);
+    return translated;
+}
+
+const steam_audio_version_header =
+    \\#define STEAMAUDIO_VERSION_MAJOR 4
+    \\#define STEAMAUDIO_VERSION_MINOR 8
+    \\#define STEAMAUDIO_VERSION_PATCH 1
+    \\#define STEAMAUDIO_VERSION (((IPLuint32)(STEAMAUDIO_VERSION_MAJOR) << 16) | ((IPLuint32)(STEAMAUDIO_VERSION_MINOR) << 8) | ((IPLuint32)(STEAMAUDIO_VERSION_PATCH)))
+    \\
+;
 
 /// Which half of Basis Universal to build.
 const BasisPart = enum {
@@ -401,6 +601,17 @@ fn installWithTextures(b: *std.Build, assetc: *std.Build.Step.Compile, kind: Ass
         .install_subdir = b.fmt("{s}/{s}", .{ built_data_dir, std.fs.path.dirname(source) orelse "" }),
     });
     b.getInstallStep().dependOn(&install.step);
+}
+
+/// The HRTFs players can pick with `audio_hrtf`, from the Steam Audio package.
+/// Their licences are in `assets/hrtf/LICENSES.md`, installed beside them.
+fn installHrtfs(b: *std.Build) void {
+    const installed_dir = b.fmt("{s}/assets/hrtf", .{built_data_dir});
+    const steam_audio = b.dependency("steam_audio", .{});
+    for (hrtf_files) |file| {
+        b.getInstallStep().dependOn(&b.addInstallFile(steam_audio.path(b.fmt("core/data/hrtf/{s}", .{file})), b.fmt("{s}/{s}", .{ installed_dir, file })).step);
+    }
+    b.getInstallStep().dependOn(&b.addInstallFile(b.path("assets/hrtf/LICENSES.md"), b.fmt("{s}/LICENSES.md", .{installed_dir})).step);
 }
 
 /// Installs the sound `source` under `built_data_dir`: converted to Opus at

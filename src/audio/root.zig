@@ -12,10 +12,12 @@ test {
     _ = @import("BusNode.zig");
     _ = @import("Compressor.zig");
     _ = @import("Ducker.zig");
+    _ = @import("Listener.zig");
     _ = @import("Limiter.zig");
     _ = @import("Mixer.zig");
     _ = @import("OggOpus.zig");
     _ = @import("OpusReader.zig");
     _ = @import("PcmReader.zig");
     _ = @import("Sound.zig");
+    _ = @import("SteamAudio.zig");
 }

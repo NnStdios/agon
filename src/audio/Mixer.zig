@@ -7,11 +7,14 @@ const core = @import("core");
 const zaudio = @import("zaudio");
 const BusNode = @import("BusNode.zig");
 const Ducker = @import("Ducker.zig");
+const EffectNode = @import("EffectNode.zig");
 const Emitter = @import("Emitter.zig");
 const Limiter = @import("Limiter.zig");
 const Listener = @import("Listener.zig");
 const NativeOutput = @import("NativeOutput.zig");
 const Sound = @import("Sound.zig");
+const Spatializer = @import("Spatializer.zig");
+const SteamAudio = @import("SteamAudio.zig");
 
 const log = core.log;
 
@@ -75,10 +78,22 @@ pub const VoiceId = u32;
 /// How to start the mixer.
 pub const Config = struct {
     output: Output = .system,
+    /// Sounds placed in the world go through this on `OutputMode.headphones`;
+    /// with none, miniaudio's panner places them. Must outlive the mixer.
+    spatializer: ?Spatializer = null,
+    output_mode: OutputMode = .headphones,
     /// Tried first on `Output.system`, before miniaudio's own device.
     native: ?NativeOutput = null,
     /// Frames in every block the mix runs on, whatever the device delivers.
     period_frames: u32 = default_period_frames,
+};
+
+/// What the player listens on, which decides how sounds are placed.
+pub const OutputMode = enum {
+    /// Each ear hears what it would in the room: right only on headphones.
+    headphones,
+    /// Plain stereo panning, as an HRTF is wrong through speakers.
+    speakers,
 };
 
 /// How to play a sound.
@@ -124,6 +139,11 @@ const Voice = struct {
     stopping: bool = false,
     sound: *zaudio.Sound,
     reader: Sound.Reader,
+    /// Set together, while a `Spatializer` places this voice.
+    spatial: ?Spatializer.Voice = null,
+    effects: ?*EffectNode = null,
+    /// Placed exactly, as `precise_voices_max` allows.
+    precise: bool = false,
 };
 
 /// What the device thread needs, on the heap so `Mixer` itself can move.
@@ -143,6 +163,10 @@ const Pump = struct {
 pub const voices_max = 64;
 /// Sounds carrying on silently; past this the least important are forgotten.
 pub const virtual_voices_max = 512;
+/// Voices placed exactly at once: `Priority.critical` ones get it first come,
+/// first served. 64 of them missed the deadline in 2% of blocks at 128 frames,
+/// as each costs about 4 times a normal one.
+const precise_voices_max = 8;
 /// Replaced sounds still fading out at once; past this they cut off at once.
 const fading_voices_max = 16;
 /// Long enough to hide the cut, 5 ms, and short enough to keep voices free.
@@ -163,6 +187,7 @@ pub const default_period_frames = 128;
 const mix_channels = 2;
 const mix_sample_rate = Sound.sample_rate;
 const mix_sample_rate_float: f32 = mix_sample_rate;
+const hrtf_extensions = [_][]const u8{".sofa"};
 /// Sounds are already at the mix rate, so a voice only needs the pitch path,
 /// the mix's largest cost, when it asks for one: see `PlayOptions.pitch`.
 const sound_flags: zaudio.Sound.Flags = .{ .no_pitch = true, .no_spatialization = true };
@@ -178,6 +203,8 @@ device: ?*zaudio.Device = null,
 /// Set instead of `device` once it has opened.
 native: ?NativeOutput = null,
 pump: ?*Pump = null,
+spatializer: ?Spatializer,
+output_mode: OutputMode,
 listener: Listener = .{},
 /// Counts sounds started, to tell oldest from newest.
 next_sequence: u64 = 0,
@@ -208,6 +235,8 @@ pub fn init(gpa: std.mem.Allocator, vfs: *core.Vfs, config: Config) (std.mem.All
         .groups = undefined,
         .buses = undefined,
         .master = undefined,
+        .spatializer = config.spatializer,
+        .output_mode = config.output_mode,
     };
     try mixer.voices.ensureTotalCapacity(gpa, voices_max + fading_voices_max);
     errdefer mixer.voices.deinit(gpa);
@@ -385,6 +414,9 @@ pub fn play(mixer: *Mixer, id: VoiceId, path: []const u8, options: PlayOptions) 
 /// Keeps what is heard matching what matters most, as sounds end and move.
 /// Call it regularly, about 20 times a second.
 pub fn updateVoices(mixer: *Mixer) void {
+    if (mixer.spatializer) |spatializer| {
+        if (spatializer.vtable.hrtfChanged(spatializer.ctx)) mixer.placeVoicesAfresh();
+    }
     mixer.freeFinishedVoices();
     mixer.forgetFinishedTracks();
     for (0..promotions_per_update_max) |_| {
@@ -510,7 +542,7 @@ fn silenceVoice(mixer: *Mixer, index: usize) void {
         voice.stopping = true;
         return;
     }
-    destroyVoice(mixer.gpa, voice.*);
+    mixer.destroyVoice(voice);
     _ = mixer.voices.swapRemove(index);
 }
 extern fn ma_sound_stop_with_fade_in_pcm_frames(sound: *zaudio.Sound, fade_frames: u64) zaudio.Result;
@@ -526,7 +558,7 @@ fn startVoice(mixer: *Mixer, track: Track) (Sound.LoadError || zaudio.Error)!voi
     const reached = mixer.position(track);
     if (reached > 0) try reader.dataSource().seekToPCMFrame(reached);
     var flags = sound_flags;
-    flags.no_spatialization = track.emitter == null;
+    flags.no_spatialization = track.emitter == null or mixer.usesSpatializer();
     flags.no_pitch = !track.resampled;
     const voice = try mixer.engine.createSoundFromDataSource(reader.dataSource(), flags, mixer.groups.get(track.channel));
     errdefer voice.destroy();
@@ -535,8 +567,84 @@ fn startVoice(mixer: *Mixer, track: Track) (Sound.LoadError || zaudio.Error)!voi
     if (track.resampled) voice.setPitch(track.pitch);
     if (track.emitter) |placed| place(voice, placed);
     if (reached > 0) voice.setFadeInPcmFrames(0, 1, fade_frames);
+    var started: Voice = .{ .track = track, .sound = voice, .reader = reader };
+    if (mixer.usesSpatializer() and track.emitter != null) mixer.useSpatializer(&started);
+    errdefer mixer.stopUsingSpatializer(&started);
     try voice.start();
-    mixer.voices.appendAssumeCapacity(.{ .track = track, .sound = voice, .reader = reader });
+    mixer.voices.appendAssumeCapacity(started);
+}
+
+fn usesSpatializer(mixer: *const Mixer) bool {
+    return mixer.spatializer != null and mixer.output_mode == .headphones;
+}
+
+/// Puts `voice` through the spatializer; if it cannot, the panner keeps it.
+fn useSpatializer(mixer: *Mixer, voice: *Voice) void {
+    mixer.routeThroughSpatializer(voice) catch |err| {
+        log.warn(.audio, "panning a sound instead: {t}", .{err});
+        voice.sound.setSpatializationEnabled(true);
+    };
+}
+
+fn routeThroughSpatializer(mixer: *Mixer, voice: *Voice) (Spatializer.Error || std.mem.Allocator.Error || zaudio.Error)!void {
+    const spatializer = mixer.spatializer.?; // `usesSpatializer` said so
+    const spatial = try spatializer.vtable.acquire(spatializer.ctx);
+    errdefer spatializer.vtable.release(spatializer.ctx, spatial);
+    const effects: *EffectNode = try .create(mixer.gpa, mixer.engine.asNodeGraphMut(), &.{spatial.effect});
+    errdefer effects.destroy();
+    try effects.node.attachOutputBus(0, mixer.groups.get(voice.track.channel).asNodeMut(), 0);
+    voice.precise = voice.track.priority == .critical and mixer.preciseVoices() < precise_voices_max;
+    spatial.place(spatial.ctx, mixer.placement(voice.*));
+    voice.sound.setSpatializationEnabled(false);
+    try voice.sound.asNodeMut().attachOutputBus(0, effects.node, 0);
+    voice.spatial = spatial;
+    voice.effects = effects;
+}
+
+/// Back to the panner; nothing happens to a voice that is not spatialized.
+fn stopUsingSpatializer(mixer: *Mixer, voice: *Voice) void {
+    if (voice.spatial == null) return;
+    voice.sound.asNodeMut().attachOutputBus(0, mixer.groups.get(voice.track.channel).asNodeMut(), 0) catch |err| log.warn(.audio, "cannot reroute a sound: {t}", .{err});
+    voice.sound.setSpatializationEnabled(true);
+    mixer.freeSpatial(voice);
+}
+
+fn preciseVoices(mixer: *const Mixer) usize {
+    var count: usize = 0;
+    for (mixer.voices.items) |voice| count += @intFromBool(voice.precise);
+    return count;
+}
+
+fn freeSpatial(mixer: *Mixer, voice: *Voice) void {
+    const spatial = voice.spatial orelse return;
+    const spatializer = mixer.spatializer.?; // only it hands out `spatial`
+    voice.effects.?.destroy(); // `spatial` and `effects` are set together
+    spatializer.vtable.release(spatializer.ctx, spatial);
+    voice.spatial = null;
+    voice.effects = null;
+    voice.precise = false;
+}
+
+/// After the mode or HRTF changes: sends every placed voice the right way again.
+fn placeVoicesAfresh(mixer: *Mixer) void {
+    for (mixer.voices.items) |*voice| {
+        if (voice.track.emitter == null) continue;
+        mixer.stopUsingSpatializer(voice);
+        if (mixer.usesSpatializer()) mixer.useSpatializer(voice);
+    }
+}
+
+/// Where `voice` is from the listener's point of view. It has an emitter.
+fn placement(mixer: *const Mixer, voice: Voice) Spatializer.Placement {
+    const emitter = voice.track.emitter.?;
+    const offset = emitter.position.sub(mixer.listener.position);
+    const distance = offset.length();
+    return .{
+        .direction = if (distance > 0) mixer.listener.axes().apply(offset.normalized()) else .{ .x = 0, .y = 0, .z = 1 },
+        .distance = distance,
+        .gain = emitter.gainAt(distance),
+        .precise = voice.precise,
+    };
 }
 
 /// Changes a sound's own volume, heard or not. Ignored once it has ended.
@@ -574,6 +682,7 @@ pub fn moveVoice(mixer: *Mixer, id: VoiceId, emitter: Emitter) void {
         if (voice.track.id != id or voice.stopping or voice.track.emitter == null) continue;
         place(voice.sound, emitter);
         voice.track.emitter = emitter;
+        if (voice.spatial) |spatial| spatial.place(spatial.ctx, mixer.placement(voice.*));
         return;
     }
     for (mixer.virtual.items) |*track| {
@@ -607,11 +716,32 @@ pub fn setListener(mixer: *Mixer, listener: Listener) void {
     mixer.listener = listener;
     mixer.engine.setListenerPosition(0, miniaudioVector(listener.position));
     mixer.engine.setListenerDirection(0, miniaudioVector(listener.forward));
+    for (mixer.voices.items) |voice| {
+        if (voice.spatial) |spatial| spatial.place(spatial.ctx, mixer.placement(voice));
+    }
+}
+
+/// Switches how sounds are placed, including those playing.
+pub fn setOutputMode(mixer: *Mixer, mode: OutputMode) void {
+    if (mode == mixer.output_mode) return;
+    mixer.output_mode = mode;
+    mixer.placeVoicesAfresh();
+}
+
+/// Starts switching to the SOFA file at `path`, given without its extension,
+/// or to the built-in HRTF if it is empty. Sounds keep playing on the old one
+/// until `updateVoices` finds the new one ready.
+pub fn setHrtf(mixer: *Mixer, path: []const u8) void {
+    const spatializer = mixer.spatializer orelse return;
+    if (path.len == 0) return spatializer.vtable.useHrtf(spatializer.ctx, null);
+    const file = mixer.vfs.readWithExtension(path, &hrtf_extensions, mixer.gpa) orelse return log.warn(.audio, "no HRTF at {s}", .{path});
+    defer mixer.gpa.free(file.data);
+    spatializer.vtable.useHrtf(spatializer.ctx, file.data);
 }
 
 /// Stops everything playing, at once.
 pub fn stopAll(mixer: *Mixer) void {
-    for (mixer.voices.items) |voice| destroyVoice(mixer.gpa, voice);
+    for (mixer.voices.items) |*voice| mixer.destroyVoice(voice);
     mixer.voices.clearRetainingCapacity();
     mixer.virtual.clearRetainingCapacity();
 }
@@ -653,18 +783,19 @@ fn freeFinishedVoices(mixer: *Mixer) void {
     var i = mixer.voices.items.len;
     while (i > 0) {
         i -= 1;
-        const voice = mixer.voices.items[i];
+        const voice = &mixer.voices.items[i];
         const finished = if (voice.stopping) !voice.sound.isPlaying() else voice.sound.isAtEnd();
         if (finished) {
-            destroyVoice(mixer.gpa, voice);
+            mixer.destroyVoice(voice);
             _ = mixer.voices.swapRemove(i);
         }
     }
 }
 
-fn destroyVoice(gpa: std.mem.Allocator, voice: Voice) void {
+fn destroyVoice(mixer: *Mixer, voice: *Voice) void {
     voice.sound.destroy();
-    voice.reader.deinit(gpa);
+    mixer.freeSpatial(voice);
+    voice.reader.deinit(mixer.gpa);
 }
 
 /// Pulls `out.len / 2` stereo frames through the engine: `Output.none` only.
@@ -1229,4 +1360,307 @@ test "the ducking depth takes effect while sound plays" {
     mixer.play(0, "/tone", .{ .channel = .music, .loop = true });
     for (0..2) |_| try mixer.mix(&out);
     try testing.expectEqual(1, mixer.buses.get(.music).chain.ducker.?.gain);
+}
+
+fn startSteamAudio(game: *TestGame) !struct { steam_audio: *SteamAudio, mixer: Mixer } {
+    const steam_audio: *SteamAudio = try .create(testing.allocator, default_period_frames);
+    errdefer steam_audio.destroy();
+    const mixer: Mixer = try .init(testing.allocator, &game.vfs, .{ .output = .none, .spatializer = steam_audio.spatializer() });
+    return .{ .steam_audio = steam_audio, .mixer = mixer };
+}
+
+/// Mean level of each ear.
+fn rmsPerEar(samples: []const f32) Ears {
+    var ears: Ears = .{ .left = 0, .right = 0 };
+    for (0..samples.len / mix_channels) |frame| {
+        ears.left += samples[frame * mix_channels] * samples[frame * mix_channels];
+        ears.right += samples[frame * mix_channels + 1] * samples[frame * mix_channels + 1];
+    }
+    const frames: f32 = @floatFromInt(samples.len / mix_channels);
+    return .{ .left = @sqrt(ears.left / frames), .right = @sqrt(ears.right / frames) };
+}
+
+/// Where in `samples` an ear hears the sound start.
+fn firstHeard(samples: []const f32, ear: usize) ?usize {
+    for (0..samples.len / mix_channels) |frame| {
+        if (@abs(samples[frame * mix_channels + ear]) > 1e-3) return frame;
+    }
+    return null;
+}
+
+/// How loud a new sound from `emitter` is in each ear, the same way every time.
+fn earsFrom(mixer: *Mixer, id: VoiceId, emitter: Emitter) !Ears {
+    mixer.play(id, "/tone", .{ .emitter = emitter, .loop = true });
+    defer mixer.stopAll();
+    var out: [4800]f32 = undefined;
+    for (0..2) |_| try mixer.mix(&out);
+    return rmsPerEar(&out);
+}
+
+test "on headphones a sound is louder in the nearer ear, and the world is left-handed" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var started = try startSteamAudio(&game);
+    defer started.steam_audio.destroy();
+    defer started.mixer.deinit();
+
+    const to_the_right = try earsFrom(&started.mixer, 1, .{ .position = .{ .x = 3, .y = 0, .z = 0 } });
+    try testing.expect(to_the_right.right > to_the_right.left * 1.5);
+    const to_the_left = try earsFrom(&started.mixer, 2, .{ .position = .{ .x = -3, .y = 0, .z = 0 } });
+    try testing.expect(to_the_left.left > to_the_left.right * 1.5);
+
+    started.mixer.setListener(.{ .forward = .{ .x = 1, .y = 0, .z = 0 } });
+    const now_ahead = try earsFrom(&started.mixer, 3, .{ .position = .{ .x = 3, .y = 0, .z = 0 } });
+    try testing.expectApproxEqRel(now_ahead.left, now_ahead.right, 0.2);
+}
+
+test "on headphones the far ear hears a sound later than the near one" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var started = try startSteamAudio(&game);
+    defer started.steam_audio.destroy();
+    defer started.mixer.deinit();
+
+    started.mixer.play(1, "/tone", .{ .emitter = .{ .position = .{ .x = 3, .y = 0, .z = 0 } } });
+    var out: [2400]f32 = undefined;
+    try started.mixer.mix(&out);
+    const right_ear = firstHeard(&out, 1) orelse return error.NothingHeard;
+    const left_ear = firstHeard(&out, 0) orelse return error.NothingHeard;
+    try testing.expect(left_ear > right_ear);
+}
+
+test "on headphones a sound fades with distance by its attenuation" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var started = try startSteamAudio(&game);
+    defer started.steam_audio.destroy();
+    defer started.mixer.deinit();
+
+    const attenuation: Emitter.Attenuation = .{ .distance_min = 1, .distance_max = 11 };
+    const near = try earsFrom(&started.mixer, 1, .{ .position = .{ .x = 0, .y = 0, .z = 1 }, .attenuation = attenuation });
+    const halfway = try earsFrom(&started.mixer, 2, .{ .position = .{ .x = 0, .y = 0, .z = 6 }, .attenuation = attenuation });
+    try testing.expectApproxEqRel(near.left / 2, halfway.left, 0.2);
+}
+
+test "on headphones a sound out of range is silent from its very first sample" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var started = try startSteamAudio(&game);
+    defer started.steam_audio.destroy();
+    defer started.mixer.deinit();
+
+    started.mixer.play(1, "/tone", .{ .emitter = .{ .position = .{ .x = 0, .y = 0, .z = 100 } } });
+    var out: [960]f32 = undefined;
+    try started.mixer.mix(&out);
+    try testing.expectEqual(0, loudest(&out));
+}
+
+test "on headphones a sound on top of the listener plays" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var started = try startSteamAudio(&game);
+    defer started.steam_audio.destroy();
+    defer started.mixer.deinit();
+
+    started.mixer.play(1, "/tone", .{ .loop = true, .emitter = .{ .position = .zero } });
+    var out: [4800]f32 = undefined;
+    try started.mixer.mix(&out);
+    for (out) |sample| try testing.expect(std.math.isFinite(sample));
+    try testing.expect(loudest(&out) > 0.01);
+}
+
+/// Silences the left ear, to show any spatializer can stand in for Steam Audio.
+const RightEarOnly = struct {
+    places: u32 = 0,
+    released: u32 = 0,
+
+    const vtable: Spatializer.VTable = .{
+        .acquire = acquire,
+        .release = release,
+        .useHrtf = useHrtf,
+        .hrtfChanged = hrtfChanged,
+    };
+
+    fn acquire(ctx: *anyopaque) Spatializer.Error!Spatializer.Voice {
+        return .{ .ctx = ctx, .effect = .{ .ctx = ctx, .process = process }, .place = placeVoice };
+    }
+
+    fn release(ctx: *anyopaque, _: Spatializer.Voice) void {
+        const spatializer: *RightEarOnly = @ptrCast(@alignCast(ctx));
+        spatializer.released += 1;
+    }
+
+    fn useHrtf(_: *anyopaque, _: ?[]const u8) void {}
+
+    fn hrtfChanged(_: *anyopaque) bool {
+        return false;
+    }
+
+    fn placeVoice(ctx: *anyopaque, _: Spatializer.Placement) void {
+        const spatializer: *RightEarOnly = @ptrCast(@alignCast(ctx));
+        spatializer.places += 1;
+    }
+
+    fn process(_: *anyopaque, frames: []f32) void {
+        for (0..frames.len / mix_channels) |frame| frames[frame * mix_channels] = 0;
+    }
+};
+
+test "a voice's effects run between it and its channel, whichever spatializer gives them" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var spatializer: RightEarOnly = .{};
+    var mixer: Mixer = try .init(testing.allocator, &game.vfs, .{ .output = .none, .spatializer = .{ .ctx = &spatializer, .vtable = &RightEarOnly.vtable } });
+    defer mixer.deinit();
+
+    mixer.play(1, "/tone", .{ .channel = .music, .emitter = .{ .position = .{ .x = 0, .y = 0, .z = 1 } } });
+    mixer.setVolumes(.{ .master = 1, .effects = 1, .music = 0.5, .voice = 1, .ui = 1 });
+    mixer.setListener(.{ .position = .{ .x = 0, .y = 0, .z = -1 } });
+    try testing.expectEqual(2, spatializer.places);
+    const ears = try settledEars(&mixer);
+    try testing.expectEqual(0, ears.left);
+    try testing.expect(ears.right > 0);
+
+    mixer.stopAll();
+    try testing.expectEqual(1, spatializer.released);
+}
+
+test "only sounds placed in the world on headphones go through an effect node" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var started = try startSteamAudio(&game);
+    defer started.steam_audio.destroy();
+    defer started.mixer.deinit();
+
+    started.mixer.play(1, "/tone", .{ .loop = true });
+    started.mixer.play(2, "/tone", .{ .loop = true, .emitter = .{ .position = .{ .x = 1, .y = 0, .z = 0 } } });
+    try testing.expectEqual(null, started.mixer.voices.items[0].effects);
+    try testing.expect(started.mixer.voices.items[1].effects != null);
+
+    started.mixer.setOutputMode(.speakers);
+    try testing.expectEqual(null, started.mixer.voices.items[1].effects);
+    started.mixer.play(3, "/tone", .{ .loop = true, .emitter = .{ .position = .{ .x = 1, .y = 0, .z = 0 } } });
+    try testing.expectEqual(null, started.mixer.voices.items[2].effects);
+}
+
+test "changing the output mode moves playing sounds to the other path, in the same place" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var started = try startSteamAudio(&game);
+    defer started.steam_audio.destroy();
+    defer started.mixer.deinit();
+
+    started.mixer.play(1, "/tone", .{ .loop = true, .emitter = .{ .position = .{ .x = 3, .y = 0, .z = 0 } } });
+    var out: [4800]f32 = undefined;
+    try started.mixer.mix(&out);
+
+    started.mixer.setOutputMode(.speakers);
+    for (0..2) |_| try started.mixer.mix(&out);
+    const panned = rmsPerEar(&out);
+    try testing.expect(panned.right > panned.left * 1.5);
+
+    started.mixer.setOutputMode(.headphones);
+    for (0..2) |_| try started.mixer.mix(&out);
+    const placed = rmsPerEar(&out);
+    try testing.expect(placed.right > placed.left * 1.5);
+}
+
+test "only so many critical sounds are placed exactly, and a freed place goes to the next" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var started = try startSteamAudio(&game);
+    defer started.steam_audio.destroy();
+    defer started.mixer.deinit();
+    const mixer = &started.mixer;
+
+    const options: PlayOptions = .{ .loop = true, .priority = .critical, .emitter = .{ .position = .{ .x = 1, .y = 0, .z = 0 } } };
+    for (0..precise_voices_max + 2) |i| mixer.play(@intCast(i + 1), "/tone", options);
+    try testing.expectEqual(precise_voices_max, mixer.preciseVoices());
+
+    mixer.destroyVoice(&mixer.voices.items[0]);
+    _ = mixer.voices.swapRemove(0);
+    try testing.expectEqual(precise_voices_max - 1, mixer.preciseVoices());
+    mixer.play(100, "/tone", options);
+    try testing.expectEqual(precise_voices_max, mixer.preciseVoices());
+}
+
+test "a sound comes back out of silence through the spatializer" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var started = try startSteamAudio(&game);
+    defer started.steam_audio.destroy();
+    defer started.mixer.deinit();
+    const mixer = &started.mixer;
+
+    const emitter: Emitter = .{ .position = .{ .x = 1, .y = 0, .z = 0 } };
+    for (0..voices_max) |i| mixer.play(@intCast(i + 1), "/tone", .{ .loop = true, .emitter = emitter });
+    mixer.play(1000, "/tone", .{ .loop = true, .priority = .high, .emitter = emitter });
+    try testing.expectEqual(1, mixer.virtual.items.len);
+    const silenced = mixer.virtual.items[0].id;
+
+    mixer.destroyVoice(&mixer.voices.items[1]);
+    _ = mixer.voices.swapRemove(1);
+    var out: [960]f32 = undefined;
+    for (0..4) |_| try mixer.mix(&out);
+    mixer.updateVoices();
+    try testing.expect(hasVoice(mixer, silenced));
+    for (mixer.voices.items) |voice| try testing.expect(voice.spatial != null);
+}
+
+/// Waits for an HRTF switch to finish, as `updateVoices` would see it.
+fn waitForHrtf(mixer: *Mixer) !void {
+    for (0..1000) |_| {
+        const spatializer = mixer.spatializer.?;
+        if (spatializer.vtable.hrtfChanged(spatializer.ctx)) return mixer.placeVoicesAfresh();
+        try std.Io.sleep(testing.io, .fromMilliseconds(10), .awake);
+    }
+    return error.HrtfNeverLoaded;
+}
+
+test "a voice moves to a new HRTF while it plays, and a bad file keeps the old one" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    game.source.max_read_bytes = @import("test_sofa").data.len + 1;
+    try game.tmp.dir.writeFile(testing.io, .{ .sub_path = "good.sofa", .data = @import("test_sofa").data });
+    try game.tmp.dir.writeFile(testing.io, .{ .sub_path = "bad.sofa", .data = "not a SOFA file" });
+    var started = try startSteamAudio(&game);
+    defer started.steam_audio.destroy();
+    defer started.mixer.deinit();
+
+    started.mixer.play(1, "/tone", .{ .loop = true, .emitter = .{ .position = .{ .x = 3, .y = 0, .z = 0 } } });
+    var out: [4800]f32 = undefined;
+    try started.mixer.mix(&out);
+    const first_effects = started.mixer.voices.items[0].effects;
+
+    started.mixer.setHrtf("/good");
+    try waitForHrtf(&started.mixer);
+    try testing.expect(started.mixer.voices.items[0].effects != first_effects);
+    for (0..2) |_| try started.mixer.mix(&out);
+    const after = rmsPerEar(&out);
+    try testing.expect(after.right > after.left * 1.5);
+
+    const kept = started.mixer.voices.items[0].effects;
+    started.mixer.setHrtf("/bad");
+    try std.Io.sleep(testing.io, .fromMilliseconds(100), .awake);
+    started.mixer.updateVoices();
+    try testing.expectEqual(kept, started.mixer.voices.items[0].effects);
+
+    started.mixer.setHrtf("/missing");
+    started.mixer.setHrtf("");
+    try waitForHrtf(&started.mixer);
+    try testing.expect(started.mixer.voices.items[0].effects != kept);
+    for (0..2) |_| try started.mixer.mix(&out);
+    const built_in = rmsPerEar(&out);
+    try testing.expect(built_in.right > built_in.left * 1.5);
 }

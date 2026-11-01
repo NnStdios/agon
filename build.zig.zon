@@ -74,6 +74,26 @@
             .url = "git+https://github.com/allyourcodebase/opus?ref=0.17-dev#7fc2bef07389ad5731d670099774e8368f83f61b",
             .hash = "opus-0.0.2-vuF-cPiQAABH1lEhaTs-C3DF8-YrJ4AAcKInLdVTwKKP",
         },
+        .steam_audio = .{
+            .url = "git+https://github.com/nnra6864/steam-audio#480dd64f513cc8a6437e7d5b9eb0d3f1d30c2fac",
+            .hash = "N-V-__8AAKGopAbYlaJHsMWO7MmuFhhse4i0rL-4rV8usrfQ",
+        },
+        .pffft = .{
+            .url = "git+https://github.com/marton78/pffft#e0bf595c98ded55cc457a371c1b29c8cab552628",
+            .hash = "N-V-__8AAH-pDQAO6H-dhfTwFk-GGselrB8KkrtGggSRDE3n",
+        },
+        .flatbuffers = .{
+            .url = "git+https://github.com/google/flatbuffers?ref=v25.2.10#1c514626e83c20fffa8557e75641848e1e15cd5e",
+            .hash = "N-V-__8AAIAzxAAZDMuJsUsMzAQLIIo46m--Do6EHUr9YRF4",
+        },
+        .zlib = .{
+            .url = "git+https://github.com/allyourcodebase/zlib?ref=1.3.2#d3b5519d3b73616a6bfece0712f080029d2a9244",
+            .hash = "zlib-1.3.2-ZZQ7lc8NAAAHm9MDfplvwoesXvk4tVm6VCsiI8KnIbT0",
+        },
+        .libmysofa = .{
+            .url = "git+https://github.com/hoene/libmysofa#dd315a8ec1fee7193d40e4a59b12c5590a4a918c",
+            .hash = "N-V-__8AAJKqmw8ZwQmQ71UbdQBHwn1bGejqpgEwzwSpYvZm",
+        },
     },
     .minimum_zig_version = "0.17.0",
     .paths = .{""},

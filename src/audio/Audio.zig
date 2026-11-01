@@ -5,12 +5,14 @@
 const std = @import("std");
 const core = @import("core");
 const Mixer = @import("Mixer.zig");
+const SteamAudio = @import("SteamAudio.zig");
 
 const log = core.log;
 
 pub const Channel = Mixer.Channel;
 pub const Emitter = @import("Emitter.zig");
 pub const Listener = @import("Listener.zig");
+pub const OutputMode = Mixer.OutputMode;
 pub const PlayOptions = Mixer.PlayOptions;
 pub const Volumes = Mixer.Volumes;
 pub const Dynamics = Mixer.Dynamics;
@@ -30,6 +32,14 @@ const voice_update_interval_ns = 50 * std.time.ns_per_ms;
 /// The next frame's move replaces it, so none is lost for long.
 const moves_max = Mixer.voices_max * 2;
 
+/// Which way `audio_play_orbit` circles the listener.
+const OrbitPlane = enum {
+    /// Around the ears, at ear height: ahead, left, behind, right.
+    horizontal,
+    /// Up and over: ahead, above, behind, below.
+    vertical,
+};
+
 /// How far `audio_play_orbit` circles from the listener, metres.
 const orbit_radius = 4;
 /// How long `audio_play_orbit` takes to circle once, seconds.
@@ -44,6 +54,9 @@ const Command = union(enum) {
     volumes: Volumes,
     dynamics: Dynamics,
     listener: Listener,
+    output_mode: OutputMode,
+    /// Empty for the built-in one.
+    hrtf: []u8,
     move: Move,
     voice_volume: struct { id: VoiceId, volume: f32 },
     voice_pitch: struct { id: VoiceId, pitch: f32 },
@@ -54,8 +67,8 @@ const Command = union(enum) {
     fn deinit(command: Command, gpa: std.mem.Allocator) void {
         switch (command) {
             .play => |play_command| gpa.free(play_command.path),
-            .preload => |path| gpa.free(path),
-            .stop_all, .volumes, .dynamics, .listener, .move, .voice_volume, .voice_pitch, .log_stats, .update_voices, .quit => {},
+            .preload, .hrtf => |path| gpa.free(path),
+            .stop_all, .volumes, .dynamics, .listener, .output_mode, .move, .voice_volume, .voice_pitch, .log_stats, .update_voices, .quit => {},
         }
     }
 };
@@ -77,12 +90,14 @@ dynamics: Dynamics = .{},
 native_output: ?NativeOutput = null,
 /// When the worker last reviewed which sounds are heard.
 voices_updated: ?std.Io.Timestamp = null,
+/// `audio_hrtf` has named a file at least once, so emptying it means going back.
+hrtf_chosen: bool = false,
 /// Taken from `audio_period_frames` by `start`.
 period_frames: u32 = Mixer.default_period_frames,
 /// The last id `play` handed out.
 last_voice_id: VoiceId = 0,
 /// The sound `audio_play_orbit` keeps moving.
-orbit: ?struct { id: VoiceId, started: std.Io.Timestamp } = null,
+orbit: ?struct { id: VoiceId, started: std.Io.Timestamp, plane: OrbitPlane } = null,
 /// Where `setListener` last put the ears; written under `mutex`.
 listener: Listener = .{},
 /// `listener` has moved since the worker last took it.
@@ -209,7 +224,11 @@ fn moveOrbit(audio: *Audio, listener: Listener) void {
     const orbit = audio.orbit orelse return;
     const seconds: f32 = @floatCast(@as(f64, @floatFromInt(orbit.started.durationTo(std.Io.Timestamp.now(audio.io, .awake)).toNanoseconds())) / 1e9);
     const angle = seconds * std.math.tau / orbit_period;
-    audio.moveVoice(orbit.id, .{ .position = listener.position.add(.{ .x = @cos(angle) * orbit_radius, .y = 0, .z = @sin(angle) * orbit_radius }) });
+    const offset: core.math.Vec3 = switch (orbit.plane) {
+        .horizontal => .{ .x = @cos(angle), .y = 0, .z = @sin(angle) },
+        .vertical => .{ .x = 0, .y = @sin(angle), .z = @cos(angle) },
+    };
+    audio.moveVoice(orbit.id, .{ .position = listener.position.add(offset.scale(orbit_radius)) });
 }
 
 /// Registers the sound cvars; follow them with `watchCvars`.
@@ -257,6 +276,21 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .step = 0.05,
     });
     _ = try cvars.register(.{
+        .name = "audio_output_mode",
+        .description = "What you listen on: headphones place sounds all around you, speakers only pan them",
+        .flags = .initOne(.client),
+        .default = .{ .integer = @backingInt(OutputMode.headphones) },
+        .min = 0,
+        .max = 1,
+        .choices = &.{ "headphones", "speakers" },
+    });
+    _ = try cvars.register(.{
+        .name = "audio_hrtf",
+        .description = "SOFA file shaping sound for your ears, path without extension; empty for the built-in one",
+        .flags = .initOne(.client),
+        .default = .{ .string = "" },
+    });
+    _ = try cvars.register(.{
         .name = "audio_period_frames",
         .description = "Frames in each block of audio, lower for less delay; applies on restart",
         .flags = .initOne(.client),
@@ -272,7 +306,7 @@ pub fn registerCommands(audio: *Audio, commands: *core.CommandRegistry) core.Com
     try commands.register(.{ .name = "audio_play", .description = "play a sound once: audio_play <path without extension> [pitch]", .handler = cmdPlay, .ctx = audio });
     try commands.register(.{ .name = "audio_play_music", .description = "loop a sound as music, until audio_stop: audio_play_music <path without extension>", .handler = cmdPlayMusic, .ctx = audio });
     try commands.register(.{ .name = "audio_play_here", .description = "loop a sound at the camera's position, until audio_stop: audio_play_here <path without extension>", .handler = cmdPlayHere, .ctx = audio });
-    try commands.register(.{ .name = "audio_play_orbit", .description = "loop a sound circling the camera, until audio_stop: audio_play_orbit <path without extension>", .handler = cmdPlayOrbit, .ctx = audio });
+    try commands.register(.{ .name = "audio_play_orbit", .description = "loop a sound circling the camera, until audio_stop: audio_play_orbit <path without extension> [vertical]", .handler = cmdPlayOrbit, .ctx = audio });
     try commands.register(.{ .name = "audio_stop", .description = "stop every sound playing", .handler = cmdStop, .ctx = audio });
     try commands.register(.{ .name = "audio_stats", .description = "log block size, voices, and what the mix has cost since the last call", .handler = cmdStats, .ctx = audio });
 }
@@ -285,8 +319,35 @@ const live_cvars = [_][]const u8{ "audio_volume", "audio_volume_effects", "audio
 pub fn watchCvars(audio: *Audio, cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     audio.cvars = cvars;
     for (live_cvars) |name| try cvars.addCallback(name, .{ .ctx = audio, .function = onCvarChanged });
+    try cvars.addCallback("audio_output_mode", .{ .ctx = audio, .function = onOutputModeChanged });
+    try cvars.addCallback("audio_hrtf", .{ .ctx = audio, .function = onHrtfChanged });
     audio.syncVolumes(cvars);
     audio.syncDynamics(cvars);
+    audio.syncOutputMode(cvars);
+    audio.syncHrtf(cvars);
+}
+
+fn onOutputModeChanged(ctx: ?*anyopaque, _: *const core.Cvar, _: core.Cvar.Value) void {
+    const audio = of(ctx);
+    audio.syncOutputMode(audio.cvars.?); // `watchCvars` sets it before adding this callback
+}
+
+fn onHrtfChanged(ctx: ?*anyopaque, _: *const core.Cvar, _: core.Cvar.Value) void {
+    const audio = of(ctx);
+    audio.syncHrtf(audio.cvars.?); // `watchCvars` sets it before adding this callback
+}
+
+fn syncOutputMode(audio: *Audio, cvars: *const core.CvarRegistry) void {
+    const value = (cvars.get("audio_output_mode") orelse unreachable).value.integer; // registered by registerCvars
+    audio.push(.{ .output_mode = @fromBackingInt(@intCast(value)) }, .always); // the cvar's range is the enum's
+}
+
+fn syncHrtf(audio: *Audio, cvars: *const core.CvarRegistry) void {
+    const path = (cvars.get("audio_hrtf") orelse unreachable).value.string; // registered by registerCvars
+    if (path.len == 0 and !audio.hrtf_chosen) return; // the built-in one is what starts up
+    audio.hrtf_chosen = true;
+    const copy = audio.gpa.dupe(u8, path) catch return logOutOfMemory();
+    audio.push(.{ .hrtf = copy }, .always);
 }
 
 fn onCvarChanged(ctx: ?*anyopaque, _: *const core.Cvar, _: core.Cvar.Value) void {
@@ -383,7 +444,16 @@ fn takeMove(audio: *Audio) ?Move {
 }
 
 fn run(audio: *Audio) void {
-    var mixer: ?Mixer = Mixer.init(audio.gpa, audio.vfs, .{ .native = audio.native_output, .period_frames = audio.period_frames }) catch |err| blk: {
+    const steam_audio: ?*SteamAudio = SteamAudio.create(audio.gpa, audio.period_frames) catch |err| blk: {
+        log.warn(.audio, "panning sounds, as Steam Audio cannot start: {t}", .{err});
+        break :blk null;
+    };
+    defer if (steam_audio) |started| started.destroy();
+    var mixer: ?Mixer = Mixer.init(audio.gpa, audio.vfs, .{
+        .native = audio.native_output,
+        .period_frames = audio.period_frames,
+        .spatializer = if (steam_audio) |started| started.spatializer() else null,
+    }) catch |err| blk: {
         log.warn(.audio, "no sound: cannot start the audio device: {t}", .{err});
         break :blk null;
     };
@@ -400,6 +470,8 @@ fn run(audio: *Audio) void {
             .volumes => |volumes| target.setVolumes(volumes),
             .dynamics => |dynamics| target.setDynamics(dynamics),
             .listener => |listener| target.setListener(listener),
+            .output_mode => |mode| target.setOutputMode(mode),
+            .hrtf => |path| target.setHrtf(path),
             .move => |move| target.moveVoice(move.id, move.emitter),
             .voice_volume => |change| target.setVoiceVolume(change.id, change.volume),
             .voice_pitch => |change| target.setVoicePitch(change.id, change.pitch),
@@ -428,10 +500,11 @@ fn cmdPlayHere(_: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []const
 }
 
 fn cmdPlayOrbit(_: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) core.CommandRegistry.RunError!void {
-    if (args.len != 1) return out.writeAll("usage: audio_play_orbit <path without extension>\n");
+    const vertical = args.len == 2 and std.mem.eql(u8, args[1], "vertical");
+    if (args.len == 0 or args.len > 2 or (args.len == 2 and !vertical)) return out.writeAll("usage: audio_play_orbit <path without extension> [vertical]\n");
     const audio = of(ctx);
     const id = playArgument(audio, args[0], .{ .loop = true, .emitter = .{ .position = audio.listener.position } }, out) orelse return;
-    audio.orbit = .{ .id = id, .started = std.Io.Timestamp.now(audio.io, .awake) };
+    audio.orbit = .{ .id = id, .started = std.Io.Timestamp.now(audio.io, .awake), .plane = if (vertical) .vertical else .horizontal };
 }
 
 fn cmdStop(_: *core.CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _: *std.Io.Writer) core.CommandRegistry.RunError!void {
@@ -471,10 +544,10 @@ test "a volume set before a play reaches the worker first, however soon the play
     try cvars.setFromString("audio_volume_music", "0");
     _ = audio.play("/sound", .{});
 
-    try testing.expectEqual(3, audio.commands.items.len);
+    try testing.expectEqual(4, audio.commands.items.len);
     try testing.expectEqual(0.25, audio.commands.items[0].volumes.master);
-    try testing.expectEqual(0, audio.commands.items[1].volumes.music);
-    try testing.expect(audio.commands.items[2] == .play);
+    try testing.expectEqual(0, audio.commands.items[2].volumes.music);
+    try testing.expect(audio.commands.items[3] == .play);
 }
 
 test "the worker takes only the newest listener, ahead of anything queued" {
