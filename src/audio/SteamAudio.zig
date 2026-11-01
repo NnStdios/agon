@@ -343,7 +343,7 @@ const EarLevels = struct {
 fn hear(steam_audio: *SteamAudio, direction: core.math.Vec3) !EarLevels {
     const handle = try acquire(steam_audio);
     defer release(steam_audio, handle);
-    handle.place(handle.ctx, .{ .direction = direction, .distance = 1, .gain = 1, .precise = true, .panned = false, .position = .zero, .attenuation = .{} });
+    handle.place(handle.ctx, .{ .direction = direction, .distance = 1, .gain = 1, .precise = true, .panned = false, .position = .zero, .attenuation = .{}, .centre_radius = 0.5 });
     var random: std.Random.DefaultPrng = .init(1);
     var sums: [4]f32 = @splat(0);
     var last: [2]f32 = @splat(0);
@@ -403,7 +403,7 @@ fn sweepPast(steam_audio: *SteamAudio, axis: core.math.Vec3, offset: core.math.V
         const towards = axis.scale(along).add(offset);
         const distance = towards.length();
         const direction = if (distance > 0) towards.normalized() else axis;
-        handle.place(handle.ctx, .{ .direction = direction, .distance = distance, .gain = 1, .precise = precise, .panned = panned, .position = .zero, .attenuation = .{} });
+        handle.place(handle.ctx, .{ .direction = direction, .distance = distance, .gain = 1, .precise = precise, .panned = panned, .position = .zero, .attenuation = .{}, .centre_radius = 0.5 });
         // The same noise at every spot, so only the placement changes the levels.
         var random: std.Random.DefaultPrng = .init(1);
         var sums: [2]f32 = @splat(0);
@@ -453,6 +453,16 @@ test "walking under a sound does not flip it from one side to the other" {
     try testing.expect(try sweepPast(steam_audio, axis, overhead, false, true) < sweep_step_max);
 }
 
+test "a sound's own radius sets how close it centres, and 0 never does" {
+    var placement: Spatializer.Placement = .{ .direction = .zero, .distance = 1, .gain = 1, .precise = false, .panned = false, .position = .zero, .attenuation = .{}, .centre_radius = 2 };
+    try testing.expectEqual(0.5, placement.spatialAmount());
+    placement.distance = 2;
+    try testing.expectEqual(1, placement.spatialAmount());
+    placement.centre_radius = 0;
+    placement.distance = 0;
+    try testing.expectEqual(1, placement.spatialAmount());
+}
+
 test "in the middle of a sound both ears hear it alike" {
     const steam_audio: *SteamAudio = try .create(testing.allocator, testing.io, test_frames);
     defer steam_audio.destroy();
@@ -460,7 +470,7 @@ test "in the middle of a sound both ears hear it alike" {
     defer release(steam_audio, handle);
 
     for ([_]bool{ false, true }) |panned| {
-        handle.place(handle.ctx, .{ .direction = .{ .x = 1, .y = 0, .z = 0 }, .distance = 0, .gain = 1, .precise = false, .panned = panned, .position = .zero, .attenuation = .{} });
+        handle.place(handle.ctx, .{ .direction = .{ .x = 1, .y = 0, .z = 0 }, .distance = 0, .gain = 1, .precise = false, .panned = panned, .position = .zero, .attenuation = .{}, .centre_radius = 0.5 });
         for (0..test_blocks) |_| {
             var frames: [test_frames * 2]f32 = @splat(0.5);
             handle.effect.process(handle.effect.ctx, &frames, frames[0..0]);

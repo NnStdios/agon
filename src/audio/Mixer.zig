@@ -659,6 +659,7 @@ fn placement(mixer: *const Mixer, voice: Voice) Spatializer.Placement {
         .panned = mixer.output_mode == .speakers,
         .position = emitter.position,
         .attenuation = emitter.attenuation,
+        .centre_radius = emitter.centre_radius,
     };
 }
 

@@ -197,7 +197,7 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `quit` | Dedicated server: disconnect every player and stop |
 | `audio_play <path> [pitch]` | Play a sound once; the path has no extension, so any format serves |
 | `audio_play_music <path>` | Loop a sound on the music volume until `audio_stop` |
-| `audio_play_here <path>` | Loop a sound at the camera's position until `audio_stop`, to walk around it |
+| `audio_play_here <path> [radius]` | Loop a sound at the camera's position until `audio_stop`, to walk around it; `radius` is how many metres from it the sound starts to centre in the head, default 0.5, 0 for never |
 | `audio_play_orbit <path> [vertical]` | Loop a sound circling the camera until `audio_stop`, to hear it placed: around you, or with `vertical` ahead, above, behind, and below |
 | `audio_stop` | Stop every sound playing |
 | `audio_stats` | Log block size, voices heard and silent, mix cost, slowest block, late blocks, and what occlusion, paths, and the room cost per run since the last call |

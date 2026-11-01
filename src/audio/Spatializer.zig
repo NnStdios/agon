@@ -12,11 +12,6 @@ const VoiceEffect = @import("VoiceEffect.zig");
 /// Copies freely; `ctx` must outlive every copy.
 const Spatializer = @This();
 
-/// Metres from a sound at which it starts to centre in the head, so walking
-/// through it has no flip. Less than `player_width`, so a player beside you
-/// stays exactly placed.
-pub const centre_radius: f32 = 0.5;
-
 /// Where a sound is, as the listener hears it.
 pub const Placement = struct {
     /// Unit vector towards the sound, in the listener's own axes: +X right, +Y up, +Z ahead.
@@ -33,11 +28,14 @@ pub const Placement = struct {
     position: core.math.Vec3,
     /// How the sound fades with distance, to weigh a longer way round.
     attenuation: Emitter.Attenuation,
+    /// See `Emitter.centre_radius`.
+    centre_radius: f32,
 
     /// How much `direction` counts, from 0 in the middle of the head to 1 at
     /// `centre_radius` and beyond. Eased, so the edge of the radius is not heard.
     pub fn spatialAmount(placement: Placement) f32 {
-        const t = std.math.clamp(placement.distance / centre_radius, 0, 1);
+        if (!(placement.centre_radius > 0)) return 1;
+        const t = std.math.clamp(placement.distance / placement.centre_radius, 0, 1);
         return t * t * (3 - 2 * t);
     }
 };

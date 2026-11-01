@@ -405,7 +405,7 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
 pub fn registerCommands(audio: *Audio, commands: *core.CommandRegistry) core.CommandRegistry.Error!void {
     try commands.register(.{ .name = "audio_play", .description = "play a sound once: audio_play <path without extension> [pitch]", .handler = cmdPlay, .ctx = audio });
     try commands.register(.{ .name = "audio_play_music", .description = "loop a sound as music, until audio_stop: audio_play_music <path without extension>", .handler = cmdPlayMusic, .ctx = audio });
-    try commands.register(.{ .name = "audio_play_here", .description = "loop a sound at the camera's position, until audio_stop: audio_play_here <path without extension>", .handler = cmdPlayHere, .ctx = audio });
+    try commands.register(.{ .name = "audio_play_here", .description = "loop a sound at the camera's position, until audio_stop: audio_play_here <path without extension> [centre radius in metres]", .handler = cmdPlayHere, .ctx = audio });
     try commands.register(.{ .name = "audio_play_orbit", .description = "loop a sound circling the camera, until audio_stop: audio_play_orbit <path without extension> [vertical]", .handler = cmdPlayOrbit, .ctx = audio });
     try commands.register(.{ .name = "audio_stop", .description = "stop every sound playing", .handler = cmdStop, .ctx = audio });
     try commands.register(.{ .name = "audio_stats", .description = "log block size, voices, and what the mix has cost since the last call", .handler = cmdStats, .ctx = audio });
@@ -643,9 +643,11 @@ fn cmdPlayMusic(_: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []cons
 }
 
 fn cmdPlayHere(_: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) core.CommandRegistry.RunError!void {
-    if (args.len != 1) return out.writeAll("usage: audio_play_here <path without extension>\n");
+    if (args.len == 0 or args.len > 2) return out.writeAll("usage: audio_play_here <path without extension> [centre radius in metres]\n");
     const audio = of(ctx);
-    _ = playArgument(audio, args[0], .{ .loop = true, .emitter = .{ .position = audio.listener.position } }, out);
+    var emitter: Emitter = .{ .position = audio.listener.position };
+    if (args.len == 2) emitter.centre_radius = std.fmt.parseFloat(f32, args[1]) catch return out.writeAll("audio_play_here: centre radius must be a number\n");
+    _ = playArgument(audio, args[0], .{ .loop = true, .emitter = emitter }, out);
 }
 
 fn cmdPlayOrbit(_: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []const u8, out: *std.Io.Writer) core.CommandRegistry.RunError!void {

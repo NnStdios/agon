@@ -31,6 +31,10 @@ pub const Attenuation = struct {
 
 position: Vec3,
 attenuation: Attenuation = .{},
+/// Metres from the sound at which it starts to centre in the head, so walking
+/// through it has no flip; 0 keeps it fully placed. The default is less than
+/// `player_width`, so a player beside you stays exactly placed.
+centre_radius: f32 = 0.5,
 
 /// How much of its volume this sound keeps at `distance` metres, 0 to 1.
 pub fn gainAt(emitter: Emitter, distance: f32) f32 {
