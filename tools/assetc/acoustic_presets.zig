@@ -9,7 +9,9 @@ const Acoustic = core.material_format.Acoustic;
 const Preset = struct { name: []const u8, acoustic: Acoustic };
 
 /// Steam Audio's published values, plus `wood_thin`, as it has no wall
-/// thickness, and `none`, which drops a surface from what sound can hit.
+/// thickness, and `none`, which drops a surface from what sound can hit. A
+/// solid wall lets through `transmission ^ 1.5` (`doc/ZIG_NOTES.md`), so
+/// `wood_thin` is about -15, -25, and -35 dB in play.
 pub const presets = [_]Preset{
     .{ .name = "generic", .acoustic = .{} },
     .{ .name = "brick", .acoustic = .{ .absorption = .{ 0.03, 0.04, 0.07 }, .transmission = .{ 0.015, 0.015, 0.015 } } },
@@ -20,7 +22,7 @@ pub const presets = [_]Preset{
     .{ .name = "glass", .acoustic = .{ .absorption = .{ 0.06, 0.03, 0.02 }, .transmission = .{ 0.06, 0.044, 0.011 } } },
     .{ .name = "plaster", .acoustic = .{ .absorption = .{ 0.12, 0.06, 0.04 }, .transmission = .{ 0.056, 0.056, 0.004 } } },
     .{ .name = "wood", .acoustic = .{ .absorption = .{ 0.11, 0.07, 0.06 }, .transmission = .{ 0.07, 0.014, 0.005 } } },
-    .{ .name = "wood_thin", .acoustic = .{ .absorption = .{ 0.11, 0.07, 0.06 }, .transmission = .{ 0.25, 0.1, 0.03 } } },
+    .{ .name = "wood_thin", .acoustic = .{ .absorption = .{ 0.11, 0.07, 0.06 }, .transmission = .{ 0.32, 0.15, 0.07 } } },
     .{ .name = "metal", .acoustic = .{ .absorption = .{ 0.2, 0.07, 0.06 }, .transmission = .{ 0.2, 0.025, 0.01 } } },
     .{ .name = "rock", .acoustic = .{ .absorption = .{ 0.13, 0.2, 0.24 }, .transmission = .{ 0.015, 0.002, 0.001 } } },
     .{ .name = "none", .acoustic = .{ .blocks_sound = 0 } },

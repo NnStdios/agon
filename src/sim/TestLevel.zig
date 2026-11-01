@@ -99,6 +99,13 @@ const boxes = [_]Box{
     .{ .min = v(-0.8, 0, 8), .max = v(0.8, 1.6, 9.6), .color = crate_color },
     .{ .min = v(-0.5, 0, -6), .max = v(0.5, wall_height, -5), .color = pillar_color },
     .{ .min = v(-13, 0, -3), .max = v(-6, 3, -2.5), .color = cover_color },
+    .{ .min = v(-4, 0, -9.1), .max = v(0, 4, -8.9), .color = cover_color },
+    .{ .min = v(-8, 0, -9.1), .max = v(-4, 4, -8.9), .color = cover_color },
+    .{ .min = v(-9.5, 0, -9.1), .max = v(-8, 4, -8.9), .color = cover_color },
+    .{ .min = v(-12, 0, -9.1), .max = v(-10.5, 4, -8.9), .color = cover_color },
+    .{ .min = v(-13, 0, -9.1), .max = v(-12, 4, -8.9), .color = cover_color },
+    .{ .min = v(-16, 0, -9.1), .max = v(-15, 4, -8.9), .color = cover_color },
+    .{ .min = v(-15, 2.5, -9.1), .max = v(-13, 4, -8.9), .color = cover_color },
     .{
         .min = v(stairs_start.x, 0, stairs_start.z + stair_count * stair_depth),
         .max = v(stairs_start.x + stairs_width, stair_count * stair_rise, stairs_start.z + stair_count * stair_depth + platform_depth),

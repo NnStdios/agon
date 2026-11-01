@@ -406,6 +406,22 @@ test "a sound in the open is uncovered, and one behind a wall takes the wall's t
     }
 }
 
+test "a solid wall lets through its transmission to the power of 1.5, as Steam Audio counts three hits" {
+    var map = wall_map;
+    map.collision_vertices = &.{
+        .{ .x = -0.1, .y = -10, .z = -10 }, .{ .x = -0.1, .y = -10, .z = 10 }, .{ .x = -0.1, .y = 10, .z = 10 },
+        .{ .x = 0.1, .y = -10, .z = -10 },  .{ .x = 0.1, .y = -10, .z = 10 },  .{ .x = 0.1, .y = 10, .z = 10 },
+    };
+    map.collision_triangles = &.{ .{ 0, 1, 2 }, .{ 3, 5, 4 } };
+    var world: TestWorld = try .init(map);
+    defer world.deinit();
+    const slot = world.simulation.takeSlot().?;
+    defer world.simulation.giveSlot(slot);
+    slot.place(.{ .x = 4, .y = 1, .z = 0.5 });
+    world.simulation.settle(slot);
+    try testing.expectApproxEqRel(std.math.pow(f32, concrete.transmission[0], 1.5), slot.transmission[0].load(.monotonic), 1e-3);
+}
+
 test "a sound fades as it moves behind cover, with no jump from open to shut" {
     const half_wall = [_]Vec3{
         .{ .x = 0, .y = -10, .z = 0 }, .{ .x = 0, .y = -10, .z = 20 },

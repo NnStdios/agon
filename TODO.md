@@ -622,6 +622,7 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
 
 - [ ] **8B.5 Baked reflections and pathing** `PLAN FIRST`
   - Files: `tools/assetc/`, `build.zig`, `src/core/`, `src/audio/`, `doc/ARCHITECTURE.md`.
+  - Do: `SteamAudioSimulation` creates its simulators and slot sources with `IPL_SIMULATIONFLAGS_DIRECT` alone; add the reflection and pathing flags there.
   - Do: an `assetc` stage that places probes and bakes reflections and pathing per map, in a versioned file a map loads beside `.agmap`. Baking is optional: a map without it plays with occlusion alone, and another tool could write the same format.
   - Do: hybrid reverb from the baked data, and pathing so sound around a corner arrives from the door it came through. Do not pass a mixer for hybrid: as `phonon.h` says, it cannot use one, and it silently outputs nothing. Keep convolution short, around 0.25 s: 1 s on 8 voices missed the deadline at p99.
   - Do: handle doors with our own check: keep the baked path, and when it crosses a shut door, apply that door's transmission. Steam Audio's `enableValidation` alone changes nothing, and with `findAlternatePaths` each blocked source costs 44 to 146 ms per run with no caching, so use that only for a few important voices at a low rate.
