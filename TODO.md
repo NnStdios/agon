@@ -791,11 +791,11 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Do: offer the window sizes from the display's own modes (SDL's fullscreen display modes, plus the desktop size) instead of the fixed list in `settings_tabs.window_size`, which stays as the fallback when the system reports none.
   - Done when: the Video tab lists the display's sizes, including an ultrawide desktop's own size; the human checks it on their screen.
 
----
-
-Container images, module downloading, replays, voice chat, bots, anti-cheat and more are in `ROADMAP.md`.
-
 - [ ] **10.11 Selectable text and clipboard**
   - Files: `src/ui/`, `src/client/`, `src/platform/`.
   - Do: UI text can be selected with the mouse and keyboard, and copy and paste work natively through the system clipboard everywhere text appears or is typed: the console and its log, text fields, and menus. Keep the clipboard behind `platform`.
   - Done when: a console line can be selected, copied, and pasted into another program, and text copied elsewhere pastes into the console and text fields, on Linux and Windows.
+
+---
+
+Container images, module downloading, replays, voice chat, bots, anti-cheat and more are in `ROADMAP.md`.
