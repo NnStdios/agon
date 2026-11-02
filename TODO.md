@@ -620,7 +620,7 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
   - Do: copy each source's simulation outputs on the simulation thread and pass them to the audio thread through our own lock-free handoff. `iplSourceGetOutputs` reads direct and pathing results with no synchronization. Never run `iplSceneCommit` or `iplSimulatorCommit` while a simulation runs.
   - Done when: a sound behind concrete, wood of two thicknesses, and a gap in a wall each sound different, partly covered sounds fade smoothly, and movers occlude.
 
-- [ ] **8B.5 Baked reflections and pathing** `PLAN FIRST`
+- [x] **8B.5 Baked reflections and pathing** `PLAN FIRST`
   - Files: `tools/assetc/`, `build.zig`, `src/core/`, `src/audio/`, `doc/ARCHITECTURE.md`.
   - Do: `SteamAudioSimulation` creates its simulators and slot sources with `IPL_SIMULATIONFLAGS_DIRECT` alone; add the reflection and pathing flags there.
   - Do: an `assetc` stage that places probes and bakes reflections and pathing per map, in a versioned file a map loads beside `.agmap`. Baking is optional: a map without it plays with occlusion alone, and another tool could write the same format.
@@ -636,13 +636,13 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
   - Do: a sound flips instantly from front to back when the listener walks through it, as `SteamAudioVoice` always passes `spatialBlend = 1` and a unit direction. Blend from spatialized to centred over a named radius around the sound, in the binaural and the panned path alike, so there is a middle ground.
   - Done when: a test sweeps a listener through a sound at small steps and the ear signals change smoothly with no jump; the human walks through `audio_play_here assets/dev/test_noise` and it passes smoothly.
 
-- [ ] **8B.7 Reverb from covered sounds**
+- [x] **8B.7 Reverb from covered sounds**
   - Files: `src/audio/SteamAudioVoice.zig`, `doc/ARCHITECTURE.md`.
   - Do: `process` fills `send` from `filtered`, after occlusion and transmission, so a fully covered sound with no path feeds the reverb nothing. Decide with the human how much a covered sound feeds the room the listener stands in, as a share of the sound before cover, and whether the reverb stays the listener's room only (see "The sound's own room" in `ROADMAP.md`).
   - Decided with the human: a fully covered sound feeds 25% of itself (`audio_reverb_covered_share`) with its highs cut, and the reverb stays the listener's room only.
   - Done when: a test shows a fully covered sound still reaches the send at the agreed level; the human hears a sound behind a wall stay present while walking along that wall.
 
-- [ ] **8B.8 Paths that hold up at close range** `PLAN FIRST`
+- [x] **8B.8 Paths that hold up at close range** `PLAN FIRST`
   - Files: `src/audio/SteamAudioPaths.zig`, `src/audio/SteamAudioSimulation.zig`, `src/audio/SteamAudioProbes.zig`, `tools/assetc/acoustics_bake.zig`, `doc/ARCHITECTURE.md`.
   - Known: the 8B.5 tests each checked one spot, which hid all of this. A silent sweep on the `two_rooms` test map (sound at (4, 1.5, -3), doorway at X = 0, Z 2 to 4, listener walking away from the wall) gave: at X = -0.05 the direction is (1, 0, 0), straight through the wall, where the doorway is at +Z; at Z = 0 it even points -Z, away from the doorway; the gain grows towards the wall, 0.88 at X = -0.05 against 0.46 at X = -2; and the direction jumps from (0.81, 0, 0.58) to (0, 0, 1) between X = -1 and X = -1.5. So near a wall a path takes a shortcut through it, probably from a listener or source matched to a probe on the other side, or probes seeing each other past a wall's end (`visibility_radius` 1 m), and changing probe changes the answer in a step.
   - Known: the human's second report on `test_level`, sound spawned at the spawnpoint with `audio_play_here`: standing at (-10.10, 0, -8.86) in the gap between the two walls, facing the sound, it cannot be heard at all (also see 8B.7). Stepping left it comes only from the left and stepping right only from the right, with nothing leaking through the open gap between. A gap that a person can stand in must carry sound, heard from the gap.
