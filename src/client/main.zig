@@ -220,7 +220,8 @@ pub fn main(init: std.process.Init) u8 {
     console.mirror = &stdout.interface;
 
     commands.execute("exec " ++ default_config_path, console.writer());
-    if (saved_config != null) commands.execute("exec " ++ user_config.exec_path, console.writer());
+    bindings.markDefaults() catch return outOfMemory();
+    if (saved_config) |text| user_config.apply(text, &commands, console.writer());
     if (vfs.exists("/" ++ autoexec_path)) commands.execute("exec " ++ autoexec_path, console.writer());
 
     logStartup(start, window_created, first_frame, std.Io.Timestamp.now(io, .awake));

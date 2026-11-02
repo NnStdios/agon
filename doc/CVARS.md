@@ -193,7 +193,7 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `exec <file>` | Run every line of a file as console input |
 | `bind <key> [command]` | Bind a key to a command, or show its binding |
 | `unbind <key>` | Remove a key's binding |
-| `unbind_all` | Remove every key's binding; the saved `config.cfg` starts with it |
+| `unbind_all` | Remove every key's binding |
 | `clear` | Empty the console's scrollback |
 | `quit` | Dedicated server: disconnect every player and stop |
 | `connect <address>` | Client: leave the current game and join the server at `127.0.0.1`, `[::1]`, or a host name, each with `:port` if it is not 27015 |
@@ -213,4 +213,4 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `+crouch` | Crouch while held; one wheel notch is a crouch tap |
 | `+walk` | Walk slowly and quietly while held |
 
-Default binds are in `default.cfg`. The settings screen saves changed cvars and every bind to `config.cfg` in the user data folder, run after `default.cfg` at startup.
+Default binds are in `default.cfg`. The settings screen saves the cvars and binds changed from their defaults to `config.cfg` in the user data folder, run after `default.cfg` at startup, so a new default bind reaches every player.

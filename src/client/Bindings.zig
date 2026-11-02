@@ -17,6 +17,8 @@ pub const Error = error{ LineTooLong, OutOfMemory };
 
 gpa: std.mem.Allocator,
 lines: std.EnumArray(Key, ?[]u8) = .initFill(null),
+/// The table `markDefaults` saw, which `save` writes only the changes from.
+defaults: std.EnumArray(Key, ?[]u8) = .initFill(null),
 
 /// Starts with every key unbound.
 pub fn init(gpa: std.mem.Allocator) Bindings {
@@ -26,6 +28,18 @@ pub fn init(gpa: std.mem.Allocator) Bindings {
 /// Frees every bound line.
 pub fn deinit(self: *Bindings) void {
     for (&self.lines.values) |line| if (line) |owned| self.gpa.free(owned);
+    for (&self.defaults.values) |line| if (line) |owned| self.gpa.free(owned);
+}
+
+/// Takes the table as it is now as the defaults, once they have run and
+/// before the player's own binds do.
+pub fn markDefaults(self: *Bindings) std.mem.Allocator.Error!void {
+    for (std.enums.values(Key)) |key| {
+        if (self.defaults.get(key)) |owned| self.gpa.free(owned);
+        self.defaults.set(key, null);
+        const line = self.get(key) orelse continue;
+        self.defaults.set(key, try self.gpa.dupe(u8, line));
+    }
 }
 
 /// Binds `key` to a console line, replacing any earlier binding.
@@ -67,12 +81,17 @@ pub fn registerCommands(self: *Bindings, commands: *CommandRegistry) CommandRegi
     try commands.register(.{ .name = "unbind_all", .description = "remove every key's binding", .handler = cmdUnbindAll, .ctx = self });
 }
 
-/// Writes console lines that rebuild exactly this table when run:
-/// `unbind_all`, then a `bind` line per bound key.
+/// Writes console lines that rebuild this table when run after the defaults:
+/// only the keys that differ, so a bind added to the defaults later still
+/// reaches players.
 pub fn save(self: *const Bindings, w: *std.Io.Writer) std.Io.Writer.Error!void {
-    try w.writeAll("unbind_all\n");
     for (std.enums.values(Key)) |key| {
-        const line = self.get(key) orelse continue;
+        const default = self.defaults.get(key);
+        const line = self.get(key) orelse {
+            if (default != null) try w.print("unbind {t}\n", .{key});
+            continue;
+        };
+        if (default) |same| if (std.mem.eql(u8, same, line)) continue;
         try w.print("bind {t} ", .{key});
         try core.config_file.writeValue(w, .{ .string = line });
         try w.writeByte('\n');
@@ -276,7 +295,7 @@ test "Bindings fire once per wheel notch" {
     try std.testing.expectEqual(Probe{ .pressed = 2, .released = 2, .fired = 3 }, probe);
 }
 
-test "saved binds rebuild the same table over different binds, quotes and all" {
+test "saved binds rebuild the same table over the defaults, quotes and all" {
     const gpa = std.testing.allocator;
     var cvars = core.CvarRegistry.init(gpa);
     defer cvars.deinit();
@@ -285,6 +304,11 @@ test "saved binds rebuild the same table over different binds, quotes and all" {
     var saved = Bindings.init(gpa);
     defer saved.deinit();
     try saved.set(.w, "+move_forward");
+    try saved.set(.s, "+move_back");
+    try saved.set(.a, "+move_left");
+    try saved.markDefaults();
+    saved.clear(.s);
+    try saved.set(.a, "+move_right");
     try saved.set(.mouse1, "say \"hi\\ there\"  # not a comment");
     var text = std.Io.Writer.Allocating.init(gpa);
     defer text.deinit();
@@ -293,7 +317,9 @@ test "saved binds rebuild the same table over different binds, quotes and all" {
     var loaded = Bindings.init(gpa);
     defer loaded.deinit();
     try loaded.registerCommands(&commands);
+    try loaded.set(.w, "+move_forward");
     try loaded.set(.s, "+move_back");
+    try loaded.set(.a, "+move_left");
     var output = std.Io.Writer.Allocating.init(gpa);
     defer output.deinit();
     var lines = std.mem.splitScalar(u8, text.written(), '\n');
@@ -307,4 +333,33 @@ test "saved binds rebuild the same table over different binds, quotes and all" {
         };
         try std.testing.expectEqualStrings(want, loaded.get(key).?);
     }
+}
+
+test "a bind added to the defaults reaches a table saved before it existed" {
+    const gpa = std.testing.allocator;
+    var cvars = core.CvarRegistry.init(gpa);
+    defer cvars.deinit();
+    var commands = CommandRegistry.init(gpa, &cvars);
+    defer commands.deinit();
+    var saved = Bindings.init(gpa);
+    defer saved.deinit();
+    try saved.set(.w, "+move_forward");
+    try saved.markDefaults();
+    try saved.set(.q, "+move_back");
+    var text = std.Io.Writer.Allocating.init(gpa);
+    defer text.deinit();
+    try saved.save(&text.writer);
+    try std.testing.expect(std.mem.indexOf(u8, text.written(), "bind w") == null);
+
+    var loaded = Bindings.init(gpa);
+    defer loaded.deinit();
+    try loaded.registerCommands(&commands);
+    try loaded.set(.w, "+move_forward");
+    try loaded.set(.mouse1, "+attack");
+    var discard: std.Io.Writer.Discarding = .init(&.{});
+    var lines = std.mem.splitScalar(u8, text.written(), '\n');
+    while (lines.next()) |line| commands.execute(line, &discard.writer);
+
+    try std.testing.expectEqualStrings("+attack", loaded.get(.mouse1).?);
+    try std.testing.expectEqualStrings("+move_back", loaded.get(.q).?);
 }

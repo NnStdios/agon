@@ -1,7 +1,7 @@
 //! The player's saved settings: `config.cfg` in the user data folder,
-//! holding the cvars changed from their defaults and every key binding as
-//! console lines, run after `default.cfg` at startup. The first line is a
-//! comment carrying the format version, so the file still runs with `exec`.
+//! holding the cvars and key bindings changed from their defaults as console
+//! lines, run after `default.cfg` at startup. The first line is a comment
+//! carrying the format version, so the file still runs with `exec`.
 
 const std = @import("std");
 const core = @import("core");
@@ -18,12 +18,17 @@ const vfs_path = "/" ++ exec_path;
 
 /// Version of the `config.cfg` format; bump it when a saved line would be
 /// read differently, and teach `read` to accept or convert the old one.
-pub const version: u32 = 1;
+pub const version: u32 = 2;
+
+/// The version that listed every bind after an `unbind_all`, which took away
+/// any bind added to `default.cfg` since. `read` blanks that line.
+const version_all_binds: u32 = 1;
+const all_binds_line = "\nunbind_all\n";
 
 const version_prefix = "# agon config version ";
 
 const header = version_prefix ++ std.fmt.comptimePrint("{d}", .{version}) ++ "\n" ++
-    \\# Agon settings: the cvars changed from their defaults, and every key binding.
+    \\# Agon settings: the cvars and key bindings changed from their defaults.
     \\# Rewritten when the settings screen closes and on quit; put your own lines in autoexec.cfg.
     \\
 ;
@@ -55,9 +60,9 @@ pub fn save(vfs: *core.Vfs, cvars: *const core.CvarRegistry, bindings: *const Bi
     try vfs.write(vfs_path, .{ .ctx = &saved, .write = Saved.write });
 }
 
-/// The saved settings' text, or null when there are none yet or their
-/// version is not `version` (logged; the next save replaces the file). The
-/// caller frees it with `gpa`.
+/// The saved settings' text, converted to run as this version, or null when
+/// there are none yet or their version is unknown (logged; the next save
+/// replaces the file). The caller frees it with `gpa`.
 pub fn read(vfs: *core.Vfs, gpa: std.mem.Allocator) ?[]u8 {
     const text = vfs.read(vfs_path, gpa) orelse return null;
     const found = fileVersion(text) orelse {
@@ -65,12 +70,20 @@ pub fn read(vfs: *core.Vfs, gpa: std.mem.Allocator) ?[]u8 {
         gpa.free(text);
         return null;
     };
-    if (found != version) {
+    if (found == version_all_binds) {
+        if (std.mem.indexOf(u8, text, all_binds_line)) |start| @memset(text[start + 1 ..][0 .. all_binds_line.len - 2], ' ');
+    } else if (found != version) {
         core.log.warn(.client, "{s} is version {d}, this build reads {d}, ignoring it", .{ exec_path, found, version });
         gpa.free(text);
         return null;
     }
     return text;
+}
+
+/// Runs the text `read` returned, after the defaults.
+pub fn apply(text: []const u8, commands: *core.CommandRegistry, out: *std.Io.Writer) void {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| commands.execute(line, out);
 }
 
 /// The version on the first line of `text`, or null when that line is not a version line.
@@ -103,6 +116,7 @@ const TestClient = struct {
         try client.bindings.registerCommands(&client.commands);
         try client.bindings.set(.w, "+move_forward");
         try client.bindings.set(.space, "+jump");
+        try client.bindings.markDefaults();
     }
 
     fn deinit(client: *TestClient) void {
@@ -133,8 +147,7 @@ test "saved settings restore every changed cvar and bind, and leave defaults out
     defer after.deinit();
     var output = std.Io.Writer.Allocating.init(gpa);
     defer output.deinit();
-    var lines = std.mem.splitScalar(u8, text.written(), '\n');
-    while (lines.next()) |line| after.commands.execute(line, &output.writer);
+    apply(text.written(), &after.commands, &output.writer);
     try std.testing.expect(std.mem.indexOf(u8, output.written(), "error") == null);
 
     for (before.cvars.list(), after.cvars.list()) |want, got| {
@@ -164,13 +177,15 @@ test "saving through the VFS writes config.cfg into the user mount" {
     try client.init(gpa);
     defer client.deinit();
     try client.cvars.set("window_mode", .{ .integer = 1 });
+    try client.bindings.set(.q, "+move_forward");
     try save(&vfs, &client.cvars, &client.bindings);
 
     const text = read(&vfs, gpa) orelse return error.TestUnexpectedResult;
     defer gpa.free(text);
     try std.testing.expect(std.mem.startsWith(u8, text, header));
     try std.testing.expect(std.mem.indexOf(u8, text, "\nwindow_mode 1") != null);
-    try std.testing.expect(std.mem.indexOf(u8, text, "\nbind w \"+move_forward\"\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\nbind q \"+move_forward\"\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "bind w") == null);
 }
 
 test "the version line is read back, and anything else on the first line is no version" {
@@ -179,6 +194,30 @@ test "the version line is read back, and anything else on the first line is no v
     try std.testing.expectEqual(@as(?u32, null), fileVersion("bind w x\n# agon config version 1\n"));
     try std.testing.expectEqual(@as(?u32, null), fileVersion("# agon config version x1\n"));
     try std.testing.expectEqual(@as(?u32, null), fileVersion(""));
+}
+
+test "a version 1 file keeps its settings and no longer takes away default binds" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var user_dir = core.Vfs.DirSource{ .io = io, .dir = tmp.dir, .writable = true };
+    var vfs = core.Vfs.init(gpa);
+    defer vfs.deinit();
+    try vfs.mount(mount_point, user_dir.source());
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.cfg", .data = "# agon config version 1\nwindow_mode 1\nunbind_all\nbind q \"+move_forward\"\n" });
+    var client: TestClient = undefined;
+    try client.init(gpa);
+    defer client.deinit();
+
+    const text = read(&vfs, gpa) orelse return error.TestUnexpectedResult;
+    defer gpa.free(text);
+    var discard: std.Io.Writer.Discarding = .init(&.{});
+    apply(text, &client.commands, &discard.writer);
+
+    try std.testing.expectEqualStrings("+jump", client.bindings.get(.space).?);
+    try std.testing.expectEqualStrings("+move_forward", client.bindings.get(.q).?);
+    try std.testing.expectEqual(1, client.cvars.get("window_mode").?.value.integer);
 }
 
 test "settings with another version or none are not loaded" {
@@ -191,7 +230,7 @@ test "settings with another version or none are not loaded" {
     defer vfs.deinit();
     try vfs.mount(mount_point, user_dir.source());
 
-    try tmp.dir.writeFile(io, .{ .sub_path = "config.cfg", .data = "# agon config version 2\nwindow_mode 1\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.cfg", .data = "# agon config version 3\nwindow_mode 1\n" });
     try std.testing.expectEqual(@as(?[]u8, null), read(&vfs, gpa));
     try tmp.dir.writeFile(io, .{ .sub_path = "config.cfg", .data = "window_mode 1\n" });
     try std.testing.expectEqual(@as(?[]u8, null), read(&vfs, gpa));

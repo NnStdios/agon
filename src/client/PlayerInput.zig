@@ -105,6 +105,9 @@ fn cmdRelease(_: *CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _: *
 }
 
 const testing = std.testing;
+const platform = @import("platform");
+const Bindings = @import("Bindings.zig");
+const Key = platform.InputEvent.Key;
 
 const TestSetup = struct {
     cvars: core.CvarRegistry,
@@ -127,6 +130,36 @@ const TestSetup = struct {
         setup.commands.execute(line, &setup.discard.writer);
     }
 };
+
+test "the keys default.cfg binds reach the command, for attack and every weapon" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    var bindings = Bindings.init(testing.allocator);
+    defer bindings.deinit();
+    try bindings.registerCommands(&setup.commands);
+    const config = try std.Io.Dir.cwd().readFileAlloc(testing.io, "default.cfg", testing.allocator, .limited(1 << 16));
+    defer testing.allocator.free(config);
+    var lines = std.mem.splitScalar(u8, config, '\n');
+    while (lines.next()) |line| setup.run(line);
+
+    const Pressed = struct { key: Key, buttons: InputCommand.Buttons };
+    const pressed = [_]Pressed{
+        .{ .key = .mouse1, .buttons = .{ .attack = true } },
+        .{ .key = .r, .buttons = .{ .reload = true } },
+        .{ .key = .e, .buttons = .{ .use = true } },
+        .{ .key = .@"1", .buttons = .{ .weapon_1 = true } },
+        .{ .key = .@"2", .buttons = .{ .weapon_2 = true } },
+        .{ .key = .@"3", .buttons = .{ .weapon_3 = true } },
+    };
+    for (pressed) |entry| {
+        var event: platform.InputEvent = .{ .time_ns = 0, .kind = .{ .key = .{ .key = entry.key, .down = true, .repeat = false } } };
+        bindings.handle(event, &setup.commands, &setup.discard.writer);
+        try testing.expectEqual(entry.buttons, setup.input.takeCommand(0, 0).buttons);
+        event.kind.key.down = false;
+        bindings.handle(event, &setup.commands, &setup.discard.writer);
+    }
+}
 
 test "opposite movement buttons cancel and one alone gives a full axis" {
     var setup: TestSetup = undefined;
