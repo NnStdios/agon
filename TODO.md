@@ -629,7 +629,7 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
   - Do: listen for the sharp step when walking from one wall material to the next behind `test_level`'s acoustic wall. Transmission comes from one ray, so it jumps at the boundary and only `cover_time_constant` softens it; if reflections do not hide it, blend several rays or lengthen the fade.
   - Do: check `audio_stats` on headphones and speakers with sounds behind the acoustic wall: 0 late blocks, and the occlusion line near the 0.47 ms a run measured offline. 8B.4 was accepted by ear without these numbers, as console text cannot be copied yet.
   - Done when: `maps/test_level.glb` bakes in the normal build at a reasonable time, a sound behind a corner is heard from the doorway, and rooms of different sizes and materials sound different, within budget at a full server's worth of sounds.
-  - Failed the human's listening test: do 8B.6 to 8B.8 first, then tick this step once its "Done when" holds by ear.
+  - Accepted by the human with 8B.6 to 8B.8; see the note on 8B.8.
 
 - [x] **8B.6 Passing through a sound**
   - Files: `src/audio/SteamAudioVoice.zig`, `src/audio/Spatializer.zig`.
@@ -651,6 +651,7 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
   - Do: decide what to do about nearest HRTF on ordinary voices: walking 1 cm under a sound 2 m overhead changes an ear by up to 29% when it switches to the next HRTF, against 2.1% with bilinear, which costs about 4 times as much. Direction changes from paths will hit the same steps.
   - Do: review `source_radius` (1 m with 16 samples), `heardNow` and `steer` as one design, including how much a sound should be heard when the wall between is thin or the corner is close, against what the human reported.
   - Decided with the human: baked probe paths are gone. `Routes` searches `CornerGraph` live, and a voice plays the straight path plus up to two ways round at once. Nearest HRTF stays on ordinary voices and bilinear on critical ones, for every way of the voice. `source_radius` stays 1 m.
+  - Accepted by the human on 2026-11-02 as good enough for now, not as fit for competitive play: far better than before and no part of the map is silent, but it does not sound natural and sharp transitions remain. No more work on it in this phase; see "A better sound system" in `ROADMAP.md`.
   - Done when: sweep tests in `two_rooms` and on `test_level` walk a listener along and away from walls, past corners and through doorways, and assert at every step that the direction points at the opening and never through a wall, that gain falls with path length, and that neither jumps between steps; the human walks round the test wall with `audio_play_here assets/dev/test_noise` and calls it fit for competitive play.
 
 ---

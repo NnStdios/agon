@@ -204,8 +204,9 @@ Dump new ideas here. When one grows, give it its own section above.
 
 ## 16. Audio extras
 
-Beyond TODO Phase 8B, which covers the mix layer, HRTF, acoustic materials, occlusion, and baked reflections and pathing.
+Beyond TODO Phase 8B, which covers the mix layer, HRTF, acoustic materials, occlusion, baked reflections, and live paths round corners.
 
+- **A better sound system:** the human's verdict on Phase 8B (2026-11-02): acceptable for now, but not natural, with sharp transitions left, and not up to the rest of the engine. Expect to replace it rather than polish it, so spend little on it until then. `audio` already sits behind a small interface, so game code and modules should not need to change.
 - **Top-notch sound is the bar:** if it does not sound great, it needs work. These are the known limits to beat, each measured against listening rather than numbers.
 - **Accurate walls:** transmission follows one ray and uses each triangle's thickness measured at its centre, so slanted walls and uneven solids are approximate, and a sound jumps between materials at their boundary. Replace that with the real path through each solid, across many rays, through our own tracer behind `IPL_SCENETYPE_CUSTOM` or the fork, which would also stop Steam Audio counting closed walls three times.
 - **The sound's own room:** the shared reverb from 8B.5 is the room around the listener, so a shot in a far hall takes on the ring of the room you stand in, not the hall's. The source's probe knows the hall's decay times through `iplProbeBatchGetReverb`; a few grouped parametric reverbs could add it without an effect per voice. It needs the probe matching 8B.8 fixes first, as it reads the source's probe.
