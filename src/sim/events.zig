@@ -12,6 +12,17 @@ pub const Event = union(enum) {
     player_left: struct { player: PlayerId },
     /// A player stopped a mover, whose index in the map is `mover`, moving.
     mover_blocked: struct { mover: u16, player: PlayerId },
+    /// A player's weapon went off.
+    player_fired: struct { player: PlayerId },
+    /// A shot from `attacker` hit `victim` for `damage`, already scaled for
+    /// a shot to the `head`.
+    player_shot: struct { attacker: PlayerId, victim: PlayerId, damage: i32, head: bool },
+    /// A shot from `player` hit the mover at index `mover`.
+    mover_shot: struct { mover: u16, player: PlayerId, damage: i32 },
+    /// A player died; `killer` is a slot, or -1 for none.
+    player_died: struct { player: PlayerId, killer: i32 },
+    /// A dead player came back at a spawn point.
+    player_spawned: struct { player: PlayerId },
 };
 
 /// An event and the tick it happened before or during: the `World.tick_count`

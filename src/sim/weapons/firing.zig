@@ -1,0 +1,216 @@
+//! A tick of a player's weapons: firing, reloading, and switching. Pure, so
+//! client prediction can re-run it. This is the engine's built-in weapon
+//! system; rules beyond its numbers belong to modules, through hit events.
+
+const std = @import("std");
+const Vec3 = @import("core").math.Vec3;
+const InputCommand = @import("../InputCommand.zig").InputCommand;
+const MovementParams = @import("../MovementParams.zig");
+const definition_file = @import("WeaponDefinition.zig");
+const WeaponDefinition = definition_file.WeaponDefinition;
+const WeaponSet = @import("WeaponSet.zig");
+const WeaponState = @import("WeaponState.zig").WeaponState;
+
+/// Share of the hitbox's height, from the top, that counts as the head.
+pub const head_height_share: f32 = 0.2;
+
+/// `state` one tick later under `cmd`. Timers run first, so a shot is free on
+/// the tick its cooldown ends.
+pub fn step(state: *WeaponState, cmd: InputCommand, set: *const WeaponSet, tick_seconds: f32) void {
+    state.cooldown_ticks_left -|= 1;
+    state.action_ticks_left -|= 1;
+    const trigger_was_down = state.trigger_down;
+    state.trigger_down = cmd.buttons.attack;
+    if (selectedSlot(cmd)) |slot| if (slot != state.held) switchTo(state, slot, set, tick_seconds);
+
+    const definition = set.get(state.inHand().weapon -% 1) orelse return;
+    const stats = definition.stats;
+    state.recoil_degrees = @max(0, state.recoil_degrees - stats.recoil_recovery_degrees_per_second * tick_seconds);
+    if (state.reloading and state.action_ticks_left == 0) finishReload(state.inHand(), stats.magazine, &state.reloading);
+    if (state.action_ticks_left > 0) return;
+
+    const held = state.inHand();
+    const empty = held.magazine == 0 and stats.magazine > 0;
+    if ((cmd.buttons.reload or empty) and held.magazine < stats.magazine and held.reserve > 0) {
+        state.reloading = true;
+        state.action_ticks_left = MovementParams.ticks(stats.reload_seconds, tick_seconds);
+        return;
+    }
+    if (!cmd.buttons.attack or empty or state.cooldown_ticks_left > 0) return;
+    if (stats.trigger == .single and trigger_was_down) return;
+    if (stats.magazine > 0) held.magazine -= 1;
+    state.shots_fired +%= 1;
+    state.cooldown_ticks_left = MovementParams.ticks(stats.fire_interval_seconds, tick_seconds);
+    state.recoil_degrees = @min(stats.recoil_max_degrees, state.recoil_degrees + stats.recoil_per_shot_degrees);
+}
+
+/// Puts a full `definition` at `index` in `state`, into its slot, and draws
+/// it when nothing is in hand.
+pub fn give(state: *WeaponState, index: u8, definition: *const WeaponDefinition) void {
+    const slot: u8 = @intCast(definition.stats.slot);
+    state.carried(slot).* = .{
+        .weapon = index + 1,
+        .magazine = @intCast(definition.stats.magazine),
+        .reserve = @intCast(definition.stats.reserve),
+    };
+    if (state.inHand().weapon == 0) state.held = slot;
+}
+
+fn selectedSlot(cmd: InputCommand) ?u8 {
+    if (cmd.buttons.weapon_1) return 0;
+    if (cmd.buttons.weapon_2) return 1;
+    if (cmd.buttons.weapon_3) return 2;
+    return null;
+}
+
+fn switchTo(state: *WeaponState, slot: u8, set: *const WeaponSet, tick_seconds: f32) void {
+    const definition = set.get(state.carried(slot).weapon -% 1) orelse return;
+    state.held = slot;
+    state.reloading = false;
+    state.action_ticks_left = MovementParams.ticks(definition.stats.deploy_seconds, tick_seconds);
+}
+
+fn finishReload(held: anytype, magazine_size: u32, reloading: *bool) void {
+    const taken = @min(held.reserve, @as(u16, @intCast(magazine_size)) - held.magazine);
+    held.magazine += taken;
+    held.reserve -= taken;
+    reloading.* = false;
+}
+
+/// Half-angle of the shot cone, deg, for a player at `speed_share` of full
+/// ground speed.
+pub fn spreadDegrees(stats: WeaponDefinition.Stats, speed_share: f32, airborne: bool) f32 {
+    const moving = stats.spread_moving_degrees * std.math.clamp(speed_share, 0, 1);
+    return stats.spread_degrees + moving + if (airborne) stats.spread_airborne_degrees else 0;
+}
+
+/// Where a shot goes: the view from `cmd`, kicked up by `recoil_degrees` and
+/// scattered within `spread` degrees. `seed` picks the scatter, so a shot
+/// lands the same on every machine that knows it.
+pub fn shotDirection(cmd: InputCommand, recoil_degrees: f32, spread: f32, seed: u64) Vec3 {
+    var kicked = cmd;
+    const units_per_degree = 65536.0 / 360.0;
+    kicked.pitch = @intCast(std.math.clamp(@as(i32, cmd.pitch) + @as(i32, @intFromFloat(recoil_degrees * units_per_degree)), -16384, 16384));
+    const forward = kicked.viewDirection();
+    const right = Vec3.cross(.{ .x = 0, .y = 1, .z = 0 }, forward).normalized();
+    const up = Vec3.cross(forward, right);
+    var mixer: std.Random.SplitMix64 = .init(seed);
+    const radius = @tan(std.math.degreesToRadians(spread)) * @sqrt(unitFloat(mixer.next()));
+    const angle = unitFloat(mixer.next()) * std.math.tau;
+    return forward.add(right.scale(@cos(angle) * radius)).add(up.scale(@sin(angle) * radius)).normalized();
+}
+
+fn unitFloat(bits: u64) f32 {
+    return @as(f32, @floatFromInt(bits >> 40)) / (1 << 24);
+}
+
+const testing = std.testing;
+const test_tick_seconds: f32 = 1.0 / 128.0;
+
+const test_set: WeaponSet = blk: {
+    var set: WeaponSet = .{ .count = 2 };
+    set.definitions[0] = named("rifle", .{ .slot = 0, .trigger = .automatic, .fire_interval_seconds = 0.1, .magazine = 3, .reserve = 4, .reload_seconds = 1, .deploy_seconds = 0.5 });
+    set.definitions[1] = named("pistol", .{ .slot = 1, .trigger = .single, .fire_interval_seconds = 0.1, .magazine = 12, .reserve = 0, .deploy_seconds = 0.5 });
+    break :blk set;
+};
+
+fn named(comptime name: []const u8, stats: WeaponDefinition.Stats) WeaponDefinition {
+    var definition: WeaponDefinition = .{ .stats = stats };
+    @memcpy(definition.name[0..name.len], name);
+    return definition;
+}
+
+fn armed() WeaponState {
+    var state: WeaponState = .{};
+    give(&state, 0, &test_set.definitions[0]);
+    give(&state, 1, &test_set.definitions[1]);
+    return state;
+}
+
+fn run(state: *WeaponState, cmd: InputCommand, ticks: u32) void {
+    for (0..ticks) |_| step(state, cmd, &test_set, test_tick_seconds);
+}
+
+test "holding attack fires at the weapon's rate and no faster" {
+    var state = armed();
+    run(&state, .{ .buttons = .{ .attack = true } }, 26);
+    try testing.expectEqual(2, state.shots_fired);
+    run(&state, .{ .buttons = .{ .attack = true } }, 1);
+    try testing.expectEqual(3, state.shots_fired);
+    try testing.expectEqual(0, state.first.magazine);
+}
+
+test "a single-shot weapon needs a release between shots" {
+    var state = armed();
+    state.held = 1;
+    run(&state, .{ .buttons = .{ .attack = true } }, 100);
+    try testing.expectEqual(1, state.shots_fired);
+    run(&state, .{}, 1);
+    run(&state, .{ .buttons = .{ .attack = true } }, 1);
+    try testing.expectEqual(2, state.shots_fired);
+}
+
+test "an empty magazine reloads by itself, taking only what the reserve holds" {
+    var state = armed();
+    state.first.reserve = 2;
+    run(&state, .{ .buttons = .{ .attack = true } }, 40);
+    try testing.expectEqual(3, state.shots_fired);
+    try testing.expect(state.reloading);
+    run(&state, .{}, 128);
+    try testing.expect(!state.reloading);
+    try testing.expectEqual(2, state.first.magazine);
+    try testing.expectEqual(0, state.first.reserve);
+}
+
+test "a weapon cannot fire until the reload ends" {
+    var state = armed();
+    state.first.magazine = 1;
+    run(&state, .{ .buttons = .{ .reload = true } }, 1);
+    try testing.expect(state.reloading);
+    run(&state, .{ .buttons = .{ .attack = true } }, 100);
+    try testing.expectEqual(0, state.shots_fired);
+    run(&state, .{ .buttons = .{ .attack = true } }, 40);
+    try testing.expectEqual(1, state.shots_fired);
+}
+
+test "switching cancels a reload and waits out the draw" {
+    var state = armed();
+    state.first.magazine = 1;
+    run(&state, .{ .buttons = .{ .reload = true } }, 10);
+    run(&state, .{ .buttons = .{ .weapon_2 = true } }, 1);
+    try testing.expectEqual(1, state.held);
+    try testing.expect(!state.reloading);
+    try testing.expectEqual(1, state.first.magazine);
+    run(&state, .{ .buttons = .{ .attack = true } }, 60);
+    try testing.expectEqual(0, state.shots_fired);
+    run(&state, .{}, 8);
+    run(&state, .{ .buttons = .{ .attack = true } }, 1);
+    try testing.expectEqual(1, state.shots_fired);
+}
+
+test "selecting an empty slot changes nothing" {
+    var state = armed();
+    run(&state, .{ .buttons = .{ .weapon_3 = true } }, 1);
+    try testing.expectEqual(0, state.held);
+}
+
+test "a weapon's magazine of zero never runs out" {
+    var set = test_set;
+    set.definitions[0].stats.magazine = 0;
+    var state: WeaponState = .{};
+    give(&state, 0, &set.definitions[0]);
+    for (0..200) |_| step(&state, .{ .buttons = .{ .attack = true } }, &set, test_tick_seconds);
+    try testing.expectEqual(16, state.shots_fired);
+}
+
+test "the same seed scatters a shot the same way, inside its cone" {
+    const cmd: InputCommand = .{ .yaw = 1000, .pitch = 500 };
+    const view = cmd.viewDirection();
+    const cone_cos = @cos(std.math.degreesToRadians(@as(f32, 2)));
+    for (0..200) |seed| {
+        const direction = shotDirection(cmd, 0, 2, seed);
+        try testing.expectEqual(direction, shotDirection(cmd, 0, 2, seed));
+        try testing.expect(direction.dot(view) >= cone_cos - 0.0001);
+    }
+    try testing.expect(shotDirection(cmd, 3, 0, 0).y > view.y);
+}

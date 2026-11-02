@@ -67,6 +67,10 @@ pub fn record(history: *HitboxHistory, world: *World) void {
             continue;
         }).entity;
         const state = world.ecs.get(entity, .player_state).?; // `World.addPlayer` always adds it
+        if (state.dead) {
+            slot.* = null;
+            continue;
+        }
         const box = crouch.box(&world.movement, state.crouch_amount);
         const center = state.position.add(box.center);
         slot.* = .{ .entity = entity, .min = center.sub(box.half_extents), .max = center.add(box.half_extents) };

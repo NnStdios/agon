@@ -48,6 +48,8 @@ interpolation: ?Interpolation = null,
 /// The server's movement rules, from the welcome and later messages; the
 /// client's own `sv_` cvars never apply to a server's game.
 movement: sim.MovementParams = .{},
+/// The server's weapons, as received.
+weapons: sim.WeaponSet = .{},
 /// Checks and loads the modules the server's welcome names before the game
 /// starts; the session leaves when one is missing or differs. Null joins
 /// without checking.
@@ -197,6 +199,7 @@ pub fn mover(session: *const ServerSession) sim.PlayerMover {
         .collision = session.collision,
         .tick_seconds = session.tickSeconds().?,
         .movers = if (session.movers) |*movers| movers else null,
+        .weapons = &session.weapons,
     };
 }
 
@@ -218,6 +221,10 @@ fn takeMessages(session: *ServerSession) std.mem.Allocator.Error!void {
         const message = server_message.decode(bytes) catch return session.dropServer();
         switch (message) {
             .movement => |params| session.movement = params,
+            .weapon => |weapon| {
+                session.weapons.definitions[weapon.index] = weapon.definition;
+                session.weapons.count = @max(session.weapons.count, weapon.index + 1);
+            },
         }
     }
 }

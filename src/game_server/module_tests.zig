@@ -34,6 +34,79 @@ const lift_script =
     \\end)
 ;
 
+const combat_manifest =
+    \\.{ .manifest_version = 1, .id = "combat", .version = "1.0.0", .engine_api_version = 1, .entry = "main.lua" }
+;
+const combat_weapons =
+    \\.{ .version = 1, .weapons = .{ .{ .name = "gun", .stats = .{ .damage = 60, .head_damage_multiplier = 1, .fire_interval_seconds = 0.01, .spread_degrees = 0, .spread_moving_degrees = 0, .spread_airborne_degrees = 0, .recoil_per_shot_degrees = 0 } } } }
+;
+const combat_script =
+    \\local function equip(player) agon.player_give_weapon(player, "gun") end
+    \\agon.event_subscribe("player_joined", equip)
+    \\agon.event_subscribe("player_spawned", equip)
+    \\agon.event_subscribe("player_shot", function(attacker, victim, damage)
+    \\  if not agon.player_alive(victim) then return end
+    \\  local health = agon.player_health(victim) - damage
+    \\  if health > 0 then return agon.player_set_health(victim, health) end
+    \\  agon.player_kill(victim, attacker)
+    \\  agon.timer_start(1, function() agon.player_respawn(victim) end)
+    \\end)
+;
+
+/// Presses and releases the first client's attack.
+fn shootOnce(game: *TestGame) !void {
+    game.clients[0].input = .{ .buttons = .{ .attack = true } };
+    try game.runTicks(16);
+    game.clients[0].input = .{};
+    try game.runTicks(8);
+}
+
+test "a shot on a client hurts another player through scripts, then kills, and they come back armed" {
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "modules/combat");
+    try tmp.dir.writeFile(io, .{ .sub_path = "modules/combat/module.zon", .data = combat_manifest });
+    try tmp.dir.writeFile(io, .{ .sub_path = "modules/combat/main.lua", .data = combat_script });
+    try tmp.dir.writeFile(io, .{ .sub_path = "modules/combat/weapons.zon", .data = combat_weapons });
+
+    var cvars = core.CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try modules.ServerScripts.registerCvars(&cvars);
+    try cvars.setFromString("sv_modules", "combat");
+
+    var game: TestGame = undefined;
+    try game.init(128, 2, .{});
+    defer game.deinit();
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var scripts: modules.ServerScripts = undefined;
+    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars);
+    defer scripts.deinit();
+    try game.server.useScripts(&scripts);
+    try testing.expectEqual(1, game.server.world.weapons.count);
+    try game.runTicks(64);
+
+    const world = &game.server.world;
+    try testing.expectEqual(1, game.clients[0].session.weapons.count);
+    const victim = game.clients[1].playerId();
+    const start = sim.TestLevel.spawn_position;
+    world.playerState(victim).?.position = start.add(.{ .x = 0, .y = 0, .z = 2 });
+    try game.runTicks(32);
+
+    try shootOnce(&game);
+    try testing.expectEqual(40, world.playerState(victim).?.health);
+    try shootOnce(&game);
+    try testing.expect(world.playerState(victim).?.dead);
+    try shootOnce(&game);
+    try testing.expectEqual(0, world.playerState(victim).?.health);
+
+    try game.runTicks(128);
+    const back = world.playerState(victim).?;
+    try testing.expect(!back.dead);
+    try testing.expectEqual(100, back.health);
+    try testing.expectEqual(1, back.weapon.first.weapon);
+}
+
 test "a module finds a mover by name and sets it going" {
     var tmp = testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();

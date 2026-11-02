@@ -67,6 +67,18 @@ pub const Event = enum {
     /// A player stopped a mover moving; arguments: the mover (`integer`) and
     /// the player's slot (`integer`).
     mover_blocked,
+    /// A player's weapon went off; argument: the slot (`integer`).
+    player_fired,
+    /// A shot hit a player; arguments: the attacker's and the victim's slots
+    /// (`integer`), the damage (`integer`), and whether it hit the head (`boolean`).
+    player_shot,
+    /// A shot hit a mover; arguments: the mover, the shooter's slot, and the
+    /// damage (`integer`).
+    mover_shot,
+    /// A player died; arguments: the slot and the killer's slot, -1 for none (`integer`).
+    player_died,
+    /// A dead player came back at a spawn point; argument: the slot (`integer`).
+    player_spawned,
 };
 
 /// Every way a host function can refuse a call; a runtime raises it as a
@@ -81,6 +93,10 @@ pub const Error = error{
     UnknownCvar,
     UnknownEvent,
     UnknownMover,
+    UnknownPlayer,
+    UnknownWeapon,
+    /// The player is already dead, or already alive.
+    WrongLifeState,
     InvalidTimerDelay,
 };
 
@@ -94,6 +110,9 @@ pub fn errorMessage(err: Error) []const u8 {
         error.UnknownCvar => "no cvar has that name",
         error.UnknownEvent => "no event has that name",
         error.UnknownMover => "the map has no such mover",
+        error.UnknownPlayer => "no player is in that slot",
+        error.UnknownWeapon => "the server has no such weapon",
+        error.WrongLifeState => "the player is already in that state",
         error.InvalidTimerDelay => "the timer delay must be a number of seconds from 0 to a day",
     };
 }
@@ -164,6 +183,48 @@ pub const functions = [_]Function{
         .params = &.{.{ .name = "mover", .type = .integer }},
         .result = .boolean,
         .impl = moverActivate,
+    },
+    .{
+        .name = "player_health",
+        .doc = "The player's health.",
+        .params = &.{.{ .name = "player", .type = .integer }},
+        .result = .integer,
+        .impl = playerHealth,
+    },
+    .{
+        .name = "player_set_health",
+        .doc = "Sets the player's health, shown on their HUD; death is the separate player_kill.",
+        .params = &.{ .{ .name = "player", .type = .integer }, .{ .name = "health", .type = .integer } },
+        .result = null,
+        .impl = playerSetHealth,
+    },
+    .{
+        .name = "player_alive",
+        .doc = "Whether the player is alive.",
+        .params = &.{.{ .name = "player", .type = .integer }},
+        .result = .boolean,
+        .impl = playerAlive,
+    },
+    .{
+        .name = "player_kill",
+        .doc = "Kills a living player and raises player_died; killer is a slot, or -1 for none.",
+        .params = &.{ .{ .name = "player", .type = .integer }, .{ .name = "killer", .type = .integer } },
+        .result = null,
+        .impl = playerKill,
+    },
+    .{
+        .name = "player_respawn",
+        .doc = "Brings a dead player back at the spawn point with full health and raises player_spawned.",
+        .params = &.{.{ .name = "player", .type = .integer }},
+        .result = null,
+        .impl = playerRespawn,
+    },
+    .{
+        .name = "player_give_weapon",
+        .doc = "Puts a full weapon from the server's weapons.zon into the player's slot for it, replacing what was there.",
+        .params = &.{ .{ .name = "player", .type = .integer }, .{ .name = "weapon", .type = .string } },
+        .result = null,
+        .impl = playerGiveWeapon,
     },
     .{
         .name = "mover_break",
@@ -333,6 +394,53 @@ fn moverActivate(host: *Host, caller: Caller, args: []const Value) Error!?Value 
     _ = caller;
     const mover = try moverArgument(host, args[0]);
     return .{ .boolean = mover.movers.activate(mover.index, host.world.tick_count) };
+}
+
+fn playerArgument(host: *Host, value: Value) Error!struct { id: sim.PlayerId, state: *sim.PlayerState } {
+    if (value.integer < 0 or value.integer >= host.world.players.len) return error.UnknownPlayer;
+    const id: sim.PlayerId = @intCast(value.integer);
+    return .{ .id = id, .state = host.world.playerState(id) orelse return error.UnknownPlayer };
+}
+
+fn playerHealth(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    return .{ .integer = (try playerArgument(host, args[0])).state.health };
+}
+
+fn playerSetHealth(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const health = std.math.clamp(args[1].integer, std.math.minInt(i16), std.math.maxInt(i16));
+    (try playerArgument(host, args[0])).state.health = @intCast(health);
+    return null;
+}
+
+fn playerAlive(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    return .{ .boolean = !(try playerArgument(host, args[0])).state.dead };
+}
+
+fn playerKill(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const player = try playerArgument(host, args[0]);
+    if (player.state.dead) return error.WrongLifeState;
+    host.world.kill(player.id, @intCast(std.math.clamp(args[1].integer, -1, std.math.maxInt(i32))));
+    return null;
+}
+
+fn playerRespawn(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const player = try playerArgument(host, args[0]);
+    if (!player.state.dead) return error.WrongLifeState;
+    host.world.respawn(player.id);
+    return null;
+}
+
+fn playerGiveWeapon(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const player = try playerArgument(host, args[0]);
+    const index = host.world.weapons.find(args[1].string) orelse return error.UnknownWeapon;
+    sim.firing.give(&player.state.weapon, index, host.world.weapons.get(index).?);
+    return null;
 }
 
 fn moverBreak(host: *Host, caller: Caller, args: []const Value) Error!?Value {

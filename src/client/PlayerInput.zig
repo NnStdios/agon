@@ -25,6 +25,11 @@ pub const descriptions: std.enums.EnumFieldStruct(Action, []const u8, null) = .{
     .crouch = "crouch",
     .walk = "walk slowly and quietly",
     .use = "use doors and elevators",
+    .attack = "fire",
+    .reload = "reload",
+    .weapon_1 = "draw the first weapon",
+    .weapon_2 = "draw the second weapon",
+    .weapon_3 = "draw the third weapon",
 };
 
 const Button = struct {
@@ -75,7 +80,7 @@ pub fn takeCommand(input: *PlayerInput, yaw: f32, pitch: f32) InputCommand {
         .side = InputCommand.axisFromFloat(input.axis(.move_right, .move_left)),
         .yaw = InputCommand.yawFromRadians(yaw),
         .pitch = InputCommand.pitchFromRadians(pitch),
-        .buttons = .{ .jump = input.isHeld(.jump), .crouch = input.isHeld(.crouch), .walk = input.isHeld(.walk), .use = input.isHeld(.use) },
+        .buttons = .{ .jump = input.isHeld(.jump), .crouch = input.isHeld(.crouch), .walk = input.isHeld(.walk), .use = input.isHeld(.use), .attack = input.isHeld(.attack), .reload = input.isHeld(.reload), .weapon_1 = input.isHeld(.weapon_1), .weapon_2 = input.isHeld(.weapon_2), .weapon_3 = input.isHeld(.weapon_3) },
         .presses = .{ .jump = input.buttons.get(.jump).presses, .crouch = input.buttons.get(.crouch).presses },
     };
 }

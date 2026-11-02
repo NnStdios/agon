@@ -20,6 +20,8 @@ const riding = @import("riding.zig");
 const slide = @import("slide.zig");
 const step_up = @import("step.zig");
 const TickLimit = @import("TickLimit.zig");
+const WeaponSet = @import("../weapons/WeaponSet.zig");
+const firing = @import("../weapons/firing.zig");
 
 /// The rules and world a tick of movement runs against. Cheap to build per
 /// tick; holds no state between ticks, so the same `PlayerState` and
@@ -32,6 +34,8 @@ collision: *const CollisionWorld,
 tick_seconds: f32,
 /// The map's movers, or null for none. `placeFor` must run before `step`.
 movers: ?*const Movers = null,
+/// The server's weapons, or null for a world without them.
+weapons: ?*const WeaponSet = null,
 
 /// `state` one tick later under `cmd`. A jump fires first, so a jump on
 /// the landing tick, or within `landing_grace_seconds` of landing, skips friction
@@ -43,6 +47,18 @@ movers: ?*const Movers = null,
 /// and down ledges up to `step_height_max` and treat too-steep slopes as walls.
 /// Before all that, movers carry and push the player over `cmd.tick`.
 pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerState {
+    if (state.dead) return mover.advance(state, deadInput(cmd));
+    var next = mover.advance(state, cmd);
+    if (mover.weapons) |weapons| firing.step(&next.weapon, cmd, weapons, mover.tick_seconds);
+    return next;
+}
+
+/// Only the tick and view of `cmd`: a dead body still falls.
+fn deadInput(cmd: InputCommand) InputCommand {
+    return .{ .tick = cmd.tick, .yaw = cmd.yaw, .pitch = cmd.pitch };
+}
+
+fn advance(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerState {
     const params = mover.params;
     const seconds = mover.tick_seconds;
     const half_gravity = params.gravity * seconds / 2;

@@ -37,6 +37,21 @@ pub const Movers = @import("Movers.zig");
 /// One mover's replicated state.
 pub const MoverState = @import("MoverState.zig").MoverState;
 
+/// One weapon's rules.
+pub const WeaponDefinition = @import("weapons/WeaponDefinition.zig").WeaponDefinition;
+
+/// Every weapon a server has.
+pub const WeaponSet = @import("weapons/WeaponSet.zig");
+
+/// What a player carries.
+pub const WeaponState = @import("weapons/WeaponState.zig").WeaponState;
+
+/// Most view kick a weapon can build, deg.
+pub const weapon_recoil_degrees_max = @import("weapons/WeaponDefinition.zig").recoil_degrees_max;
+
+/// A tick of a player's weapons, and where a shot goes.
+pub const firing = @import("weapons/firing.zig");
+
 /// Every player's hitbox over recent ticks, for lag compensation.
 pub const HitboxHistory = @import("HitboxHistory.zig").HitboxHistory;
 

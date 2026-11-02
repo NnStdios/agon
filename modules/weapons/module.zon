@@ -1,0 +1,7 @@
+.{
+    .manifest_version = 1,
+    .id = "weapons",
+    .version = "0.1.0",
+    .engine_api_version = 1,
+    .entry = "scripts/weapons.lua",
+}

@@ -209,7 +209,7 @@ test "only changed fields are sent, and the copies on both sides match" {
 
     replication.serverState(1).on_ground = !replication.serverState(1).on_ground;
     const one_flag = try replication.write();
-    try testing.expect(one_flag.len <= 10);
+    try testing.expect(one_flag.len <= 13);
     try replication.expectWhole((try replication.deliver(one_flag)).?);
 
     replication.serverState(2).position.x += 0.1 / 1024.0;

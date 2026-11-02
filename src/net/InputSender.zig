@@ -20,9 +20,9 @@ const Connection = @import("Connection.zig");
 /// packet are referenced, so a lost packet breaks nothing.
 pub const InputSender = @This();
 
-/// The most commands one packet carries; `read` refuses more. 64 ms of
+/// The most commands one packet carries; `read` refuses more. 60 ms of
 /// commands at 1000 Hz.
-pub const commands_max = 64;
+pub const commands_max = 60;
 
 /// The largest packet `write` produces, bytes, when every field of every
 /// command changes. It fits `Connection.unreliable_size_max`.
@@ -163,7 +163,7 @@ fn pushTicks(sender: *InputSender, first: u32, count: u32) void {
 test "the redundancy covers the same time at any tick rate, within what a packet carries" {
     try testing.expectEqual(8, InputSender.init(.{}, 128).commands_per_packet);
     try testing.expectEqual(4, InputSender.init(.{}, 64).commands_per_packet);
-    try testing.expectEqual(63, InputSender.init(.{}, 1000).commands_per_packet);
+    try testing.expectEqual(60, InputSender.init(.{}, 1000).commands_per_packet);
     try testing.expectEqual(commands_max, InputSender.init(.{ .redundancy_seconds = 1 }, 1000).commands_per_packet);
     try testing.expectEqual(1, InputSender.init(.{}, 1).commands_per_packet);
     try testing.expectEqual(1, InputSender.init(.{ .redundancy_seconds = 0 }, 128).commands_per_packet);

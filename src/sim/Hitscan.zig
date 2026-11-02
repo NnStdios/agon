@@ -27,6 +27,8 @@ pub const Hit = struct {
     fraction: f32,
     /// The player hit, or null for the map.
     player: ?PlayerId,
+    /// The index of the mover hit, if the map part hit is one.
+    mover: ?u16 = null,
 };
 
 /// The first thing the shot hits: the map's static geometry, or one of
@@ -34,7 +36,7 @@ pub const Hit = struct {
 /// in front of it. Null when it hits nothing in range.
 pub fn cast(hitscan: Hitscan, collision: *const CollisionWorld, hitboxes: []const ?Hitbox) ?Hit {
     const world_hit = collision.castRay(hitscan.origin, hitscan.translation);
-    var nearest: ?Hit = if (world_hit) |hit| .{ .point = hit.point, .normal = hit.normal, .fraction = hit.fraction, .player = null } else null;
+    var nearest: ?Hit = if (world_hit) |hit| .{ .point = hit.point, .normal = hit.normal, .fraction = hit.fraction, .player = null, .mover = if (hit.body) |body| body.index() else null } else null;
     for (hitboxes, 0..) |slot, id| {
         const hitbox = slot orelse continue;
         if (hitscan.shooter != null and hitscan.shooter.? == id) continue;

@@ -106,7 +106,7 @@ pub const Mirrors = @import("replication/Mirrors.zig");
 
 /// The version of every on-wire format; bump it on any change. The handshake
 /// refuses a mismatch and packet authentication binds it.
-pub const protocol_version: u32 = 11;
+pub const protocol_version: u32 = 12;
 
 test {
     _ = @import("Transport.zig");

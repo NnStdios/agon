@@ -150,14 +150,26 @@ pub fn createEntity(host: *Host, caller: Caller) error{OutOfMemory}!sim.Entity {
 pub fn tick(host: *Host) void {
     host.ticks += 1;
     for (host.runtimes.items) |runtime| runtime.beginTick();
-    for (host.world.events.items) |record| sim_events.dispatch(host, record.event);
+    var next_event = host.dispatchWorldEvents(0);
     while (host.timers.items.len > 0 and host.timers.items[0].fire_tick <= host.ticks) {
         const timer = host.timers.orderedRemove(0);
         host.recordOf(timer.caller).timers -= 1;
         runCallback(timer.caller, timer.callback, &.{});
         timer.caller.runtime.release(timer.callback);
     }
+    next_event = host.dispatchWorldEvents(next_event);
     host.dispatch(.tick, &.{});
+    _ = host.dispatchWorldEvents(next_event);
+}
+
+/// Hands on the events from index `first`, by index since a handler can
+/// record more, such as a kill; returns where the next call starts.
+fn dispatchWorldEvents(host: *Host, first: usize) usize {
+    var i = first;
+    while (i < host.world.events.items.len) : (i += 1) {
+        sim_events.dispatch(host, host.world.events.items[i].event);
+    }
+    return i;
 }
 
 /// Calls every handler of `event` with `args`, in subscription order.

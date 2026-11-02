@@ -14,6 +14,8 @@ const crouch = @import("movement/crouch.zig");
 const riding = @import("movement/riding.zig");
 const core = @import("core");
 const PlayerMover = @import("movement/PlayerMover.zig");
+const PlayerState = @import("movement/PlayerState.zig").PlayerState;
+const WeaponSet = @import("weapons/WeaponSet.zig");
 
 /// Owns its ECS and player slots; free with `deinit`. Never reads
 /// wall-clock time: the caller decides when a tick is due. Not thread-safe.
@@ -55,6 +57,10 @@ tick_count: u32 = 0,
 tick_rate_hz: u32,
 /// Movement rules every player moves by; changes apply from the next tick.
 movement: MovementParams,
+/// Every weapon on this server; empty until a module brings a `weapons.zon`.
+weapons: WeaponSet = .{},
+/// Where players start and respawn.
+spawn_position: core.math.Vec3 = .zero,
 /// One entry per slot, indexed by `PlayerId`; null when the slot is free.
 players: []?Player,
 /// The map's movers, or null when it has none.
@@ -155,12 +161,36 @@ fn record(world: *World, event: Event) void {
 
 /// Appends an event that `addPlayer`'s room does not cover, keeping that
 /// room; out of memory drops it, since `tick` cannot fail.
-fn recordExtra(world: *World, event: Event) void {
+pub fn recordExtra(world: *World, event: Event) void {
     world.events.ensureUnusedCapacity(world.gpa, world.playerCount() + 1) catch {
         core.log.warn(.sim, "out of memory: dropped an event", .{});
         return;
     };
     world.record(event);
+}
+
+/// `id`'s state, or null for a free slot.
+pub fn playerState(world: *World, id: PlayerId) ?*PlayerState {
+    const player = world.players[id] orelse return null;
+    return world.ecs.get(player.entity, .player_state).?; // `addPlayer` always adds it
+}
+
+/// Kills `id`, which must be a living player, recording `player_died`.
+/// `killer` is a slot, or -1 for none.
+pub fn kill(world: *World, id: PlayerId, killer: i32) void {
+    const state = world.playerState(id).?;
+    state.dead = true;
+    state.health = 0;
+    state.velocity = .zero;
+    world.recordExtra(.{ .player_died = .{ .player = id, .killer = killer } });
+}
+
+/// Brings `id` back at the spawn point with full health, recording
+/// `player_spawned`. What they carry is up to the modules.
+pub fn respawn(world: *World, id: PlayerId) void {
+    const state = world.playerState(id).?;
+    state.* = .{ .position = world.spawn_position, .weapon = state.weapon };
+    world.recordExtra(.{ .player_spawned = .{ .player = id } });
 }
 
 /// Advances one fixed step. `inputs[id]` is player `id`'s command for this
@@ -177,6 +207,7 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
         .collision = collision,
         .tick_seconds = world.tickSeconds(),
         .movers = if (world.movers) |*movers| movers else null,
+        .weapons = &world.weapons,
     };
     if (world.movers) |*movers| {
         movers.advance(world.tick_count);
@@ -192,10 +223,13 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
     }
     mover.placeFor(world.tick_count);
     if (world.movers != null) world.blockMovers(mover);
-    for (world.players) |slot| {
+    for (world.players, 0..) |slot, i| {
         if (slot) |player| {
+            const id: PlayerId = @intCast(i);
             const state = world.ecs.get(player.entity, .player_state).?; // `addPlayer` always adds it
+            const shots_before = state.weapon.shots_fired;
             state.* = mover.step(state.*, player.input);
+            if (state.weapon.shots_fired != shots_before) world.recordExtra(.{ .player_fired = .{ .player = id } });
         }
     }
     world.syncMovers();

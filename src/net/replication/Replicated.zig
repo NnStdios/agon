@@ -34,6 +34,20 @@ const encodings: Encodings = .{
         .crouch_cooldown_ticks_left = .exact,
         .crouch_soft_landing_ticks_left = .exact,
         .last_yaw = .exact,
+        .weapon = .{
+            .first = carried,
+            .second = carried,
+            .third = carried,
+            .held = .exact,
+            .cooldown_ticks_left = .exact,
+            .action_ticks_left = .exact,
+            .reloading = .exact,
+            .trigger_down = .exact,
+            .shots_fired = .exact,
+            .recoil_degrees = recoil,
+        },
+        .health = .exact,
+        .dead = .exact,
     },
     .mover = .{ .index = .exact, .anchor_tick = .exact, .at_end = .exact, .running = .exact, .broken = .exact },
 };
@@ -42,6 +56,10 @@ const encodings: Encodings = .{
 const position_axis: Float = .{ .fixed = .{ .step = 1.0 / 1024.0, .bits = 23 } };
 /// Steps of 1/256 m/s up to 512 m/s.
 const velocity_axis: Float = .{ .fixed = .{ .step = 1.0 / 256.0, .bits = 18 } };
+/// One carried weapon.
+const carried: Encoding(sim.WeaponState.Carried) = .{ .weapon = .exact, .magazine = .exact, .reserve = .exact };
+/// Steps of about 1/100 deg.
+const recoil: Float = .{ .range = .{ .min = 0, .max = sim.weapon_recoil_degrees_max, .bits = 14 } };
 /// A share from 0 to 1 in 1023 steps.
 const share: Float = .{ .range = .{ .min = 0, .max = 1, .bits = 10 } };
 
@@ -453,7 +471,7 @@ test "a delta sends only the fields that changed and rebuilds the rest from the 
     moved.player_state.?.position.y = 2.5;
     const back, const moved_bits = try deltaRoundTrip(moved, base);
     try testing.expectEqual(moved, back);
-    const leaf_count = 18;
+    const leaf_count = 36;
     try testing.expectEqual(presence_bits + 1 + leaf_count + 23, moved_bits);
 }
 

@@ -1,0 +1,7 @@
+.{
+    .manifest_version = 1,
+    .id = "health",
+    .version = "0.1.0",
+    .engine_api_version = 1,
+    .entry = "scripts/health.lua",
+}

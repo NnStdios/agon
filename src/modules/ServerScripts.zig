@@ -39,7 +39,7 @@ pub const Folder = struct {
     sub_path: []const u8,
 };
 
-pub const InitError = ModuleManager.ResolveError || ModuleManager.Module.HashError || core.Vfs.Error || ScriptRuntime.LoadError || error{UnknownName};
+pub const InitError = ModuleManager.ResolveError || ModuleManager.Module.HashError || core.Vfs.Error || ScriptRuntime.LoadError || error{ UnknownName, InvalidWeaponFile, OutOfMemory };
 
 /// Registers `sv_modules` and the `ScriptRuntime.Limits` cvars.
 pub fn registerCvars(cvars: *CvarRegistry) CvarRegistry.Error!void {
@@ -83,6 +83,7 @@ pub fn init(
         required.* = .{ .id = module.manifest.id, .hash = try module.contentHash(gpa) };
     }
     try ModuleManager.mount(vfs, order);
+    try loadWeapons(gpa, vfs, world);
     for (order) |module| {
         scripts.host.loadModule(scripts.lua_runtime.runtime(), &module.manifest) catch |err| {
             log.err(.modules, "module '{s}' failed to load", .{module.manifest.id});
@@ -90,6 +91,20 @@ pub fn init(
         };
         log.info(.modules, "loaded module '{s}' {f}", .{ module.manifest.id, module.manifest.version });
     }
+}
+
+/// Reads the weapon file a module mounted, if any. A bad file stops the
+/// server, like a bad entry script.
+fn loadWeapons(gpa: std.mem.Allocator, vfs: *core.Vfs, world: *sim.World) InitError!void {
+    const bytes = vfs.read(sim.WeaponSet.file_path, gpa) orelse return;
+    defer gpa.free(bytes);
+    const text = try gpa.dupeSentinel(u8, bytes, 0);
+    defer gpa.free(text);
+    world.weapons = sim.WeaponSet.parse(gpa, text) catch |err| {
+        log.err(.modules, "{s} is invalid: {t}", .{ sim.WeaponSet.file_path, err });
+        return error.InvalidWeaponFile;
+    };
+    log.info(.modules, "loaded {d} weapons", .{world.weapons.count});
 }
 
 /// The host first: it holds callbacks the runtime frees.

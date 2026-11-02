@@ -8,7 +8,7 @@ const Host = @import("Host.zig");
 const host_api = @import("host_api.zig");
 
 /// The most arguments any simulation event passes.
-const args_max = 2;
+const args_max = 4;
 
 /// Calls every handler of `event`'s kind with its arguments.
 pub fn dispatch(host: *Host, event: sim.events.Event) void {
@@ -30,6 +30,8 @@ fn valueOf(field: anytype) host_api.Value {
     return switch (@TypeOf(field)) {
         sim.Entity => .{ .entity = field },
         sim.PlayerId => .{ .integer = field },
+        i32 => .{ .integer = field },
+        bool => .{ .boolean = field },
         else => @compileError("no host value for " ++ @typeName(@TypeOf(field))),
     };
 }

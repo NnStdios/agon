@@ -24,7 +24,6 @@ listener: net.Listener,
 world: sim.World,
 collision: *const physics.CollisionWorld,
 /// Where new players appear, feet, m.
-spawn_position: core.math.Vec3,
 /// One per player slot, indexed by `sim.PlayerId`.
 clients: []?Client,
 /// Every slot's command for the tick being run, from its client's
@@ -114,6 +113,7 @@ pub fn init(
     const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .movers = config.movers };
     var world: sim.World = try .init(gpa, world_config);
     errdefer world.deinit();
+    world.spawn_position = config.spawn_position;
     std.debug.assert(config.lag_compensation_max_milliseconds <= sim.HitboxHistory.rewind_max_milliseconds_limit);
     var hitboxes: sim.HitboxHistory = try .init(gpa, world_config, config.lag_compensation_max_milliseconds);
     errdefer hitboxes.deinit();
@@ -135,7 +135,6 @@ pub fn init(
         .rewound = rewound,
         .collision = collision,
         .line_of_sight = .{ .collision = collision, .params = config.interest, .tick_seconds = 1 / @as(f32, @floatFromInt(config.tick_rate_hz)) },
-        .spawn_position = config.spawn_position,
         .clients = clients,
         .inputs = inputs,
         .connection_params = config.connection,
@@ -209,6 +208,7 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
         input.* = if (slot.*) |*client| client.inputs.take() else null;
     }
     server.world.tick(server.inputs, server.collision);
+    server.resolveShots();
     if (server.scripts) |host| host.tick();
     server.world.clearEvents();
     try server.snapshot.capture(server.gpa, &server.world);
@@ -222,6 +222,53 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
     }
     server.removeClosed();
     server.listener.full = server.freeSlot() == null;
+}
+
+/// Judges each shot fired this tick, turning hits into events scripts read.
+fn resolveShots(server: *Server) void {
+    const count = server.world.events.items.len;
+    for (0..count) |i| {
+        switch (server.world.events.items[i].event) {
+            .player_fired => |fired| server.resolveShot(fired.player),
+            else => {},
+        }
+    }
+}
+
+fn resolveShot(server: *Server, shooter: sim.PlayerId) void {
+    const world = &server.world;
+    const state = world.playerState(shooter) orelse return;
+    const definition = world.weapons.get(state.weapon.inHand().weapon -% 1) orelse return;
+    const stats = definition.stats;
+    const command = world.players[shooter].?.input;
+    const speed = @sqrt(state.velocity.x * state.velocity.x + state.velocity.z * state.velocity.z);
+    const spread = sim.firing.spreadDegrees(stats, speed / world.movement.ground_speed, !state.on_ground);
+    const seed = (@as(u64, shooter) << 40) | (@as(u64, world.tick_count) << 8) | state.weapon.shots_fired;
+    const direction = sim.firing.shotDirection(command, state.weapon.recoil_degrees, spread, seed);
+    const eye = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
+    const hit = server.hitscan(shooter, eye, direction.scale(stats.range_metres)) orelse return;
+    const damage: i32 = @intCast(stats.damage);
+    if (hit.player) |victim| {
+        const hitbox = server.rewound[victim].?; // the hit came from this box
+        const head_bottom = hitbox.max.y - (hitbox.max.y - hitbox.min.y) * sim.firing.head_height_share;
+        const head = hit.point.y >= head_bottom;
+        const scaled = if (head) @as(f32, @floatFromInt(damage)) * stats.head_damage_multiplier else @as(f32, @floatFromInt(damage));
+        world.recordExtra(.{ .player_shot = .{ .attacker = shooter, .victim = victim, .damage = @intFromFloat(scaled), .head = head } });
+    } else if (hit.mover) |mover| {
+        world.recordExtra(.{ .mover_shot = .{ .mover = mover, .player = shooter, .damage = damage } });
+    }
+}
+
+fn sendWeapons(server: *Server, client: *Client) error{OutOfMemory}!void {
+    const weapons = &server.world.weapons;
+    for (weapons.definitions[0..weapons.count], 0..) |definition, i| {
+        var buffer: [net.server_message.size_max]u8 = undefined;
+        const message = net.server_message.encode(.{ .weapon = .{ .index = @intCast(i), .definition = definition } }, &buffer);
+        client.connection().enqueue(message) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
+        };
+    }
 }
 
 /// Runs the world under `movement` from the next tick, and sends it to
@@ -300,7 +347,7 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
     };
     errdefer server.world.removePlayer(id);
     const state = server.world.ecs.get(server.world.players[id].?.entity, .player_state).?; // `addPlayer` adds it
-    state.position = server.spawn_position;
+    state.position = server.world.spawn_position;
 
     const tick_rate: u16 = @intCast(server.world.tick_rate_hz);
     const welcome = welcomeFor(tick_rate, server.map_name, server.required_modules, server.interpolation, server.world.movement, id).encode(server.welcome_buffer) catch
@@ -314,6 +361,7 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
     errdefer deltas.deinit();
     const inputs: InputReceiver = try .init(server.gpa, tick_rate, server.world.tick_count);
     server.clients[id] = .{ .server_connection = server_connection, .deltas = deltas, .inputs = inputs };
+    try server.sendWeapons(&server.clients[id].?);
     log.info(.server, "player {d} connected from {f}", .{ id, accepted.address });
     try receiveFrom(&server.clients[id].?, id, now, first_datagram);
 }

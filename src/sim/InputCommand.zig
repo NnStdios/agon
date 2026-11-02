@@ -38,7 +38,7 @@ pub const InputCommand = extern struct {
 
     /// Bumped whenever the wire layout changes; the network protocol
     /// version includes it, so it is not sent per command.
-    pub const wire_version: u16 = 3;
+    pub const wire_version: u16 = 4;
 
     /// Size of the wire form.
     pub const wire_bits = 32 + 3 * 8 + 16 + 16 + 16 + 8 + 32 + 16;
@@ -59,8 +59,11 @@ pub const InputCommand = extern struct {
         walk: bool = false,
         use: bool = false,
         reload: bool = false,
+        weapon_1: bool = false,
+        weapon_2: bool = false,
+        weapon_3: bool = false,
         /// Must be zero; `read` rejects commands that set them.
-        reserved: u9 = 0,
+        reserved: u6 = 0,
     };
 
     /// Press counts, saturating at 15.
@@ -295,7 +298,7 @@ pub const InputCommand = extern struct {
 
 comptime {
     std.debug.assert(InputCommand.wire_bits == 20 * 8);
-    std.debug.assert(InputCommand.delta_bits_max == 136);
+    std.debug.assert(InputCommand.delta_bits_max == 139);
 }
 
 fn roundTrip(cmd: InputCommand) !InputCommand {

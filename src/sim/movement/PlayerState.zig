@@ -1,7 +1,8 @@
-//! One player's movement state.
+//! One player's predicted state: movement, weapons, and life.
 
 const Vec3 = @import("core").math.Vec3;
 const InputBuffer = @import("InputBuffer.zig").InputBuffer;
+const WeaponState = @import("../weapons/WeaponState.zig").WeaponState;
 
 /// Plain, pointer-free data that `PlayerMover.step` advances one tick at a
 /// time; client prediction re-runs it from a past copy.
@@ -41,4 +42,10 @@ pub const PlayerState = extern struct {
     /// The yaw of the last command run, in `InputCommand.yaw` units; air
     /// acceleration turns from it to the next command's over the tick.
     last_yaw: u16 = 0,
+    /// What the player carries.
+    weapon: WeaponState = .{},
+    /// Set by modules; the engine only replicates it.
+    health: i16 = 100,
+    /// A dead player cannot move, fire, or be hit until a module respawns them.
+    dead: bool = false,
 };

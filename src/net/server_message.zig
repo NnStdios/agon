@@ -7,16 +7,23 @@ const movement_wire = @import("movement_wire.zig");
 
 pub const Kind = enum(u8) {
     movement = 1,
+    weapon = 2,
     _,
 };
 
 pub const Message = union(enum) {
     /// The server's movement rules changed; predict with these from now on.
     movement: sim.MovementParams,
+    /// One of the server's weapons, sent to each client as it joins.
+    weapon: Weapon,
+
+    pub const Weapon = struct { index: u8, definition: sim.WeaponDefinition };
 };
 
+const weapon_size = 1 + @sizeOf(sim.WeaponDefinition);
+
 /// Largest encoded message, bytes.
-pub const size_max = 1 + movement_wire.size;
+pub const size_max = 1 + @max(movement_wire.size, weapon_size);
 
 pub const DecodeError = error{
     /// An unknown kind, a wrong length, or a value `movement_wire` refuses; drop the server.
@@ -31,6 +38,12 @@ pub fn encode(message: Message, out: *[size_max]u8) []u8 {
             movement_wire.write(params, out[1..][0..movement_wire.size]);
             return out[0 .. 1 + movement_wire.size];
         },
+        .weapon => |weapon| {
+            out[0] = @backingInt(Kind.weapon);
+            out[1] = weapon.index;
+            @memcpy(out[2..][0..@sizeOf(sim.WeaponDefinition)], std.mem.asBytes(&weapon.definition));
+            return out[0 .. 1 + weapon_size];
+        },
     }
 }
 
@@ -41,6 +54,12 @@ pub fn decode(bytes: []const u8) DecodeError!Message {
         .movement => {
             if (bytes.len != 1 + movement_wire.size) return error.Malformed;
             return .{ .movement = try movement_wire.read(bytes[1..][0..movement_wire.size]) };
+        },
+        .weapon => {
+            if (bytes.len != 1 + weapon_size or bytes[1] >= sim.WeaponSet.count_max) return error.Malformed;
+            const definition = std.mem.bytesToValue(sim.WeaponDefinition, bytes[2..]);
+            definition.validate() catch return error.Malformed;
+            return .{ .weapon = .{ .index = bytes[1], .definition = definition } };
         },
         _ => return error.Malformed,
     }
