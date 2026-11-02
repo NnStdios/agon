@@ -660,6 +660,8 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
 
 All of these are **modules** using only the public module API. If the API lacks something, extend the API properly (and document it); do not add a private hook. Module files live in `modules/<name>/`.
 
+The engine has no concept of teams, sides, rounds, or classes, and no fixed number of any of them. Each game mode owns its own rules: competitive has two sides picked from a menu, while zombie mode has no team choice at all, only a character. The engine offers general tools (per-player data modules can set and replicate, a way to veto or scale damage, collision filters), and no mode's rules go in the engine or in a module other modes use, such as `modules/health/`.
+
 - [x] **9.1 Weapons module: data and skeleton**
   - Files: `modules/weapons/`, `src/sim/weapons/`.
   - Decided: firing, reload, and switching run in `sim` from module data, predicted on both sides, so shots respond at once; scripts handle what hits do. See "Weapons" in `doc/ARCHITECTURE.md`.
@@ -685,7 +687,13 @@ All of these are **modules** using only the public module API. If the API lacks 
   - Do: respawn at any of the map's `player_spawn` entities: `Map.spawn` and `World.spawn_position` hold only the first.
   - Do: hurt a player on `mover_blocked` by a damage value per mover read from the map; `modules/health/` uses a fixed 10.
   - Do: a host API way for one module to raise a named event others handle, in `doc/HOST_API.md`.
+  - Do: a general way for any module to veto or scale damage before `modules/health/` applies it, which knows nothing of teams; friendly fire in 9.7 and infection in 9.9 both use it.
   - Done when: a death-and-respawn loop works for multiple players.
+
+- [ ] **9.4A Join a server from the client**
+  - Files: `src/client/main.zig`, `src/client/LocalServer.zig`, `doc/CVARS.md`.
+  - Do: a `connect <address>` console command and a `disconnect`, using the same `net.ServerSession` over a real `Socket`. Moved up from 10.3, which keeps the menu around it, because no shooting between players can be tried without it. Clients load the server's modules as `net.module_sync` already does; the `known_servers` key check stays in 10.3.
+  - Done when: two clients on one machine join a dedicated server running `weapons health` and can shoot and kill each other.
 
 - [ ] **9.4B Client scripting** `PLAN FIRST`
   - Files: `src/modules/`, `src/client/`, `doc/HOST_API.md`.
@@ -713,19 +721,19 @@ All of these are **modules** using only the public module API. If the API lacks 
 
 - [ ] **9.7 Competitive mode: teams and round state**
   - Files: `modules/competitive/`.
-  - ASK: what a round timing out means with no bomb, how players pick a team, friendly fire, and rounds per match.
+  - Decided with the human, for this module only, none of it in the engine: two sides, CT and T; a round that times out goes to the CTs; a simple team menu like CS 1.6's, built on client scripting (9.4B); friendly fire is a setting of this module, on by default; a match is first to 16 rounds, and 15-15 is a tie with no overtime. Swapping sides after round 15, as MR15 does, was not stated: confirm it with the human.
   - Do: teams, spawn selection by team, round state machine (freeze, live, ended), round timer.
   - Do: raise round start and round end as events other modules can subscribe to, documented in `doc/HOST_API.md`.
   - Done when: a round cycles through its states; state machine tests where it is data-driven.
 
 - [ ] **9.8 Competitive mode: win conditions and scoring**
   - Files: `modules/competitive/scripts/scoring.lua`.
-  - Do: win conditions (elimination, timeout), score tracking, scoreboard data exposed for the HUD. Economy and buy menu stay out for now.
+  - Do: win conditions (elimination, timeout to the CTs, first to 16, tie at 15-15), score tracking, scoreboard data exposed for the HUD. Economy and buy menu stay out for now.
   - Done when: a full round cycle with a winner works between several clients.
 
 - [ ] **9.9 Zombie mode: infection**
   - Files: `modules/zombie/`.
-  - Do: zombie players are real players; infection on hit, role switch, round start with initial infected.
+  - Do: no team choice: players pick a character and play, as in Zombie Plague. Zombie players are real players; infection on hit, role switch, round start with initial infected.
   - Done when: infection spreads between players and the round ends when all are infected.
 
 - [ ] **9.10 Zombie mode: classes and round rules**
@@ -748,7 +756,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 - [ ] **9.13 Player collision and collision rules** `PLAN FIRST`
   - Files: `src/physics/CollisionWorld.zig`, `src/sim/movement/PlayerMover.zig`, a host API addition for collision rules (documented).
   - Do: players collide with each other as in CS: each player's box is in the sweep, at its pose for the tick being simulated (the client predicts against interpolated others).
-  - Do: a per-server rule for who a player collides with: enemies, teammates, both, or neither. Build it as a general collision filter list (players, teams, grenades, rockets, props, movers) that modules can set, not a special case for players. Agree the cvar names with the human (`doc/CVARS.md`).
+  - Do: a per-server rule for who a player collides with, set by the game mode. Build it as a general collision filter of module-defined groups (players, grenades, rockets, props, movers, and any group a mode invents), not a special case for players; "enemies" and "teammates" are groups a mode sets up, unknown to the engine. Agree the cvar names with the human (`doc/CVARS.md`).
   - Do: add map collision kinds as Boolean custom properties beside `no_collision`/`no_render` (e.g. `player_collision`: solid to players only, not drawn), carried per triangle in `map_format` so the filter and a later debug renderer can tell them apart; agree the names with the human and document them in `doc/MAPS.md`.
   - Done when: tests for each rule (enemies only, teammates only, both, neither), two players stopping each other head-on, and standing on another player's head.
 
@@ -777,7 +785,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 
 - [ ] **10.3 Main menu**
   - Files: `src/client/menu/MainMenu.zig`.
-  - Do: connect by address, start singleplayer, settings (4B.4), quit, built from the 4B.2 widgets.
+  - Do: connect by address (using `connect` from 9.4A), start singleplayer, settings (4B.4), quit, built from the 4B.2 widgets.
   - Do: remember each server's identity key in a `known_servers` file (address to key) the first time it is joined, and pass it to `ClientConnection` on later connects. When the key changed, show a warning with both fingerprints: someone may be intercepting the connection, or the operator reinstalled the server. Offer cancel (the default) and connect anyway, which saves the new key.
   - Do: apply Clay's `letter_spacing` and `line_height` in `TextMeasure.measure` and `text.draw` if the menu sets them; both ignore them.
   - Do: for a remote server, run the same `net.ServerSession` over a `Socket` wrapped in the `net_fake_` `LossyTransport`, without stepping a `LocalServer`, and pass the session's `movement` as `Settings.Context.server_movement` so the Movement tab shows the server's rules read-only.
