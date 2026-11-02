@@ -356,20 +356,25 @@ pub fn deinit(mixer: *Mixer) void {
     mixer.dropRoom();
     mixer.voices.deinit(mixer.gpa);
     mixer.virtual.deinit(mixer.gpa);
-    var entries = mixer.sounds.iterator();
-    while (entries.next()) |entry| {
-        entry.value_ptr.*.deinit(mixer.gpa);
-        mixer.gpa.destroy(entry.value_ptr.*);
-        mixer.gpa.free(entry.key_ptr.*);
-    }
+    mixer.freeSounds();
     mixer.sounds.deinit(mixer.gpa);
     mixer.destroyBuses();
     mixer.engine.destroy();
     zaudio.deinit();
 }
 
+fn freeSounds(mixer: *Mixer) void {
+    var entries = mixer.sounds.iterator();
+    while (entries.next()) |entry| {
+        entry.value_ptr.*.deinit(mixer.gpa);
+        mixer.gpa.destroy(entry.value_ptr.*);
+        mixer.gpa.free(entry.key_ptr.*);
+    }
+    mixer.sounds.clearRetainingCapacity();
+}
+
 /// The sound at absolute VFS `path`, without its extension, loaded on first
-/// use and then kept. Null (logged) when missing or unreadable.
+/// use and then kept until `reloadSounds`. Null (logged) when missing or unreadable.
 pub fn load(mixer: *Mixer, path: []const u8) ?*const Sound {
     if (mixer.sounds.get(path)) |sound| return sound;
     return mixer.loadNew(path) catch |err| {
@@ -838,6 +843,13 @@ pub fn stopAll(mixer: *Mixer) void {
     mixer.virtual.clearRetainingCapacity();
 }
 
+/// Stops everything playing, as playing sounds read the memory of loaded
+/// ones, and forgets those, so each is read again from the VFS when next used.
+pub fn reloadSounds(mixer: *Mixer) void {
+    mixer.stopAll();
+    mixer.freeSounds();
+}
+
 pub fn setVolumes(mixer: *Mixer, volumes: Volumes) void {
     mixer.engine.setVolume(volumes.master) catch |err| log.warn(.audio, "cannot set the volume: {t}", .{err});
     mixer.groups.get(.effects).setVolume(volumes.effects);
@@ -1015,6 +1027,27 @@ test "plays past the voice limit keep it, a missing sound plays nothing" {
     for (0..voices_max + 1) |_| mixer.play(0, "/tone", .{});
     try testing.expectEqual(voices_max, mixer.audibleVoices());
     try testing.expectEqual(1, mixer.sounds.count());
+}
+
+test "reloading stops what plays and reads each sound again, finding a mount's override" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    var mixer = try Mixer.init(testing.allocator, &game.vfs, .{ .output = .none });
+    defer mixer.deinit();
+
+    mixer.play(0, "/tone", .{});
+    try game.tmp.dir.createDirPath(testing.io, "override");
+    try game.tmp.dir.writeFile(testing.io, .{ .sub_path = "override/tone.opus", .data = @import("test_opus").data });
+    var override: core.Vfs.DirSource = .{ .io = testing.io, .dir = try game.tmp.dir.openDir(testing.io, "override", .{}) };
+    defer override.dir.close(testing.io);
+    try game.vfs.mount("/", override.source());
+    try testing.expectEqual(.flac, mixer.load("/tone").?.format);
+
+    mixer.reloadSounds();
+    try testing.expectEqual(0, mixer.voices.items.len);
+    try testing.expectEqual(0, mixer.sounds.count());
+    try testing.expectEqual(.opus, mixer.load("/tone").?.format);
 }
 
 test "a sound pans by where the listener faces, in the game's left-handed world" {

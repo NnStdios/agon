@@ -4,6 +4,7 @@
 //! runs no module scripts.
 
 const std = @import("std");
+const audio = @import("audio");
 const core = @import("core");
 const net = @import("net");
 const modules = @import("modules");
@@ -19,6 +20,8 @@ const ModuleLoader = @This();
 gpa: std.mem.Allocator,
 manager: ModuleManager,
 vfs: *core.Vfs,
+/// Told when modules mount, as they can replace sounds it has loaded.
+sound: ?*audio.Audio = null,
 
 /// Scans `folders` in order for installed modules; on a duplicate id the
 /// first folder wins, as on a server.
@@ -53,6 +56,7 @@ fn checkAndLoad(ctx: *anyopaque, required: []const net.handshake.Welcome.Module)
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidMountPoint => unreachable, // `/` and `/modules/<id>` with a valid id are valid
     };
+    if (loader.sound) |sound| sound.reloadSounds();
     for (order) |module| log.info(.client, "loaded module '{s}' {f}", .{ module.manifest.id, module.manifest.version });
     return null;
 }

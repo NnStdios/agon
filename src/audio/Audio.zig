@@ -63,6 +63,7 @@ const Command = union(enum) {
     play: struct { id: VoiceId, path: []u8, options: PlayOptions },
     preload: []u8,
     stop_all,
+    reload_sounds,
     volumes: Volumes,
     dynamics: Dynamics,
     listener: Listener,
@@ -88,7 +89,7 @@ const Command = union(enum) {
                 map.geometry.destroy();
                 if (map.acoustics_path) |path| gpa.free(path);
             },
-            .stop_all, .volumes, .dynamics, .listener, .output_mode, .body_pose, .occlusion, .reflections, .move, .voice_volume, .voice_pitch, .log_stats, .update_voices, .quit => {},
+            .stop_all, .reload_sounds, .volumes, .dynamics, .listener, .output_mode, .body_pose, .occlusion, .reflections, .move, .voice_volume, .voice_pitch, .log_stats, .update_voices, .quit => {},
         }
     }
 };
@@ -216,6 +217,14 @@ pub fn setVoicePitch(audio: *Audio, id: VoiceId, pitch: f32) void {
 pub fn stopAll(audio: *Audio) void {
     audio.orbit = null;
     audio.push(.stop_all, .unless_full);
+}
+
+/// Stops everything playing and forgets the sounds loaded so far, so a mount
+/// that replaces one takes effect. Call after mounting; the next `play` or
+/// `preload` of each reads it again.
+pub fn reloadSounds(audio: *Audio) void {
+    audio.orbit = null;
+    audio.push(.reload_sounds, .always);
 }
 
 /// Moves the ears, for every sound from now on and those already playing.
@@ -623,6 +632,7 @@ fn run(audio: *Audio) void {
             .play => |play_command| target.play(play_command.id, play_command.path, play_command.options),
             .preload => |path| _ = target.load(path),
             .stop_all => target.stopAll(),
+            .reload_sounds => target.reloadSounds(),
             .volumes => |volumes| target.setVolumes(volumes),
             .dynamics => |dynamics| target.setDynamics(dynamics),
             .listener => |listener| target.setListener(listener),

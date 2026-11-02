@@ -237,6 +237,7 @@ pub fn main(init: std.process.Init) u8 {
     var module_loader: ModuleLoader = undefined;
     module_loader.init(gpa, io, module_folders.items, &vfs) catch return outOfMemory();
     defer module_loader.deinit();
+    module_loader.sound = &sound;
     var audio_output: platform.AudioOutput = .{};
     // Windows stays on miniaudio, whose WASAPI path can already ask for short periods.
     if (builtin.os.tag == .linux) sound.useNativeOutput(nativeOutput(&audio_output));
