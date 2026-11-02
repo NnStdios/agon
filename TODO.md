@@ -668,9 +668,9 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: weapon data format (damage, fire rate, spread, recoil, ammo, magazine size) and a module that loads it and equips a weapon on spawn.
   - Done when: a player spawns holding a configured weapon; a test checks data validation (bad values rejected).
 
-- [ ] **9.2 Weapons module: firing**
+- [x] **9.2 Weapons module: firing**
   - Files: `src/sim/weapons/firing.zig`, `src/game_server/Server.zig`, `src/client/ShotEffects.zig`, `modules/health/`.
-  - Done: firing with rate, spread, and recoil, lag-compensated shots as events, `weapons.zon` naming each sound and flash, muzzle flashes as module particle effect files, breakables wearing out in `modules/health/` at the health their map gives them, and sounds reloading when modules mount. Waiting on the human's playtest, with 9.4A's `connect`.
+  - Done: firing with rate, spread, and recoil, lag-compensated shots as events, `weapons.zon` naming each sound and flash, muzzle flashes as module particle effect files, breakables wearing out in `modules/health/` at the health their map gives them, and sounds reloading when modules mount.
   - Done when: two clients can shoot each other and see hit events.
 
 - [x] **9.3 Weapons module: reload and switching**
