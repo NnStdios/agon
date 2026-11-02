@@ -670,10 +670,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 - [ ] **9.2 Weapons module: firing**
   - Files: `src/sim/weapons/firing.zig`, `src/game_server/Server.zig`, `src/client/ShotEffects.zig`, `modules/health/`.
-  - Done: firing with rate, spread, and recoil, lag-compensated shots as events, `weapons.zon` naming each sound, a muzzle flash, and breakables wearing out in `modules/health/` at one fixed health for all movers. Waiting on the human's playtest.
-  - Do: read a breakable's health per mover from the map.
-  - Do: have `Mixer` drop its loaded sounds when modules mount, as a mounted override must replace a sound already loaded.
-  - Do: define the muzzle flash in module data, not `client/ShotEffects.zig`, the same way community modules would reach it.
+  - Done: firing with rate, spread, and recoil, lag-compensated shots as events, `weapons.zon` naming each sound and flash, muzzle flashes as module particle effect files, breakables wearing out in `modules/health/` at the health their map gives them, and sounds reloading when modules mount. Waiting on 9.4A, then the human's playtest.
   - Done when: two clients can shoot each other and see hit events.
 
 - [x] **9.3 Weapons module: reload and switching**
@@ -685,7 +682,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Files: `modules/health/`.
   - Done: health, `player_shot`, `player_died`, `player_spawned`, and respawn at the map's first spawn after 3 s, with a headless test of the whole loop.
   - Do: respawn at any of the map's `player_spawn` entities: `Map.spawn` and `World.spawn_position` hold only the first.
-  - Do: hurt a player on `mover_blocked` by a damage value per mover read from the map; `modules/health/` uses a fixed 10.
+  - Do: hurt a player on `mover_blocked` by a damage value per mover read from the map with `mover_property`, documented in `doc/MAPS.md`; `modules/health/` uses a fixed 10.
   - Do: a host API way for one module to raise a named event others handle, in `doc/HOST_API.md`.
   - Do: a general way for any module to veto or scale damage before `modules/health/` applies it, which knows nothing of teams; friendly fire in 9.7 and infection in 9.9 both use it.
   - Done when: a death-and-respawn loop works for multiple players.
@@ -693,6 +690,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 - [ ] **9.4A Join a server from the client**
   - Files: `src/client/main.zig`, `src/client/LocalServer.zig`, `doc/CVARS.md`.
   - Do: a `connect <address>` console command and a `disconnect`, using the same `net.ServerSession` over a real `Socket`. Moved up from 10.3, which keeps the menu around it, because no shooting between players can be tried without it. Clients load the server's modules as `net.module_sync` already does; the `known_servers` key check stays in 10.3.
+  - Do: reset `ShotEffects` and empty `ParticleEffects` on `disconnect`, as another server's modules can replace the same paths.
   - Done when: two clients on one machine join a dedicated server running `weapons health` and can shoot and kill each other.
 
 - [ ] **9.4B Client scripting** `PLAN FIRST`
@@ -716,7 +714,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 - [ ] **9.6 Explosions**
   - Files: `modules/grenades/scripts/explode.lua`.
   - Do: radius damage with falloff, knockback on players and dynamic props.
-  - Do: play the explosion effect on the client: a `Particles.Emitter` list like `explosion` in `src/client/DebugEffects.zig`, defined by the module.
+  - Do: play the explosion effect on the client from a module's particle effect file (`src/client/ParticleEffects.zig`), with the values of `explosion` in `src/client/DebugEffects.zig`.
   - Done when: grenades explode, damage players, and push props.
 
 - [ ] **9.7 Competitive mode: teams and round state**

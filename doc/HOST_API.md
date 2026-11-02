@@ -73,7 +73,11 @@ Scripts run on the server only. When client scripting comes, the hooks that make
 
 ## Weapons
 
-A module adds weapons with a `weapons.zon` at its root, version 1: `.{ .version = 1, .weapons = .{ .{ .name = "rifle", .sound = "/assets/dev/shot_rifle", .stats = .{ ... } } } }`. `stats` is `sim.WeaponDefinition.Stats`; every field has a default and is documented there. The file mounts through the VFS, so a later module replaces it whole, and a bad file stops the server. Clients get the weapons from the server as they join. Firing, reloading, and switching run on both sides so they respond at once; everything a weapon does to the game comes from `player_shot` and `mover_shot`. The top fifth of a player's hitbox counts as the head.
+A module adds weapons with a `weapons.zon` at its root, version 1: `.{ .version = 1, .weapons = .{ .{ .name = "rifle", .sound = "/assets/dev/shot_rifle", .flash = "/effects/muzzle_flash.zon", .stats = .{ ... } } } }`. `stats` is `sim.WeaponDefinition.Stats`; every field has a default and is documented there. `flash` names a particle effect file, played at the muzzle for each shot; a weapon without one, like a knife, shows nothing. The file mounts through the VFS, so a later module replaces it whole, and a bad file stops the server. Clients get the weapons from the server as they join. Firing, reloading, and switching run on both sides so they respond at once; everything a weapon does to the game comes from `player_shot` and `mover_shot`. The top fifth of a player's hitbox counts as the head.
+
+## Particle effects
+
+A particle effect is a file in a module, version 1: `.{ .version = 1, .emitters = .{ .{ .texture = "/assets/dev/muzzle_flash.ktx2", .blend = .additive, .lifetime_seconds = .{ .min = 0.06, .max = 0.06 }, .size_start = .{ .min = 0.5, .max = 0.7 }, .size_end = .{ .min = 0.7, .max = 0.9 }, .color_start = .{ 3, 2.2, 1.2, 1 }, .color_end = .{ 1.5, 0.8, 0.3, 0 } } } }`. Each emitter is a burst of alike particles; its fields are those of `Particles.Emitter` in `src/client/Particles.zig`, where `lifetime_seconds`, `size_start`, `size_end`, `color_start`, and `color_end` are required. A `.min`/`.max` pair is picked between for each particle. `count` defaults to 1, `blend` to `.alpha`, a missing `texture` draws solid colour, and the rest default to 0. An effect has 1 to 16 emitters. Clients read the file through the VFS, so a later module can replace it, and a bad file or texture is logged and the effect shows nothing.
 
 ## Loading
 

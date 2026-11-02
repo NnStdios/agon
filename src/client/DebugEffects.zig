@@ -76,8 +76,8 @@ fn takeTextures(effects: *DebugEffects, gfx: *renderer.Renderer) void {
     }
 }
 
-/// One bright puff at a weapon's muzzle.
-pub fn muzzleFlash(texture: renderer.Texture) Particles.Emitter {
+/// One bright puff, like a weapon's muzzle flash.
+fn muzzleFlash(texture: renderer.Texture) Particles.Emitter {
     return .{
         .count = 1,
         .texture = texture,

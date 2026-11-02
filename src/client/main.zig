@@ -20,6 +20,7 @@ const model_mesh = @import("model_mesh.zig");
 const AnimatedModel = @import("AnimatedModel.zig");
 const DebugEffects = @import("DebugEffects.zig");
 const Hud = @import("Hud.zig");
+const ParticleEffects = @import("ParticleEffects.zig");
 const ShotEffects = @import("ShotEffects.zig");
 const view_model = @import("view_model.zig");
 const Particles = @import("Particles.zig");
@@ -238,6 +239,9 @@ pub fn main(init: std.process.Init) u8 {
     module_loader.init(gpa, io, module_folders.items, &vfs) catch return outOfMemory();
     defer module_loader.deinit();
     module_loader.sound = &sound;
+    // After `module_loader`, whose mounts its worker reads.
+    var particle_effects: ParticleEffects = .init(gpa, io, &vfs);
+    defer particle_effects.deinit(&gfx);
     var audio_output: platform.AudioOutput = .{};
     // Windows stays on miniaudio, whose WASAPI path can already ask for short periods.
     if (builtin.os.tag == .linux) sound.useNativeOutput(nativeOutput(&audio_output));
@@ -387,7 +391,8 @@ pub fn main(init: std.process.Init) u8 {
         }
         particles.limit = @intCast(intCvar(&cvars, "render_particles_max"));
         debug_effects.update(&gfx, &particles, dt, boolCvar(&cvars, "render_debug_effects"));
-        shot_effects.update(&session, &sound, &particles, debug_effects.flash, eye, kicked_camera.forward());
+        particle_effects.update(&gfx);
+        shot_effects.update(&session, &sound, &particles, &particle_effects, eye, kicked_camera.forward());
         particles.update(dt);
         particles.draw(&draw_list) catch return outOfMemory();
         probe.stop(.scene, scene_started);
@@ -900,6 +905,7 @@ test {
     _ = model_mesh;
     _ = AnimatedModel;
     _ = DebugEffects;
+    _ = ParticleEffects;
     _ = ShotEffects;
     _ = Particles;
     _ = PlayerInput;

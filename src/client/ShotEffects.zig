@@ -5,9 +5,8 @@ const std = @import("std");
 const audio = @import("audio");
 const core = @import("core");
 const net = @import("net");
-const renderer = @import("renderer");
 const sim = @import("sim");
-const DebugEffects = @import("DebugEffects.zig");
+const ParticleEffects = @import("ParticleEffects.zig");
 const Particles = @import("Particles.zig");
 const Vec3 = core.math.Vec3;
 
@@ -30,16 +29,16 @@ pub fn update(
     session: *const net.ServerSession,
     sound: *audio.Audio,
     particles: *Particles,
-    flash: ?renderer.Texture,
+    flashes: *ParticleEffects,
     eye: Vec3,
     forward: Vec3,
 ) void {
-    effects.preload(&session.weapons, sound);
+    effects.preload(&session.weapons, sound, flashes);
     const own = session.playerId() orelse return;
     if (session.prediction) |*prediction| {
         var state = prediction.current;
         if (moved(&effects.own_shots, state.weapon.shots_fired)) {
-            playShot(&session.weapons, &state, sound, particles, flash, eye.add(forward.scale(flash_distance)), null);
+            playShot(&session.weapons, &state, sound, particles, flashes, eye.add(forward.scale(flash_distance)), null);
         }
     }
     const interpolation = if (session.interpolation) |*interpolation| interpolation else return;
@@ -49,14 +48,17 @@ pub fn update(
         var state = (interpolation.sample(entry.entity) orelse continue).player_state orelse continue;
         if (!moved(&effects.others[id], state.weapon.shots_fired)) continue;
         const muzzle = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&session.movement, state.crouch_amount), .z = 0 });
-        playShot(&session.weapons, &state, sound, particles, flash, muzzle, muzzle);
+        playShot(&session.weapons, &state, sound, particles, flashes, muzzle, muzzle);
     }
 }
 
-fn preload(effects: *ShotEffects, weapons: *const sim.WeaponSet, sound: *audio.Audio) void {
+fn preload(effects: *ShotEffects, weapons: *const sim.WeaponSet, sound: *audio.Audio, flashes: *ParticleEffects) void {
     while (effects.weapons_preloaded < weapons.count) : (effects.weapons_preloaded += 1) {
-        const path = sim.WeaponDefinition.text(&weapons.definitions[effects.weapons_preloaded].sound);
-        if (path.len > 0) sound.preload(path);
+        const definition = &weapons.definitions[effects.weapons_preloaded];
+        const sound_path = sim.WeaponDefinition.text(&definition.sound);
+        if (sound_path.len > 0) sound.preload(sound_path);
+        const flash_path = sim.WeaponDefinition.text(&definition.flash);
+        if (flash_path.len > 0) flashes.preload(flash_path);
     }
 }
 
@@ -78,7 +80,7 @@ fn playShot(
     state: *sim.PlayerState,
     sound: *audio.Audio,
     particles: *Particles,
-    flash: ?renderer.Texture,
+    flashes: *const ParticleEffects,
     flash_position: Vec3,
     sound_position: ?Vec3,
 ) void {
@@ -87,9 +89,7 @@ fn playShot(
     if (path.len > 0) {
         _ = sound.play(path, .{ .priority = .high, .emitter = if (sound_position) |position| .{ .position = position } else null });
     }
-    if (definition.stats.magazine > 0) {
-        if (flash) |texture| particles.play(&.{DebugEffects.muzzleFlash(texture)}, flash_position);
-    }
+    particles.play(flashes.get(sim.WeaponDefinition.text(&definition.flash)), flash_position);
 }
 
 test "a shot count only moves forward, across the wrap, and the first sight is no shot" {

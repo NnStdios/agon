@@ -1,0 +1,16 @@
+// One bright puff at a weapon's muzzle. Field meanings are on `Particles.Emitter`.
+.{
+    .version = 1,
+    .emitters = .{
+        .{
+            .count = 1,
+            .texture = "/assets/dev/muzzle_flash.ktx2",
+            .blend = .additive,
+            .lifetime_seconds = .{ .min = 0.06, .max = 0.06 },
+            .size_start = .{ .min = 0.5, .max = 0.7 },
+            .size_end = .{ .min = 0.7, .max = 0.9 },
+            .color_start = .{ 3, 2.2, 1.2, 1 },
+            .color_end = .{ 1.5, 0.8, 0.3, 0 },
+        },
+    },
+}

@@ -6,6 +6,7 @@
         .{
             .name = "rifle",
             .sound = "/assets/dev/shot_rifle",
+            .flash = "/effects/muzzle_flash.zon",
             .stats = .{
                 .slot = 0,
                 .trigger = .automatic,
@@ -26,6 +27,7 @@
         .{
             .name = "pistol",
             .sound = "/assets/dev/shot_pistol",
+            .flash = "/effects/muzzle_flash.zon",
             .stats = .{
                 .slot = 1,
                 .trigger = .single,

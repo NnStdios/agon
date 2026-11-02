@@ -8,10 +8,13 @@ pub const WeaponDefinition = extern struct {
     name: [name_size]u8 = @splat(0),
     /// Zero-padded VFS path of the firing sound, without its extension.
     sound: [sound_size]u8 = @splat(0),
+    /// Zero-padded VFS path of the particle effect file played at the muzzle; empty for none.
+    flash: [flash_size]u8 = @splat(0),
     stats: Stats = .{},
 
     pub const name_size = 24;
     pub const sound_size = 56;
+    pub const flash_size = 56;
 
     /// The numbers a weapon file sets. Every field is 32 bits, so the type
     /// has no padding and travels as its bytes.
@@ -59,7 +62,7 @@ pub const WeaponDefinition = extern struct {
     pub const Error = error{InvalidWeapon};
 
     comptime {
-        std.debug.assert(@sizeOf(WeaponDefinition) == name_size + sound_size + @sizeOf(Stats));
+        std.debug.assert(@sizeOf(WeaponDefinition) == name_size + sound_size + flash_size + @sizeOf(Stats));
     }
 
     /// Text up to its first zero byte.

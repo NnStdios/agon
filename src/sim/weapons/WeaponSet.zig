@@ -25,6 +25,7 @@ const File = struct {
     const Entry = struct {
         name: []const u8,
         sound: []const u8 = "",
+        flash: []const u8 = "",
         stats: WeaponDefinition.Stats = .{},
     };
 };
@@ -48,10 +49,11 @@ pub fn parse(gpa: std.mem.Allocator, text: [:0]const u8) ParseError!WeaponSet {
     if (file.version != file_version or file.weapons.len > count_max) return error.InvalidWeaponFile;
     var set: WeaponSet = .{};
     for (file.weapons) |entry| {
-        if (entry.name.len >= WeaponDefinition.name_size or entry.sound.len >= WeaponDefinition.sound_size) return error.InvalidWeaponFile;
+        if (entry.name.len >= WeaponDefinition.name_size or entry.sound.len >= WeaponDefinition.sound_size or entry.flash.len >= WeaponDefinition.flash_size) return error.InvalidWeaponFile;
         var definition: WeaponDefinition = .{ .stats = entry.stats };
         @memcpy(definition.name[0..entry.name.len], entry.name);
         @memcpy(definition.sound[0..entry.sound.len], entry.sound);
+        @memcpy(definition.flash[0..entry.flash.len], entry.flash);
         definition.validate() catch return error.InvalidWeaponFile;
         if (set.find(entry.name) != null) return error.InvalidWeaponFile;
         set.definitions[set.count] = definition;
@@ -78,7 +80,7 @@ const testing = std.testing;
 test "a weapon file parses, and bad ones are refused" {
     const set = try parse(testing.allocator,
         \\.{ .version = 1, .weapons = .{
-        \\    .{ .name = "rifle", .sound = "assets/dev/shot", .stats = .{ .damage = 33, .trigger = .automatic } },
+        \\    .{ .name = "rifle", .sound = "assets/dev/shot", .flash = "/effects/flash.zon", .stats = .{ .damage = 33, .trigger = .automatic } },
         \\    .{ .name = "knife", .stats = .{ .slot = 2, .magazine = 0, .reserve = 0 } },
         \\} }
     );
@@ -86,6 +88,7 @@ test "a weapon file parses, and bad ones are refused" {
     try testing.expectEqual(1, set.find("knife"));
     try testing.expectEqual(33, set.get(0).?.stats.damage);
     try testing.expectEqualStrings("assets/dev/shot", WeaponDefinition.text(&set.get(0).?.sound));
+    try testing.expectEqualStrings("/effects/flash.zon", WeaponDefinition.text(&set.get(0).?.flash));
     try testing.expectEqual(null, set.get(2));
 
     const bad = [_][:0]const u8{
