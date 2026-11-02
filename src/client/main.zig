@@ -14,6 +14,7 @@ const Camera = @import("Camera.zig");
 const LocalServer = @import("LocalServer.zig");
 const ModuleLoader = @import("ModuleLoader.zig");
 const PlayerInput = @import("PlayerInput.zig");
+const ServerLink = @import("ServerLink.zig");
 const StatsOverlay = @import("StatsOverlay.zig");
 const player_model = @import("player_model.zig");
 const model_mesh = @import("model_mesh.zig");
@@ -150,7 +151,8 @@ pub fn main(init: std.process.Init) u8 {
         core.log.err(.client, "cvar registration failed: {}", .{err});
         return 1;
     };
-    registerCommands(&commands, &bindings, &console, &player_input, &sound) catch |err| {
+    var link_requests: ServerLink.Requests = .{ .io = io };
+    registerCommands(&commands, &bindings, &console, &player_input, &sound, &link_requests) catch |err| {
         core.log.err(.client, "command registration failed: {}", .{err});
         return 1;
     };
@@ -225,16 +227,10 @@ pub fn main(init: std.process.Init) u8 {
 
     var events: std.ArrayList(platform.InputEvent) = .empty;
     defer events.deinit(gpa);
-    var local_server: LocalServer = undefined;
     var module_folders: std.ArrayList(modules.ServerScripts.Folder) = .empty;
     defer module_folders.deinit(gpa);
     module_folders.append(gpa, .{ .parent = game_dir, .sub_path = modules_folder }) catch return outOfMemory();
     if (user_data) |dir| module_folders.append(gpa, .{ .parent = dir, .sub_path = modules_folder }) catch return outOfMemory();
-    local_server.init(gpa, io, &map, std.Io.Timestamp.now(io, .awake), &cvars, module_folders.items) catch |err| {
-        core.log.err(.client, "starting the local server failed: {t}", .{err});
-        return 1;
-    };
-    defer local_server.deinit();
     var module_loader: ModuleLoader = undefined;
     module_loader.init(gpa, io, module_folders.items, &vfs) catch return outOfMemory();
     defer module_loader.deinit();
@@ -250,24 +246,22 @@ pub fn main(init: std.process.Init) u8 {
     sound.start() catch |err| core.log.warn(.client, "no sound: cannot start the audio thread: {t}", .{err});
     // After `module_loader`, whose mounts its worker reads.
     defer sound.deinit();
-    var client_network = net.LossyTransport.init(gpa, local_server.client_end.transport(), .{ .seed = LocalServer.randomSeed(io) }) catch return outOfMemory();
-    defer client_network.deinit();
-    var session = net.ServerSession.init(
-        gpa,
-        io,
-        client_network.transport(),
-        local_server.server_end.address,
-        local_server.identity(),
-        &map.collision,
-        std.Io.Timestamp.now(io, .awake),
-        sessionParams(&cvars),
-    ) catch return outOfMemory();
-    defer session.deinit();
-    session.module_check = module_loader.check();
-    session.mover_source = map.moverSource();
-    var close_reported = false;
+    var link: ServerLink = undefined;
+    link.init(.{
+        .gpa = gpa,
+        .io = io,
+        .map = &map,
+        .cvars = &cvars,
+        .module_folders = module_folders.items,
+        .module_loader = &module_loader,
+    }, std.Io.Timestamp.now(io, .awake)) catch |err| {
+        core.log.err(.client, "starting the local server failed: {t}", .{err});
+        return 1;
+    };
+    defer link.deinit(std.Io.Timestamp.now(io, .awake));
+    const session = &link.session;
 
-    var accumulator = TickAccumulator.init(tickRate(&session, &local_server), catch_up_ns_max);
+    var accumulator = TickAccumulator.init(link.tickRate(), catch_up_ns_max);
     var rate_log = TickRateLog{};
     var stats: StatsOverlay = .{};
     var profile: core.FrameProfile = .{};
@@ -320,25 +314,30 @@ pub fn main(init: std.process.Init) u8 {
         gfx.setVsync(boolCvar(&cvars, "render_vsync"));
         gfx.setDynamicLightsMax(@intCast(intCvar(&cvars, "render_dynamic_lights_max")));
 
-        applyCvars(&cvars, &local_server, &client_network, &session) catch return outOfMemory();
-        accumulator.setRate(tickRate(&session, &local_server));
+        const game_changed = link.update(&link_requests, std.Io.Timestamp.now(io, .awake)) catch |err| {
+            core.log.err(.client, "changing the game failed: {t}", .{err});
+            return 1;
+        };
+        if (game_changed) {
+            shot_effects = .{};
+            particles.clear();
+            particle_effects.clear(&gfx);
+        }
+        link.applyCvars() catch return outOfMemory();
+        accumulator.setRate(link.tickRate());
         probe.stop(.input, input_started);
         const elapsed_ns = clock.lap();
         const step = accumulator.advance(elapsed_ns);
         if (step.dropped > 0) core.log.warn(.client, "fell behind, dropped {d} ticks", .{step.dropped});
         const ticks_started = probe.start();
         for (0..step.ticks) |_| {
-            const now = std.Io.Timestamp.now(io, .awake);
-            local_server.step(now) catch |err| {
+            link.step(std.Io.Timestamp.now(io, .awake), player_input.takeCommand(camera.yaw, camera.pitch)) catch |err| {
                 core.log.err(.client, "the local server stopped: {t}", .{err});
                 return 1;
             };
-            client_network.update(now);
-            runClientTick(&session, now, player_input.takeCommand(camera.yaw, camera.pitch)) catch return outOfMemory();
             rate_log.ticks += 1;
         }
         probe.stop(.ticks, ticks_started);
-        reportClose(&session, &close_reported);
         rate_log.frame(elapsed_ns);
         stats.record(elapsed_ns, step.ticks);
         if (system_fonts.poll()) |found| {
@@ -353,8 +352,8 @@ pub fn main(init: std.process.Init) u8 {
         probe.stop(.update, update_started);
         const scene_started = probe.start();
         draw_list.reset(clear_color);
-        const eye = eyePosition(&session, spawn.position, step.alpha);
-        const own_player = ownPlayer(&session, spawn.position);
+        const eye = eyePosition(session, spawn.position, step.alpha);
+        const own_player = ownPlayer(session, spawn.position);
         var kicked_camera = camera;
         kicked_camera.pitch += std.math.degreesToRadians(own_player.weapon.recoil_degrees);
         draw_list.camera = kicked_camera.view(eye);
@@ -363,8 +362,8 @@ pub fn main(init: std.process.Init) u8 {
         map_view.update(&gfx);
         draw_list.world = map_view.world();
         map_view.addLights(&draw_list) catch return outOfMemory();
-        drawMovers(&draw_list, &session, &map_movers, &map_view, step.alpha) catch return outOfMemory();
-        moveSoundBodies(&sound, &session, step.alpha);
+        drawMovers(&draw_list, session, &map_movers, &map_view, step.alpha) catch return outOfMemory();
+        moveSoundBodies(&sound, session, step.alpha);
         if (test_model) |*model| {
             model.pollTextures(&gfx);
             model.update(dt);
@@ -381,7 +380,7 @@ pub fn main(init: std.process.Init) u8 {
             character.update(dt);
             character.draw(&draw_list, .fromTranslation(test_character_position), modelLight(&map_view, test_character_position)) catch return outOfMemory();
         }
-        drawOtherPlayers(&draw_list, &session, player_mesh, &map_view) catch return outOfMemory();
+        drawOtherPlayers(&draw_list, session, player_mesh, &map_view) catch return outOfMemory();
         if (view_gun) |*model| {
             model.pollTextures(&gfx);
             var gun_owner = own_player;
@@ -392,7 +391,7 @@ pub fn main(init: std.process.Init) u8 {
         particles.limit = @intCast(intCvar(&cvars, "render_particles_max"));
         debug_effects.update(&gfx, &particles, dt, boolCvar(&cvars, "render_debug_effects"));
         particle_effects.update(&gfx);
-        shot_effects.update(&session, &sound, &particles, &particle_effects, eye, kicked_camera.forward());
+        shot_effects.update(session, &sound, &particles, &particle_effects, eye, kicked_camera.forward());
         particles.update(dt);
         particles.draw(&draw_list) catch return outOfMemory();
         probe.stop(.scene, scene_started);
@@ -407,7 +406,7 @@ pub fn main(init: std.process.Init) u8 {
             .out = console.writer(),
             .default_binds = "exec " ++ default_config_path,
             .desktop = desktop,
-            .server_movement = null,
+            .server_movement = link.serverMovement(),
         });
         switch (menu_action) {
             .none => {},
@@ -418,7 +417,7 @@ pub fn main(init: std.process.Init) u8 {
         probe.stop(.ui_declare, declare_started);
         const overlay_started = probe.start();
         Hud.declare(&layout, own_player, &session.weapons);
-        if (boolCvar(&cvars, "hud_stats")) stats.declare(&layout, ownPlayer(&session, spawn.position));
+        if (boolCvar(&cvars, "hud_stats")) stats.declare(&layout, ownPlayer(session, spawn.position));
         if (show_profile) StatsOverlay.declareProfile(&layout, &profile);
         probe.stop(.ui_overlay, overlay_started);
         layout.end(&draw_list, &gfx, &glyphs) catch |err| {
@@ -438,27 +437,6 @@ pub fn main(init: std.process.Init) u8 {
     core.log.info(.client, "window closed, shutting down", .{});
     saveSettings(&vfs, &cvars, &bindings);
     return 0;
-}
-
-/// Receives what the server sent, then runs one client tick with `command`.
-/// Network errors are logged: the connection times out if they persist.
-fn runClientTick(session: *net.ServerSession, now: std.Io.Timestamp, command: sim.InputCommand) std.mem.Allocator.Error!void {
-    if (session.connection.phase == .closed) return;
-    session.receive(now) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => core.log.warn(.client, "receiving from the server failed: {t}", .{err}),
-    };
-    session.tick(now, command) catch |err| core.log.warn(.client, "sending to the server failed: {t}", .{err});
-}
-
-/// Logs why the connection closed, once.
-fn reportClose(session: *const net.ServerSession, reported: *bool) void {
-    if (session.connection.phase != .closed or reported.*) return;
-    reported.* = true;
-    var buffer: [256]u8 = undefined;
-    var message: std.Io.Writer = .fixed(&buffer);
-    session.connection.writeCloseMessage(&message) catch {};
-    core.log.err(.client, "left the server: {s}", .{message.buffered()});
 }
 
 /// The client's own player as predicted, or standing at the spawn before
@@ -535,28 +513,6 @@ fn moveSoundBodies(sound: *audio.Audio, session: *const net.ServerSession, alpha
     for (movers.states, 0..) |state, i| {
         sound.setBodyPose(i, if (state.broken) null else sim.Movers.blend(movers.pose(i, tick -% 1), movers.pose(i, tick), alpha));
     }
-}
-
-/// Puts changed cvars into effect on the local server, the fake network,
-/// and the session.
-fn applyCvars(cvars: *const core.CvarRegistry, local_server: *LocalServer, client_network: *net.LossyTransport, session: *net.ServerSession) std.mem.Allocator.Error!void {
-    local_server.applyCvars(cvars) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => unreachable, // registered by registerCvars, with matching ranges
-    };
-    net.net_cvars.readFakeNetwork(cvars, &client_network.options) catch unreachable; // registered by registerCvars
-    session.setParams(sessionParams(cvars));
-}
-
-/// The client's network params from its `net_` cvars.
-fn sessionParams(cvars: *const core.CvarRegistry) net.ServerSession.Params {
-    // Every one is registered by registerCvars.
-    return .{
-        .connection = net.net_cvars.clientParams(cvars) catch unreachable,
-        .prediction = net.net_cvars.predictionParams(cvars) catch unreachable,
-        .input_lead = net.net_cvars.inputLeadParams(cvars) catch unreachable,
-        .interpolation = net.net_cvars.interpolationParams(cvars) catch unreachable,
-    };
 }
 
 /// Mounts the game tree at "/", the built data over it so converted assets
@@ -775,12 +731,13 @@ const default_window: platform.Window.Config = .{};
 const min_window_size = 320;
 const max_window_size = 16384;
 
-fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings, console: *ui.Console, player_input: *PlayerInput, sound: *audio.Audio) core.CommandRegistry.Error!void {
+fn registerCommands(commands: *core.CommandRegistry, bindings: *Bindings, console: *ui.Console, player_input: *PlayerInput, sound: *audio.Audio, link_requests: *ServerLink.Requests) core.CommandRegistry.Error!void {
     try commands.registerBuiltins();
     try bindings.registerCommands(commands);
     try console.registerCommands(commands);
     try player_input.registerCommands(commands);
     try sound.registerCommands(commands);
+    try link_requests.registerCommands(commands);
 }
 
 fn isEscapePress(event: platform.InputEvent) bool {
@@ -890,16 +847,11 @@ const TickRateLog = struct {
     }
 };
 
-/// The server's tick rate once it welcomed the client, the local server's until then.
-fn tickRate(session: *const net.ServerSession, local_server: *const LocalServer) u32 {
-    if (session.connection.welcome) |welcome| return welcome.tick_rate;
-    return local_server.server.world.tick_rate_hz;
-}
-
 test {
     _ = Bindings;
     _ = Camera;
     _ = LocalServer;
+    _ = ServerLink;
     _ = ModuleLoader;
     _ = player_model;
     _ = model_mesh;

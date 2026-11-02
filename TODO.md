@@ -670,7 +670,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 - [ ] **9.2 Weapons module: firing**
   - Files: `src/sim/weapons/firing.zig`, `src/game_server/Server.zig`, `src/client/ShotEffects.zig`, `modules/health/`.
-  - Done: firing with rate, spread, and recoil, lag-compensated shots as events, `weapons.zon` naming each sound and flash, muzzle flashes as module particle effect files, breakables wearing out in `modules/health/` at the health their map gives them, and sounds reloading when modules mount. Waiting on 9.4A, then the human's playtest.
+  - Done: firing with rate, spread, and recoil, lag-compensated shots as events, `weapons.zon` naming each sound and flash, muzzle flashes as module particle effect files, breakables wearing out in `modules/health/` at the health their map gives them, and sounds reloading when modules mount. Waiting on the human's playtest, with 9.4A's `connect`.
   - Done when: two clients can shoot each other and see hit events.
 
 - [x] **9.3 Weapons module: reload and switching**
@@ -683,8 +683,8 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Done: health, `player_shot`, `player_died`, `player_spawned`, and respawn after 3 s at the map's `player_spawn` entities in turn; `blocked_damage` per mover; `event_raise` for modules' own events; `health.damage` to veto or scale damage, which friendly fire in 9.7 and infection in 9.9 both use.
   - Done when: a death-and-respawn loop works for multiple players.
 
-- [ ] **9.4A Join a server from the client**
-  - Files: `src/client/main.zig`, `src/client/LocalServer.zig`, `doc/CVARS.md`.
+- [x] **9.4A Join a server from the client**
+  - Files: `src/client/main.zig`, `src/client/ServerLink.zig`, `src/net/server_address.zig`, `doc/CVARS.md`.
   - Do: a `connect <address>` console command and a `disconnect`, using the same `net.ServerSession` over a real `Socket`. Moved up from 10.3, which keeps the menu around it, because no shooting between players can be tried without it. Clients load the server's modules as `net.module_sync` already does; the `known_servers` key check stays in 10.3.
   - Do: reset `ShotEffects` and empty `ParticleEffects` on `disconnect`, as another server's modules can replace the same paths.
   - Done when: two clients on one machine join a dedicated server running `weapons health` and can shoot and kill each other.
@@ -793,7 +793,8 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 - [ ] **10.5 Dedicated server configuration**
   - Files: `src/server/ServerConfig.zig`, `doc/SERVER.md`.
-  - Do: a documented server config file covering tick rate, max players, module list, map rotation, and movement overrides. Tick rate and max players feed `World.Config`. Link `doc/CS_CONVERSION.md` from `doc/SERVER.md` for operators porting CS configs. Movement overrides: apply module tables with `MovementParams.set`, pass the result to `MovementParams.registerCvars` as the base, and build the world's params with `MovementParams.fromCvars` after the config file and environment load.
+  - Do: a documented server config file covering tick rate, max players, module list, map rotation, and movement overrides.
+  - Do: once a server can run another map, have the client load the map `Welcome.map_name` names on joining, in `ServerLink`, and refuse one it does not have; today both sides always run `test_level`. Tick rate and max players feed `World.Config`. Link `doc/CS_CONVERSION.md` from `doc/SERVER.md` for operators porting CS configs. Movement overrides: apply module tables with `MovementParams.set`, pass the result to `MovementParams.registerCvars` as the base, and build the world's params with `MovementParams.fromCvars` after the config file and environment load.
   - Done when: a server is fully configured from config and environment alone.
 
 - [ ] **10.6 Remote admin console**

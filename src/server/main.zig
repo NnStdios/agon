@@ -211,7 +211,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .name = "sv_port",
         .description = "UDP port the server listens on, over IPv4 and IPv6; read at start-up",
         .flags = .initOne(.server),
-        .default = .{ .integer = 27015 },
+        .default = .{ .integer = net.server_address.default_port },
         .min = 1,
         .max = std.math.maxInt(u16),
     });

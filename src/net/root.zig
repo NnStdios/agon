@@ -7,6 +7,9 @@ pub const Transport = @import("Transport.zig");
 /// A non-blocking UDP socket over IPv4 or IPv6, usable as a `Transport`.
 pub const Socket = @import("Socket.zig");
 
+/// Turns what a player types into a server's address.
+pub const server_address = @import("server_address.zig");
+
 /// An in-process network of `Transport` endpoints, for a local server.
 pub const LoopbackTransport = @import("LoopbackTransport.zig");
 
@@ -111,6 +114,7 @@ pub const protocol_version: u32 = 13;
 test {
     _ = @import("Transport.zig");
     _ = @import("Socket.zig");
+    _ = @import("server_address.zig");
     _ = @import("LoopbackTransport.zig");
     _ = @import("LossyTransport.zig");
     _ = @import("sequence.zig");

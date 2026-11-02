@@ -120,6 +120,13 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs) ParticleEffects 
 
 /// Frees the textures, which no draw list may still use.
 pub fn deinit(library: *ParticleEffects, gfx: *renderer.Renderer) void {
+    library.clear(gfx);
+    library.effects.deinit(library.gpa);
+}
+
+/// Forgets every effect and frees its textures, so the next `preload` reads
+/// the files again; no draw list or live particle may still use them.
+pub fn clear(library: *ParticleEffects, gfx: *renderer.Renderer) void {
     for (library.effects.items) |effect| {
         effect.loader.deinit();
         for (effect.textures.items) |texture| gfx.destroyTexture(texture);
@@ -127,7 +134,7 @@ pub fn deinit(library: *ParticleEffects, gfx: *renderer.Renderer) void {
         effect.arena.deinit();
         library.gpa.destroy(effect);
     }
-    library.effects.deinit(library.gpa);
+    library.effects.clearRetainingCapacity();
 }
 
 /// Reads the effect file at VFS `path` and starts on its textures, unless

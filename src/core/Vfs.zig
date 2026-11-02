@@ -121,6 +121,20 @@ pub fn mount(vfs: *Vfs, point: []const u8, source: Source) Error!void {
     vfs.table.store(table, .release);
 }
 
+/// How many mounts there are, to give `unmountTo` later.
+pub fn mountCount(vfs: *const Vfs) usize {
+    return vfs.mounts().len;
+}
+
+/// Drops every mount but the oldest `count`, leaving their sources to their
+/// owners; a lookup already running on another thread may still read them
+/// until it returns. On one thread at a time, as for `mount`.
+pub fn unmountTo(vfs: *Vfs, count: usize) error{OutOfMemory}!void {
+    const table = try vfs.arena.allocator().create(MountTable);
+    table.* = .{ .mounts = vfs.mounts()[0..count] };
+    vfs.table.store(table, .release);
+}
+
 fn mounts(vfs: *const Vfs) []const Mount {
     return vfs.table.load(.acquire).mounts;
 }
@@ -658,6 +672,38 @@ test "Vfs lists one directory level, sorted and deduplicated" {
     try std.testing.expectEqualStrings("two.cfg", listing[2]);
 
     try std.testing.expect(vfs.list("/missing", std.testing.allocator) == null);
+}
+
+test "Vfs.unmountTo uncovers what the dropped mounts shadowed, and later mounts stack again" {
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    const io = std.testing.io;
+    try dir.dir.createDirPath(io, "base");
+    try dir.dir.createDirPath(io, "mod");
+    try dir.dir.writeFile(io, .{ .sub_path = "base/a.txt", .data = "base" });
+    try dir.dir.writeFile(io, .{ .sub_path = "mod/a.txt", .data = "mod" });
+    try dir.dir.writeFile(io, .{ .sub_path = "mod/b.txt", .data = "mod" });
+    var base_source = DirSource{ .io = io, .dir = try dir.dir.openDir(io, "base", .{}) };
+    defer base_source.dir.close(io);
+    var mod_source = DirSource{ .io = io, .dir = try dir.dir.openDir(io, "mod", .{}) };
+    defer mod_source.dir.close(io);
+    var vfs = Vfs.init(std.testing.allocator);
+    defer vfs.deinit();
+    try vfs.mount("/", base_source.source());
+    const base_mounts = vfs.mountCount();
+
+    for (0..2) |_| {
+        try vfs.mount("/", mod_source.source());
+        const shadowed = vfs.read("/a.txt", std.testing.allocator).?;
+        defer std.testing.allocator.free(shadowed);
+        try std.testing.expectEqualStrings("mod", shadowed);
+
+        try vfs.unmountTo(base_mounts);
+        const uncovered = vfs.read("/a.txt", std.testing.allocator).?;
+        defer std.testing.allocator.free(uncovered);
+        try std.testing.expectEqualStrings("base", uncovered);
+        try std.testing.expect(!vfs.exists("/b.txt"));
+    }
 }
 
 test "Vfs rejects invalid mount points" {

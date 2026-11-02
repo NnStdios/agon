@@ -122,6 +122,11 @@ pub fn deinit(particles: *Particles) void {
     particles.gpa.free(particles.pool);
 }
 
+/// Removes every live particle at once.
+pub fn clear(particles: *Particles) void {
+    particles.alive = 0;
+}
+
 /// Starts every emitter of `effect` at `origin`; particles past the limit
 /// are dropped.
 pub fn play(particles: *Particles, effect: []const Emitter, origin: Vec3) void {

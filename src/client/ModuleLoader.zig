@@ -1,7 +1,7 @@
 //! The client's side of `net.module_sync`: finds the modules a server
 //! requires among the installed ones, checks their content hashes, and
-//! mounts them into the client's VFS in the server's load order. The client
-//! runs no module scripts.
+//! mounts them into the client's VFS in the server's load order, until the
+//! client leaves that server. The client runs no module scripts.
 
 const std = @import("std");
 const audio = @import("audio");
@@ -22,6 +22,8 @@ manager: ModuleManager,
 vfs: *core.Vfs,
 /// Told when modules mount, as they can replace sounds it has loaded.
 sound: ?*audio.Audio = null,
+/// How many mounts `vfs` had before this server's modules, while they are mounted.
+base_mounts: ?usize = null,
 
 /// Scans `folders` in order for installed modules; on a duplicate id the
 /// first folder wins, as on a server.
@@ -33,6 +35,15 @@ pub fn init(loader: *ModuleLoader, gpa: std.mem.Allocator, io: std.Io, folders: 
 
 pub fn deinit(loader: *ModuleLoader) void {
     loader.manager.deinit();
+}
+
+/// Takes the server's modules out of `vfs`, so nothing of theirs reaches the
+/// next game. Does nothing when none are mounted.
+pub fn unmount(loader: *ModuleLoader) error{OutOfMemory}!void {
+    const count = loader.base_mounts orelse return;
+    try loader.vfs.unmountTo(count);
+    loader.base_mounts = null;
+    if (loader.sound) |sound| sound.reloadSounds();
 }
 
 /// The check to give `net.ServerSession.module_check`.
@@ -52,6 +63,8 @@ fn checkAndLoad(ctx: *anyopaque, required: []const net.handshake.Welcome.Module)
         };
         if (!std.mem.eql(u8, &hash, &wanted.hash)) return .{ .id = wanted.id, .kind = .different };
     }
+    std.debug.assert(loader.base_mounts == null);
+    loader.base_mounts = loader.vfs.mountCount();
     ModuleManager.mount(loader.vfs, order) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidMountPoint => unreachable, // `/` and `/modules/<id>` with a valid id are valid

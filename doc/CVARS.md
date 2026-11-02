@@ -196,6 +196,8 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `unbind_all` | Remove every key's binding; the saved `config.cfg` starts with it |
 | `clear` | Empty the console's scrollback |
 | `quit` | Dedicated server: disconnect every player and stop |
+| `connect <address>` | Client: leave the current game and join the server at `127.0.0.1`, `[::1]`, or a host name, each with `:port` if it is not 27015 |
+| `disconnect` | Client: leave the server and return to singleplayer; the same happens if the server closes or never answers |
 | `audio_play <path> [pitch]` | Play a sound once; the path has no extension, so any format serves |
 | `audio_play_music <path>` | Loop a sound on the music volume until `audio_stop` |
 | `audio_play_here <path> [radius]` | Loop a sound at the camera's position until `audio_stop`, to walk around it; `radius` is how many metres from it the sound starts to centre in the head, default 0.5, 0 for never |
