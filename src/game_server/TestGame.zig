@@ -14,7 +14,7 @@ const testing = std.testing;
 
 const TestGame = @This();
 
-pub const clients_max = 2;
+pub const clients_max = 3;
 
 tick_rate: u16,
 
@@ -97,7 +97,7 @@ fn initGame(game: *TestGame, tick_rate: u16, client_count: usize, network: net.L
         .tick_rate_hz = tick_rate,
         .players_max = clients_max,
         .map_name = "test_level",
-        .spawn_position = sim.TestLevel.spawn_position,
+        .spawns = &sim.TestLevel.spawns,
         .movers = movers,
     });
     for (game.clients[0..client_count], 0..) |*client, i| {

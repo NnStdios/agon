@@ -183,7 +183,9 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run unit tests");
     for (layers, 0..) |_, i| {
         const layer_tests = b.addTest(.{ .root_module = layer_mods[i] });
-        test_step.dependOn(&b.addRunArtifact(layer_tests).step);
+        const run_layer_tests = b.addRunArtifact(layer_tests);
+        run_layer_tests.setCwd(b.path(".")); // tests of the real modules read `modules/`
+        test_step.dependOn(&run_layer_tests.step);
     }
     const client_tests = b.addTest(.{ .root_module = client_mod });
     test_step.dependOn(&b.addRunArtifact(client_tests).step);

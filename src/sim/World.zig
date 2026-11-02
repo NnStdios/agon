@@ -9,6 +9,7 @@ const Event = @import("events.zig").Event;
 const EventRecord = @import("events.zig").Record;
 const CollisionWorld = @import("physics").CollisionWorld;
 const MovementParams = @import("MovementParams.zig");
+const Map = @import("Map.zig");
 const Movers = @import("Movers.zig");
 const crouch = @import("movement/crouch.zig");
 const riding = @import("movement/riding.zig");
@@ -36,6 +37,8 @@ pub const Config = struct {
     movement: MovementParams = .{},
     /// The map's movers, or null when it has none.
     movers: ?Movers.Source = null,
+    /// Where players start and respawn; not empty, and must outlive the world.
+    spawns: []const Map.Spawn = &Map.origin_spawn,
 };
 
 /// The most player slots a world can have, set by the width of `PlayerId`.
@@ -59,8 +62,10 @@ tick_rate_hz: u32,
 movement: MovementParams,
 /// Every weapon on this server; empty until a module brings a `weapons.zon`.
 weapons: WeaponSet = .{},
-/// Where players start and respawn.
-spawn_position: core.math.Vec3 = .zero,
+/// Where players start and respawn; not empty. Borrowed.
+spawns: []const Map.Spawn,
+/// The entry of `spawns` the next player tries first.
+next_spawn: usize = 0,
 /// One entry per slot, indexed by `PlayerId`; null when the slot is free.
 players: []?Player,
 /// The map's movers, or null when it has none.
@@ -92,6 +97,7 @@ pub fn init(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!Worl
 fn initPlayers(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!World {
     std.debug.assert(config.tick_rate_hz > 0);
     std.debug.assert(config.max_players > 0 and config.max_players <= max_player_limit);
+    std.debug.assert(config.spawns.len > 0);
     const players = try gpa.alloc(?Player, config.max_players);
     @memset(players, null);
     return .{
@@ -99,6 +105,7 @@ fn initPlayers(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!W
         .ecs = .init(gpa),
         .tick_rate_hz = config.tick_rate_hz,
         .movement = config.movement,
+        .spawns = config.spawns,
         .players = players,
     };
 }
@@ -122,8 +129,8 @@ pub fn tickSeconds(world: *const World) f32 {
 }
 
 /// Takes the lowest free player slot and creates the player's entity, with
-/// its `player_state` at the origin and airborne; move it to a spawn point.
-/// Records `player_joined`.
+/// its `player_state` airborne at the spawn from `takeSpawn`. Records
+/// `player_joined`.
 pub fn addPlayer(world: *World) (Ecs.AddError || std.mem.Allocator.Error || error{WorldFull})!PlayerId {
     const id: PlayerId = for (world.players, 0..) |player, i| {
         if (player == null) break @intCast(i);
@@ -132,7 +139,7 @@ pub fn addPlayer(world: *World) (Ecs.AddError || std.mem.Allocator.Error || erro
     const entity = try world.ecs.create();
     errdefer world.ecs.destroy(entity);
     try world.ecs.add(entity, .player, id);
-    try world.ecs.add(entity, .player_state, .{});
+    try world.ecs.add(entity, .player_state, .{ .position = world.takeSpawn().position });
     world.players[id] = .{ .entity = entity };
     world.record(.{ .player_joined = .{ .player = id, .entity = entity } });
     return id;
@@ -185,12 +192,38 @@ pub fn kill(world: *World, id: PlayerId, killer: i32) void {
     world.recordExtra(.{ .player_died = .{ .player = id, .killer = killer } });
 }
 
-/// Brings `id` back at the spawn point with full health, recording
+/// Brings `id` back at the spawn from `takeSpawn` with full health, recording
 /// `player_spawned`. What they carry is up to the modules.
 pub fn respawn(world: *World, id: PlayerId) void {
     const state = world.playerState(id).?;
-    state.* = .{ .position = world.spawn_position, .weapon = state.weapon };
+    state.* = .{ .position = world.takeSpawn().position, .weapon = state.weapon };
     world.recordExtra(.{ .player_spawned = .{ .player = id } });
+}
+
+/// The next of `spawns` in turn that no living player stands on, or just the
+/// next when all are taken.
+fn takeSpawn(world: *World) Map.Spawn {
+    const first = world.next_spawn;
+    for (0..world.spawns.len) |offset| {
+        const index = (first + offset) % world.spawns.len;
+        if (world.spawnTaken(world.spawns[index])) continue;
+        world.next_spawn = (index + 1) % world.spawns.len;
+        return world.spawns[index];
+    }
+    world.next_spawn = (first + 1) % world.spawns.len;
+    return world.spawns[first];
+}
+
+fn spawnTaken(world: *World, spawn: Map.Spawn) bool {
+    const standing = crouch.box(&world.movement, 0).half_extents.scale(2);
+    for (world.players, 0..) |slot, i| {
+        if (slot == null) continue;
+        const state = world.playerState(@intCast(i)).?; // the slot is taken
+        if (state.dead) continue;
+        const offset = state.position.sub(spawn.position);
+        if (@abs(offset.x) < standing.x and @abs(offset.y) < standing.y and @abs(offset.z) < standing.z) return true;
+    }
+    return false;
 }
 
 /// Advances one fixed step. `inputs[id]` is player `id`'s command for this
@@ -380,4 +413,55 @@ test "joins and leaves are recorded with their tick until cleared, and leaving n
     try testing.expectEqual(a, again);
     try testing.expectEqual(EventRecord{ .tick = 1, .event = .{ .player_joined = .{ .player = a, .entity = world.players[a].?.entity } } }, world.events.items[0]);
     try testing.expect(!world.players[a].?.entity.eql(entity));
+}
+
+fn spawnAt(x: f32) Map.Spawn {
+    return .{ .position = .{ .x = x, .y = 0, .z = 0 }, .yaw = 0 };
+}
+
+test "players take the spawns in turn, wrapping round" {
+    const spawns = [_]Map.Spawn{ spawnAt(0), spawnAt(5), spawnAt(10) };
+    var world = try World.init(testing.allocator, .{ .max_players = 4, .spawns = &spawns });
+    defer world.deinit();
+    for ([_]f32{ 0, 5, 10 }) |x| {
+        const id = try world.addPlayer();
+        try testing.expectEqual(x, world.playerState(id).?.position.x);
+        world.playerState(id).?.position.x = 100;
+    }
+    const wrapped = try world.addPlayer();
+    try testing.expectEqual(0, world.playerState(wrapped).?.position.x);
+}
+
+test "a spawn a living player stands on is skipped, and a dead player's is not" {
+    const spawns = [_]Map.Spawn{ spawnAt(0), spawnAt(5), spawnAt(10) };
+    var world = try World.init(testing.allocator, .{ .max_players = 3, .spawns = &spawns });
+    defer world.deinit();
+    const standing = try world.addPlayer();
+    const moved = try world.addPlayer();
+    world.playerState(moved).?.position.x = 100;
+    const third = try world.addPlayer();
+    world.playerState(third).?.position.x = 100;
+
+    world.kill(third, -1);
+    world.respawn(third);
+    try testing.expectEqual(5, world.playerState(third).?.position.x);
+    world.playerState(third).?.position.x = 100;
+
+    world.next_spawn = 0;
+    world.kill(standing, -1);
+    world.kill(third, -1);
+    world.respawn(third);
+    try testing.expectEqual(0, world.playerState(third).?.position.x);
+}
+
+test "when every spawn is taken the next one is used anyway" {
+    const spawns = [_]Map.Spawn{ spawnAt(0), spawnAt(5) };
+    var world = try World.init(testing.allocator, .{ .max_players = 4, .spawns = &spawns });
+    defer world.deinit();
+    _ = try world.addPlayer();
+    _ = try world.addPlayer();
+    const third = try world.addPlayer();
+    const fourth = try world.addPlayer();
+    try testing.expectEqual(0, world.playerState(third).?.position.x);
+    try testing.expectEqual(5, world.playerState(fourth).?.position.x);
 }

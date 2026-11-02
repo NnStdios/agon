@@ -1,28 +1,41 @@
 -- Shots hurt, players die and come back, and breakable movers wear out.
+-- Player damage first goes through the event "health.damage": see doc/HOST_API.md.
 local respawn_seconds = 3
 local default_mover_health = 100
+local default_blocked_damage = 10
+local blocked_interval_seconds = 1
 local mover_damage = {}
+local blocked_recently = {}
+
+local function respawn(player)
+    local present, alive = pcall(agon.player_alive, player)
+    if present and not alive then agon.player_respawn(player) end
+end
 
 local function hurt(player, damage, killer)
     if not agon.player_alive(player) then return end
+    damage = math.floor(agon.event_raise("health.damage", damage, player, killer))
+    if damage <= 0 or not agon.player_alive(player) then return end
     local health = agon.player_health(player) - damage
     if health > 0 then
         agon.player_set_health(player, health)
         return
     end
     agon.player_kill(player, killer)
-    agon.timer_start(respawn_seconds, function()
-        if not pcall(agon.player_alive, player) then return end
-        agon.player_respawn(player)
-    end)
+    agon.timer_start(respawn_seconds, function() respawn(player) end)
 end
 
 agon.event_subscribe("player_shot", function(attacker, victim, damage)
     hurt(victim, damage, attacker)
 end)
 
-agon.event_subscribe("mover_blocked", function(_, player)
-    hurt(player, 10, -1)
+-- A mover set to keep pressing is blocked again every tick, so hits are spaced in time, not per event.
+agon.event_subscribe("mover_blocked", function(mover, player)
+    local key = mover .. ":" .. player
+    if blocked_recently[key] then return end
+    blocked_recently[key] = true
+    agon.timer_start(blocked_interval_seconds, function() blocked_recently[key] = nil end)
+    hurt(player, agon.mover_property(mover, "blocked_damage") or default_blocked_damage, -1)
 end)
 
 agon.event_subscribe("mover_shot", function(mover, _, damage)

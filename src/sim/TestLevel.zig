@@ -9,6 +9,7 @@
 const std = @import("std");
 const core = @import("core");
 const physics = @import("physics");
+const Map = @import("Map.zig");
 
 const Vec3 = core.math.Vec3;
 
@@ -85,6 +86,8 @@ const surf_color = rgb(0x6c84b8);
 pub const spawn_position = v(3, 0, -12);
 /// Yaw the player starts facing, radians: along +Z.
 pub const spawn_yaw: f32 = 0;
+/// The level's one spawn point.
+pub const spawns = [_]Map.Spawn{.{ .position = spawn_position, .yaw = spawn_yaw }};
 
 /// The blocks of the level, besides the stairs and the ramp.
 const boxes = [_]Box{

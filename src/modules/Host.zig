@@ -61,6 +61,14 @@ const Subscription = struct {
     callback: Callback,
 };
 
+/// A handler of an event some module raises, `<id>.<name>`.
+const ModuleEventSubscription = struct {
+    caller: Caller,
+    /// Owned.
+    name: []const u8,
+    callback: Callback,
+};
+
 const Timer = struct {
     id: i64,
     caller: Caller,
@@ -68,6 +76,10 @@ const Timer = struct {
     fire_tick: u64,
     callback: Callback,
 };
+
+/// How many module events may run inside each other; each one stands on the
+/// native stack, and modules calling each other have no other bound on that.
+pub const event_depth_max = 16;
 
 gpa: std.mem.Allocator,
 world: *sim.World,
@@ -77,6 +89,9 @@ runtimes: std.ArrayList(ScriptRuntime) = .empty,
 /// One per module loaded.
 modules: std.ArrayList(ModuleRecord) = .empty,
 subscriptions: std.ArrayList(Subscription) = .empty,
+module_event_subscriptions: std.ArrayList(ModuleEventSubscription) = .empty,
+/// Module events running right now, each inside the one before.
+event_depth: usize = 0,
 /// Ordered by `fire_tick`, then by start order.
 timers: std.ArrayList(Timer) = .empty,
 next_timer_id: i64 = 1,
@@ -97,6 +112,8 @@ pub fn deinit(host: *Host) void {
     for (host.modules.items) |*record| record.entities.deinit(host.gpa);
     host.modules.deinit(host.gpa);
     host.subscriptions.deinit(host.gpa);
+    for (host.module_event_subscriptions.items) |subscription| host.gpa.free(subscription.name);
+    host.module_event_subscriptions.deinit(host.gpa);
     host.timers.deinit(host.gpa);
     host.gpa.free(host.result_text);
 }
@@ -157,7 +174,7 @@ pub fn tick(host: *Host) void {
     while (host.timers.items.len > 0 and host.timers.items[0].fire_tick <= host.ticks) {
         const timer = host.timers.orderedRemove(0);
         host.recordOf(timer.caller).timers -= 1;
-        runCallback(timer.caller, timer.callback, &.{});
+        _ = runCallback(timer.caller, timer.callback, &.{});
         timer.caller.runtime.release(timer.callback);
     }
     next_event = host.dispatchWorldEvents(next_event);
@@ -189,19 +206,50 @@ pub fn dispatch(host: *Host, event: Event, args: []const host_api.Value) void {
     const count = host.subscriptions.items.len;
     for (0..count) |i| {
         const subscription = host.subscriptions.items[i];
-        if (subscription.event == event) runCallback(subscription.caller, subscription.callback, args);
+        if (subscription.event == event) _ = runCallback(subscription.caller, subscription.callback, args);
     }
 }
 
-fn runCallback(caller: Caller, callback: Callback, args: []const host_api.Value) void {
-    // The runtime has logged the failure with the module id; one module's
-    // broken handler must not stop the rest of the tick.
-    caller.runtime.call(callback, args) catch {};
+/// Runs the handlers of the module event `name` now, in subscription order.
+/// A handler returning a value replaces `args[0]` for those after it; returns
+/// `args[0]` as it ends up, or null when `args` is empty. Handlers subscribed
+/// during the raise first run on the next one.
+pub fn raiseModuleEvent(host: *Host, name: []const u8, args: []const host_api.Value) error{EventsTooDeep}!?host_api.Value {
+    std.debug.assert(args.len <= host_api.rest_args_max);
+    if (host.event_depth >= event_depth_max) return error.EventsTooDeep;
+    host.event_depth += 1;
+    defer host.event_depth -= 1;
+    var current: [host_api.rest_args_max]host_api.Value = undefined;
+    @memcpy(current[0..args.len], args);
+    const count = host.module_event_subscriptions.items.len;
+    for (0..count) |i| {
+        const subscription = host.module_event_subscriptions.items[i];
+        if (!std.mem.eql(u8, subscription.name, name)) continue;
+        const returned = runCallback(subscription.caller, subscription.callback, current[0..args.len]);
+        if (args.len > 0) current[0] = returned orelse current[0];
+    }
+    return if (args.len > 0) current[0] else null;
+}
+
+/// What the handler returned; null also when it failed, as the runtime has
+/// logged that with the module id and one module's broken handler must not
+/// stop the rest of the tick.
+fn runCallback(caller: Caller, callback: Callback, args: []const host_api.Value) ?host_api.Value {
+    return caller.runtime.call(callback, args) catch null;
 }
 
 /// Registers `callback` as a handler of `event`; see `event_subscribe`.
 pub fn subscribe(host: *Host, caller: Caller, event: Event, callback: Callback) error{OutOfMemory}!void {
     try host.subscriptions.append(host.gpa, .{ .caller = caller, .event = event, .callback = callback });
+    host.recordOf(caller).event_handlers += 1;
+}
+
+/// Registers `callback` as a handler of the module event `name`; see
+/// `event_subscribe`.
+pub fn subscribeModuleEvent(host: *Host, caller: Caller, name: []const u8, callback: Callback) error{OutOfMemory}!void {
+    const owned_name = try host.gpa.dupe(u8, name);
+    errdefer host.gpa.free(owned_name);
+    try host.module_event_subscriptions.append(host.gpa, .{ .caller = caller, .name = owned_name, .callback = callback });
     host.recordOf(caller).event_handlers += 1;
 }
 
@@ -251,6 +299,8 @@ const FakeRuntime = struct {
     handlers: std.ArrayList(Handler) = .empty,
     released: usize = 0,
     calls: usize = 0,
+    /// What the running handler hands back; reset before each call.
+    returned: ?host_api.Value = null,
 
     const Script = struct {
         module_id: []const u8,
@@ -290,10 +340,12 @@ const FakeRuntime = struct {
         return error.ScriptFailed;
     }
 
-    fn call(ptr: *anyopaque, cb: Callback, args: []const host_api.Value) ScriptRuntime.CallError!void {
+    fn call(ptr: *anyopaque, cb: Callback, args: []const host_api.Value) ScriptRuntime.CallError!?host_api.Value {
         const fake: *FakeRuntime = @ptrCast(@alignCast(ptr));
         fake.calls += 1;
+        fake.returned = null;
         fake.handlers.items[@backingInt(cb)](fake, args) catch return error.ScriptFailed;
+        return fake.returned;
     }
 
     fn release(ptr: *anyopaque, cb: Callback) void {
@@ -628,4 +680,99 @@ test "a module that keeps creating and destroying entities does not grow its rec
     try setup.host.loadModule(fake.runtime(), &manifest);
     try testing.expect(setup.host.modules.items[0].entities.items.len <= ModuleRecord.entities_prune_len_min);
     try testing.expectEqual(0, setup.host.usage("churn").?.entities);
+}
+
+test "a module event reaches its handlers in order, each seeing what the last returned" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    var manifest = try TestSetup.manifest("health");
+    defer manifest.deinit();
+
+    const script = struct {
+        var seen_second: i64 = 0;
+
+        fn halve(fake: *FakeRuntime, args: []const host_api.Value) !void {
+            try testing.expectEqual(3, args[1].integer);
+            fake.returned = .{ .integer = @divExact(args[0].integer, 2) };
+        }
+
+        fn failing(_: *FakeRuntime, _: []const host_api.Value) !void {
+            return error.Broken;
+        }
+
+        fn watch(_: *FakeRuntime, args: []const host_api.Value) !void {
+            seen_second = args[0].integer;
+        }
+
+        fn entry(fake: *FakeRuntime) !void {
+            _ = try fake.invoke("event_subscribe", &.{ .{ .string = "health.damage" }, try fake.callback(halve) });
+            _ = try fake.invoke("event_subscribe", &.{ .{ .string = "health.damage" }, try fake.callback(failing) });
+            _ = try fake.invoke("event_subscribe", &.{ .{ .string = "health.damage" }, try fake.callback(watch) });
+            _ = try fake.invoke("event_subscribe", &.{ .{ .string = "health.other" }, try fake.callback(failing) });
+            const result = try fake.invoke("event_raise", &.{ .{ .string = "health.damage" }, .{ .integer = 60 }, .{ .integer = 3 } });
+            try testing.expectEqual(30, result.?.integer);
+            try testing.expectEqual(null, try fake.invoke("event_raise", &.{.{ .string = "health.nobody" }}));
+            const unchanged = try fake.invoke("event_raise", &.{ .{ .string = "health.nobody" }, .{ .boolean = true } });
+            try testing.expect(unchanged.?.boolean);
+        }
+    };
+    var fake: FakeRuntime = .{ .scripts = &.{.{ .module_id = "health", .entry = script.entry }} };
+    defer fake.deinit();
+    try setup.host.loadModule(fake.runtime(), &manifest);
+    try testing.expectEqual(30, script.seen_second);
+}
+
+test "a module can raise only events under its own id, and engine event names stay checked" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    var manifest = try TestSetup.manifest("ammo");
+    defer manifest.deinit();
+
+    const script = struct {
+        fn noop(_: *FakeRuntime, _: []const host_api.Value) !void {}
+
+        fn entry(fake: *FakeRuntime) !void {
+            for ([_][]const u8{ "player_died", "health.damage", "ammo", "ammo.", "ammoo.empty" }) |name| {
+                try testing.expectError(error.ForeignEvent, fake.invoke("event_raise", &.{.{ .string = name }}));
+            }
+            _ = try fake.invoke("event_raise", &.{.{ .string = "ammo.empty" }});
+            try testing.expectError(error.UnknownEvent, fake.invoke("event_subscribe", &.{ .{ .string = "player_dyed" }, try fake.callback(noop) }));
+            _ = try fake.invoke("event_subscribe", &.{ .{ .string = "someone.later" }, try fake.callback(noop) });
+        }
+    };
+    var fake: FakeRuntime = .{ .scripts = &.{.{ .module_id = "ammo", .entry = script.entry }} };
+    defer fake.deinit();
+    try setup.host.loadModule(fake.runtime(), &manifest);
+}
+
+test "events raised inside each other stop at the depth limit and the host keeps working" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    var manifest = try TestSetup.manifest("loop");
+    defer manifest.deinit();
+
+    const script = struct {
+        var refused = false;
+
+        fn again(fake: *FakeRuntime, _: []const host_api.Value) !void {
+            _ = fake.invoke("event_raise", &.{.{ .string = "loop.again" }}) catch |err| {
+                try testing.expectEqual(error.EventsTooDeep, err);
+                refused = true;
+            };
+        }
+
+        fn entry(fake: *FakeRuntime) !void {
+            _ = try fake.invoke("event_subscribe", &.{ .{ .string = "loop.again" }, try fake.callback(again) });
+            _ = try fake.invoke("event_raise", &.{.{ .string = "loop.again" }});
+        }
+    };
+    var fake: FakeRuntime = .{ .scripts = &.{.{ .module_id = "loop", .entry = script.entry }} };
+    defer fake.deinit();
+    try setup.host.loadModule(fake.runtime(), &manifest);
+    try testing.expect(script.refused);
+    try testing.expectEqual(0, setup.host.event_depth);
+    try testing.expectEqual(event_depth_max, fake.calls);
 }

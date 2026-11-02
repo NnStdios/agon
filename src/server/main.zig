@@ -130,7 +130,7 @@ fn run(
         .tick_rate_hz = tick_rate,
         .players_max = @intCast(cvars.get("sv_players_max").?.value.integer),
         .map_name = map_name,
-        .spawn_position = map.spawn().position,
+        .spawns = map.spawns,
         .movement = try sim.MovementParams.fromCvars(cvars),
         .listener = try net.net_cvars.listenerParams(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),

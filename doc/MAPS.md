@@ -92,7 +92,7 @@ An entity is an **Empty** with a String custom property **`class`**. Its positio
 
 | Class | Meaning |
 |---|---|
-| `player_spawn` | Where players spawn; the first one is used. |
+| `player_spawn` | Where players spawn. Players take them in turn, skipping any a living player stands on. A map with none spawns players at the origin. |
 
 ## Movers
 
@@ -113,7 +113,7 @@ A mesh object with one of these `class` values moves in game. Its mesh stays wit
 | `wait_seconds` | Float | door 3, elevator -1, platform 1 | Time waited at the far end, s; negative stays there |
 | `blocked` | String | `reverse` | What it does when a player stops it: `reverse` goes back, `stop` keeps pressing |
 
-A mover keeps every custom property it has, for scripts to read with `mover_property`, so a module can add its own and the importer does not warn about unknown ones. `modules/health` reads `health`: the damage that breaks a `breakable`, 100 if it has none.
+A mover keeps every custom property it has, for scripts to read with `mover_property`, so a module can add its own and the importer does not warn about unknown ones. `modules/health` reads `health`, the damage that breaks a `breakable`, 100 if it has none, and `blocked_damage`, what a mover does to a player who stops it, rounded down and at most once a second, 10 if it has none.
 
 Players standing on a mover ride it; movers push players out of the way, and one that would crush a player against something is blocked instead. Scripts find a mover by its object's name (`mover_find`).
 

@@ -56,7 +56,7 @@ pub fn init(
         .tick_rate_hz = @intCast(cvars.get("sv_tick_rate").?.value.integer),
         .players_max = 1,
         .map_name = map_name,
-        .spawn_position = map.spawn().position,
+        .spawns = map.spawns,
         .movement = try sim.MovementParams.fromCvars(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),
         .movers = map.moverSource(),

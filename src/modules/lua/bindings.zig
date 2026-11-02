@@ -13,15 +13,18 @@ const LuaRuntime = @import("LuaRuntime.zig");
 /// The global table scripts reach the host API through.
 pub const table_name = "agon";
 
-const params_max = blk: {
+const args_max = blk: {
     var max: usize = 0;
-    for (host_api.functions) |function| max = @max(max, function.params.len);
+    for (host_api.functions) |function| {
+        max = @max(max, function.params.len + if (function.rest == null) 0 else host_api.rest_args_max);
+    }
     break :blk max;
 };
 
 /// Sets the global `agon` to a table of every host API function. May raise
 /// a Lua memory error, so call it in protected mode.
 pub fn open(lua: *Lua) void {
+    @setEvalBranchQuota(host_api.functions.len * 200); // `nameZ` formats each name at compile time
     lua.createTable(0, host_api.functions.len);
     inline for (0..host_api.functions.len) |index| {
         lua.pushFunction(zlua.wrap(hostFunction(index).run));
@@ -59,15 +62,20 @@ fn raise(lua: *Lua, prefix: []const u8, err: host_api.Error) noreturn {
 /// its result; returns the number of results pushed. A callback argument is
 /// kept only when the call succeeds.
 fn callHost(lua: *Lua, function: *const host_api.Function) host_api.Error!i32 {
-    if (lua.getTop() != function.params.len) return error.WrongArguments;
-    var args: [params_max]Value = undefined;
+    const count: usize = @intCast(lua.getTop());
+    const rest_max: usize = if (function.rest == null) 0 else host_api.rest_args_max;
+    if (count < function.params.len or count > function.params.len + rest_max) return error.WrongArguments;
+    var args: [args_max]Value = undefined;
     // Callbacks are kept last: converting the others may raise a Lua memory
     // error, which would skip releasing a callback kept before it.
     for (function.params, 0..) |param, i| {
         if (param.type != .callback) args[i] = try toValue(lua, argIndex(i), param.type);
     }
+    if (function.rest) |rest| {
+        for (function.params.len..count) |i| args[i] = try toValue(lua, argIndex(i), rest);
+    }
     const module: *LuaRuntime.Module = .of(lua);
-    var kept: [params_max]host_api.Callback = undefined;
+    var kept: [args_max]host_api.Callback = undefined;
     var kept_len: usize = 0;
     errdefer for (kept[0..kept_len]) |callback| module.runtime.releaseCallback(callback);
     for (function.params, 0..) |param, i| {
@@ -77,7 +85,7 @@ fn callHost(lua: *Lua, function: *const host_api.Function) host_api.Error!i32 {
         args[i] = .{ .callback = kept[kept_len] };
         kept_len += 1;
     }
-    const result = try host_api.call(function, module.host, module.caller(), args[0..function.params.len]);
+    const result = try host_api.call(function, module.host, module.caller(), args[0..count]);
     pushValue(lua, result orelse return 0);
     return 1;
 }
@@ -97,7 +105,28 @@ fn toValue(lua: *Lua, index: i32, expected: host_api.ValueType) host_api.Error!V
         .string => if (actual == .string) .{ .string = lua.toString(index) catch unreachable } else error.WrongArguments,
         .entity => .{ .entity = entityFromInteger(try toInteger(lua, index)) },
         .vec3 => .{ .vec3 = try toVec3(lua, index) },
-        .callback, .any => unreachable, // callbacks are kept by `callHost`; `any` is a result type only
+        .any => toAny(lua, index) orelse error.WrongArguments,
+        .callback => unreachable, // callbacks are kept by `callHost`
+    };
+}
+
+fn toAny(lua: *Lua, index: i32) ?Value {
+    return switch (lua.typeOf(index)) {
+        .string => .{ .string = lua.toString(index) catch unreachable },
+        else => toReturned(lua, index),
+    };
+}
+
+/// The Lua value at `index` as a callback's result: a boolean, integer, or
+/// number, or null for anything else.
+pub fn toReturned(lua: *Lua, index: i32) ?Value {
+    return switch (lua.typeOf(index)) {
+        .boolean => .{ .boolean = lua.toBoolean(index) },
+        .number => if (lua.isInteger(index))
+            .{ .integer = lua.toInteger(index) catch unreachable }
+        else
+            .{ .number = lua.toNumber(index) catch unreachable },
+        else => null,
     };
 }
 

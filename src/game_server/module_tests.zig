@@ -67,6 +67,24 @@ const combat_script =
     \\end)
 ;
 
+/// Arms everyone with the gun in `combat_weapons`, leaving what it does to `modules/health`.
+const armoury_script =
+    \\local function equip(player) agon.player_give_weapon(player, "gun") end
+    \\agon.event_subscribe("player_joined", equip)
+    \\agon.event_subscribe("player_spawned", equip)
+;
+
+/// Halves the first hit, then vetoes the rest.
+const truce_script =
+    \\local hits = 0
+    \\agon.event_subscribe("health.damage", function(damage, victim, attacker)
+    \\  assert(agon.player_alive(victim) and attacker ~= victim)
+    \\  hits = hits + 1
+    \\  if hits == 1 then return damage / 2 end
+    \\  return 0
+    \\end)
+;
+
 /// Presses and releases the first client's attack.
 fn shootOnce(game: *TestGame) !void {
     game.clients[0].input = .{ .buttons = .{ .attack = true } };
@@ -203,4 +221,130 @@ test "a module reacts to a player joining by spawning an entity the client recei
     try testing.expectApproxEqAbs(sim.TestLevel.spawn_position.x + 1, marker.position.x, 0.01);
     try testing.expectApproxEqAbs(sim.TestLevel.spawn_position.z, marker.position.z, 0.01);
     try testing.expectEqual(1, scripts.host.usage("marker").?.entities);
+}
+
+/// A game running the real `modules/health` beside a test module `combat`
+/// with `combat_weapons` and the given script.
+const HealthGame = struct {
+    tmp: testing.TmpDir,
+    cvars: core.CvarRegistry,
+    game: TestGame,
+    vfs: core.Vfs,
+    scripts: modules.ServerScripts,
+
+    fn init(health: *HealthGame, script: []const u8, client_count: usize, lift: bool, spawns: ?[]const sim.Map.Spawn) !void {
+        health.tmp = testing.tmpDir(.{ .iterate = true });
+        errdefer health.tmp.cleanup();
+        try health.tmp.dir.createDirPath(io, "modules/combat");
+        try health.tmp.dir.writeFile(io, .{ .sub_path = "modules/combat/module.zon", .data = combat_manifest });
+        try health.tmp.dir.writeFile(io, .{ .sub_path = "modules/combat/main.lua", .data = script });
+        try health.tmp.dir.writeFile(io, .{ .sub_path = "modules/combat/weapons.zon", .data = combat_weapons });
+
+        health.cvars = core.CvarRegistry.init(testing.allocator);
+        errdefer health.cvars.deinit();
+        try modules.ServerScripts.registerCvars(&health.cvars);
+        try health.cvars.setFromString("sv_modules", "health combat");
+
+        if (lift) try health.game.initWithLift(128, client_count, .{}) else try health.game.init(128, client_count, .{});
+        errdefer health.game.deinit();
+        if (spawns) |list| health.game.server.world.spawns = list;
+        health.vfs = core.Vfs.init(testing.allocator);
+        errdefer health.vfs.deinit();
+        try health.scripts.init(testing.allocator, io, &.{
+            .{ .parent = health.tmp.dir, .sub_path = "modules" },
+            .{ .parent = std.Io.Dir.cwd(), .sub_path = "modules" },
+        }, &health.vfs, &health.game.server.world, &health.cvars);
+        errdefer health.scripts.deinit();
+        try health.game.server.useScripts(&health.scripts);
+    }
+
+    fn deinit(health: *HealthGame) void {
+        health.scripts.deinit();
+        health.vfs.deinit();
+        health.game.deinit();
+        health.cvars.deinit();
+        health.tmp.cleanup();
+    }
+};
+
+test "several players die to shots and come back armed at different spawns" {
+    const start = sim.TestLevel.spawn_position;
+    const spawns = [_]sim.Map.Spawn{
+        .{ .position = start, .yaw = 0 },
+        .{ .position = start.add(.{ .x = 1, .y = 0, .z = 0 }), .yaw = 0 },
+        .{ .position = start.add(.{ .x = -1, .y = 0, .z = 0 }), .yaw = 0 },
+        .{ .position = start.add(.{ .x = 2, .y = 0, .z = 0 }), .yaw = 0 },
+    };
+    var health: HealthGame = undefined;
+    try health.init(armoury_script, 3, false, &spawns);
+    defer health.deinit();
+    const game = &health.game;
+    try game.runTicks(64);
+
+    const world = &game.server.world;
+    const near = game.clients[1].playerId();
+    const far = game.clients[2].playerId();
+    try testing.expectEqual(start.x, game.serverState(&game.clients[0]).position.x);
+    world.playerState(near).?.position = start.add(.{ .x = 0, .y = 0, .z = 2 });
+    world.playerState(far).?.position = start.add(.{ .x = 0, .y = 0, .z = 4 });
+    try game.runTicks(32);
+
+    try shootOnce(game);
+    try testing.expectEqual(40, world.playerState(near).?.health);
+    try shootOnce(game);
+    try testing.expect(world.playerState(near).?.dead);
+    try shootOnce(game);
+    try testing.expectEqual(40, world.playerState(far).?.health);
+    try shootOnce(game);
+    try testing.expect(world.playerState(far).?.dead);
+
+    try game.runTicks(game.ticksIn(3));
+    for ([_]sim.PlayerId{ near, far }, [_]f32{ spawns[3].position.x, spawns[1].position.x }) |id, x| {
+        const back = world.playerState(id).?;
+        try testing.expect(!back.dead);
+        try testing.expectEqual(100, back.health);
+        try testing.expectEqual(1, back.weapon.first.weapon);
+        try testing.expectApproxEqAbs(x, back.position.x, 0.01);
+    }
+}
+
+test "a module scales and vetoes damage before modules/health applies it" {
+    var health: HealthGame = undefined;
+    try health.init(armoury_script ++ "\n" ++ truce_script, 2, false, null);
+    defer health.deinit();
+    const game = &health.game;
+    try game.runTicks(64);
+
+    const victim = game.clients[1].playerId();
+    const world = &game.server.world;
+    world.playerState(victim).?.position = sim.TestLevel.spawn_position.add(.{ .x = 0, .y = 0, .z = 2 });
+    try game.runTicks(32);
+
+    try shootOnce(game);
+    try testing.expectEqual(70, world.playerState(victim).?.health);
+    try shootOnce(game);
+    try shootOnce(game);
+    try testing.expectEqual(70, world.playerState(victim).?.health);
+    try testing.expect(!world.playerState(victim).?.dead);
+}
+
+test "a blocked mover hurts by its blocked_damage, rounded down, once a second however often it blocks" {
+    var health: HealthGame = undefined;
+    try health.init(armoury_script, 1, true, null);
+    defer health.deinit();
+    const game = &health.game;
+    try game.runTicks(64);
+
+    const world = &game.server.world;
+    const player = game.clients[0].playerId();
+    for (0..16) |_| {
+        world.recordExtra(.{ .mover_blocked = .{ .mover = 0, .player = player } });
+        try game.runTicks(1);
+    }
+    try testing.expectEqual(98, world.playerState(player).?.health);
+
+    try game.runTicks(game.ticksIn(1));
+    world.recordExtra(.{ .mover_blocked = .{ .mover = 0, .player = player } });
+    try game.runTicks(1);
+    try testing.expectEqual(96, world.playerState(player).?.health);
 }

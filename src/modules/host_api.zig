@@ -30,7 +30,7 @@ pub const ValueType = enum {
     /// A script function; parameters only.
     callback,
     /// A boolean, integer, number, or string, whichever the value is;
-    /// results only.
+    /// results and `Function.rest` only.
     any,
 };
 
@@ -81,6 +81,10 @@ pub const Event = enum {
     player_spawned,
 };
 
+/// Splits a module's id from the name in a module event, `<id>.<name>`.
+/// Engine events have none, so their names stay checked against `Event`.
+const module_event_separator = '.';
+
 /// Every way a host function can refuse a call; a runtime raises it as a
 /// script error with `errorMessage`.
 pub const Error = error{
@@ -92,6 +96,10 @@ pub const Error = error{
     PlayerEntity,
     UnknownCvar,
     UnknownEvent,
+    /// A module may raise only `<its id>.<name>`.
+    ForeignEvent,
+    /// `Host.event_depth_max` raises are already running inside each other.
+    EventsTooDeep,
     UnknownMover,
     UnknownPlayer,
     UnknownWeapon,
@@ -109,6 +117,8 @@ pub fn errorMessage(err: Error) []const u8 {
         error.PlayerEntity => "a player's entity cannot be destroyed",
         error.UnknownCvar => "no cvar has that name",
         error.UnknownEvent => "no event has that name",
+        error.ForeignEvent => "a module can only raise events named after its own id, as <id>.<name>",
+        error.EventsTooDeep => "events are raised too deep inside each other",
         error.UnknownMover => "the map has no such mover",
         error.UnknownPlayer => "no player is in that slot",
         error.UnknownWeapon => "the server has no such weapon",
@@ -137,12 +147,18 @@ pub const Function = struct {
     /// One line for module authors and generated bindings.
     doc: []const u8,
     params: []const Param,
+    /// The type of up to `rest_args_max` further arguments after `params`,
+    /// or null for a function that takes none.
+    rest: ?ValueType = null,
     /// Null for a function that returns nothing. Any function may also
     /// return null (nil) where its `doc` says so.
     result: ?ValueType,
     /// Runs the call; `args` already match `params`.
     impl: *const fn (host: *Host, caller: Caller, args: []const Value) Error!?Value,
 };
+
+/// The most arguments `Function.rest` can take.
+pub const rest_args_max = 8;
 
 /// The longest timer delay `timer_start` accepts, seconds.
 pub const timer_delay_seconds_max: f64 = 24 * 60 * 60;
@@ -297,6 +313,14 @@ pub const functions = [_]Function{
         .impl = eventSubscribe,
     },
     .{
+        .name = "event_raise",
+        .doc = "Runs the handlers of the event <module id>.<name> now, in order, with the arguments; a handler returning a boolean or number replaces the first argument for the rest. Returns the first argument as it ends up.",
+        .params = &.{.{ .name = "event", .type = .string }},
+        .rest = .any,
+        .result = .any,
+        .impl = eventRaise,
+    },
+    .{
         .name = "timer_start",
         .doc = "Calls the handler once, on the first tick at least the delay in seconds from now; returns the timer's id.",
         .params = &.{ .{ .name = "delay_seconds", .type = .number }, .{ .name = "handler", .type = .callback } },
@@ -320,6 +344,7 @@ comptime {
         for (function.params) |param| {
             if (param.type == .any) @compileError(function.name ++ ": `any` is for results only");
         }
+        if (function.rest == .callback) @compileError(function.name ++ ": `callback` is for `params` only");
         if (function.result == .callback) @compileError(function.name ++ ": `callback` is for parameters only");
     }
 }
@@ -334,9 +359,15 @@ pub fn find(name: []const u8) ?*const Function {
 
 /// Checks `args` against the function's `params` and runs it for `caller`.
 pub fn call(function: *const Function, host: *Host, caller: Caller, args: []const Value) Error!?Value {
-    if (args.len != function.params.len) return error.WrongArguments;
-    for (function.params, args) |param, arg| {
+    const rest_max: usize = if (function.rest == null) 0 else rest_args_max;
+    if (args.len < function.params.len or args.len > function.params.len + rest_max) return error.WrongArguments;
+    for (function.params, args[0..function.params.len]) |param, arg| {
         if (!arg.is(param.type)) return error.WrongArguments;
+    }
+    if (function.rest) |rest| {
+        for (args[function.params.len..]) |arg| {
+            if (!arg.is(rest)) return error.WrongArguments;
+        }
     }
     return function.impl(host, caller, args);
 }
@@ -513,9 +544,23 @@ fn playerState(host: *Host, entity: sim.Entity) Error!*sim.PlayerState {
 }
 
 fn eventSubscribe(host: *Host, caller: Caller, args: []const Value) Error!?Value {
-    const event = std.meta.stringToEnum(Event, args[0].string) orelse return error.UnknownEvent;
+    const name = args[0].string;
+    if (std.mem.indexOfScalar(u8, name, module_event_separator) != null) {
+        try host.subscribeModuleEvent(caller, name, args[1].callback);
+        return null;
+    }
+    const event = std.meta.stringToEnum(Event, name) orelse return error.UnknownEvent;
     try host.subscribe(caller, event, args[1].callback);
     return null;
+}
+
+fn eventRaise(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    const name = args[0].string;
+    const own_name = name.len > caller.module_id.len + 1 and
+        std.mem.startsWith(u8, name, caller.module_id) and
+        name[caller.module_id.len] == module_event_separator;
+    if (!own_name) return error.ForeignEvent;
+    return try host.raiseModuleEvent(name, args[1..]);
 }
 
 fn timerStart(host: *Host, caller: Caller, args: []const Value) Error!?Value {
@@ -538,4 +583,31 @@ test "values match their own type, and any matches only the plain kinds" {
     try testing.expect(!entity.is(.integer));
     try testing.expect((Value{ .number = 1 }).is(.any));
     try testing.expect(!(Value{ .integer = 1 }).is(.number));
+}
+
+test "rest arguments are counted and checked by type" {
+    const function: Function = .{
+        .name = "test",
+        .doc = "",
+        .params = &.{.{ .name = "first", .type = .string }},
+        .rest = .integer,
+        .result = null,
+        .impl = struct {
+            fn run(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+                _ = host;
+                _ = caller;
+                return .{ .integer = @intCast(args.len) };
+            }
+        }.run,
+    };
+    var host: Host = undefined;
+    const caller: Caller = .{ .module_id = "", .runtime = undefined };
+    const text: Value = .{ .string = "" };
+    const one: Value = .{ .integer = 1 };
+    try testing.expectEqual(3, (try call(&function, &host, caller, &.{ text, one, one })).?.integer);
+    try testing.expectEqual(1, (try call(&function, &host, caller, &.{text})).?.integer);
+    try testing.expectError(error.WrongArguments, call(&function, &host, caller, &.{ text, text }));
+    try testing.expectError(error.WrongArguments, call(&function, &host, caller, &.{}));
+    const too_many: [rest_args_max + 2]Value = @splat(text);
+    try testing.expectError(error.WrongArguments, call(&function, &host, caller, &too_many));
 }

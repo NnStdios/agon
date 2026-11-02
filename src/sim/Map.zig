@@ -25,11 +25,17 @@ pub const Spawn = struct {
     yaw: f32,
 };
 
+/// Where players spawn on a map with no `player_spawn` entity.
+pub const origin_spawn = [_]Spawn{.{ .position = .{ .x = 0, .y = 0, .z = 0 }, .yaw = 0 }};
+
 pub const LoadError = error{ OutOfMemory, MissingFile, BadMap, NameTooLong };
 
 gpa: std.mem.Allocator,
 data: format.Map,
 collision: physics.CollisionWorld,
+/// Every `player_spawn` entity in map order, or `origin_spawn` when there
+/// are none; never empty. Owned.
+spawns: []const Spawn = &.{},
 
 /// Reads and checks `<folder>/<name><extension>` and builds its collision
 /// world. Failures are logged naming the map.
@@ -56,6 +62,7 @@ pub fn load(gpa: std.mem.Allocator, vfs: *core.Vfs, name: []const u8) LoadError!
 pub fn fromData(gpa: std.mem.Allocator, data: format.Map) error{ OutOfMemory, BadMap }!Map {
     var map: Map = .{ .gpa = gpa, .data = data, .collision = .init(gpa) };
     errdefer map.deinit();
+    map.spawns = try findSpawns(gpa, data);
     // One mesh: `CollisionWorld.castBox` checks each mesh shape in turn, with no bounds tree across them.
     map.collision.addMesh(data.collision_vertices, data.collision_triangles) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -70,6 +77,18 @@ pub fn fromData(gpa: std.mem.Allocator, data: format.Map) error{ OutOfMemory, Ba
         };
     }
     return map;
+}
+
+fn findSpawns(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}![]const Spawn {
+    var found: std.ArrayList(Spawn) = .empty;
+    errdefer found.deinit(gpa);
+    for (data.entities) |entity| {
+        if (!std.mem.eql(u8, data.string(entity.class), player_spawn_class)) continue;
+        const facing = entity.rotation.rotate(.{ .x = 0, .y = 0, .z = 1 });
+        try found.append(gpa, .{ .position = entity.position, .yaw = std.math.atan2(facing.x, facing.z) });
+    }
+    if (found.items.len == 0) try found.appendSlice(gpa, &origin_spawn);
+    return found.toOwnedSlice(gpa);
 }
 
 /// What a `Movers` needs of this map; valid while the map is.
@@ -97,17 +116,13 @@ pub fn flatFloor(gpa: std.mem.Allocator, half_size: f32) error{ OutOfMemory, Bad
 pub fn deinit(map: *Map) void {
     map.collision.deinit();
     map.data.deinit(map.gpa);
+    map.gpa.free(map.spawns);
     map.* = undefined;
 }
 
-/// The first `player_spawn` entity, or the origin facing +Z when the map has none.
+/// The first of `spawns`.
 pub fn spawn(map: *const Map) Spawn {
-    for (map.data.entities) |entity| {
-        if (!std.mem.eql(u8, map.data.string(entity.class), player_spawn_class)) continue;
-        const facing = entity.rotation.rotate(.{ .x = 0, .y = 0, .z = 1 });
-        return .{ .position = entity.position, .yaw = std.math.atan2(facing.x, facing.z) };
-    }
-    return .{ .position = .{ .x = 0, .y = 0, .z = 0 }, .yaw = 0 };
+    return map.spawns[0];
 }
 
 const testing = std.testing;
@@ -149,6 +164,30 @@ test "a loaded map collides with its collision mesh and finds its spawn" {
     const found = map.spawn();
     try testing.expectEqual(Vec3{ .x = 1, .y = 0, .z = 2 }, found.position);
     try testing.expectApproxEqAbs(std.math.pi / 2.0, found.yaw, 1e-5);
+}
+
+test "every player_spawn entity is a spawn, and a map with none spawns at the origin" {
+    var map = try flatFloor(testing.allocator, 4);
+    defer map.deinit();
+    try testing.expectEqual(1, map.spawns.len);
+
+    var data = try testData(testing.allocator, .{ .x = 0, .y = 0, .z = 0, .w = 1 });
+    var far = data.entities[1];
+    far.position.x = 5;
+    const entities = try testing.allocator.dupe(format.Entity, &.{ data.entities[1], data.entities[1], far });
+    testing.allocator.free(data.entities);
+    data.entities = entities;
+    var several = try fromData(testing.allocator, data);
+    defer several.deinit();
+    try testing.expectEqual(3, several.spawns.len);
+    try testing.expectEqual(5, several.spawns[2].position.x);
+
+    var empty = try testData(testing.allocator, .{ .x = 0, .y = 0, .z = 0, .w = 1 });
+    testing.allocator.free(empty.entities);
+    empty.entities = &.{};
+    var none = try fromData(testing.allocator, empty);
+    defer none.deinit();
+    try testing.expectEqualSlices(Spawn, &origin_spawn, none.spawns);
 }
 
 test "each mover gets a body of its own at its start pose" {

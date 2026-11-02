@@ -678,13 +678,9 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: reload with timing, weapon switching, ammo reserves.
   - Done when: reload and switch work for multiple players and respect timings.
 
-- [ ] **9.4 Health, damage, respawn module**
-  - Files: `modules/health/`.
-  - Done: health, `player_shot`, `player_died`, `player_spawned`, and respawn at the map's first spawn after 3 s, with a headless test of the whole loop.
-  - Do: respawn at any of the map's `player_spawn` entities: `Map.spawn` and `World.spawn_position` hold only the first.
-  - Do: hurt a player on `mover_blocked` by a damage value per mover read from the map with `mover_property`, documented in `doc/MAPS.md`; `modules/health/` uses a fixed 10.
-  - Do: a host API way for one module to raise a named event others handle, in `doc/HOST_API.md`.
-  - Do: a general way for any module to veto or scale damage before `modules/health/` applies it, which knows nothing of teams; friendly fire in 9.7 and infection in 9.9 both use it.
+- [x] **9.4 Health, damage, respawn module**
+  - Files: `modules/health/`, `src/sim/World.zig`, `src/sim/Map.zig`, `src/modules/`.
+  - Done: health, `player_shot`, `player_died`, `player_spawned`, and respawn after 3 s at the map's `player_spawn` entities in turn; `blocked_damage` per mover; `event_raise` for modules' own events; `health.damage` to veto or scale damage, which friendly fire in 9.7 and infection in 9.9 both use.
   - Done when: a death-and-respawn loop works for multiple players.
 
 - [ ] **9.4A Join a server from the client**

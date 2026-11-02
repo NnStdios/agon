@@ -77,7 +77,7 @@ pub const CallError = error{ScriptFailed};
 /// The functions a runtime implements; see the wrappers below.
 pub const VTable = struct {
     load: *const fn (ptr: *anyopaque, host: *Host, manifest: *const Manifest) LoadError!void,
-    call: *const fn (ptr: *anyopaque, callback: host_api.Callback, args: []const host_api.Value) CallError!void,
+    call: *const fn (ptr: *anyopaque, callback: host_api.Callback, args: []const host_api.Value) CallError!?host_api.Value,
     release: *const fn (ptr: *anyopaque, callback: host_api.Callback) void,
     beginTick: *const fn (ptr: *anyopaque) void,
 };
@@ -91,8 +91,9 @@ pub fn load(runtime: ScriptRuntime, host: *Host, manifest: *const Manifest) Load
 }
 
 /// Runs a script callback this runtime handed to the host, with `args`;
-/// strings in `args` need only live for the call.
-pub fn call(runtime: ScriptRuntime, callback: host_api.Callback, args: []const host_api.Value) CallError!void {
+/// strings in `args` need only live for the call. Returns what the callback
+/// returned when that is a boolean, integer, or number, and null otherwise.
+pub fn call(runtime: ScriptRuntime, callback: host_api.Callback, args: []const host_api.Value) CallError!?host_api.Value {
     return runtime.vtable.call(runtime.ptr, callback, args);
 }
 

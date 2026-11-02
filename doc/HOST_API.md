@@ -15,7 +15,7 @@ The canonical definition is `functions` in `src/modules/host_api.zig`: every scr
 | `entity` | An opaque handle to an entity. Stays safe to pass after the entity is destroyed: it is then "stale" and functions treat it as gone. |
 | `vec3` | A point or direction `x, y, z`, in metres or m/s. Y is up. |
 | `callback` | A script function the engine calls later (event handlers, timers). |
-| `any` | (results only) a `boolean`, `integer`, `number`, or `string`, whichever the value is. |
+| `any` | A `boolean`, `integer`, `number`, or `string`, whichever the value is. Only for results and for the arguments of `event_raise`. |
 
 Any function may return nil where its description says so. Calling a function with the wrong number or types of arguments, or in a way it refuses, raises a script error with a readable message; it never crashes the server.
 
@@ -45,9 +45,10 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `player_set_health` | `player: integer`, `health: integer` | - | Sets the health shown on the player's HUD; death is the separate `player_kill`. |
 | `player_alive` | `player: integer` | `boolean` | Whether the player is alive. |
 | `player_kill` | `player: integer`, `killer: integer` | - | Kills a living player and raises `player_died`; `killer` is a slot, or -1 for none. A dead player cannot move, fire, or be hit. |
-| `player_respawn` | `player: integer` | - | Brings a dead player back at the spawn point with 100 health and raises `player_spawned`. |
+| `player_respawn` | `player: integer` | - | Brings a dead player back at a spawn point with 100 health and raises `player_spawned`. Players start and respawn at the map's `player_spawn` entities in turn, skipping any a living player stands on; when all are taken, the next is used anyway. |
 | `player_give_weapon` | `player: integer`, `weapon: string` | - | Puts a full weapon from the server's `weapons.zon` into the player's slot for it, replacing what was there. |
-| `event_subscribe` | `event: string`, `handler: callback` | - | Calls the handler every time the named event happens, from the next one on. An unknown event is an error. |
+| `event_subscribe` | `event: string`, `handler: callback` | - | Calls the handler every time the named event happens, from the next one on. A name with a `.` is a module event and may be raised by a module loaded later; any other name must be in the table below, and an unknown one is an error. |
+| `event_raise` | `event: string`, then up to 8 `any` | `any` or nil | Runs the handlers of the module event `<this module's id>.<name>` now, before it returns. See "Module events". Any other name is an error. |
 | `timer_start` | `delay_seconds: number`, `handler: callback` | `integer` | Calls the handler once, on the first tick at least `delay_seconds` from now (and never on the current tick); returns the timer's id. The delay must be from 0 to 86400 (a day). |
 | `timer_cancel` | `timer: integer` | - | Stops one of this module's timers before it fires. A fired or cancelled timer, or another module's, is left alone. |
 
@@ -57,7 +58,7 @@ Positions and velocities are those of the `player_state` component, the only com
 
 | Event | Arguments | When |
 |-------|-----------|------|
-| `player_joined` | `player: integer`, `entity: entity` | A player took slot `player`; `entity` is theirs and already stands at the spawn point. |
+| `player_joined` | `player: integer`, `entity: entity` | A player took slot `player`; `entity` is theirs and already stands at a spawn point. |
 | `player_left` | `player: integer` | The player in slot `player` left; their entity is already destroyed. |
 | `mover_blocked` | `mover: integer`, `player: integer` | The player in slot `player` stopped `mover` moving; a game mode can hurt them. |
 | `player_fired` | `player: integer` | The player's weapon went off. |
@@ -70,6 +71,24 @@ Positions and velocities are those of the `player_state` component, the only com
 Each server tick runs scripts after the world has moved: first the events since the last tick, in the order they happened, then the timers due, then `tick`. An event a handler raises, such as a kill, runs on the same tick. What scripts change on a tick goes out in that tick's snapshot, so an entity created in a handler reaches clients at once. Handlers run in the order they subscribed. A handler that raises an error is logged and skipped; the other handlers still run.
 
 Scripts run on the server only. When client scripting comes, the hooks that make sense there are `tick` (prediction-side effects, HUD animation) and `player_joined`/`player_left` (scoreboard, HUD); the rest of the game stays on the server.
+
+## Module events
+
+A module can raise events of its own for others to handle, named `<its id>.<name>`, so one module cannot pose as another or as the engine. `event_raise` runs the handlers at once, in the order they subscribed, with the arguments it was given.
+
+A handler can change the first argument: when it returns a boolean or number, the handlers after it get that in place of the first argument, and `event_raise` returns the value it ends up as (nil if there were no arguments). A handler returning nothing, or anything else, leaves it alone, so an event works as a plain notification when the raiser ignores the result. A handler that raises an error is logged and skipped. Events raised inside each other stop 16 levels deep: the raise past that is a script error.
+
+`modules/health` raises this one, so a game mode can veto or scale damage without `health` knowing why:
+
+| Event | Arguments | When |
+|-------|-----------|------|
+| `health.damage` | `damage: integer`, `victim: integer`, `attacker: integer` | A living player is about to lose health; `attacker` is -1 for none. Return the damage to apply, rounded down, or 0 to veto it. |
+
+```lua
+agon.event_subscribe("health.damage", function(damage, victim, attacker)
+    return damage / 2
+end)
+```
 
 ## Weapons
 

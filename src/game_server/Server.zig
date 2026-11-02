@@ -61,7 +61,8 @@ pub const Config = struct {
     tick_rate_hz: u16 = 128,
     players_max: u16 = 32,
     map_name: []const u8,
-    spawn_position: core.math.Vec3 = .zero,
+    /// Where players start and respawn; not empty, and must outlive the server.
+    spawns: []const sim.Map.Spawn = &sim.Map.origin_spawn,
     movement: sim.MovementParams = .{},
     listener: net.Listener.Params = .{},
     connection: net.Connection.Params = .{},
@@ -110,10 +111,9 @@ pub fn init(
     const map_name = try gpa.dupe(u8, config.map_name);
     errdefer gpa.free(map_name);
 
-    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .movers = config.movers };
+    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .movers = config.movers, .spawns = config.spawns };
     var world: sim.World = try .init(gpa, world_config);
     errdefer world.deinit();
-    world.spawn_position = config.spawn_position;
     std.debug.assert(config.lag_compensation_max_milliseconds <= sim.HitboxHistory.rewind_max_milliseconds_limit);
     var hitboxes: sim.HitboxHistory = try .init(gpa, world_config, config.lag_compensation_max_milliseconds);
     errdefer hitboxes.deinit();
@@ -346,8 +346,6 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
         },
     };
     errdefer server.world.removePlayer(id);
-    const state = server.world.ecs.get(server.world.players[id].?.entity, .player_state).?; // `addPlayer` adds it
-    state.position = server.world.spawn_position;
 
     const tick_rate: u16 = @intCast(server.world.tick_rate_hz);
     const welcome = welcomeFor(tick_rate, server.map_name, server.required_modules, server.interpolation, server.world.movement, id).encode(server.welcome_buffer) catch
@@ -471,7 +469,7 @@ const TestGame = struct {
         game.server = try .init(testing.allocator, testing.io, game.server_end.transport(), .generate(testing.io), &game.level.collision, .zero, .{
             .players_max = players_max,
             .map_name = "test_level",
-            .spawn_position = sim.TestLevel.spawn_position,
+            .spawns = &sim.TestLevel.spawns,
         });
         const tick_rate = game.server.world.tick_rate_hz;
         for (&game.readers) |*reader| reader.* = try .init(testing.allocator, net.SnapshotHistory.capacityAt(tick_rate));

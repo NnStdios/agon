@@ -104,6 +104,8 @@ const released_ref = zlua.ref_nil;
 const CallbackRequest = struct {
     ref: i32,
     args: []const host_api.Value,
+    /// What the callback returned, as `ScriptRuntime.call` hands it on.
+    result: ?host_api.Value = null,
 };
 
 /// Starts with no modules. `limits` apply to every module it loads.
@@ -203,15 +205,16 @@ fn addModule(lua_runtime: *LuaRuntime, host: *Host, manifest: *const Manifest) e
     return module;
 }
 
-fn call(ptr: *anyopaque, callback: Callback, args: []const host_api.Value) ScriptRuntime.CallError!void {
+fn call(ptr: *anyopaque, callback: Callback, args: []const host_api.Value) ScriptRuntime.CallError!?host_api.Value {
     const lua_runtime: *LuaRuntime = @ptrCast(@alignCast(ptr));
     const slot = lua_runtime.callbacks.items[@backingInt(callback)];
     std.debug.assert(slot.ref != released_ref);
     const module = slot.module;
-    const request: CallbackRequest = .{ .ref = slot.ref, .args = args };
+    var request: CallbackRequest = .{ .ref = slot.ref, .args = args };
     module.lua.pushFunction(zlua.wrap(runCallback));
     module.lua.pushLightUserdata(&request);
     module.protectedCall(1) catch return error.ScriptFailed;
+    return request.result;
 }
 
 /// Pushes the callback and its arguments and calls it; run in protected
@@ -222,7 +225,8 @@ fn runCallback(lua: *Lua) i32 {
     lua.checkStackErr(@intCast(request.args.len + 1), "too many callback arguments");
     _ = lua.getIndexRaw(zlua.registry_index, request.ref);
     for (request.args) |arg| bindings.pushValue(lua, arg);
-    lua.call(.{ .args = @intCast(request.args.len), .results = 0 });
+    lua.call(.{ .args = @intCast(request.args.len), .results = 1 });
+    request.result = bindings.toReturned(lua, -1);
     return 0;
 }
 
@@ -609,4 +613,37 @@ test "a memory bomb is stopped by the memory limit and reported as such" {
     try testing.expectError(error.ScriptFailed, setup.load());
     try testing.expectEqualStrings("scripted: " ++ Sandbox.memory_limit_message, ErrorLog.last);
     try testing.expect(setup.lua_runtime.modules.items[0].sandbox.memory_used <= limits.memory_bytes);
+}
+
+test "module events carry Lua values both ways, and a veto or scale comes back to the raiser" {
+    var setup: TestSetup = undefined;
+    try setup.init(
+        \\agon.event_subscribe("scripted.damage", function(damage, label, flag)
+        \\  assert(label == "shot" and flag == true)
+        \\  return damage / 2
+        \\end)
+        \\agon.event_subscribe("scripted.damage", function(damage) return "ignored" end)
+        \\agon.event_subscribe("scripted.damage", function(damage) end)
+        \\scaled = agon.event_raise("scripted.damage", 60, "shot", true)
+        \\agon.event_subscribe("scripted.damage", function() return 0 end)
+        \\vetoed = agon.event_raise("scripted.damage", 60, "shot", true)
+        \\kept = agon.event_raise("scripted.quiet", 7)
+        \\none = agon.event_raise("scripted.quiet")
+        \\local refused, message = pcall(agon.event_raise, "other.damage", 1)
+        \\tagged = (not refused and message:find("its own id")) and 1 or 0
+        \\local bad = pcall(agon.event_raise, "scripted.damage", {})
+        \\tagged = (not bad) and tagged or 0
+    );
+    defer setup.deinit();
+    try setup.load();
+    const lua = setup.lua_runtime.modules.items[0].lua;
+    _ = lua.getGlobal("scaled");
+    try testing.expectEqual(30, try lua.toNumber(-1));
+    lua.pop(1);
+    try testing.expectEqual(0, try setup.globalInteger("vetoed"));
+    try testing.expectEqual(7, try setup.globalInteger("kept"));
+    _ = lua.getGlobal("none");
+    try testing.expect(lua.isNil(-1));
+    lua.pop(1);
+    try testing.expectEqual(1, try setup.globalInteger("tagged"));
 }
