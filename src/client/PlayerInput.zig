@@ -13,7 +13,7 @@ const InputCommand = sim.InputCommand;
 pub const PlayerInput = @This();
 
 /// A button a `+name`/`-name` command pair holds; the tag is the name.
-pub const Action = enum { move_forward, move_back, move_left, move_right, jump, crouch, walk, use };
+pub const Action = enum { move_forward, move_back, move_left, move_right, jump, crouch, walk, use, attack, reload, weapon_1, weapon_2, weapon_3 };
 
 /// What each action does, in lower case, for help text and menus.
 pub const descriptions: std.enums.EnumFieldStruct(Action, []const u8, null) = .{
