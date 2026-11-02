@@ -34,6 +34,20 @@ const lift_script =
     \\end)
 ;
 
+/// Breaks the lift on the first tick if its custom properties read right.
+const properties_script =
+    \\agon.event_subscribe("tick", function()
+    \\  local lift = agon.mover_find("lift")
+    \\  local read = agon.mover_property(lift, "health") == 30
+    \\    and agon.mover_property(lift, "blocked_damage") == 2.5
+    \\    and agon.mover_property(lift, "indestructible") == false
+    \\    and agon.mover_property(lift, "label") == 'a "big" lift'
+    \\    and agon.mover_property(lift, "move") == nil
+    \\    and agon.mover_property(lift, "missing") == nil
+    \\  if read then agon.mover_break(lift) end
+    \\end)
+;
+
 const combat_manifest =
     \\.{ .manifest_version = 1, .id = "combat", .version = "1.0.0", .engine_api_version = 1, .entry = "main.lua" }
 ;
@@ -131,6 +145,32 @@ test "a module finds a mover by name and sets it going" {
 
     try game.runTicks(16);
     try testing.expect(game.server.world.movers.?.states[0].running);
+}
+
+test "a module reads a mover's custom properties from the map" {
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "modules/lifter");
+    try tmp.dir.writeFile(io, .{ .sub_path = "modules/lifter/module.zon", .data = lift_manifest });
+    try tmp.dir.writeFile(io, .{ .sub_path = "modules/lifter/main.lua", .data = properties_script });
+
+    var cvars = core.CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try modules.ServerScripts.registerCvars(&cvars);
+    try cvars.setFromString("sv_modules", "lifter");
+
+    var game: TestGame = undefined;
+    try game.initWithLift(128, 0, .{});
+    defer game.deinit();
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var scripts: modules.ServerScripts = undefined;
+    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars);
+    defer scripts.deinit();
+    try game.server.useScripts(&scripts);
+
+    try game.runTicks(4);
+    try testing.expect(game.server.world.movers.?.states[0].broken);
 }
 
 test "a module reacts to a player joining by spawning an entity the client receives" {

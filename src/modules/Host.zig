@@ -80,6 +80,8 @@ subscriptions: std.ArrayList(Subscription) = .empty,
 /// Ordered by `fire_tick`, then by start order.
 timers: std.ArrayList(Timer) = .empty,
 next_timer_id: i64 = 1,
+/// The text the last host function returned, for its runtime to copy.
+result_text: []u8 = &.{},
 /// Calls of `tick` so far.
 ticks: u64 = 0,
 
@@ -96,6 +98,7 @@ pub fn deinit(host: *Host) void {
     host.modules.deinit(host.gpa);
     host.subscriptions.deinit(host.gpa);
     host.timers.deinit(host.gpa);
+    host.gpa.free(host.result_text);
 }
 
 /// Runs the module's entry script in `runtime`; see `ScriptRuntime.load`.
@@ -170,6 +173,14 @@ fn dispatchWorldEvents(host: *Host, first: usize) usize {
         sim_events.dispatch(host, host.world.events.items[i].event);
     }
     return i;
+}
+
+/// Copies `text` to live until the next call, for a host function to return.
+pub fn keepResultText(host: *Host, text: []const u8) error{OutOfMemory}![]const u8 {
+    const copy = try host.gpa.dupe(u8, text);
+    host.gpa.free(host.result_text);
+    host.result_text = copy;
+    return copy;
 }
 
 /// Calls every handler of `event` with `args`, in subscription order.

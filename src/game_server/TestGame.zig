@@ -58,13 +58,18 @@ pub fn init(game: *TestGame, tick_rate: u16, client_count: usize, network: net.L
     return game.initGame(tick_rate, client_count, network, false);
 }
 
+const lift_name = "lift";
+/// What a script reads from `initWithLift`'s lift with `mover_property`.
+pub const lift_properties =
+    \\{"class":"elevator","health":30,"blocked_damage":2.5,"indestructible":false,"label":"a \"big\" lift","move":[0,0,3]}
+;
 /// How far `initWithLift`'s lift rises, m.
 pub const lift_rise = 3;
 /// How far above the spawn floor `initWithLift`'s lift starts, m.
 pub const lift_start_height = 0.2;
 
 /// `init` with mover 0, "lift", an elevator under the spawn point: a flat
-/// square taking 2 s to rise `lift_rise`.
+/// square taking 2 s to rise `lift_rise`, whose custom properties are `lift_properties`.
 pub fn initWithLift(game: *TestGame, tick_rate: u16, client_count: usize, network: net.LossyTransport.Options) !void {
     return game.initGame(tick_rate, client_count, network, true);
 }
@@ -117,13 +122,14 @@ fn addLift(game: *TestGame) !sim.Movers.Source {
     _ = try game.level.collision.addBody(&corners, &triangles, .{ .position = start });
     game.lift = .{.{
         .kind = .elevator,
-        .name = .{ .offset = 0, .len = 4 },
+        .name = .{ .offset = 0, .len = lift_name.len },
+        .properties = .{ .offset = lift_name.len, .len = lift_properties.len },
         .start = .{ .position = start },
         .end = .{ .position = start.add(.{ .x = 0, .y = lift_rise, .z = 0 }) },
         .travel_seconds = 2,
         .wait_seconds = -1,
     }};
-    return .{ .collision = &game.level.collision, .definitions = &game.lift, .strings = "lift" };
+    return .{ .collision = &game.level.collision, .definitions = &game.lift, .strings = lift_name ++ lift_properties };
 }
 
 pub fn deinit(game: *TestGame) void {

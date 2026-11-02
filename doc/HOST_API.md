@@ -32,6 +32,7 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `cvar_get` | `name: string` | `any` | The current value of the named cvar. An unknown name is an error. |
 | `mover_find` | `name: string` | `integer` or nil | The mover with this object name in the map; nil if there is none. |
 | `mover_activate` | `mover: integer` | `boolean` | Sets a door or elevator going, as a player's use does; returns whether it started. An unknown mover is an error. |
+| `mover_property` | `mover: integer`, `name: string` | `any` or nil | The mover's custom property of this name in the map (`doc/MAPS.md`); nil if it has none, or one that is not a boolean, number, or string. An unknown mover is an error. |
 | `mover_break` | `mover: integer` | - | Takes a mover out of the world for good. An unknown mover is an error. |
 | `entity_create` | - | `entity` | A new entity with no components. |
 | `entity_destroy` | `entity: entity` | - | Destroys an entity and its components. A stale entity is left alone; a player's entity is refused (the engine removes it when the player leaves). |

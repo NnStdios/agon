@@ -185,6 +185,13 @@ pub const functions = [_]Function{
         .impl = moverActivate,
     },
     .{
+        .name = "mover_property",
+        .doc = "The mover's custom property of this name in the map; nil if it has none, or one that is not a boolean, number, or string.",
+        .params = &.{ .{ .name = "mover", .type = .integer }, .{ .name = "name", .type = .string } },
+        .result = .any,
+        .impl = moverProperty,
+    },
+    .{
         .name = "player_health",
         .doc = "The player's health.",
         .params = &.{.{ .name = "player", .type = .integer }},
@@ -394,6 +401,27 @@ fn moverActivate(host: *Host, caller: Caller, args: []const Value) Error!?Value 
     _ = caller;
     const mover = try moverArgument(host, args[0]);
     return .{ .boolean = mover.movers.activate(mover.index, host.world.tick_count) };
+}
+
+fn moverProperty(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const mover = try moverArgument(host, args[0]);
+    const str = mover.movers.definitions[mover.index].properties;
+    if (str.len == 0) return null;
+    const json = mover.movers.strings[str.offset..][0..str.len];
+    const parsed = std.json.parseFromSlice(std.json.Value, host.gpa, json, .{}) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
+    };
+    defer parsed.deinit();
+    if (parsed.value != .object) return null;
+    return switch (parsed.value.object.get(args[1].string) orelse return null) {
+        .bool => |b| .{ .boolean = b },
+        .integer => |i| .{ .integer = i },
+        .float => |f| .{ .number = f },
+        .string => |s| .{ .string = try host.keepResultText(s) },
+        else => null,
+    };
 }
 
 fn playerArgument(host: *Host, value: Value) Error!struct { id: sim.PlayerId, state: *sim.PlayerState } {

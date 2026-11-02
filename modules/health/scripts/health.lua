@@ -1,6 +1,6 @@
 -- Shots hurt, players die and come back, and breakable movers wear out.
 local respawn_seconds = 3
-local mover_health = 100
+local default_mover_health = 100
 local mover_damage = {}
 
 local function hurt(player, damage, killer)
@@ -27,7 +27,7 @@ end)
 
 agon.event_subscribe("mover_shot", function(mover, _, damage)
     mover_damage[mover] = (mover_damage[mover] or 0) + damage
-    if mover_damage[mover] >= mover_health then
+    if mover_damage[mover] >= (agon.mover_property(mover, "health") or default_mover_health) then
         agon.mover_break(mover)
     end
 end)

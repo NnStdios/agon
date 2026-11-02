@@ -274,7 +274,7 @@ const Builder = struct {
         const properties = try readProperties(name, if (parsed) |p| p.value else null, node.mesh != null, builder.diagnostics);
 
         if (properties.class) |class| {
-            if (std.meta.stringToEnum(format.MoverKind, class)) |kind| return builder.addMover(node, name, kind, parsed.?.value);
+            if (std.meta.stringToEnum(format.MoverKind, class)) |kind| return builder.addMover(node, name, kind, parsed.?.value, extras);
             if (node.mesh != null) try builder.diagnostics.print("node '{s}': an entity's mesh is not part of the map and was dropped\n", .{name});
             return builder.addEntity(node, name, class, extras);
         }
@@ -314,13 +314,14 @@ const Builder = struct {
 
     /// A mesh node of a mover's class: its triangles go in the movers' own
     /// sections, in the space of its origin, away from the baked world.
-    fn addMover(builder: *Builder, node: *const cgltf.Node, name: []const u8, kind: format.MoverKind, properties: std.json.Value) Error!void {
+    fn addMover(builder: *Builder, node: *const cgltf.Node, name: []const u8, kind: format.MoverKind, properties: std.json.Value, extras: []const u8) Error!void {
         const allocator = builder.allocator;
         const mesh = node.mesh orelse return fail(builder.diagnostics, "node '{s}': a mover needs a mesh", .{name});
         const transform: Transform = try .ofNode(node, name, builder.diagnostics);
         const origin = gltf.reflectPoint(node.transformWorld()[12..15].*);
         var mover = try readMover(name, kind, properties, origin, builder.diagnostics);
         mover.name = try builder.string(name);
+        mover.properties = try builder.string(extras);
         mover.first_vertex = try builder.count(builder.mover_vertices.items.len);
         mover.first_index = try builder.count(builder.mover_indices.items.len);
         mover.first_surface = try builder.count(builder.mover_surfaces.items.len);
@@ -821,7 +822,7 @@ test "a mesh node of a mover's class leaves the world and moves in its own space
     defer diagnostics.deinit();
     var map = try importTestMap(
         \\{"name":"floor","mesh":0},
-        \\{"name":"lift","mesh":0,"translation":[1,2,3],"extras":{"class":"elevator","move":[0,0,4],"travel_seconds":2,"blocked":"stop"}},
+        \\{"name":"lift","mesh":0,"translation":[1,2,3],"extras":{"class":"elevator","move":[0,0,4],"travel_seconds":2,"blocked":"stop","health":250}},
         \\{"name":"gate","mesh":0,"extras":{"class":"door","turn_degrees":90}}
     , &diagnostics);
     defer map.deinit(testing.allocator);
@@ -842,6 +843,8 @@ test "a mesh node of a mover's class leaves the world and moves in its own space
     try testing.expect(lift.reach > 0);
     const local = map.mover_collision_vertices[lift.first_collision_vertex];
     try expectVec3(gltf.reflectPoint(.{ 0, 0, 0 }), map.collision_vertices[0].sub(local));
+
+    try testing.expect(std.mem.indexOf(u8, map.string(lift.properties), "\"health\":250") != null);
 
     try testing.expectEqual(1, lift.surface_count);
     const lift_surface = map.mover_surfaces[lift.first_surface];

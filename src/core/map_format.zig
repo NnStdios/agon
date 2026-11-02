@@ -18,7 +18,7 @@ const Pose = math.Pose;
 pub const magic = "AGMP".*;
 
 /// Bumped whenever the layout changes; `decode` refuses any other version.
-pub const version: u16 = 8;
+pub const version: u16 = 9;
 
 /// File extension of packed maps.
 pub const extension = ".agmap";
@@ -93,6 +93,8 @@ pub const Mover = extern struct {
     blocked: MoverBlocked = .reverse,
     /// Its object's name in the map, for scripts.
     name: Str = .empty,
+    /// Its custom properties as a JSON object, empty when it has none.
+    properties: Str = .empty,
     start: Pose = .{},
     end: Pose = .{},
     /// Farthest any part of its collision mesh is from its origin, m.
@@ -267,7 +269,7 @@ pub fn validate(map: Map) bool {
 }
 
 fn validMover(map: Map, mover: Mover) bool {
-    if (!strInRange(map, mover.name) or !(mover.travel_seconds > 0)) return false;
+    if (!strInRange(map, mover.name) or !strInRange(map, mover.properties) or !(mover.travel_seconds > 0)) return false;
     if (std.enums.tagName(MoverKind, mover.kind) == null or std.enums.tagName(MoverBlocked, mover.blocked) == null) return false;
     if (!inRange(mover.first_vertex, mover.vertex_count, map.mover_vertices.len)) return false;
     if (!inRange(mover.first_index, mover.index_count, map.mover_indices.len)) return false;
