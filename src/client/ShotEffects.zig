@@ -1,0 +1,103 @@
+//! Sound and flash for every shot: the player's own at once from prediction,
+//! others' when a snapshot shows their shot count moved.
+
+const std = @import("std");
+const audio = @import("audio");
+const core = @import("core");
+const net = @import("net");
+const renderer = @import("renderer");
+const sim = @import("sim");
+const DebugEffects = @import("DebugEffects.zig");
+const Particles = @import("Particles.zig");
+const Vec3 = core.math.Vec3;
+
+pub const ShotEffects = @This();
+
+/// Player slots tracked; a slot past it fires silently.
+const players_max = 64;
+/// How far ahead of the eye the flash shows, m.
+const flash_distance = 0.8;
+/// A prediction replay can step the count back; only forward steps are shots.
+const forward_steps_max = 128;
+
+own_shots: ?u8 = null,
+others: [players_max]?u8 = @splat(null),
+weapons_preloaded: u8 = 0,
+
+/// Checks for new shots. `eye` and `forward` are the local player's view.
+pub fn update(
+    effects: *ShotEffects,
+    session: *const net.ServerSession,
+    sound: *audio.Audio,
+    particles: *Particles,
+    flash: ?renderer.Texture,
+    eye: Vec3,
+    forward: Vec3,
+) void {
+    effects.preload(&session.weapons, sound);
+    const own = session.playerId() orelse return;
+    if (session.prediction) |*prediction| {
+        var state = prediction.current;
+        if (moved(&effects.own_shots, state.weapon.shots_fired)) {
+            playShot(&session.weapons, &state, sound, particles, flash, eye.add(forward.scale(flash_distance)), null);
+        }
+    }
+    const interpolation = if (session.interpolation) |*interpolation| interpolation else return;
+    for (interpolation.entities()) |entry| {
+        const id = entry.components.player orelse continue;
+        if (id == own or id >= players_max) continue;
+        var state = (interpolation.sample(entry.entity) orelse continue).player_state orelse continue;
+        if (!moved(&effects.others[id], state.weapon.shots_fired)) continue;
+        const muzzle = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&session.movement, state.crouch_amount), .z = 0 });
+        playShot(&session.weapons, &state, sound, particles, flash, muzzle, muzzle);
+    }
+}
+
+fn preload(effects: *ShotEffects, weapons: *const sim.WeaponSet, sound: *audio.Audio) void {
+    while (effects.weapons_preloaded < weapons.count) : (effects.weapons_preloaded += 1) {
+        const path = sim.WeaponDefinition.text(&weapons.definitions[effects.weapons_preloaded].sound);
+        if (path.len > 0) sound.preload(path);
+    }
+}
+
+/// Stores `count` and says whether it moved forward; the first sight of a
+/// player only sets the baseline.
+fn moved(seen: *?u8, count: u8) bool {
+    const previous = seen.* orelse {
+        seen.* = count;
+        return false;
+    };
+    const steps = count -% previous;
+    if (steps == 0 or steps >= forward_steps_max) return false;
+    seen.* = count;
+    return true;
+}
+
+fn playShot(
+    weapons: *const sim.WeaponSet,
+    state: *sim.PlayerState,
+    sound: *audio.Audio,
+    particles: *Particles,
+    flash: ?renderer.Texture,
+    flash_position: Vec3,
+    sound_position: ?Vec3,
+) void {
+    const definition = weapons.get(state.weapon.inHand().weapon -% 1) orelse return;
+    const path = sim.WeaponDefinition.text(&definition.sound);
+    if (path.len > 0) {
+        _ = sound.play(path, .{ .priority = .high, .emitter = if (sound_position) |position| .{ .position = position } else null });
+    }
+    if (definition.stats.magazine > 0) {
+        if (flash) |texture| particles.play(&.{DebugEffects.muzzleFlash(texture)}, flash_position);
+    }
+}
+
+test "a shot count only moves forward, across the wrap, and the first sight is no shot" {
+    var seen: ?u8 = null;
+    try std.testing.expect(!moved(&seen, 250));
+    try std.testing.expect(moved(&seen, 251));
+    try std.testing.expect(!moved(&seen, 251));
+    try std.testing.expect(!moved(&seen, 250));
+    try std.testing.expect(moved(&seen, 3));
+    try std.testing.expectEqual(3, seen.?);
+}

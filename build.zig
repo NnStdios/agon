@@ -31,7 +31,7 @@ const shader_names = [_][]const u8{ "quad", "mesh", "skinned", "world", "sprite"
 
 /// Every source model, converted by `assetc` at build time and installed
 /// under `built_data_dir` at the same path with the packed extension.
-const model_sources = [_][]const u8{ "assets/dev/test_model.glb", "assets/dev/test_crate.glb", "assets/dev/test_character.glb" };
+const model_sources = [_][]const u8{ "assets/dev/test_model.glb", "assets/dev/test_crate.glb", "assets/dev/test_character.glb", "assets/dev/view_gun.glb" };
 
 /// Every source map, converted and installed like `model_sources`
 /// (`maps/test_level.glb` -> `data/maps/test_level.agmap`), with the
@@ -45,7 +45,7 @@ const texture_sources = [_][]const u8{ test_texture_source, "assets/dev/muzzle_f
 
 /// Every sound, installed under `built_data_dir` at its own path: unchanged,
 /// or with `-Dopus-sounds` as Opus when it is FLAC or WAV.
-const sound_sources = [_][]const u8{ test_flac_source, test_opus_source, test_noise_source };
+const sound_sources = [_][]const u8{ test_flac_source, test_opus_source, test_noise_source, "assets/dev/shot_rifle.flac", "assets/dev/shot_pistol.flac", "assets/dev/swing_knife.flac" };
 /// SADIE II's human subject H12, covering every direction. CIPIC's subject 124
 /// has nothing below -50 deg, and SADIE's D1 dummy head is 37 MB and slow to load.
 const hrtf_files = [_][]const u8{"sadie_h12.sofa"};

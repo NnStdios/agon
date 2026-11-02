@@ -1,0 +1,31 @@
+//! The in-game HUD: crosshair, health, and ammo. Draws replicated state only.
+
+const sim = @import("sim");
+const ui = @import("ui");
+const Ui = ui.Ui;
+const w = ui.widgets;
+
+const z_index = 10;
+const margin = 24;
+
+/// Declares the HUD for `player`. Call between `Ui.begin` and `Ui.end`.
+pub fn declare(layout: *Ui, player: sim.PlayerState, weapons: *const sim.WeaponSet) void {
+    var state = player;
+    w.box(.{ .floating = .{ .anchor = .center_center, .z_index = z_index } })({
+        w.label(layout, if (player.dead) "you died" else "+", .body);
+    });
+    w.box(.{ .direction = .column, .floating = .{ .anchor = .left_bottom, .offset = .{ margin, -margin }, .z_index = z_index } })({
+        w.label(layout, layout.print("Health {d}", .{player.health}), .body);
+        const held = state.weapon.inHand();
+        if (weapons.get(held.weapon -% 1)) |definition| {
+            const name = sim.WeaponDefinition.text(&definition.name);
+            if (definition.stats.magazine == 0) {
+                w.label(layout, name, .body);
+            } else if (state.weapon.reloading) {
+                w.label(layout, layout.print("{s} reloading", .{name}), .body);
+            } else {
+                w.label(layout, layout.print("{s} {d} / {d}", .{ name, held.magazine, held.reserve }), .body);
+            }
+        }
+    });
+}

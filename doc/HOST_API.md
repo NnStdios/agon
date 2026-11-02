@@ -40,6 +40,12 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `entity_set_position` | `entity: entity`, `position: vec3` | - | Moves the entity's feet to a point, giving it a position if it has none. A stale entity is an error. |
 | `entity_velocity` | `entity: entity` | `vec3` or nil | The entity's velocity, in m/s; nil if it has no position or is stale. |
 | `entity_set_velocity` | `entity: entity`, `velocity: vec3` | - | Sets the entity's velocity, giving it a position if it has none. A stale entity is an error. |
+| `player_health` | `player: integer` | `integer` | The player's health. An empty slot is an error, as for every `player_` function. |
+| `player_set_health` | `player: integer`, `health: integer` | - | Sets the health shown on the player's HUD; death is the separate `player_kill`. |
+| `player_alive` | `player: integer` | `boolean` | Whether the player is alive. |
+| `player_kill` | `player: integer`, `killer: integer` | - | Kills a living player and raises `player_died`; `killer` is a slot, or -1 for none. A dead player cannot move, fire, or be hit. |
+| `player_respawn` | `player: integer` | - | Brings a dead player back at the spawn point with 100 health and raises `player_spawned`. |
+| `player_give_weapon` | `player: integer`, `weapon: string` | - | Puts a full weapon from the server's `weapons.zon` into the player's slot for it, replacing what was there. |
 | `event_subscribe` | `event: string`, `handler: callback` | - | Calls the handler every time the named event happens, from the next one on. An unknown event is an error. |
 | `timer_start` | `delay_seconds: number`, `handler: callback` | `integer` | Calls the handler once, on the first tick at least `delay_seconds` from now (and never on the current tick); returns the timer's id. The delay must be from 0 to 86400 (a day). |
 | `timer_cancel` | `timer: integer` | - | Stops one of this module's timers before it fires. A fired or cancelled timer, or another module's, is left alone. |
@@ -53,11 +59,20 @@ Positions and velocities are those of the `player_state` component, the only com
 | `player_joined` | `player: integer`, `entity: entity` | A player took slot `player`; `entity` is theirs and already stands at the spawn point. |
 | `player_left` | `player: integer` | The player in slot `player` left; their entity is already destroyed. |
 | `mover_blocked` | `mover: integer`, `player: integer` | The player in slot `player` stopped `mover` moving; a game mode can hurt them. |
+| `player_fired` | `player: integer` | The player's weapon went off. |
+| `player_shot` | `attacker: integer`, `victim: integer`, `damage: integer`, `head: boolean` | A shot hit a player. The engine changes no health; a module decides what damage does. |
+| `mover_shot` | `mover: integer`, `player: integer`, `damage: integer` | A shot hit a mover. |
+| `player_died` | `player: integer`, `killer: integer` | A player died; `killer` is -1 for none. |
+| `player_spawned` | `player: integer` | A dead player came back at a spawn point. |
 | `tick` | - | Once per server tick, after the timers due on that tick. |
 
-Each server tick runs scripts after the world has moved: first the `player_joined` and `player_left` events since the last tick, in the order they happened, then the timers due, then `tick`. What scripts change on a tick goes out in that tick's snapshot, so an entity created in a handler reaches clients at once. Handlers run in the order they subscribed. A handler that raises an error is logged and skipped; the other handlers still run.
+Each server tick runs scripts after the world has moved: first the events since the last tick, in the order they happened, then the timers due, then `tick`. An event a handler raises, such as a kill, runs on the same tick. What scripts change on a tick goes out in that tick's snapshot, so an entity created in a handler reaches clients at once. Handlers run in the order they subscribed. A handler that raises an error is logged and skipped; the other handlers still run.
 
 Scripts run on the server only. When client scripting comes, the hooks that make sense there are `tick` (prediction-side effects, HUD animation) and `player_joined`/`player_left` (scoreboard, HUD); the rest of the game stays on the server.
+
+## Weapons
+
+A module adds weapons with a `weapons.zon` at its root, version 1: `.{ .version = 1, .weapons = .{ .{ .name = "rifle", .sound = "/assets/dev/shot_rifle", .stats = .{ ... } } } }`. `stats` is `sim.WeaponDefinition.Stats`; every field has a default and is documented there. The file mounts through the VFS, so a later module replaces it whole, and a bad file stops the server. Clients get the weapons from the server as they join. Firing, reloading, and switching run on both sides so they respond at once; everything a weapon does to the game comes from `player_shot` and `mover_shot`. The top fifth of a player's hitbox counts as the head.
 
 ## Loading
 

@@ -105,7 +105,7 @@ Set them in `server.cfg` (in the game folder or `server_data/`), with
 | `sv_interpolation_delay_max_milliseconds` | 100 | Most delay clients draw other entities with, up to 1000; read at start-up and sent to clients when they connect. Lag compensation holds a shot's claimed delay to it |
 | `sv_lag_compensation_max_milliseconds` | 500 | Furthest back in time a shot is judged, up to 1000 (CS's `sv_maxunlag`); players with a higher ping are compensated only this far. Read at start-up |
 | `sv_interest_distance_max` | 200 | Players further away than this are not sent to a client, m; read at start-up |
-| `sv_modules` | (empty) | Ids of the modules the server runs, separated by spaces (`sv_modules "weapons health"`); their dependencies load too. A missing or broken module stops the server from starting. Read at start-up |
+| `sv_modules` | (empty) | Ids of the modules the server runs, separated by spaces (`sv_modules "weapons health"`); their dependencies load too. `default.cfg` sets exactly that for singleplayer; a dedicated server sets it in `server.cfg` or `AGON_SV_MODULES`. A missing or broken module stops the server from starting. Read at start-up |
 | `sv_script_instructions_per_tick_max` | 1000000 | Script instructions one module may run per tick before it is stopped with an error; read at start-up |
 | `sv_script_memory_max_megabytes` | 16 | Memory one module's scripts may hold, MiB; read at start-up |
 | `sv_interest_margin` | 0.25 | Slack around what a client could see before other players are sent to it, m: covers blending between ticks, extrapolation, and starting to move from rest. Higher stops pop-in on worse networks but tells cheaters more; read at start-up |
@@ -204,6 +204,8 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `audio_stats` | Log block size, voices heard and silent, mix cost, slowest block, late blocks, and what occlusion, paths, and the room cost per run since the last call |
 | `+move_forward` `+move_back` | Move forward or back while held |
 | `+move_left` `+move_right` | Strafe while held |
+| `+attack` `+reload` | Fire while held; reload |
+| `+weapon_1` `+weapon_2` `+weapon_3` | Draw the weapon in that slot |
 | `+jump` | Jump; a mouse-wheel bind gives one press per notch |
 | `+use` | Use the door or elevator looked at within reach, or else the one stood on (bound to E) |
 | `+crouch` | Crouch while held; one wheel notch is a crouch tap |

@@ -660,31 +660,43 @@ Steam Audio does the acoustics, miniaudio keeps the device, decoding, and node g
 
 All of these are **modules** using only the public module API. If the API lacks something, extend the API properly (and document it); do not add a private hook. Module files live in `modules/<name>/`.
 
-- [ ] **9.1 Weapons module: data and skeleton**
-  - Files: `modules/weapons/manifest`, data files, `scripts/weapons.lua`.
+- [x] **9.1 Weapons module: data and skeleton**
+  - Files: `modules/weapons/`, `src/sim/weapons/`.
+  - Decided: firing, reload, and switching run in `sim` from module data, predicted on both sides, so shots respond at once; scripts handle what hits do. See "Weapons" in `doc/ARCHITECTURE.md`.
   - Do: weapon data format (damage, fire rate, spread, recoil, ammo, magazine size) and a module that loads it and equips a weapon on spawn.
   - Done when: a player spawns holding a configured weapon; a test checks data validation (bad values rejected).
 
 - [ ] **9.2 Weapons module: firing**
-  - Files: `modules/weapons/scripts/fire.lua`.
-  - Do: damage breakables: a hit on a `breakable` mover counts toward a health value per mover, then `mover_break`. `Hit.body` says which mover a ray hit.
-  - Do: firing logic honoring fire rate, spread, and recoil, using the engine hitscan with lag compensation; hit results are events.
-  - Do: fire through `game_server.Server.hitscan`, from the shooter's eye on the server, in the tick that runs the firing command: it judges the shooter's latest command's view time.
-  - Do: let modules name their sounds and play them through `audio.Audio`, the same way community modules would. Call `Audio.preload` for them when the map or module loads, and have `Mixer` drop its loaded sounds when modules mount, as a mounted override must replace a sound already loaded.
-  - Do: play a muzzle flash on the client when a weapon fires: a `Particles.Emitter` list like `muzzleFlash` in `src/client/DebugEffects.zig`, reachable from modules the same way community modules would reach it.
+  - Files: `src/sim/weapons/firing.zig`, `src/game_server/Server.zig`, `src/client/ShotEffects.zig`, `modules/health/`.
+  - Done: firing with rate, spread, and recoil, lag-compensated shots as events, `weapons.zon` naming each sound, a muzzle flash, and breakables wearing out in `modules/health/` at one fixed health for all movers. Waiting on the human's playtest.
+  - Do: read a breakable's health per mover from the map.
+  - Do: have `Mixer` drop its loaded sounds when modules mount, as a mounted override must replace a sound already loaded.
+  - Do: define the muzzle flash in module data, not `client/ShotEffects.zig`, the same way community modules would reach it.
   - Done when: two clients can shoot each other and see hit events.
 
-- [ ] **9.3 Weapons module: reload and switching**
-  - Files: `modules/weapons/scripts/reload.lua`, `switch.lua`.
+- [x] **9.3 Weapons module: reload and switching**
+  - Files: `src/sim/weapons/firing.zig`.
   - Do: reload with timing, weapon switching, ammo reserves.
   - Done when: reload and switch work for multiple players and respect timings.
 
 - [ ] **9.4 Health, damage, respawn module**
   - Files: `modules/health/`.
-  - Do: health, damage events, death, and respawn at spawn entities defined by the map.
-  - Do: hurt a player on the `mover_blocked` event, by a damage value per mover read from the map.
-  - Do: add the damage and death events other modules subscribe to (a host API way for one module to raise an event others handle), with their arguments in `doc/HOST_API.md`.
+  - Done: health, `player_shot`, `player_died`, `player_spawned`, and respawn at the map's first spawn after 3 s, with a headless test of the whole loop.
+  - Do: respawn at any of the map's `player_spawn` entities: `Map.spawn` and `World.spawn_position` hold only the first.
+  - Do: hurt a player on `mover_blocked` by a damage value per mover read from the map; `modules/health/` uses a fixed 10.
+  - Do: a host API way for one module to raise a named event others handle, in `doc/HOST_API.md`.
   - Done when: a death-and-respawn loop works for multiple players.
+
+- [ ] **9.4B Client scripting** `PLAN FIRST`
+  - Files: `src/modules/`, `src/client/`, `doc/HOST_API.md`.
+  - Do: run module scripts on the client through `ScriptRuntime`, bound from the same host API table with a client-side set of functions, so no API is Lua-shaped. Start with presentation: HUD, effects, and sounds. Design it so a later step can let scripts add their own predicted state beside `sim/weapons`, as a mod such as building with blocks needs. Whether mods stay sandboxed is the human's open decision (`ROADMAP.md` section 7), and nothing here should settle it.
+  - Done when: a module draws a HUD element and plays an effect from a client script, with no game state reachable from it.
+
+- [ ] **9.4C First-person weapon models**
+  - Files: `src/client/view_model.zig`, `modules/weapons/`.
+  - Done: one placeholder gun for every weapon (`assets/dev/view_gun.py`), kicked by recoil. It can clip into walls.
+  - Do: name each weapon's model in `weapons.zon`, draw it so it never clips into walls, and hide it for a knife if the human wants. Add draw and reload motion, and world models once 9.14 exists.
+  - Done when: each weapon shows its own model and the human accepts its position.
 
 - [ ] **9.5 Grenades: throwing and physics**
   - Files: `modules/grenades/`, a host API addition for spawning physics bodies (documented).
@@ -701,6 +713,7 @@ All of these are **modules** using only the public module API. If the API lacks 
 
 - [ ] **9.7 Competitive mode: teams and round state**
   - Files: `modules/competitive/`.
+  - ASK: what a round timing out means with no bomb, how players pick a team, friendly fire, and rounds per match.
   - Do: teams, spawn selection by team, round state machine (freeze, live, ended), round timer.
   - Do: raise round start and round end as events other modules can subscribe to, documented in `doc/HOST_API.md`.
   - Done when: a round cycles through its states; state machine tests where it is data-driven.
@@ -722,8 +735,8 @@ All of these are **modules** using only the public module API. If the API lacks 
 
 - [ ] **9.11 HUD: core**
   - Files: `modules/hud/`, host API additions for UI as needed.
-  - ASK: client-side Lua HUD scripting now, or native HUD driven by data now?
-  - Do: health, ammo, crosshair.
+  - Decided: HUDs are client scripts, from 9.4B. `src/client/Hud.zig` (crosshair, health, ammo) is what plays until then.
+  - Do: health, ammo, crosshair as a module, then delete `src/client/Hud.zig`.
   - Do: draw HUD text with the system font `main.zig` already looks up (`font_id`); nothing uses it since the test screen stopped being drawn.
   - Done when: the HUD shows live health and ammo.
 

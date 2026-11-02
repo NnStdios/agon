@@ -94,6 +94,8 @@ Sections:
 
 ## 7. Additional script runtimes
 
+**Direction from the human (2026-11-02):** modding belongs to the engine (Ousia), not just Agon, and Lua is only the start: bindings must stay language-neutral, derived from the one host API table, with full Zig and C# scripting wanted, possibly through WASM. Scripts must be able to run on the client too, so a mod the engine cannot predict (building with blocks) can predict itself. Open decision: keep mods sandboxed, or give reviewed mods full access as Minecraft and Lethal Company do.
+
 **Idea:** More languages behind `ScriptRuntime`, all sandboxed. A WASM runtime is the realistic second backend and covers Zig (`wasm32-freestanding`), Rust, C, and others; C# would come through WASM or an out-of-process host (in-process .NET has no real sandbox).
 
 **Outline:** 1) generate host API bindings per language from the canonical API definition; 2) WASM runtime integration (ASK which runtime); 3) memory/time limits and the host call boundary; 4) Zig mod template and SDK; 5) investigate a C# route; 6) a native-plugin tier only for server operators who fully trust the code (off by default; possibly never).

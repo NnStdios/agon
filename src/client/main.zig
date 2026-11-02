@@ -19,6 +19,9 @@ const player_model = @import("player_model.zig");
 const model_mesh = @import("model_mesh.zig");
 const AnimatedModel = @import("AnimatedModel.zig");
 const DebugEffects = @import("DebugEffects.zig");
+const Hud = @import("Hud.zig");
+const ShotEffects = @import("ShotEffects.zig");
+const view_model = @import("view_model.zig");
 const Particles = @import("Particles.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
@@ -58,6 +61,7 @@ const test_model_position: core.math.Vec3 = .{ .x = 3, .y = 0, .z = -9 };
 
 /// A character with `idle` and `run` clips, shown beside the test model.
 const test_crate_path = "/assets/dev/test_crate.agm";
+const view_gun_path = "/assets/dev/view_gun.agm";
 const test_crate_position: core.math.Vec3 = .{ .x = 4.5, .y = 0, .z = -9 };
 const test_character_path = "/assets/dev/test_character.agm";
 const test_character_position: core.math.Vec3 = .{ .x = 1.5, .y = 0, .z = -9 };
@@ -189,6 +193,9 @@ pub fn main(init: std.process.Init) u8 {
     defer if (test_model) |*model| model.deinit(&gfx);
     var test_crate = AnimatedModel.load(gpa, io, &gfx, &vfs, test_crate_path) catch null;
     defer if (test_crate) |*model| model.deinit(&gfx);
+    var view_gun = AnimatedModel.load(gpa, io, &gfx, &vfs, view_gun_path) catch null;
+    defer if (view_gun) |*model| model.deinit(&gfx);
+    var shot_effects: ShotEffects = .{};
     var test_character = AnimatedModel.load(gpa, io, &gfx, &vfs, test_character_path) catch null;
     defer if (test_character) |*character| character.deinit(&gfx);
     if (test_character) |*character| character.playBlended("idle", "run");
@@ -342,7 +349,10 @@ pub fn main(init: std.process.Init) u8 {
         const scene_started = probe.start();
         draw_list.reset(clear_color);
         const eye = eyePosition(&session, spawn.position, step.alpha);
-        draw_list.camera = camera.view(eye);
+        const own_player = ownPlayer(&session, spawn.position);
+        var kicked_camera = camera;
+        kicked_camera.pitch += std.math.degreesToRadians(own_player.weapon.recoil_degrees);
+        draw_list.camera = kicked_camera.view(eye);
         sound.setListener(.{ .position = eye, .forward = camera.forward() });
         if (boolCvar(&cvars, "render_debug_light")) draw_list.addLight(debugLight(eye, camera.forward())) catch return outOfMemory();
         map_view.update(&gfx);
@@ -367,8 +377,16 @@ pub fn main(init: std.process.Init) u8 {
             character.draw(&draw_list, .fromTranslation(test_character_position), modelLight(&map_view, test_character_position)) catch return outOfMemory();
         }
         drawOtherPlayers(&draw_list, &session, player_mesh, &map_view) catch return outOfMemory();
+        if (view_gun) |*model| {
+            model.pollTextures(&gfx);
+            var gun_owner = own_player;
+            if (!own_player.dead and gun_owner.weapon.inHand().weapon != 0) {
+                model.draw(&draw_list, view_model.transform(eye, kicked_camera.forward(), own_player.weapon.recoil_degrees), modelLight(&map_view, eye)) catch return outOfMemory();
+            }
+        }
         particles.limit = @intCast(intCvar(&cvars, "render_particles_max"));
         debug_effects.update(&gfx, &particles, dt, boolCvar(&cvars, "render_debug_effects"));
+        shot_effects.update(&session, &sound, &particles, debug_effects.flash, eye, kicked_camera.forward());
         particles.update(dt);
         particles.draw(&draw_list) catch return outOfMemory();
         probe.stop(.scene, scene_started);
@@ -393,6 +411,7 @@ pub fn main(init: std.process.Init) u8 {
         console.declare(&layout, bundled_id);
         probe.stop(.ui_declare, declare_started);
         const overlay_started = probe.start();
+        Hud.declare(&layout, own_player, &session.weapons);
         if (boolCvar(&cvars, "hud_stats")) stats.declare(&layout, ownPlayer(&session, spawn.position));
         if (show_profile) StatsOverlay.declareProfile(&layout, &profile);
         probe.stop(.ui_overlay, overlay_started);
@@ -485,6 +504,7 @@ fn drawOtherPlayers(list: *renderer.DrawList, session: *const net.ServerSession,
         const id = entry.components.player orelse continue;
         if (id == own) continue;
         const state = (interpolation.sample(entry.entity) orelse continue).player_state orelse continue;
+        if (state.dead) continue;
         try list.drawMesh(mesh, player_model.transform(&session.movement, state), modelLight(map_view, state.position), null);
     }
 }
@@ -879,6 +899,7 @@ test {
     _ = model_mesh;
     _ = AnimatedModel;
     _ = DebugEffects;
+    _ = ShotEffects;
     _ = Particles;
     _ = PlayerInput;
     _ = StatsOverlay;

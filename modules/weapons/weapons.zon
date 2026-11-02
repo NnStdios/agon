@@ -5,7 +5,7 @@
     .weapons = .{
         .{
             .name = "rifle",
-            .sound = "assets/dev/shot_rifle",
+            .sound = "/assets/dev/shot_rifle",
             .stats = .{
                 .slot = 0,
                 .trigger = .automatic,
@@ -25,7 +25,7 @@
         },
         .{
             .name = "pistol",
-            .sound = "assets/dev/shot_pistol",
+            .sound = "/assets/dev/shot_pistol",
             .stats = .{
                 .slot = 1,
                 .trigger = .single,
@@ -45,7 +45,7 @@
         },
         .{
             .name = "knife",
-            .sound = "assets/dev/swing_knife",
+            .sound = "/assets/dev/swing_knife",
             .stats = .{
                 .slot = 2,
                 .trigger = .automatic,

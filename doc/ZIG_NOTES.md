@@ -155,3 +155,4 @@ When unsure about any std function, grep the std source for its definition befor
 - **A probe path rarely runs through a door's box:** probes sit on a grid and two count as seeing each other past a wall's end by up to `visibility_radius`, so a segment can pass beside a narrow doorway. `SteamAudioPaths.Door` tests a wider opening, kept at the door's shut pose so a mover sliding off stops counting.
 - **Steam Audio's `spatialBlend` needs 2 input channels on nearest interpolation:** a mono input silently ignores it, so `SteamAudioVoice.process` passes the same channel twice. Blending costs about 2.5 times a block, only on voices below 1.
 - **Pathing needs `maxOrder` on the simulator:** `IPLSimulationSettings.maxOrder` left at 0 with sources asking for order 1 gave a test no usable path, though the bake and the run reported no error.
+- `Allocator.dupeZ` is gone; use `gpa.dupeSentinel(u8, bytes, 0)`.
