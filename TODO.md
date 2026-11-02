@@ -721,7 +721,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 - [ ] **9.7 Competitive mode: teams and round state**
   - Files: `modules/competitive/`.
-  - Decided with the human, for this module only, none of it in the engine: two sides, CT and T; a round that times out goes to the CTs; a simple team menu like CS 1.6's, built on client scripting (9.4B); friendly fire is a setting of this module, on by default; a match is first to 16 rounds, and 15-15 is a tie with no overtime. Swapping sides after round 15, as MR15 does, was not stated: confirm it with the human.
+  - Decided with the human, for this module only, none of it in the engine: two sides, CT and T; a round that times out goes to the CTs; a simple team menu like CS 1.6's, built on client scripting (9.4B); friendly fire is a setting of this module, on by default; a match is first to 16 rounds, and 15-15 is a tie with no overtime. Sides swap after round 15. Anything else unstated follows regular CS competitive.
   - Do: teams, spawn selection by team, round state machine (freeze, live, ended), round timer.
   - Do: raise round start and round end as events other modules can subscribe to, documented in `doc/HOST_API.md`.
   - Done when: a round cycles through its states; state machine tests where it is data-driven.
