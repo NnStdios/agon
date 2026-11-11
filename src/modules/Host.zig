@@ -1,6 +1,6 @@
-//! What the host API acts on for the server's loaded modules: the world and
-//! cvars it reads and changes, and the event handlers and timers scripts
-//! registered, run once per tick.
+//! What the host API acts on for one side's loaded modules: the server's
+//! world or the client's presentation, the cvars, and the event handlers and
+//! timers scripts registered, run once per tick.
 
 const std = @import("std");
 const core = @import("core");
@@ -9,6 +9,7 @@ const log = core.log;
 const CvarRegistry = core.CvarRegistry;
 const Vec3 = core.math.Vec3;
 const Manifest = @import("Manifest.zig");
+const Presentation = @import("Presentation.zig");
 const ScriptRuntime = @import("ScriptRuntime.zig");
 const host_api = @import("host_api.zig");
 const sim_events = @import("sim_events.zig");
@@ -16,10 +17,24 @@ const Callback = host_api.Callback;
 const Caller = host_api.Caller;
 const Event = host_api.Event;
 
-/// Borrows the world and cvars, which must outlive it; owns the handler and
-/// timer lists and each module's record. Not thread-safe: use it from the
-/// server's tick thread.
+/// Borrows what its side names and the cvars, which must outlive it; owns the
+/// handler and timer lists and each module's record. Not thread-safe: use it
+/// from the server's tick thread, or the client's main thread.
 const Host = @This();
+
+/// Where the scripts run, and all they can act on there. A client host has
+/// no world: the functions that touch one are never bound for it.
+pub const Side = union(host_api.Side) {
+    server: *sim.World,
+    client: Client,
+
+    pub const Client = struct {
+        presentation: Presentation,
+        /// The joined server's tick rate, which timers count in; the client
+        /// may change it between ticks.
+        tick_rate_hz: u32,
+    };
+};
 
 /// What a module made through the host API and still holds, so a server
 /// can tell which module uses what.
@@ -43,10 +58,10 @@ const ModuleRecord = struct {
 
     const entities_prune_len_min = 64;
 
-    fn pruneEntities(record: *ModuleRecord, world: *const sim.World) void {
+    fn pruneEntities(record: *ModuleRecord, sim_world: *const sim.World) void {
         var kept: usize = 0;
         for (record.entities.items) |entity| {
-            if (!world.ecs.isAlive(entity)) continue;
+            if (!sim_world.ecs.isAlive(entity)) continue;
             record.entities.items[kept] = entity;
             kept += 1;
         }
@@ -82,7 +97,7 @@ const Timer = struct {
 pub const event_depth_max = 16;
 
 gpa: std.mem.Allocator,
-world: *sim.World,
+side: Side,
 cvars: *const CvarRegistry,
 /// Every runtime a module was loaded with, each once.
 runtimes: std.ArrayList(ScriptRuntime) = .empty,
@@ -99,10 +114,33 @@ next_timer_id: i64 = 1,
 result_text: []u8 = &.{},
 /// Calls of `tick` so far.
 ticks: u64 = 0,
+/// Whether `frame` handlers are running, which is when HUD functions may draw.
+in_frame: bool = false,
 
 /// Starts with no modules, handlers, or timers.
-pub fn init(gpa: std.mem.Allocator, world: *sim.World, cvars: *const CvarRegistry) Host {
-    return .{ .gpa = gpa, .world = world, .cvars = cvars };
+pub fn init(gpa: std.mem.Allocator, side: Side, cvars: *const CvarRegistry) Host {
+    return .{ .gpa = gpa, .side = side, .cvars = cvars };
+}
+
+/// The server's world. Server hosts only: client hosts have none, and no
+/// function a client script can call reaches this.
+pub fn world(host: *Host) *sim.World {
+    return host.side.server;
+}
+
+/// The script this host's side starts for the module; null if it has none.
+pub fn entryOf(host: *const Host, manifest: *const Manifest) ?[]const u8 {
+    return switch (host.side) {
+        .server => manifest.entry,
+        .client => manifest.client_entry,
+    };
+}
+
+fn tickRate(host: *const Host) u32 {
+    return switch (host.side) {
+        .server => |server_world| server_world.tick_rate_hz,
+        .client => |client| client.tick_rate_hz,
+    };
 }
 
 /// Drops the handlers and timers without releasing their callbacks: the
@@ -131,7 +169,7 @@ pub fn loadModule(host: *Host, runtime: ScriptRuntime, manifest: *const Manifest
 /// was loaded.
 pub fn usage(host: *Host, id: []const u8) ?Usage {
     const record = host.findRecord(id) orelse return null;
-    record.pruneEntities(host.world);
+    if (host.side == .server) record.pruneEntities(host.world());
     return .{
         .entities = record.entities.items.len,
         .timers = record.timers,
@@ -151,22 +189,23 @@ fn recordOf(host: *Host, caller: Caller) *ModuleRecord {
 }
 
 /// A new entity with no components, counted against the caller's module.
+/// Server hosts only.
 pub fn createEntity(host: *Host, caller: Caller) error{OutOfMemory}!sim.Entity {
     const record = host.recordOf(caller);
     if (record.entities.items.len >= @max(ModuleRecord.entities_prune_len_min, 2 * record.entities_pruned_len)) {
-        record.pruneEntities(host.world);
+        record.pruneEntities(host.world());
     }
     try record.entities.ensureUnusedCapacity(host.gpa, 1);
-    const entity = try host.world.ecs.create();
+    const entity = try host.world().ecs.create();
     record.entities.appendAssumeCapacity(entity);
     return entity;
 }
 
 /// Runs one tick of scripts: refills the runtimes' budgets, hands the
-/// handlers the events the world recorded, fires the timers due, then the
-/// `tick` handlers. Call once after each world tick, then clear the world's
-/// events. A failing callback is reported by its runtime and does not stop
-/// the others.
+/// handlers the events the world recorded (server hosts), fires the timers
+/// due, then the `tick` handlers. On the server, call once after each world
+/// tick, then clear the world's events; on a client, once per client tick. A
+/// failing callback is reported by its runtime and does not stop the others.
 pub fn tick(host: *Host) void {
     host.ticks += 1;
     for (host.runtimes.items) |runtime| runtime.beginTick();
@@ -185,11 +224,26 @@ pub fn tick(host: *Host) void {
 /// Hands on the events from index `first`, by index since a handler can
 /// record more, such as a kill; returns where the next call starts.
 fn dispatchWorldEvents(host: *Host, first: usize) usize {
+    const events = switch (host.side) {
+        .server => |server_world| &server_world.events,
+        .client => return first,
+    };
     var i = first;
-    while (i < host.world.events.items.len) : (i += 1) {
-        sim_events.dispatch(host, host.world.events.items[i].event);
+    while (i < events.items.len) : (i += 1) {
+        sim_events.dispatch(host, events.items[i].event);
     }
     return i;
+}
+
+/// Runs the `frame` handlers of a client host with the seconds since the
+/// last frame, after refilling the runtimes' budgets. Call once per frame
+/// drawn, while the presentation can take HUD elements.
+pub fn frame(host: *Host, seconds: f64) void {
+    std.debug.assert(host.side == .client);
+    for (host.runtimes.items) |runtime| runtime.beginTick();
+    host.in_frame = true;
+    defer host.in_frame = false;
+    host.dispatch(.frame, &.{.{ .number = seconds }});
 }
 
 /// Copies `text` to live until the next call, for a host function to return.
@@ -257,7 +311,7 @@ pub fn subscribeModuleEvent(host: *Host, caller: Caller, name: []const u8, callb
 /// now, and at least one tick ahead; returns the timer's id.
 pub fn startTimer(host: *Host, caller: Caller, delay_seconds: f64, callback: Callback) error{OutOfMemory}!i64 {
     std.debug.assert(delay_seconds >= 0 and delay_seconds <= host_api.timer_delay_seconds_max);
-    const tick_rate: f64 = @floatFromInt(host.world.tick_rate_hz);
+    const tick_rate: f64 = @floatFromInt(host.tickRate());
     const delay_ticks: u64 = @intFromFloat(@max(1, @ceil(delay_seconds * tick_rate)));
     const timer: Timer = .{
         .id = host.next_timer_id,
@@ -368,7 +422,7 @@ const TestSetup = struct {
         setup.world = try .init(testing.allocator, .{ .tick_rate_hz = 64, .max_players = 2 });
         setup.cvars = .init(testing.allocator);
         try setup.cvars.registerEngineCvars();
-        setup.host = .init(testing.allocator, &setup.world, &setup.cvars);
+        setup.host = .init(testing.allocator, .{ .server = &setup.world }, &setup.cvars);
     }
 
     fn deinit(setup: *TestSetup) void {
@@ -775,4 +829,28 @@ test "events raised inside each other stop at the depth limit and the host keeps
     try testing.expect(script.refused);
     try testing.expectEqual(0, setup.host.event_depth);
     try testing.expectEqual(event_depth_max, fake.calls);
+}
+
+test "a function or event of the client side is refused on a server host" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    var manifest = try TestSetup.manifest("painter");
+    defer manifest.deinit();
+
+    const script = struct {
+        fn entry(fake: *FakeRuntime) !void {
+            try testing.expectError(error.WrongSide, fake.invoke("sound_play", &.{.{ .string = "/sounds/click" }}));
+            try testing.expectError(error.WrongSide, fake.invoke("view_position", &.{}));
+            const handler = try fake.callback(struct {
+                fn run(_: *FakeRuntime, _: []const host_api.Value) !void {}
+            }.run);
+            try testing.expectError(error.EventOnOtherSide, fake.invoke("event_subscribe", &.{ .{ .string = "frame" }, handler }));
+        }
+    };
+    var fake: FakeRuntime = .{ .scripts = &.{.{ .module_id = "painter", .entry = script.entry }} };
+    defer fake.deinit();
+
+    try setup.host.loadModule(fake.runtime(), &manifest);
+    try testing.expectEqual(0, setup.host.usage("painter").?.event_handlers);
 }

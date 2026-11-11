@@ -1,0 +1,80 @@
+//! What client scripts show and play, on this client: HUD text into the UI
+//! frame, particle effects, and sounds. The `modules.Presentation` scripts
+//! reach through the host API.
+
+const audio = @import("audio");
+const core = @import("core");
+const modules = @import("modules");
+const ui = @import("ui");
+const ParticleEffects = @import("ParticleEffects.zig");
+const Particles = @import("Particles.zig");
+const Presentation = modules.Presentation;
+const Ui = ui.Ui;
+const Vec3 = core.math.Vec3;
+const w = ui.widgets;
+
+/// Borrows the sound, particles, and effects, which must outlive it. Must
+/// not move once `presentation` has been handed out. Main thread only.
+const ScriptPresentation = @This();
+
+sound: *audio.Audio,
+particles: *Particles,
+effects: *ParticleEffects,
+/// The local player's view; set it each frame before scripts run.
+view: Presentation.View = .{ .position = .zero, .direction = .{ .x = 0, .y = 0, .z = -1 } },
+/// The UI frame HUD text goes into; set only while `frame` runs.
+layout: ?*Ui = null,
+
+/// Under the menu and console, level with the built-in HUD.
+const hud_z_index = 10;
+
+const UiAnchor = @FieldType(w.Floating, "anchor");
+
+/// The interface to give `modules.ClientScripts`.
+pub fn presentation(target: *ScriptPresentation) Presentation {
+    return .{ .ptr = target, .vtable = &.{
+        .hudText = hudText,
+        .effectPlay = effectPlay,
+        .soundPlay = soundPlay,
+        .view = currentView,
+    } };
+}
+
+/// Runs the scripts' `frame` handlers with their HUD text going into
+/// `layout`. Call between `Ui.begin` and `Ui.end`; `seconds` is the time
+/// since the last frame.
+pub fn frame(target: *ScriptPresentation, host: *modules.Host, layout: *Ui, seconds: f32) void {
+    target.layout = layout;
+    defer target.layout = null;
+    host.frame(seconds);
+}
+
+fn hudText(ptr: *anyopaque, item: Presentation.HudText) void {
+    const target: *ScriptPresentation = @ptrCast(@alignCast(ptr));
+    const layout = target.layout.?; // the host draws HUD text only inside `Host.frame`, which only `frame` calls
+    w.box(.{ .floating = .{ .anchor = uiAnchor(item.anchor), .offset = item.offset, .z_index = hud_z_index } })({
+        w.label(layout, layout.print("{s}", .{item.text}), .body);
+    });
+}
+
+fn uiAnchor(anchor: Presentation.Anchor) UiAnchor {
+    return switch (anchor) {
+        inline else => |tag| @field(UiAnchor, @tagName(tag)),
+    };
+}
+
+fn effectPlay(ptr: *anyopaque, path: []const u8, position: Vec3) void {
+    const target: *ScriptPresentation = @ptrCast(@alignCast(ptr));
+    target.effects.preload(path);
+    target.particles.play(target.effects.get(path), position);
+}
+
+fn soundPlay(ptr: *anyopaque, path: []const u8) void {
+    const target: *ScriptPresentation = @ptrCast(@alignCast(ptr));
+    _ = target.sound.play(path, .{});
+}
+
+fn currentView(ptr: *anyopaque) Presentation.View {
+    const target: *ScriptPresentation = @ptrCast(@alignCast(ptr));
+    return target.view;
+}

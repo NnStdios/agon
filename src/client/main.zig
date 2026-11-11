@@ -22,6 +22,7 @@ const AnimatedModel = @import("AnimatedModel.zig");
 const DebugEffects = @import("DebugEffects.zig");
 const Hud = @import("Hud.zig");
 const ParticleEffects = @import("ParticleEffects.zig");
+const ScriptPresentation = @import("ScriptPresentation.zig");
 const ShotEffects = @import("ShotEffects.zig");
 const view_model = @import("view_model.zig");
 const Particles = @import("Particles.zig");
@@ -247,6 +248,11 @@ pub fn main(init: std.process.Init) u8 {
     sound.start() catch |err| core.log.warn(.client, "no sound: cannot start the audio thread: {t}", .{err});
     // After `module_loader`, whose mounts its worker reads.
     defer sound.deinit();
+    var script_presentation: ScriptPresentation = .{ .sound = &sound, .particles = &particles, .effects = &particle_effects };
+    var client_scripts: modules.ClientScripts = undefined;
+    client_scripts.init(gpa, &vfs, &cvars, script_presentation.presentation(), @intCast(intCvar(&cvars, "sv_tick_rate")));
+    defer client_scripts.deinit();
+    module_loader.scripts = &client_scripts;
     var link: ServerLink = undefined;
     link.init(.{
         .gpa = gpa,
@@ -326,6 +332,7 @@ pub fn main(init: std.process.Init) u8 {
         }
         link.applyCvars() catch return outOfMemory();
         accumulator.setRate(link.tickRate());
+        client_scripts.host.side.client.tick_rate_hz = link.tickRate();
         probe.stop(.input, input_started);
         const elapsed_ns = clock.lap();
         const step = accumulator.advance(elapsed_ns);
@@ -336,6 +343,7 @@ pub fn main(init: std.process.Init) u8 {
                 core.log.err(.client, "the local server stopped: {t}", .{err});
                 return 1;
             };
+            client_scripts.host.tick();
             rate_log.ticks += 1;
         }
         probe.stop(.ticks, ticks_started);
@@ -359,6 +367,7 @@ pub fn main(init: std.process.Init) u8 {
         kicked_camera.pitch += std.math.degreesToRadians(own_player.weapon.recoil_degrees);
         draw_list.camera = kicked_camera.view(eye);
         sound.setListener(.{ .position = eye, .forward = camera.forward() });
+        script_presentation.view = .{ .position = eye, .direction = camera.forward() };
         if (boolCvar(&cvars, "render_debug_light")) draw_list.addLight(debugLight(eye, camera.forward())) catch return outOfMemory();
         map_view.update(&gfx);
         draw_list.world = map_view.world();
@@ -418,6 +427,7 @@ pub fn main(init: std.process.Init) u8 {
         probe.stop(.ui_declare, declare_started);
         const overlay_started = probe.start();
         Hud.declare(&layout, own_player, &session.weapons);
+        script_presentation.frame(&client_scripts.host, &layout, dt);
         if (boolCvar(&cvars, "hud_stats")) stats.declare(&layout, ownPlayer(session, spawn.position));
         if (show_profile) StatsOverlay.declareProfile(&layout, &profile);
         probe.stop(.ui_overlay, overlay_started);
@@ -859,6 +869,7 @@ test {
     _ = AnimatedModel;
     _ = DebugEffects;
     _ = ParticleEffects;
+    _ = ScriptPresentation;
     _ = ShotEffects;
     _ = Particles;
     _ = PlayerInput;

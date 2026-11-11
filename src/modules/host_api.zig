@@ -1,8 +1,8 @@
 //! The host API: every function a module's scripts may call, described once.
-//! A runtime binds each entry of `functions` into its language by name,
-//! converting arguments to `Value`s by `Param.type` and passing them to
-//! `call`, so no language's bindings can drift from this table.
-//! `doc/HOST_API.md` documents it for module authors.
+//! A runtime binds each entry of `functions` its host's side has into its
+//! language by name, converting arguments to `Value`s by `Param.type` and
+//! passing them to `call`, so no language's bindings can drift from this
+//! table. `doc/HOST_API.md` documents it for module authors.
 
 const std = @import("std");
 const core = @import("core");
@@ -10,7 +10,28 @@ const sim = @import("sim");
 const log = core.log;
 const Vec3 = core.math.Vec3;
 const Host = @import("Host.zig");
+const Presentation = @import("Presentation.zig");
 const ScriptRuntime = @import("ScriptRuntime.zig");
+
+/// Where a module's scripts run: beside the world on the server, or beside
+/// the screen and speakers on each client.
+pub const Side = enum { server, client };
+
+/// The sides a function or event exists on.
+pub const Sides = enum {
+    server,
+    client,
+    both,
+
+    /// Whether `side` is one of them.
+    pub fn has(sides: Sides, side: Side) bool {
+        return switch (sides) {
+            .both => true,
+            .server => side == .server,
+            .client => side == .client,
+        };
+    }
+};
 
 /// A script function the runtime keeps alive for the host; issued by the
 /// runtime that owns the script, meaningless to any other runtime. A host
@@ -55,10 +76,15 @@ pub const Value = union(enum) {
     }
 };
 
-/// Events a script can subscribe to with `event_subscribe`, by name.
+/// Events a script can subscribe to with `event_subscribe`, by name. All
+/// but `tick` and `frame` happen on the server only.
 pub const Event = enum {
-    /// Once per server tick, after the timers due that tick; no arguments.
+    /// Once per tick of the script's side, after the timers due that tick;
+    /// no arguments.
     tick,
+    /// Client only: once per frame drawn, which is when HUD functions may
+    /// draw; argument: seconds since the last frame (`number`).
+    frame,
     /// A player took a slot and stands at the spawn point; arguments: the
     /// slot (`integer`) and the player's `entity`.
     player_joined,
@@ -79,6 +105,15 @@ pub const Event = enum {
     player_died,
     /// A dead player came back at a spawn point; argument: the slot (`integer`).
     player_spawned,
+
+    /// The sides the event happens on.
+    pub fn sides(event: Event) Sides {
+        return switch (event) {
+            .tick => .both,
+            .frame => .client,
+            else => .server,
+        };
+    }
 };
 
 /// Splits a module's id from the name in a module event, `<id>.<name>`.
@@ -106,6 +141,13 @@ pub const Error = error{
     /// The player is already dead, or already alive.
     WrongLifeState,
     InvalidTimerDelay,
+    /// The function does not exist on the side the script runs on.
+    WrongSide,
+    /// The event never happens on the side the script runs on.
+    EventOnOtherSide,
+    /// A HUD function was called outside a `frame` handler.
+    NotInFrame,
+    UnknownAnchor,
 };
 
 /// A readable description of `err` for the script error a runtime raises.
@@ -124,6 +166,10 @@ pub fn errorMessage(err: Error) []const u8 {
         error.UnknownWeapon => "the server has no such weapon",
         error.WrongLifeState => "the player is already in that state",
         error.InvalidTimerDelay => "the timer delay must be a number of seconds from 0 to a day",
+        error.WrongSide => "that function does not exist on this side (server or client)",
+        error.EventOnOtherSide => "that event only happens on the other side (server or client)",
+        error.NotInFrame => "HUD functions only work inside a frame handler",
+        error.UnknownAnchor => "an anchor is left, center, or right, then _top, _center, or _bottom",
     };
 }
 
@@ -146,6 +192,8 @@ pub const Function = struct {
     name: []const u8,
     /// One line for module authors and generated bindings.
     doc: []const u8,
+    /// The sides whose scripts get the function.
+    sides: Sides,
     params: []const Param,
     /// The type of up to `rest_args_max` further arguments after `params`,
     /// or null for a function that takes none.
@@ -168,6 +216,7 @@ pub const functions = [_]Function{
     .{
         .name = "log_info",
         .doc = "Logs a message, tagged with the module id.",
+        .sides = .both,
         .params = &.{.{ .name = "message", .type = .string }},
         .result = null,
         .impl = logInfo,
@@ -175,6 +224,7 @@ pub const functions = [_]Function{
     .{
         .name = "log_warn",
         .doc = "Logs a warning, tagged with the module id.",
+        .sides = .both,
         .params = &.{.{ .name = "message", .type = .string }},
         .result = null,
         .impl = logWarn,
@@ -182,6 +232,7 @@ pub const functions = [_]Function{
     .{
         .name = "cvar_get",
         .doc = "The current value of the named cvar.",
+        .sides = .both,
         .params = &.{.{ .name = "name", .type = .string }},
         .result = .any,
         .impl = cvarGet,
@@ -189,6 +240,7 @@ pub const functions = [_]Function{
     .{
         .name = "mover_find",
         .doc = "The mover with this object name in the map; nil if there is none.",
+        .sides = .server,
         .params = &.{.{ .name = "name", .type = .string }},
         .result = .integer,
         .impl = moverFind,
@@ -196,6 +248,7 @@ pub const functions = [_]Function{
     .{
         .name = "mover_activate",
         .doc = "Sets a door or elevator going, as a player's use does; returns whether it started.",
+        .sides = .server,
         .params = &.{.{ .name = "mover", .type = .integer }},
         .result = .boolean,
         .impl = moverActivate,
@@ -203,6 +256,7 @@ pub const functions = [_]Function{
     .{
         .name = "mover_property",
         .doc = "The mover's custom property of this name in the map; nil if it has none, or one that is not a boolean, number, or string.",
+        .sides = .server,
         .params = &.{ .{ .name = "mover", .type = .integer }, .{ .name = "name", .type = .string } },
         .result = .any,
         .impl = moverProperty,
@@ -210,6 +264,7 @@ pub const functions = [_]Function{
     .{
         .name = "player_health",
         .doc = "The player's health.",
+        .sides = .server,
         .params = &.{.{ .name = "player", .type = .integer }},
         .result = .integer,
         .impl = playerHealth,
@@ -217,6 +272,7 @@ pub const functions = [_]Function{
     .{
         .name = "player_set_health",
         .doc = "Sets the player's health, shown on their HUD; death is the separate player_kill.",
+        .sides = .server,
         .params = &.{ .{ .name = "player", .type = .integer }, .{ .name = "health", .type = .integer } },
         .result = null,
         .impl = playerSetHealth,
@@ -224,6 +280,7 @@ pub const functions = [_]Function{
     .{
         .name = "player_alive",
         .doc = "Whether the player is alive.",
+        .sides = .server,
         .params = &.{.{ .name = "player", .type = .integer }},
         .result = .boolean,
         .impl = playerAlive,
@@ -231,6 +288,7 @@ pub const functions = [_]Function{
     .{
         .name = "player_kill",
         .doc = "Kills a living player and raises player_died; killer is a slot, or -1 for none.",
+        .sides = .server,
         .params = &.{ .{ .name = "player", .type = .integer }, .{ .name = "killer", .type = .integer } },
         .result = null,
         .impl = playerKill,
@@ -238,6 +296,7 @@ pub const functions = [_]Function{
     .{
         .name = "player_respawn",
         .doc = "Brings a dead player back at the spawn point with full health and raises player_spawned.",
+        .sides = .server,
         .params = &.{.{ .name = "player", .type = .integer }},
         .result = null,
         .impl = playerRespawn,
@@ -245,6 +304,7 @@ pub const functions = [_]Function{
     .{
         .name = "player_give_weapon",
         .doc = "Puts a full weapon from the server's weapons.zon into the player's slot for it, replacing what was there.",
+        .sides = .server,
         .params = &.{ .{ .name = "player", .type = .integer }, .{ .name = "weapon", .type = .string } },
         .result = null,
         .impl = playerGiveWeapon,
@@ -252,6 +312,7 @@ pub const functions = [_]Function{
     .{
         .name = "mover_break",
         .doc = "Takes a mover out of the world for good.",
+        .sides = .server,
         .params = &.{.{ .name = "mover", .type = .integer }},
         .result = null,
         .impl = moverBreak,
@@ -259,6 +320,7 @@ pub const functions = [_]Function{
     .{
         .name = "entity_create",
         .doc = "A new entity with no components.",
+        .sides = .server,
         .params = &.{},
         .result = .entity,
         .impl = entityCreate,
@@ -266,6 +328,7 @@ pub const functions = [_]Function{
     .{
         .name = "entity_destroy",
         .doc = "Destroys an entity and its components; a destroyed one is left alone, a player's is refused.",
+        .sides = .server,
         .params = &.{.{ .name = "entity", .type = .entity }},
         .result = null,
         .impl = entityDestroy,
@@ -273,6 +336,7 @@ pub const functions = [_]Function{
     .{
         .name = "entity_alive",
         .doc = "Whether the entity exists.",
+        .sides = .server,
         .params = &.{.{ .name = "entity", .type = .entity }},
         .result = .boolean,
         .impl = entityAlive,
@@ -280,6 +344,7 @@ pub const functions = [_]Function{
     .{
         .name = "entity_position",
         .doc = "Where the entity's feet are, in metres; nil if it has no position or was destroyed.",
+        .sides = .server,
         .params = &.{.{ .name = "entity", .type = .entity }},
         .result = .vec3,
         .impl = entityPosition,
@@ -287,6 +352,7 @@ pub const functions = [_]Function{
     .{
         .name = "entity_set_position",
         .doc = "Moves the entity's feet to a point, in metres, giving it a position if it has none.",
+        .sides = .server,
         .params = &.{ .{ .name = "entity", .type = .entity }, .{ .name = "position", .type = .vec3 } },
         .result = null,
         .impl = entitySetPosition,
@@ -294,6 +360,7 @@ pub const functions = [_]Function{
     .{
         .name = "entity_velocity",
         .doc = "The entity's velocity, in m/s; nil if it has no position or was destroyed.",
+        .sides = .server,
         .params = &.{.{ .name = "entity", .type = .entity }},
         .result = .vec3,
         .impl = entityVelocity,
@@ -301,6 +368,7 @@ pub const functions = [_]Function{
     .{
         .name = "entity_set_velocity",
         .doc = "Sets the entity's velocity, in m/s, giving it a position if it has none.",
+        .sides = .server,
         .params = &.{ .{ .name = "entity", .type = .entity }, .{ .name = "velocity", .type = .vec3 } },
         .result = null,
         .impl = entitySetVelocity,
@@ -308,6 +376,7 @@ pub const functions = [_]Function{
     .{
         .name = "event_subscribe",
         .doc = "Calls the handler every time the named event happens, from the next one on.",
+        .sides = .both,
         .params = &.{ .{ .name = "event", .type = .string }, .{ .name = "handler", .type = .callback } },
         .result = null,
         .impl = eventSubscribe,
@@ -315,6 +384,7 @@ pub const functions = [_]Function{
     .{
         .name = "event_raise",
         .doc = "Runs the handlers of the event <module id>.<name> now, in order, with the arguments; a handler returning a boolean or number replaces the first argument for the rest. Returns the first argument as it ends up.",
+        .sides = .both,
         .params = &.{.{ .name = "event", .type = .string }},
         .rest = .any,
         .result = .any,
@@ -323,6 +393,7 @@ pub const functions = [_]Function{
     .{
         .name = "timer_start",
         .doc = "Calls the handler once, on the first tick at least the delay in seconds from now; returns the timer's id.",
+        .sides = .both,
         .params = &.{ .{ .name = "delay_seconds", .type = .number }, .{ .name = "handler", .type = .callback } },
         .result = .integer,
         .impl = timerStart,
@@ -330,9 +401,50 @@ pub const functions = [_]Function{
     .{
         .name = "timer_cancel",
         .doc = "Stops one of this module's timers before it fires; a fired or cancelled one is left alone.",
+        .sides = .both,
         .params = &.{.{ .name = "timer", .type = .integer }},
         .result = null,
         .impl = timerCancel,
+    },
+    .{
+        .name = "hud_text",
+        .doc = "Draws a line of text on the HUD this frame, pinned to an anchor such as center_top and moved by x, y pixels (right, down); frame handlers only.",
+        .sides = .client,
+        .params = &.{ .{ .name = "anchor", .type = .string }, .{ .name = "x", .type = .number }, .{ .name = "y", .type = .number }, .{ .name = "text", .type = .string } },
+        .result = null,
+        .impl = hudText,
+    },
+    .{
+        .name = "effect_play",
+        .doc = "Starts a particle effect file at a point in the world, in metres; an effect not loaded yet shows nothing the first time.",
+        .sides = .client,
+        .params = &.{ .{ .name = "path", .type = .string }, .{ .name = "position", .type = .vec3 } },
+        .result = null,
+        .impl = effectPlay,
+    },
+    .{
+        .name = "sound_play",
+        .doc = "Plays a sound, named without its extension, in the center of the stereo field.",
+        .sides = .client,
+        .params = &.{.{ .name = "path", .type = .string }},
+        .result = null,
+        .impl = soundPlay,
+    },
+    .{
+        .name = "view_position",
+        .doc = "Where the local player's eye was in the last frame drawn, in metres.",
+        .sides = .client,
+        .params = &.{},
+        .result = .vec3,
+        .impl = viewPosition,
+    },
+    .{
+        .name = "view_direction",
+        .doc = "The unit direction the local player looked in the last frame drawn.",
+        .sides = .client,
+        .params = &.{},
+        .result = .vec3,
+        .impl = viewDirection,
     },
 };
 
@@ -358,7 +470,10 @@ pub fn find(name: []const u8) ?*const Function {
 }
 
 /// Checks `args` against the function's `params` and runs it for `caller`.
+/// A function of the other side is refused, whatever a runtime bound.
 pub fn call(function: *const Function, host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    // `both` first: a function of both sides must not need the host's side.
+    if (function.sides != .both and !function.sides.has(host.side)) return error.WrongSide;
     const rest_max: usize = if (function.rest == null) 0 else rest_args_max;
     if (args.len < function.params.len or args.len > function.params.len + rest_max) return error.WrongArguments;
     for (function.params, args[0..function.params.len]) |param, arg| {
@@ -403,19 +518,19 @@ fn entityCreate(host: *Host, caller: Caller, args: []const Value) Error!?Value {
 fn entityDestroy(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     const entity = args[0].entity;
-    if (host.world.ecs.has(entity, .player)) return error.PlayerEntity;
-    host.world.ecs.destroy(entity);
+    if (host.world().ecs.has(entity, .player)) return error.PlayerEntity;
+    host.world().ecs.destroy(entity);
     return null;
 }
 
 fn entityAlive(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
-    return .{ .boolean = host.world.ecs.isAlive(args[0].entity) };
+    return .{ .boolean = host.world().ecs.isAlive(args[0].entity) };
 }
 
 /// The movers and the checked index argument.
 fn moverArgument(host: *Host, argument: Value) Error!struct { movers: *sim.Movers, index: usize } {
-    const movers = if (host.world.movers) |*movers| movers else return error.UnknownMover;
+    const movers = if (host.world().movers) |*movers| movers else return error.UnknownMover;
     const index = std.math.cast(usize, argument.integer) orelse return error.UnknownMover;
     if (index >= movers.states.len) return error.UnknownMover;
     return .{ .movers = movers, .index = index };
@@ -423,7 +538,7 @@ fn moverArgument(host: *Host, argument: Value) Error!struct { movers: *sim.Mover
 
 fn moverFind(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
-    const movers = if (host.world.movers) |*movers| movers else return null;
+    const movers = if (host.world().movers) |*movers| movers else return null;
     const index = movers.find(args[0].string) orelse return null;
     return .{ .integer = @intCast(index) };
 }
@@ -431,7 +546,7 @@ fn moverFind(host: *Host, caller: Caller, args: []const Value) Error!?Value {
 fn moverActivate(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     const mover = try moverArgument(host, args[0]);
-    return .{ .boolean = mover.movers.activate(mover.index, host.world.tick_count) };
+    return .{ .boolean = mover.movers.activate(mover.index, host.world().tick_count) };
 }
 
 fn moverProperty(host: *Host, caller: Caller, args: []const Value) Error!?Value {
@@ -456,9 +571,9 @@ fn moverProperty(host: *Host, caller: Caller, args: []const Value) Error!?Value 
 }
 
 fn playerArgument(host: *Host, value: Value) Error!struct { id: sim.PlayerId, state: *sim.PlayerState } {
-    if (value.integer < 0 or value.integer >= host.world.players.len) return error.UnknownPlayer;
+    if (value.integer < 0 or value.integer >= host.world().players.len) return error.UnknownPlayer;
     const id: sim.PlayerId = @intCast(value.integer);
-    return .{ .id = id, .state = host.world.playerState(id) orelse return error.UnknownPlayer };
+    return .{ .id = id, .state = host.world().playerState(id) orelse return error.UnknownPlayer };
 }
 
 fn playerHealth(host: *Host, caller: Caller, args: []const Value) Error!?Value {
@@ -482,7 +597,7 @@ fn playerKill(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     const player = try playerArgument(host, args[0]);
     if (player.state.dead) return error.WrongLifeState;
-    host.world.kill(player.id, @intCast(std.math.clamp(args[1].integer, -1, std.math.maxInt(i32))));
+    host.world().kill(player.id, @intCast(std.math.clamp(args[1].integer, -1, std.math.maxInt(i32))));
     return null;
 }
 
@@ -490,15 +605,15 @@ fn playerRespawn(host: *Host, caller: Caller, args: []const Value) Error!?Value 
     _ = caller;
     const player = try playerArgument(host, args[0]);
     if (!player.state.dead) return error.WrongLifeState;
-    host.world.respawn(player.id);
+    host.world().respawn(player.id);
     return null;
 }
 
 fn playerGiveWeapon(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     const player = try playerArgument(host, args[0]);
-    const index = host.world.weapons.find(args[1].string) orelse return error.UnknownWeapon;
-    sim.firing.give(&player.state.weapon, index, host.world.weapons.get(index).?);
+    const index = host.world().weapons.find(args[1].string) orelse return error.UnknownWeapon;
+    sim.firing.give(&player.state.weapon, index, host.world().weapons.get(index).?);
     return null;
 }
 
@@ -511,7 +626,7 @@ fn moverBreak(host: *Host, caller: Caller, args: []const Value) Error!?Value {
 
 fn entityPosition(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
-    const state = host.world.ecs.get(args[0].entity, .player_state) orelse return null;
+    const state = host.world().ecs.get(args[0].entity, .player_state) orelse return null;
     return .{ .vec3 = state.position };
 }
 
@@ -523,7 +638,7 @@ fn entitySetPosition(host: *Host, caller: Caller, args: []const Value) Error!?Va
 
 fn entityVelocity(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
-    const state = host.world.ecs.get(args[0].entity, .player_state) orelse return null;
+    const state = host.world().ecs.get(args[0].entity, .player_state) orelse return null;
     return .{ .vec3 = state.velocity };
 }
 
@@ -535,12 +650,12 @@ fn entitySetVelocity(host: *Host, caller: Caller, args: []const Value) Error!?Va
 
 /// The entity's `player_state`, added at its defaults when missing.
 fn playerState(host: *Host, entity: sim.Entity) Error!*sim.PlayerState {
-    if (host.world.ecs.get(entity, .player_state)) |state| return state;
-    host.world.ecs.add(entity, .player_state, .{}) catch |err| return switch (err) {
+    if (host.world().ecs.get(entity, .player_state)) |state| return state;
+    host.world().ecs.add(entity, .player_state, .{}) catch |err| return switch (err) {
         error.StaleEntity => error.StaleEntity,
         error.OutOfMemory => error.OutOfMemory,
     };
-    return host.world.ecs.get(entity, .player_state).?;
+    return host.world().ecs.get(entity, .player_state).?;
 }
 
 fn eventSubscribe(host: *Host, caller: Caller, args: []const Value) Error!?Value {
@@ -550,6 +665,7 @@ fn eventSubscribe(host: *Host, caller: Caller, args: []const Value) Error!?Value
         return null;
     }
     const event = std.meta.stringToEnum(Event, name) orelse return error.UnknownEvent;
+    if (!event.sides().has(host.side)) return error.EventOnOtherSide;
     try host.subscribe(caller, event, args[1].callback);
     return null;
 }
@@ -574,6 +690,42 @@ fn timerCancel(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     return null;
 }
 
+fn hudText(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    if (!host.in_frame) return error.NotInFrame;
+    const anchor = std.meta.stringToEnum(Presentation.Anchor, args[0].string) orelse return error.UnknownAnchor;
+    host.side.client.presentation.hudText(.{
+        .anchor = anchor,
+        .offset = .{ @floatCast(args[1].number), @floatCast(args[2].number) },
+        .text = args[3].string,
+    });
+    return null;
+}
+
+fn effectPlay(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    host.side.client.presentation.effectPlay(args[0].string, args[1].vec3);
+    return null;
+}
+
+fn soundPlay(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    host.side.client.presentation.soundPlay(args[0].string);
+    return null;
+}
+
+fn viewPosition(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    _ = args;
+    return .{ .vec3 = host.side.client.presentation.view().position };
+}
+
+fn viewDirection(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    _ = args;
+    return .{ .vec3 = host.side.client.presentation.view().direction };
+}
+
 const testing = std.testing;
 
 test "values match their own type, and any matches only the plain kinds" {
@@ -589,6 +741,7 @@ test "rest arguments are counted and checked by type" {
     const function: Function = .{
         .name = "test",
         .doc = "",
+        .sides = .both,
         .params = &.{.{ .name = "first", .type = .string }},
         .rest = .integer,
         .result = null,

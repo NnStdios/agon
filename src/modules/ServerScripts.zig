@@ -69,7 +69,7 @@ pub fn init(
         .gpa = gpa,
         .manager = .init(gpa),
         .lua_runtime = .init(gpa, vfs, try ScriptRuntime.Limits.fromCvars(cvars)),
-        .host = .init(gpa, world, cvars),
+        .host = .init(gpa, .{ .server = world }, cvars),
     };
     errdefer scripts.deinit();
     for (folders) |folder| try scripts.manager.scanDirectory(io, folder.parent, folder.sub_path);

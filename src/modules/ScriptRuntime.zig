@@ -9,8 +9,8 @@ const Host = @import("Host.zig");
 const host_api = @import("host_api.zig");
 
 /// A type-erased script runtime; copy it freely, it does not own the runtime
-/// behind it. Runtimes are not thread-safe: call them from the server's tick
-/// thread only.
+/// behind it. Runtimes are not thread-safe: call them only from the thread
+/// of the `Host` they serve.
 pub const ScriptRuntime = @This();
 
 ptr: *anyopaque,
@@ -82,10 +82,10 @@ pub const VTable = struct {
     beginTick: *const fn (ptr: *anyopaque) void,
 };
 
-/// Runs the module's entry script, read from
-/// `ModuleManager.private_mount_root/<id>/<entry>` in the VFS, with the host
-/// API bound to `host`. `manifest` must outlive the runtime. Call through
-/// `Host.loadModule`, which records the module.
+/// Runs the module's entry script for the host's side (`Host.entryOf`), read
+/// from `ModuleManager.private_mount_root/<id>/<entry>` in the VFS, with that
+/// side's host API bound to `host`. `manifest` must outlive the runtime. Call
+/// through `Host.loadModule`, which records the module.
 pub fn load(runtime: ScriptRuntime, host: *Host, manifest: *const Manifest) LoadError!void {
     return runtime.vtable.load(runtime.ptr, host, manifest);
 }

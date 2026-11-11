@@ -692,6 +692,8 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 - [ ] **9.4B Client scripting** `PLAN FIRST`
   - Files: `src/modules/`, `src/client/`, `doc/HOST_API.md`.
   - Do: run module scripts on the client through `ScriptRuntime`, bound from the same host API table with a client-side set of functions, so no API is Lua-shaped. Start with presentation: HUD, effects, and sounds. Design it so a later step can let scripts add their own predicted state beside `sim/weapons`, as a mod such as building with blocks needs. Whether mods stay sandboxed is the human's open decision (`ROADMAP.md` section 7), and nothing here should settle it.
+  - Done: `client_entry` in `module.zon`; every host API function and event names its sides, and a client `Host` holds a `modules.Presentation` in place of the `World`; `modules.ClientScripts` runs the scripts from `client/ModuleLoader`'s mounts; `hud_text`, `effect_play`, `sound_play`, `view_position`, `view_direction`, and the `frame` event; `modules/client_example`.
+  - Do: the human runs `modules/client_example` and confirms the HUD line, the puff, and its sound.
   - Done when: a module draws a HUD element and plays an effect from a client script, with no game state reachable from it.
 
 - [ ] **9.4C First-person weapon models**
@@ -711,6 +713,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Files: `modules/grenades/scripts/explode.lua`.
   - Do: radius damage with falloff, knockback on players and dynamic props.
   - Do: play the explosion effect on the client from a module's particle effect file (`src/client/ParticleEffects.zig`), with the values of `explosion` in `src/client/DebugEffects.zig`.
+  - Do: let a server script send a module event to the client scripts of one player or all (reliable), as nothing carries one across yet; the explosion effect needs it, and so does the team menu in 9.7.
   - Done when: grenades explode, damage players, and push props.
 
 - [ ] **9.7 Competitive mode: teams and round state**
@@ -739,6 +742,8 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Files: `modules/hud/`, host API additions for UI as needed.
   - Decided: HUDs are client scripts, from 9.4B. `src/client/Hud.zig` (crosshair, health, ammo) is what plays until then.
   - Do: health, ammo, crosshair as a module, then delete `src/client/Hud.zig`.
+  - Do: give client scripts the local player's health, ammo, and weapon as read-only client functions in `host_api.functions`, through `modules.Presentation` or an interface like it, so scripts still hold no game state.
+  - Do: add `effect_preload` and `sound_preload` client functions if a first `effect_play` showing nothing gets in the way.
   - Do: draw HUD text with the system font `main.zig` already looks up (`font_id`); nothing uses it since the test screen stopped being drawn.
   - Done when: the HUD shows live health and ammo.
 

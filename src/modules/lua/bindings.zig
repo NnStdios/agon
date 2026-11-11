@@ -21,14 +21,17 @@ const args_max = blk: {
     break :blk max;
 };
 
-/// Sets the global `agon` to a table of every host API function. May raise
-/// a Lua memory error, so call it in protected mode.
+/// Sets the global `agon` to a table of the host API functions the module's
+/// side has. May raise a Lua memory error, so call it in protected mode.
 pub fn open(lua: *Lua) void {
     @setEvalBranchQuota(host_api.functions.len * 200); // `nameZ` formats each name at compile time
+    const side: host_api.Side = LuaRuntime.Module.of(lua).host.side;
     lua.createTable(0, host_api.functions.len);
     inline for (0..host_api.functions.len) |index| {
-        lua.pushFunction(zlua.wrap(hostFunction(index).run));
-        lua.setField(-2, comptime nameZ(host_api.functions[index].name));
+        if (host_api.functions[index].sides.has(side)) {
+            lua.pushFunction(zlua.wrap(hostFunction(index).run));
+            lua.setField(-2, comptime nameZ(host_api.functions[index].name));
+        }
     }
     lua.setGlobal(table_name);
 }

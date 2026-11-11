@@ -19,7 +19,7 @@ const Sandbox = @import("Sandbox.zig");
 
 /// Owns every module's Lua state and the callbacks it handed to the host;
 /// borrows the VFS, which must outlive it. Destroy it after the `Host`.
-/// Not thread-safe: use it from the server's tick thread.
+/// Not thread-safe: use it from the thread of the `Host` it serves.
 const LuaRuntime = @This();
 
 gpa: std.mem.Allocator,
@@ -157,7 +157,7 @@ fn addCallback(lua_runtime: *LuaRuntime, slot: CallbackSlot) error{OutOfMemory}!
 
 fn load(ptr: *anyopaque, host: *Host, manifest: *const Manifest) ScriptRuntime.LoadError!void {
     const lua_runtime: *LuaRuntime = @ptrCast(@alignCast(ptr));
-    const entry = manifest.entry orelse return;
+    const entry = host.entryOf(manifest) orelse return;
     var path_buf: [core.vfs_path.max_path_len]u8 = undefined;
     const path = std.fmt.bufPrint(&path_buf, "{s}/{s}/{s}", .{ ModuleManager.private_mount_root, manifest.id, entry }) catch {
         log.err(.modules, "{s}: the entry script path '{s}' is too long", .{ manifest.id, entry });
@@ -328,7 +328,7 @@ const TestSetup = struct {
         setup.cvars = .init(testing.allocator);
         errdefer setup.cvars.deinit();
         try setup.cvars.registerEngineCvars();
-        setup.host = .init(testing.allocator, &setup.world, &setup.cvars);
+        setup.host = .init(testing.allocator, .{ .server = &setup.world }, &setup.cvars);
         setup.script = .{ .script = script, .others = options.others };
         setup.vfs = .init(testing.allocator);
         errdefer setup.vfs.deinit();

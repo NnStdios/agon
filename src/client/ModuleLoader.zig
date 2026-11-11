@@ -1,7 +1,7 @@
 //! The client's side of `net.module_sync`: finds the modules a server
 //! requires among the installed ones, checks their content hashes, and
 //! mounts them into the client's VFS in the server's load order, until the
-//! client leaves that server. The client runs no module scripts.
+//! client leaves that server. Their client scripts run meanwhile.
 
 const std = @import("std");
 const audio = @import("audio");
@@ -22,6 +22,8 @@ manager: ModuleManager,
 vfs: *core.Vfs,
 /// Told when modules mount, as they can replace sounds it has loaded.
 sound: ?*audio.Audio = null,
+/// Runs the mounted modules' client scripts, if set.
+scripts: ?*modules.ClientScripts = null,
 /// How many mounts `vfs` had before this server's modules, while they are mounted.
 base_mounts: ?usize = null,
 
@@ -37,10 +39,12 @@ pub fn deinit(loader: *ModuleLoader) void {
     loader.manager.deinit();
 }
 
-/// Takes the server's modules out of `vfs`, so nothing of theirs reaches the
-/// next game. Does nothing when none are mounted.
+/// Takes the server's modules out of `vfs` and stops their client scripts,
+/// so nothing of theirs reaches the next game. Does nothing when none are
+/// mounted.
 pub fn unmount(loader: *ModuleLoader) error{OutOfMemory}!void {
     const count = loader.base_mounts orelse return;
+    if (loader.scripts) |scripts| scripts.unload();
     try loader.vfs.unmountTo(count);
     loader.base_mounts = null;
     if (loader.sound) |sound| sound.reloadSounds();
@@ -70,7 +74,10 @@ fn checkAndLoad(ctx: *anyopaque, required: []const net.handshake.Welcome.Module)
         error.InvalidMountPoint => unreachable, // `/` and `/modules/<id>` with a valid id are valid
     };
     if (loader.sound) |sound| sound.reloadSounds();
-    for (order) |module| log.info(.client, "loaded module '{s}' {f}", .{ module.manifest.id, module.manifest.version });
+    for (order) |module| {
+        if (loader.scripts) |scripts| scripts.load(&module.manifest);
+        log.info(.client, "loaded module '{s}' {f}", .{ module.manifest.id, module.manifest.version });
+    }
     return null;
 }
 
@@ -164,4 +171,62 @@ test "a client with a missing or different module is refused, naming the module"
         try testing.expect(std.mem.indexOf(u8, message.buffered(), expected) != null);
         try testing.expect(!vfs.exists("/levels/dust.txt"));
     }
+}
+
+/// A presentation that counts the sounds scripts play.
+const SoundCounter = struct {
+    sounds: usize = 0,
+
+    fn presentation(counter: *SoundCounter) modules.Presentation {
+        return .{ .ptr = counter, .vtable = &.{ .hudText = hudText, .effectPlay = effectPlay, .soundPlay = soundPlay, .view = view } };
+    }
+
+    fn hudText(_: *anyopaque, _: modules.Presentation.HudText) void {}
+
+    fn effectPlay(_: *anyopaque, _: []const u8, _: core.math.Vec3) void {}
+
+    fn soundPlay(ptr: *anyopaque, _: []const u8) void {
+        const counter: *SoundCounter = @ptrCast(@alignCast(ptr));
+        counter.sounds += 1;
+    }
+
+    fn view(_: *anyopaque) modules.Presentation.View {
+        return .{ .position = .zero, .direction = .zero };
+    }
+};
+
+test "client scripts start when the server's modules mount and stop when they unmount" {
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(test_io, "client/hud");
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "client/hud/module.zon", .data =
+        \\.{ .manifest_version = 1, .id = "hud", .version = "1.0.0", .engine_api_version = 1, .client_entry = "client.lua" }
+    });
+    try tmp.dir.writeFile(test_io, .{ .sub_path = "client/hud/client.lua", .data =
+        \\agon.sound_play("/sounds/joined")
+        \\agon.event_subscribe("tick", function() agon.sound_play("/sounds/tick") end)
+    });
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var cvars = core.CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    var counter: SoundCounter = .{};
+    var loader: ModuleLoader = undefined;
+    try loader.init(testing.allocator, test_io, &.{.{ .parent = tmp.dir, .sub_path = "client" }}, &vfs);
+    defer loader.deinit();
+    var scripts: modules.ClientScripts = undefined;
+    scripts.init(testing.allocator, &vfs, &cvars, counter.presentation(), 128);
+    defer scripts.deinit();
+    loader.scripts = &scripts;
+
+    const hash = try loader.manager.find("hud").?.contentHash(testing.allocator);
+    const module_check = loader.check();
+    try testing.expectEqual(null, try module_check.check(module_check.ctx, &.{.{ .id = "hud", .hash = hash }}));
+    scripts.host.tick();
+    try testing.expectEqual(2, counter.sounds);
+
+    try loader.unmount();
+    scripts.host.tick();
+    try testing.expectEqual(2, counter.sounds);
+    try testing.expectEqual(null, scripts.host.usage("hud"));
 }

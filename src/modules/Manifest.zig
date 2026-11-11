@@ -42,9 +42,12 @@ version: std.SemanticVersion,
 /// `ModuleManager.engine_api_version`.
 engine_api_version: u32,
 dependencies: []const Dependency,
-/// The script the runtime starts, relative to the module root; null for a
-/// module of data only.
+/// The script the server's runtime starts, relative to the module root; null
+/// for a module with nothing to run on the server.
 entry: ?[]const u8,
+/// The script each client's runtime starts, likewise; null for a module with
+/// nothing to run on clients.
+client_entry: ?[]const u8,
 content_hash: ?Hash,
 
 /// The file as written; converted and validated into a `Manifest`.
@@ -55,6 +58,7 @@ const File = struct {
     engine_api_version: u32,
     dependencies: []const FileDependency = &.{},
     entry: ?[]const u8 = null,
+    client_entry: ?[]const u8 = null,
     content_hash: ?[]const u8 = null,
 };
 
@@ -96,7 +100,8 @@ pub fn parse(allocator: std.mem.Allocator, text: []const u8, origin: []const u8)
         }
         dependency.* = .{ .id = written.id, .version = try parseVersion(written.version, origin) };
     }
-    if (file.entry) |entry| {
+    for ([_]?[]const u8{ file.entry, file.client_entry }) |written| {
+        const entry = written orelse continue;
         if (!vfs_path.isSafeRelative(entry)) {
             log.warn(.modules, "{s}: entry '{s}' is not a path inside the module", .{ origin, entry });
             return error.InvalidManifest;
@@ -110,6 +115,7 @@ pub fn parse(allocator: std.mem.Allocator, text: []const u8, origin: []const u8)
         .engine_api_version = file.engine_api_version,
         .dependencies = dependencies,
         .entry = file.entry,
+        .client_entry = file.client_entry,
         .content_hash = if (file.content_hash) |hex| try parseHash(hex, origin) else null,
     };
 }
@@ -191,6 +197,7 @@ test "a full manifest parses" {
         \\        .{ .id = "hud", .version = "0.3.0" },
         \\    },
         \\    .entry = "scripts/main.lua",
+        \\    .client_entry = "scripts/client.lua",
         \\    .content_hash = "00112233445566778899aabbccddeeff00112233445566778899AABBCCDDEEFF",
         \\}
     ;
@@ -204,6 +211,7 @@ test "a full manifest parses" {
     try std.testing.expectEqualStrings("hud", manifest.dependencies[1].id);
     try std.testing.expectEqual(3, manifest.dependencies[1].version.minor);
     try std.testing.expectEqualStrings("scripts/main.lua", manifest.entry.?);
+    try std.testing.expectEqualStrings("scripts/client.lua", manifest.client_entry.?);
     try std.testing.expectEqual(0x11, manifest.content_hash.?[1]);
     try std.testing.expectEqual(0xff, manifest.content_hash.?[31]);
 }
@@ -217,6 +225,7 @@ test "optional manifest fields default to none" {
 
     try std.testing.expectEqual(0, manifest.dependencies.len);
     try std.testing.expectEqual(null, manifest.entry);
+    try std.testing.expectEqual(null, manifest.client_entry);
     try std.testing.expectEqual(null, manifest.content_hash);
 }
 
@@ -240,6 +249,7 @@ test "malformed manifests are refused" {
         ".{ .manifest_version = 1, .id = \"maps\", .version = \"1.0.0\", .engine_api_version = -1 }",
         ".{ .manifest_version = 1, .id = \"maps\", .version = \"1.0.0\", .engine_api_version = 1, .entry = \"../x.lua\" }",
         ".{ .manifest_version = 1, .id = \"maps\", .version = \"1.0.0\", .engine_api_version = 1, .entry = \"/x.lua\" }",
+        ".{ .manifest_version = 1, .id = \"maps\", .version = \"1.0.0\", .engine_api_version = 1, .client_entry = \"../x.lua\" }",
         ".{ .manifest_version = 1, .id = \"maps\", .version = \"1.0.0\", .engine_api_version = 1, .content_hash = \"abcd\" }",
         ".{ .manifest_version = 1, .id = \"maps\", .version = \"1.0.0\", .engine_api_version = 1, .content_hash = \"zz112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\" }",
         ".{ .manifest_version = 1, .id = \"maps\", .version = \"1.0.0\", .engine_api_version = 1, .dependencies = .{ .{ .id = \"a\", .version = \"x\" } } }",

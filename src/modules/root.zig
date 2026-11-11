@@ -19,6 +19,12 @@ pub const Host = @import("Host.zig");
 /// The modules a server runs, from its folders and `sv_modules`, with their scripts.
 pub const ServerScripts = @import("ServerScripts.zig");
 
+/// What client scripts can show and play: the interface a client implements.
+pub const Presentation = @import("Presentation.zig");
+
+/// The client scripts of the modules a joined server requires.
+pub const ClientScripts = @import("ClientScripts.zig");
+
 /// The Lua 5.5 script runtime.
 pub const LuaRuntime = @import("lua/LuaRuntime.zig");
 
@@ -31,6 +37,7 @@ test {
     _ = @import("sim_events.zig");
     _ = &LuaRuntime;
     _ = &ServerScripts;
+    _ = &ClientScripts;
     _ = @import("lua/bindings.zig");
     _ = @import("lua/libraries.zig");
     _ = @import("lua/Sandbox.zig");

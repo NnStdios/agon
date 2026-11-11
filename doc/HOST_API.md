@@ -1,8 +1,8 @@
 # Host API
 
-Everything a module's scripts can ask of the engine. Scripts run on the server only.
+Everything a module's scripts can ask of the engine. A module can have a script for the server (`entry` in its `module.zon`), which runs the game, and one for clients (`client_entry`), which only shows and plays things; see "Client scripts".
 
-The canonical definition is `functions` in `src/modules/host_api.zig`: every script runtime (Lua now, others later) binds its functions from that one table, so the languages cannot drift apart. This page mirrors it for module authors; when the table changes, update this page in the same commit. A module states the API version it was written against in its manifest's `engine_api_version` (currently `1`, `ModuleManager.engine_api_version`) and loads only when that matches the engine's.
+The canonical definition is `functions` in `src/modules/host_api.zig`: every script runtime (Lua now, others later) binds its functions from that one table, so the languages cannot drift apart. Each function names the sides it exists on, and a script gets only the functions of the side it runs on. This page mirrors it for module authors; when the table changes, update this page in the same commit. A module states the API version it was written against in its manifest's `engine_api_version` (currently `1`, `ModuleManager.engine_api_version`) and loads only when that matches the engine's.
 
 ## Value types
 
@@ -17,7 +17,7 @@ The canonical definition is `functions` in `src/modules/host_api.zig`: every scr
 | `callback` | A script function the engine calls later (event handlers, timers). |
 | `any` | A `boolean`, `integer`, `number`, or `string`, whichever the value is. Only for results and for the arguments of `event_raise`. |
 
-Any function may return nil where its description says so. Calling a function with the wrong number or types of arguments, or in a way it refuses, raises a script error with a readable message; it never crashes the server.
+Any function may return nil where its description says so. Calling a function with the wrong number or types of arguments, or in a way it refuses, raises a script error with a readable message; it never crashes the server or the client.
 
 ## Lua
 
@@ -25,52 +25,72 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 
 ## Functions
 
-| Function | Parameters | Returns | What it does |
-|----------|------------|---------|--------------|
-| `log_info` | `message: string` | - | Logs a message, tagged with the module id. |
-| `log_warn` | `message: string` | - | Logs a warning, tagged with the module id. |
-| `cvar_get` | `name: string` | `any` | The current value of the named cvar. An unknown name is an error. |
-| `mover_find` | `name: string` | `integer` or nil | The mover with this object name in the map; nil if there is none. |
-| `mover_activate` | `mover: integer` | `boolean` | Sets a door or elevator going, as a player's use does; returns whether it started. An unknown mover is an error. |
-| `mover_property` | `mover: integer`, `name: string` | `any` or nil | The mover's custom property of this name in the map (`doc/MAPS.md`); nil if it has none, or one that is not a boolean, number, or string. An unknown mover is an error. |
-| `mover_break` | `mover: integer` | - | Takes a mover out of the world for good. An unknown mover is an error. |
-| `entity_create` | - | `entity` | A new entity with no components. |
-| `entity_destroy` | `entity: entity` | - | Destroys an entity and its components. A stale entity is left alone; a player's entity is refused (the engine removes it when the player leaves). |
-| `entity_alive` | `entity: entity` | `boolean` | Whether the entity exists. |
-| `entity_position` | `entity: entity` | `vec3` or nil | Where the entity's feet are, in metres; nil if it has no position or is stale. |
-| `entity_set_position` | `entity: entity`, `position: vec3` | - | Moves the entity's feet to a point, giving it a position if it has none. A stale entity is an error. |
-| `entity_velocity` | `entity: entity` | `vec3` or nil | The entity's velocity, in m/s; nil if it has no position or is stale. |
-| `entity_set_velocity` | `entity: entity`, `velocity: vec3` | - | Sets the entity's velocity, giving it a position if it has none. A stale entity is an error. |
-| `player_health` | `player: integer` | `integer` | The player's health. An empty slot is an error, as for every `player_` function. |
-| `player_set_health` | `player: integer`, `health: integer` | - | Sets the health shown on the player's HUD; death is the separate `player_kill`. |
-| `player_alive` | `player: integer` | `boolean` | Whether the player is alive. |
-| `player_kill` | `player: integer`, `killer: integer` | - | Kills a living player and raises `player_died`; `killer` is a slot, or -1 for none. A dead player cannot move, fire, or be hit. |
-| `player_respawn` | `player: integer` | - | Brings a dead player back at a spawn point with 100 health and raises `player_spawned`. Players start and respawn at the map's `player_spawn` entities in turn, skipping any a living player stands on; when all are taken, the next is used anyway. |
-| `player_give_weapon` | `player: integer`, `weapon: string` | - | Puts a full weapon from the server's `weapons.zon` into the player's slot for it, replacing what was there. |
-| `event_subscribe` | `event: string`, `handler: callback` | - | Calls the handler every time the named event happens, from the next one on. A name with a `.` is a module event and may be raised by a module loaded later; any other name must be in the table below, and an unknown one is an error. |
-| `event_raise` | `event: string`, then up to 8 `any` | `any` or nil | Runs the handlers of the module event `<this module's id>.<name>` now, before it returns. See "Module events". Any other name is an error. |
-| `timer_start` | `delay_seconds: number`, `handler: callback` | `integer` | Calls the handler once, on the first tick at least `delay_seconds` from now (and never on the current tick); returns the timer's id. The delay must be from 0 to 86400 (a day). |
-| `timer_cancel` | `timer: integer` | - | Stops one of this module's timers before it fires. A fired or cancelled timer, or another module's, is left alone. |
+| Function | Side | Parameters | Returns | What it does |
+|----------|------|------------|---------|--------------|
+| `log_info` | both | `message: string` | - | Logs a message, tagged with the module id. |
+| `log_warn` | both | `message: string` | - | Logs a warning, tagged with the module id. |
+| `cvar_get` | both | `name: string` | `any` | The current value of the named cvar, as the side the script runs on has it. An unknown name is an error. |
+| `mover_find` | server | `name: string` | `integer` or nil | The mover with this object name in the map; nil if there is none. |
+| `mover_activate` | server | `mover: integer` | `boolean` | Sets a door or elevator going, as a player's use does; returns whether it started. An unknown mover is an error. |
+| `mover_property` | server | `mover: integer`, `name: string` | `any` or nil | The mover's custom property of this name in the map (`doc/MAPS.md`); nil if it has none, or one that is not a boolean, number, or string. An unknown mover is an error. |
+| `mover_break` | server | `mover: integer` | - | Takes a mover out of the world for good. An unknown mover is an error. |
+| `entity_create` | server | - | `entity` | A new entity with no components. |
+| `entity_destroy` | server | `entity: entity` | - | Destroys an entity and its components. A stale entity is left alone; a player's entity is refused (the engine removes it when the player leaves). |
+| `entity_alive` | server | `entity: entity` | `boolean` | Whether the entity exists. |
+| `entity_position` | server | `entity: entity` | `vec3` or nil | Where the entity's feet are, in metres; nil if it has no position or is stale. |
+| `entity_set_position` | server | `entity: entity`, `position: vec3` | - | Moves the entity's feet to a point, giving it a position if it has none. A stale entity is an error. |
+| `entity_velocity` | server | `entity: entity` | `vec3` or nil | The entity's velocity, in m/s; nil if it has no position or is stale. |
+| `entity_set_velocity` | server | `entity: entity`, `velocity: vec3` | - | Sets the entity's velocity, giving it a position if it has none. A stale entity is an error. |
+| `player_health` | server | `player: integer` | `integer` | The player's health. An empty slot is an error, as for every `player_` function. |
+| `player_set_health` | server | `player: integer`, `health: integer` | - | Sets the health shown on the player's HUD; death is the separate `player_kill`. |
+| `player_alive` | server | `player: integer` | `boolean` | Whether the player is alive. |
+| `player_kill` | server | `player: integer`, `killer: integer` | - | Kills a living player and raises `player_died`; `killer` is a slot, or -1 for none. A dead player cannot move, fire, or be hit. |
+| `player_respawn` | server | `player: integer` | - | Brings a dead player back at a spawn point with 100 health and raises `player_spawned`. Players start and respawn at the map's `player_spawn` entities in turn, skipping any a living player stands on; when all are taken, the next is used anyway. |
+| `player_give_weapon` | server | `player: integer`, `weapon: string` | - | Puts a full weapon from the server's `weapons.zon` into the player's slot for it, replacing what was there. |
+| `event_subscribe` | both | `event: string`, `handler: callback` | - | Calls the handler every time the named event happens, from the next one on. A name with a `.` is a module event and may be raised by a module loaded later; any other name must be in the table below, and an unknown one, or one of the other side, is an error. |
+| `event_raise` | both | `event: string`, then up to 8 `any` | `any` or nil | Runs the handlers of the module event `<this module's id>.<name>` now, before it returns. See "Module events". Any other name is an error. |
+| `timer_start` | both | `delay_seconds: number`, `handler: callback` | `integer` | Calls the handler once, on the first tick at least `delay_seconds` from now (and never on the current tick); returns the timer's id. The delay must be from 0 to 86400 (a day). Timers on a client are dropped when it leaves the server. |
+| `timer_cancel` | both | `timer: integer` | - | Stops one of this module's timers before it fires. A fired or cancelled timer, or another module's, is left alone. |
+| `hud_text` | client | `anchor: string`, `x: number`, `y: number`, `text: string` | - | Draws one line of text on the HUD for this frame. `anchor` is the screen point it is pinned to, by the same point of its own: `left`, `center`, or `right`, then `_top`, `_center`, or `_bottom` (`right_top` sits in the top right corner). `x`, `y` move it from there in UI pixels, right and down. Only inside a `frame` handler; anywhere else is an error. |
+| `effect_play` | client | `path: string`, `position: vec3` | - | Starts a particle effect file (see "Particle effects") at a point in the world. The first call for a path loads the file and shows nothing; a bad file is logged and never shows. |
+| `sound_play` | client | `path: string` | - | Plays a sound, named by its path without the extension (`/assets/dev/shot_rifle`), in the center of the stereo field. A missing sound is logged. |
+| `view_position` | client | - | `vec3` | Where the local player's eye was in the last frame drawn. |
+| `view_direction` | client | - | `vec3` | The unit direction the local player looked in the last frame drawn. |
 
 Positions and velocities are those of the `player_state` component, the only component scripts can touch so far. Players' entities have one; an entity a script creates gets one the first time it is given a position or velocity.
 
 ## Events
 
-| Event | Arguments | When |
-|-------|-----------|------|
-| `player_joined` | `player: integer`, `entity: entity` | A player took slot `player`; `entity` is theirs and already stands at a spawn point. |
-| `player_left` | `player: integer` | The player in slot `player` left; their entity is already destroyed. |
-| `mover_blocked` | `mover: integer`, `player: integer` | The player in slot `player` stopped `mover` moving; a game mode can hurt them. |
-| `player_fired` | `player: integer` | The player's weapon went off. |
-| `player_shot` | `attacker: integer`, `victim: integer`, `damage: integer`, `head: boolean` | A shot hit a player. The engine changes no health; a module decides what damage does. |
-| `mover_shot` | `mover: integer`, `player: integer`, `damage: integer` | A shot hit a mover. |
-| `player_died` | `player: integer`, `killer: integer` | A player died; `killer` is -1 for none. |
-| `player_spawned` | `player: integer` | A dead player came back at a spawn point. |
-| `tick` | - | Once per server tick, after the timers due on that tick. |
+| Event | Side | Arguments | When |
+|-------|------|-----------|------|
+| `player_joined` | server | `player: integer`, `entity: entity` | A player took slot `player`; `entity` is theirs and already stands at a spawn point. |
+| `player_left` | server | `player: integer` | The player in slot `player` left; their entity is already destroyed. |
+| `mover_blocked` | server | `mover: integer`, `player: integer` | The player in slot `player` stopped `mover` moving; a game mode can hurt them. |
+| `player_fired` | server | `player: integer` | The player's weapon went off. |
+| `player_shot` | server | `attacker: integer`, `victim: integer`, `damage: integer`, `head: boolean` | A shot hit a player. The engine changes no health; a module decides what damage does. |
+| `mover_shot` | server | `mover: integer`, `player: integer`, `damage: integer` | A shot hit a mover. |
+| `player_died` | server | `player: integer`, `killer: integer` | A player died; `killer` is -1 for none. |
+| `player_spawned` | server | `player: integer` | A dead player came back at a spawn point. |
+| `tick` | both | - | Once per tick of the side the script runs on, after the timers due on that tick. |
+| `frame` | client | `seconds: number` | Once per frame the client draws, with the time since the last one. The only place HUD functions work. |
 
 Each server tick runs scripts after the world has moved: first the events since the last tick, in the order they happened, then the timers due, then `tick`. An event a handler raises, such as a kill, runs on the same tick. What scripts change on a tick goes out in that tick's snapshot, so an entity created in a handler reaches clients at once. Handlers run in the order they subscribed. A handler that raises an error is logged and skipped; the other handlers still run.
 
-Scripts run on the server only. When client scripting comes, the hooks that make sense there are `tick` (prediction-side effects, HUD animation) and `player_joined`/`player_left` (scoreboard, HUD); the rest of the game stays on the server.
+## Client scripts
+
+A module's `client_entry` names a script every client runs while it plays on a server that requires the module, singleplayer included. It starts when the client has checked and mounted the server's modules, in the server's load order, and it is dropped, with its handlers and timers, when the client leaves. It runs in the same sandbox and under the same rules as a server script, with its own state: nothing is shared with the module's server script, and each side has only the functions and events marked for it in the tables above.
+
+Client scripts present: they draw HUD text, start particle effects, and play sounds. They cannot read or change the game: no function or event on the client reaches players, entities, or movers, so a client script cannot cheat or drift from the server. What a HUD needs to know (health, ammo) will come as read-only functions.
+
+A client runs `tick` handlers and timers once per client tick, at the server's tick rate, and `frame` handlers once per frame drawn. Draw the HUD in `frame`, every frame: nothing drawn stays for the next one.
+
+```lua
+agon.event_subscribe("frame", function(seconds)
+    agon.hud_text("center_top", 0, 24, "hello")
+end)
+```
+
+A client script that fails to load is logged and the client plays on without it. Module events (`event_raise`) stay on the side that raised them: a server script's event does not reach client scripts, nor the other way. `modules/client_example` is a small working client script.
 
 ## Module events
 
@@ -102,9 +122,11 @@ A particle effect is a file in a module, version 1: `.{ .version = 1, .emitters 
 
 The server loads the modules its `sv_modules` cvar names (space-separated ids) plus their dependencies, dependencies first. It looks in the game's `modules/` folder, then in its own data folder's `modules/` (`server_data/modules/` for the dedicated server, the user data folder's `modules/` in singleplayer); when both have a module with the same id, the game's wins. A module that is named but missing, needs the wrong engine API, or whose entry script fails stops the server from starting, with the reason in the log.
 
+Clients load no modules of their own choosing: a client mounts exactly the modules the server it joins requires, from the same two kinds of folder (the game's `modules/`, then the user data folder's), and must have each with the same content hash.
+
 ## Limits
 
-Each runtime enforces `ScriptRuntime.Limits` on every module, set by server cvars read at start-up:
+Each runtime enforces `ScriptRuntime.Limits` on every module. Client scripts run under the defaults below, refilled before each client tick and each frame; the server's are set by server cvars read at start-up:
 
 - `sv_script_instructions_per_tick_max` (default 1,000,000): instructions one module may run in one tick, across all its callbacks, refilled at the start of each tick. The callback that runs out gets a script error, and so does any of the module's code that runs later in the same tick, so `pcall` cannot keep an endless loop going.
 - `sv_script_memory_max_megabytes` (default 16): memory one module's scripts may hold. An allocation past it is Lua's ordinary memory error, which `pcall` can catch; uncaught, it is reported as the memory limit.
