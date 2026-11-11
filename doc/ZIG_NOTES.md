@@ -157,3 +157,4 @@ When unsure about any std function, grep the std source for its definition befor
 - **Pathing needs `maxOrder` on the simulator:** `IPLSimulationSettings.maxOrder` left at 0 with sources asking for order 1 gave a test no usable path, though the bake and the run reported no error.
 - `Allocator.dupeZ` is gone; use `gpa.dupeSentinel(u8, bytes, 0)`.
 - `std.Io.net.IpAddress.parseLiteral` needs brackets for IPv6 even with no port (`[::1]`) and returns port 0 when none is given; `parseIp6` takes the bare form.
+- `**` (array repetition) is gone; the compiler reads it as `*` and says "binary operator '*' has whitespace on one side". Use `@splat` with a result type: `const text: [56]u8 = @splat('m');`.

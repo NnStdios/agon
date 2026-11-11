@@ -758,17 +758,18 @@ fn recordScene(backend: *Backend, command_buffer: vk.CommandBuffer, prepared: Pr
         .min_depth = 0,
         .max_depth = 1,
     };
+    const scene_viewport = DepthBuffer.layerViewport(viewport, .scene);
     const vkd = backend.context.device.api();
     const timers = &backend.gpu_timers;
     if (prepared.list.world) |world| {
-        backend.world_pass.record(vkd, command_buffer, &backend.meshes, &backend.textures, world, scene.constants, scene.frustum, viewport, rect2d(dst));
+        backend.world_pass.record(vkd, command_buffer, &backend.meshes, &backend.textures, world, scene.constants, scene.frustum, scene_viewport, rect2d(dst));
     }
     timers.mark(vkd, command_buffer, .world);
     backend.mesh_pass.record(vkd, command_buffer, &backend.meshes, &backend.textures, prepared.list, scene.draws, scene.constants, viewport, rect2d(dst));
     timers.mark(vkd, command_buffer, .mesh);
     backend.skinned_pass.record(vkd, command_buffer, &backend.meshes, &backend.textures, prepared.list, scene.skinned, scene.constants, viewport, rect2d(dst));
     timers.mark(vkd, command_buffer, .skinned);
-    backend.sprite_pass.record(vkd, command_buffer, &backend.textures, scene.sprites, scene.constants, viewport, rect2d(dst));
+    backend.sprite_pass.record(vkd, command_buffer, &backend.textures, scene.sprites, scene.constants, scene_viewport, rect2d(dst));
     timers.mark(vkd, command_buffer, .sprites);
 }
 

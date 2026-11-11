@@ -698,8 +698,8 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 - [ ] **9.4C First-person weapon models**
   - Files: `src/client/view_model.zig`, `modules/weapons/`.
-  - Done: one placeholder gun for every weapon (`assets/dev/view_gun.py`), kicked by recoil. It can clip into walls.
-  - Do: name each weapon's model in `weapons.zon`, draw it so it never clips into walls, and hide it for a knife if the human wants. Add draw and reload motion, and world models once 9.14 exists.
+  - Done: each weapon names its `model` in `weapons.zon` (placeholders from `assets/dev/view_models.py`); `client/ViewModels` loads them and draws the one in hand in the renderer's `held` depth layer, so it never clips into walls; `view_model.zig` raises it while it is drawn, dips it through a reload, and pushes it back with recoil.
+  - Do: the human checks each model's position and its draw and reload motion in game, and removes the knife's `model` line if a knife should show nothing.
   - Done when: each weapon shows its own model and the human accepts its position.
 
 - [ ] **9.5 Grenades: throwing and physics**
@@ -766,6 +766,8 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: remove `test_model` and `test_crate` from `src/client/main.zig` the same way.
   - Do: share one `TextureLoader` worker and each model's decoded data across players, instead of the one per `AnimatedModel` that `MaterialTextures` starts now.
   - Do: draw model parts with no alpha cutoff through `readOpaqueSurface` in a pipeline of their own, as `WorldPass` does, so a shader that can `discard` does not cost them early depth rejection.
+  - Do: show the weapon another player holds in their model's hand: a world model each weapon names in `weapons.zon` beside its first-person `model`.
+  - Do: load weapon models in `client/ViewModels` on the shared worker too, in place of the main thread.
   - Done when: another player shows as an animated model that runs when they move; a server with 32 players keeps its frame rate.
 
 ---

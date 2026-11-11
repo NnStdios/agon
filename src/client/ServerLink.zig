@@ -393,6 +393,8 @@ test "two clients join a server over UDP, one kills the other, and it comes back
         try testing.expect(client.link.session.prediction != null);
         try testing.expect(client.vfs.exists("/weapons.zon"));
         try testing.expect(client.link.session.weapons.count > 0);
+        const rifle = client.link.session.weapons.get(client.link.session.weapons.find("rifle").?).?;
+        try testing.expectEqualStrings("/assets/dev/view_rifle.agm", sim.WeaponDefinition.text(&rifle.model));
         try testing.expect(client.link.serverMovement() != null);
     }
 

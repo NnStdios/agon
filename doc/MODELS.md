@@ -30,3 +30,7 @@ Only the inputs of a **Principled BSDF** survive the export. Anything else, proc
 An image cannot be both colour and data (a base colour also used as a normal map, say); the build refuses it. Smooth alpha without a Math node exports as blending, which the game does not have yet: the build warns and the material draws opaque.
 
 **Reflections:** metals mirror the baked light around them (the map's light probes), blurred, plus sharp highlights from dynamic lights. There are no mirror reflections yet.
+
+## First-person weapon models
+
+A weapon names the model its holder sees with `model` in `weapons.zon` (`doc/HOST_API.md`). Build it pointing along -Y in Blender, which is forward in the game, at its real size in metres, with the top of the grip at the origin: that point is held at a fixed place in the view, and the model tips around it when the weapon is lowered. `assets/dev/view_models.py` builds the placeholder ones.

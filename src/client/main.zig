@@ -24,7 +24,7 @@ const Hud = @import("Hud.zig");
 const ParticleEffects = @import("ParticleEffects.zig");
 const ScriptPresentation = @import("ScriptPresentation.zig");
 const ShotEffects = @import("ShotEffects.zig");
-const view_model = @import("view_model.zig");
+const ViewModels = @import("ViewModels.zig");
 const Particles = @import("Particles.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
@@ -64,7 +64,6 @@ const test_model_position: core.math.Vec3 = .{ .x = 3, .y = 0, .z = -9 };
 
 /// A character with `idle` and `run` clips, shown beside the test model.
 const test_crate_path = "/assets/dev/test_crate.agm";
-const view_gun_path = "/assets/dev/view_gun.agm";
 const test_crate_position: core.math.Vec3 = .{ .x = 4.5, .y = 0, .z = -9 };
 const test_character_path = "/assets/dev/test_character.agm";
 const test_character_position: core.math.Vec3 = .{ .x = 1.5, .y = 0, .z = -9 };
@@ -197,8 +196,8 @@ pub fn main(init: std.process.Init) u8 {
     defer if (test_model) |*model| model.deinit(&gfx);
     var test_crate = AnimatedModel.load(gpa, io, &gfx, &vfs, test_crate_path) catch null;
     defer if (test_crate) |*model| model.deinit(&gfx);
-    var view_gun = AnimatedModel.load(gpa, io, &gfx, &vfs, view_gun_path) catch null;
-    defer if (view_gun) |*model| model.deinit(&gfx);
+    var view_models: ViewModels = .init(gpa, io);
+    defer view_models.deinit(&gfx);
     var shot_effects: ShotEffects = .{};
     var test_character = AnimatedModel.load(gpa, io, &gfx, &vfs, test_character_path) catch null;
     defer if (test_character) |*character| character.deinit(&gfx);
@@ -327,6 +326,7 @@ pub fn main(init: std.process.Init) u8 {
         };
         if (game_changed) {
             shot_effects = .{};
+            view_models.clear(&gfx);
             particles.clear();
             particle_effects.clear(&gfx);
         }
@@ -377,27 +377,28 @@ pub fn main(init: std.process.Init) u8 {
         if (test_model) |*model| {
             model.pollTextures(&gfx);
             model.update(dt);
-            model.draw(&draw_list, .fromTranslation(test_model_position), modelLight(&map_view, test_model_position)) catch return outOfMemory();
+            model.draw(&draw_list, .fromTranslation(test_model_position), modelLight(&map_view, test_model_position), .scene) catch return outOfMemory();
         }
         if (test_crate) |*model| {
             model.pollTextures(&gfx);
-            model.draw(&draw_list, .fromTranslation(test_crate_position), modelLight(&map_view, test_crate_position)) catch return outOfMemory();
+            model.draw(&draw_list, .fromTranslation(test_crate_position), modelLight(&map_view, test_crate_position), .scene) catch return outOfMemory();
         }
         if (test_character) |*character| {
             character.pollTextures(&gfx);
             test_character_seconds += dt;
             character.animation.blend = testCharacterBlend(test_character_seconds);
             character.update(dt);
-            character.draw(&draw_list, .fromTranslation(test_character_position), modelLight(&map_view, test_character_position)) catch return outOfMemory();
+            character.draw(&draw_list, .fromTranslation(test_character_position), modelLight(&map_view, test_character_position), .scene) catch return outOfMemory();
         }
         drawOtherPlayers(&draw_list, session, player_mesh, &map_view) catch return outOfMemory();
-        if (view_gun) |*model| {
-            model.pollTextures(&gfx);
-            var gun_owner = own_player;
-            if (!own_player.dead and gun_owner.weapon.inHand().weapon != 0) {
-                model.draw(&draw_list, view_model.transform(eye, kicked_camera.forward(), own_player.weapon.recoil_degrees), modelLight(&map_view, eye)) catch return outOfMemory();
-            }
-        }
+        view_models.update(&gfx, &vfs, &session.weapons);
+        view_models.draw(&draw_list, &session.weapons, own_player, .{
+            .eye = eye,
+            .forward = kicked_camera.forward(),
+            .ambient = map_view.ambientAt(eye),
+            .tick_seconds = 1 / @as(f32, @floatFromInt(link.tickRate())),
+            .alpha = step.alpha,
+        }) catch return outOfMemory();
         particles.limit = @intCast(intCvar(&cvars, "render_particles_max"));
         debug_effects.update(&gfx, &particles, dt, boolCvar(&cvars, "render_debug_effects"));
         particle_effects.update(&gfx);
@@ -500,7 +501,7 @@ fn drawOtherPlayers(list: *renderer.DrawList, session: *const net.ServerSession,
         if (id == own) continue;
         const state = (interpolation.sample(entry.entity) orelse continue).player_state orelse continue;
         if (state.dead) continue;
-        try list.drawMesh(mesh, player_model.transform(&session.movement, state), modelLight(map_view, state.position), null);
+        try list.drawMesh(.{ .mesh = mesh, .transform = player_model.transform(&session.movement, state), .ambient = modelLight(map_view, state.position) });
     }
 }
 
@@ -513,7 +514,7 @@ fn drawMovers(list: *renderer.DrawList, session: *const net.ServerSession, map_m
         if (state.broken) continue;
         const pose = sim.Movers.blend(movers.pose(i, tick -% 1), movers.pose(i, tick), alpha);
         const drawn = mesh orelse continue;
-        try list.drawMesh(drawn, MapMovers.transform(pose), modelLight(map_view, pose.position), parts);
+        try list.drawMesh(.{ .mesh = drawn, .transform = MapMovers.transform(pose), .ambient = modelLight(map_view, pose.position), .parts = parts });
     }
 }
 
@@ -871,6 +872,8 @@ test {
     _ = ParticleEffects;
     _ = ScriptPresentation;
     _ = ShotEffects;
+    _ = ViewModels;
+    _ = @import("view_model.zig");
     _ = Particles;
     _ = PlayerInput;
     _ = StatsOverlay;

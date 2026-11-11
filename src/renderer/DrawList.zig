@@ -153,6 +153,16 @@ pub const Part = struct {
     material: *const Material = &.default,
 };
 
+/// Where a mesh sits in the 3D scene's depth.
+pub const Layer = enum {
+    /// Among everything else: hidden by whatever is nearer.
+    scene,
+    /// In the viewer's hands: in front of everything in `scene`, sprites
+    /// included, so it never sinks into a wall. Held meshes hide each other
+    /// by depth as usual.
+    held,
+};
+
 /// One mesh to draw in the 3D scene.
 pub const MeshDraw = struct {
     mesh: Mesh,
@@ -164,6 +174,7 @@ pub const MeshDraw = struct {
     /// Must stay alive until the list is drawn; null draws the whole mesh
     /// with `Material.default`.
     parts: ?[]const Part = null,
+    layer: Layer = .scene,
 };
 
 /// One skinned mesh to draw in the 3D scene.
@@ -305,21 +316,20 @@ pub fn reset(list: *DrawList, clear_color: Color) void {
     list.lights.clearRetainingCapacity();
 }
 
-/// Adds `mesh` to the 3D scene, placed by `transform` and lit by
-/// `ambient`, drawn as `parts` (see `MeshDraw`). `mesh` must stay alive
-/// until the list is drawn; nothing shows without a `camera`.
-pub fn drawMesh(list: *DrawList, mesh: Mesh, transform: Mat4, ambient: ?AmbientCube, parts: ?[]const Part) std.mem.Allocator.Error!void {
-    try list.meshes.append(list.gpa, .{ .mesh = mesh, .transform = transform, .ambient = ambient, .parts = parts });
+/// Adds `draw` to the 3D scene. Its mesh must stay alive until the list is
+/// drawn; nothing shows without a `camera`.
+pub fn drawMesh(list: *DrawList, draw: MeshDraw) std.mem.Allocator.Error!void {
+    try list.meshes.append(list.gpa, draw);
 }
 
-/// Adds the skinned `mesh` to the 3D scene like `drawMesh`, its bind pose
-/// moved by `joints` (mesh space to posed mesh space, copied), which must
-/// cover every joint its weights name.
-pub fn drawSkinned(list: *DrawList, mesh: Mesh, transform: Mat4, ambient: ?AmbientCube, parts: ?[]const Part, joints: []const Mat4) std.mem.Allocator.Error!void {
+/// Adds the skinned mesh of `draw` to the 3D scene like `drawMesh`, its
+/// bind pose moved by `joints` (mesh space to posed mesh space, copied),
+/// which must cover every joint its weights name.
+pub fn drawSkinned(list: *DrawList, draw: MeshDraw, joints: []const Mat4) std.mem.Allocator.Error!void {
     const first_joint: u32 = @intCast(list.joints.items.len);
     try list.joints.appendSlice(list.gpa, joints);
     try list.skinned.append(list.gpa, .{
-        .draw = .{ .mesh = mesh, .transform = transform, .ambient = ambient, .parts = parts },
+        .draw = draw,
         .first_joint = first_joint,
         .joint_count = @intCast(joints.len),
     });

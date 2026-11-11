@@ -108,7 +108,8 @@ pub fn prepare(pass: *SkinnedPass, context: *const Context, allocator: *GpuAlloc
 }
 
 /// Records every skinned mesh in `list` with the data at `prepared` and the
-/// scene at `scene`, drawn into `viewport` and clipped to `scissor`.
+/// scene at `scene`, drawn into `viewport`, each in its layer's share of
+/// the depth range, and clipped to `scissor`.
 /// Destroyed and unskinned meshes are skipped (logged once).
 pub fn record(
     pass: *SkinnedPass,
@@ -126,10 +127,14 @@ pub fn record(
     const pipeline = pass.pipeline.?;
     vkd.cmdBindPipeline(command_buffer, .graphics, pipeline.handle);
     vkd.cmdBindDescriptorSets(command_buffer, .graphics, pipeline.layout, 0, &.{textures.set}, null);
-    vkd.cmdSetViewport(command_buffer, 0, &.{viewport});
     vkd.cmdSetScissor(command_buffer, 0, &.{scissor});
+    var layer: ?DrawList.Layer = null;
     for (list.skinned.items, 0..) |skinned, i| {
         const mesh = pass.drawable(meshes, skinned) orelse continue;
+        if (layer != skinned.draw.layer) {
+            layer = skinned.draw.layer;
+            vkd.cmdSetViewport(command_buffer, 0, &.{DepthBuffer.layerViewport(viewport, skinned.draw.layer)});
+        }
         var constants: DrawConstants = .{
             .material = undefined,
             .draw = prepared.draws + i * @sizeOf(DrawData),

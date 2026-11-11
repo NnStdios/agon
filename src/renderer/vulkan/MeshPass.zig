@@ -107,8 +107,8 @@ pub fn drawData(draw: DrawList.MeshDraw) DrawData {
 
 /// Records every mesh in `list`, part by part, with its draw data at
 /// `draws` (from `prepare`) and the scene at `scene` (from `SceneConstants.write`),
-/// drawn into `viewport` and clipped to `scissor`. Destroyed meshes are
-/// skipped (logged once).
+/// drawn into `viewport`, each in its layer's share of the depth range,
+/// and clipped to `scissor`. Destroyed meshes are skipped (logged once).
 pub fn record(
     pass: *MeshPass,
     vkd: vk.DeviceProxy,
@@ -124,8 +124,8 @@ pub fn record(
     const pipeline = pass.pipeline.?;
     vkd.cmdBindPipeline(command_buffer, .graphics, pipeline.handle);
     vkd.cmdBindDescriptorSets(command_buffer, .graphics, pipeline.layout, 0, &.{textures.set}, null);
-    vkd.cmdSetViewport(command_buffer, 0, &.{viewport});
     vkd.cmdSetScissor(command_buffer, 0, &.{scissor});
+    var layer: ?DrawList.Layer = null;
     for (list.meshes.items, 0..) |draw, i| {
         const mesh = meshes.get(draw.mesh) orelse {
             if (!pass.warned_stale_mesh) {
@@ -134,6 +134,10 @@ pub fn record(
             }
             continue;
         };
+        if (layer != draw.layer) {
+            layer = draw.layer;
+            vkd.cmdSetViewport(command_buffer, 0, &.{DepthBuffer.layerViewport(viewport, draw.layer)});
+        }
         var constants: DrawConstants = .{ .material = undefined, .draw = draws + i * @sizeOf(DrawData), .vertices = mesh.vertices, .scene = scene };
         vkd.cmdBindIndexBuffer(command_buffer, mesh.buffer, mesh.index_offset, .uint32);
         pass.parts.draw(vkd, command_buffer, pipeline.layout, push_constant_stages, textures, mesh.index_count, draw.parts, &constants);

@@ -151,16 +151,18 @@ pub fn update(animated: *AnimatedModel, seconds: f32) void {
     animated.animation.advance(animated.model, seconds);
 }
 
-/// Adds the model in its current pose to `list`, placed by `transform` and
-/// lit by `ambient` (see `DrawList.MeshDraw`).
-pub fn draw(animated: *AnimatedModel, list: *renderer.DrawList, transform: Mat4, ambient: ?AmbientCube) std.mem.Allocator.Error!void {
-    if (animated.static_mesh) |mesh| try list.drawMesh(mesh, transform, ambient, animated.static_parts);
+/// Adds the model in its current pose to `list`, placed by `transform`,
+/// lit by `ambient`, and in `layer` (see `DrawList.MeshDraw`).
+pub fn draw(animated: *AnimatedModel, list: *renderer.DrawList, transform: Mat4, ambient: ?AmbientCube, layer: renderer.DrawList.Layer) std.mem.Allocator.Error!void {
+    if (animated.static_mesh) |mesh| {
+        try list.drawMesh(.{ .mesh = mesh, .transform = transform, .ambient = ambient, .parts = animated.static_parts, .layer = layer });
+    }
     if (animated.skinned.len == 0) return;
     animated.animation.pose(animated.model, animated.poses, animated.scratch_poses);
     for (animated.skinned) |entry| {
         const skin = animated.model.skins[entry.skin];
         const joints = animated.joint_matrices[0..skin.joint_count];
         Animation.jointMatrices(animated.model, skin, animated.poses, animated.node_matrices, joints);
-        try list.drawSkinned(entry.mesh, transform, ambient, entry.parts, joints);
+        try list.drawSkinned(.{ .mesh = entry.mesh, .transform = transform, .ambient = ambient, .parts = entry.parts, .layer = layer }, joints);
     }
 }

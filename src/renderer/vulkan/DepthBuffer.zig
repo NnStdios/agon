@@ -7,6 +7,7 @@ const core = @import("core");
 const vk = @import("vulkan");
 const Context = @import("Context.zig");
 const GpuAllocator = @import("GpuAllocator.zig");
+const DrawList = @import("../DrawList.zig");
 
 const log = core.log;
 
@@ -22,6 +23,22 @@ pub const format: vk.Format = .d32_sfloat;
 
 /// What the depth buffer is cleared to: the farthest depth.
 pub const clear_depth: f32 = 0;
+
+/// Where the depth range is split between the layers: `DrawList.Layer.scene`
+/// below it, `held` above. Half each costs the scene one bit of a float's
+/// precision and leaves a held mesh far more than it needs.
+const held_depth_min: f32 = 0.5;
+
+/// `viewport` with its depth range narrowed to `layer`'s share, so every
+/// pixel of a held mesh is nearer than any of the scene.
+pub fn layerViewport(viewport: vk.Viewport, layer: DrawList.Layer) vk.Viewport {
+    var narrowed = viewport;
+    switch (layer) {
+        .scene => narrowed.max_depth = held_depth_min,
+        .held => narrowed.min_depth = held_depth_min,
+    }
+    return narrowed;
+}
 
 image: vk.Image,
 view: vk.ImageView,

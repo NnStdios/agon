@@ -1,5 +1,6 @@
 // Every weapon on a server. A module that mounts later replaces this file whole.
 // Field meanings are on `WeaponDefinition.Stats`; numbers are placeholders near CS 1.6.
+// `model` is what the holder sees in first person; a weapon without one shows nothing.
 .{
     .version = 1,
     .weapons = .{
@@ -7,6 +8,7 @@
             .name = "rifle",
             .sound = "/assets/dev/shot_rifle",
             .flash = "/effects/muzzle_flash.zon",
+            .model = "/assets/dev/view_rifle.agm",
             .stats = .{
                 .slot = 0,
                 .trigger = .automatic,
@@ -28,6 +30,7 @@
             .name = "pistol",
             .sound = "/assets/dev/shot_pistol",
             .flash = "/effects/muzzle_flash.zon",
+            .model = "/assets/dev/view_pistol.agm",
             .stats = .{
                 .slot = 1,
                 .trigger = .single,
@@ -48,6 +51,7 @@
         .{
             .name = "knife",
             .sound = "/assets/dev/swing_knife",
+            .model = "/assets/dev/view_knife.agm",
             .stats = .{
                 .slot = 2,
                 .trigger = .automatic,
