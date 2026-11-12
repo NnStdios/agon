@@ -14,6 +14,7 @@ pub const Replicated = @This();
 player: ?sim.PlayerId = null,
 player_state: ?sim.PlayerState = null,
 mover: ?sim.MoverState = null,
+body: ?sim.BodyState = null,
 
 /// Part of the protocol: bump `net.protocol_version` on any change here or
 /// to a replicated component's fields.
@@ -38,6 +39,7 @@ const encodings: Encodings = .{
             .first = carried,
             .second = carried,
             .third = carried,
+            .fourth = carried,
             .held = .exact,
             .cooldown_ticks_left = .exact,
             .action_ticks_left = .exact,
@@ -50,12 +52,21 @@ const encodings: Encodings = .{
         .dead = .exact,
     },
     .mover = .{ .index = .exact, .anchor_tick = .exact, .at_end = .exact, .running = .exact, .broken = .exact },
+    .body = .{
+        .kind = .exact,
+        .position = .{ .x = position_axis, .y = position_axis, .z = position_axis },
+        .rotation = .{ .x = rotation_part, .y = rotation_part, .z = rotation_part, .w = rotation_part },
+        .velocity = .{ .x = velocity_axis, .y = velocity_axis, .z = velocity_axis },
+    },
 };
 
 /// Steps of 1/1024 m (about 1 mm) out to 4096 m from the origin.
 const position_axis: Float = .{ .fixed = .{ .step = 1.0 / 1024.0, .bits = 23 } };
 /// Steps of 1/256 m/s up to 512 m/s.
 const velocity_axis: Float = .{ .fixed = .{ .step = 1.0 / 256.0, .bits = 18 } };
+/// One part of a unit quaternion, in steps of 1/1024: zero and one are
+/// exact, so a body that has not turned stays exactly so.
+const rotation_part: Float = .{ .fixed = .{ .step = 1.0 / 1024.0, .bits = 12 } };
 /// One carried weapon.
 const carried: Encoding(sim.WeaponState.Carried) = .{ .weapon = .exact, .magazine = .exact, .reserve = .exact };
 /// Steps of about 1/100 deg.
@@ -471,7 +482,7 @@ test "a delta sends only the fields that changed and rebuilds the rest from the 
     moved.player_state.?.position.y = 2.5;
     const back, const moved_bits = try deltaRoundTrip(moved, base);
     try testing.expectEqual(moved, back);
-    const leaf_count = 36;
+    const leaf_count = 39;
     try testing.expectEqual(presence_bits + 1 + leaf_count + 23, moved_bits);
 }
 
@@ -500,4 +511,29 @@ test "quantizing is what the wire gives back, and quantizing twice changes nothi
     try testing.expectEqual(try roundTrip(raw), once);
     try testing.expectEqual(once, try quantized(once));
     try testing.expectError(error.InvalidValue, quantized(.{ .player_state = .{ .crouch_amount = std.math.nan(f32) } }));
+}
+
+test "a body crosses the wire within a step, with no turn and a quarter turn exact" {
+    const turned: core.math.Quat = .fromAxisAngle(.{ .x = 0, .y = 1, .z = 0 }, 1);
+    const state: sim.BodyState = .{ .kind = 7, .position = .{ .x = 3.14159, .y = 0, .z = -200.5 }, .rotation = turned, .velocity = .{ .x = -14.3, .y = 6.6, .z = 0 } };
+    const back = (try roundTrip(.{ .body = state })).body.?;
+    try testing.expectEqual(7, back.kind);
+    try testing.expectApproxEqAbs(state.position.x, back.position.x, 0.5 / 1024.0);
+    try testing.expectEqual(0, back.position.y);
+    try testing.expectApproxEqAbs(state.velocity.x, back.velocity.x, 0.5 / 256.0);
+    inline for (.{ "x", "y", "z", "w" }) |part| {
+        try testing.expectApproxEqAbs(@field(turned, part), @field(back.rotation, part), 0.5 / 1024.0);
+    }
+    try testing.expect(withinOneStep(.body, state, back));
+
+    const still = (try roundTrip(.{ .body = .{} })).body.?;
+    try testing.expectEqual(core.math.Quat.identity, still.rotation);
+
+    var moved = try quantized(.{ .body = state });
+    const base = moved;
+    moved.body.?.position.y = 1;
+    const delta, const bits = try deltaRoundTrip(moved, base);
+    try testing.expectEqual(moved, delta);
+    const leaf_count = 11;
+    try testing.expectEqual(presence_bits + 1 + leaf_count + 23, bits);
 }

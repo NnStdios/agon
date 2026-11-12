@@ -24,6 +24,9 @@ pub const Source = struct {
     definitions: []const format.Mover,
     /// `Map.strings`, which the definitions' names point into.
     strings: []const u8 = &.{},
+    /// `Map.mover_collision_vertices`, which the definitions' collision
+    /// ranges index: what `Bodies` shapes each mover's hull from.
+    collision_vertices: []const core.math.Vec3 = &.{},
 };
 
 const Timing = struct {

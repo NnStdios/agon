@@ -34,3 +34,7 @@ An image cannot be both colour and data (a base colour also used as a normal map
 ## First-person weapon models
 
 A weapon names the model its holder sees with `model` in `weapons.zon` (`doc/HOST_API.md`). Build it pointing along -Y in Blender, which is forward in the game, at its real size in metres, with the top of the grip at the origin: that point is held at a fixed place in the view, and the model tips around it when the weapon is lowered. `assets/dev/view_models.py` builds the placeholder ones.
+
+## Physics body models
+
+A kind of physics body names the model drawn at it with `model` in `bodies.zon` (`doc/HOST_API.md`). Build it at its real size in metres with its centre at the origin: the body turns about that point as it rolls and tumbles. Make it the size of the body's `radius_metres`, or it will sink into the floor or float above it. `assets/dev/grenade.py` builds the placeholder grenade, which the grenade weapon also uses as its first-person model.

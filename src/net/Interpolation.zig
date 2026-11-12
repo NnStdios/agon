@@ -1,4 +1,5 @@
 const std = @import("std");
+const core = @import("core");
 const sim = @import("sim");
 const Entity = sim.Entity;
 const PlayerState = sim.PlayerState;
@@ -150,8 +151,9 @@ pub fn advance(interpolation: *Interpolation, elapsed_seconds: f64) void {
 }
 
 /// What `entity`, as the server names it, looks like at the view time, or
-/// null when it did not exist then. Position, velocity, and the shares are
-/// interpolated; everything else comes from the nearer snapshot.
+/// null when it did not exist then. Position, velocity, the shares, and a
+/// body's rotation are interpolated; everything else comes from the nearer
+/// snapshot.
 pub fn sample(interpolation: *const Interpolation, entity: Entity) ?Replicated {
     const frame = interpolation.frame;
     // `updateFrame` runs after every new snapshot, so the frame's ticks are still kept.
@@ -163,6 +165,7 @@ pub fn sample(interpolation: *const Interpolation, entity: Entity) ?Replicated {
     }
     var moved = a;
     if (moved.player_state) |*state| state.position = state.position.add(state.velocity.scale(frame.extrapolation_seconds));
+    if (moved.body) |*body| body.position = body.position.add(body.velocity.scale(frame.extrapolation_seconds));
     return moved;
 }
 
@@ -279,6 +282,16 @@ fn lerp(a: Replicated, b: Replicated, fraction: f32) Replicated {
     if (a.player_state != null and b.player_state != null) {
         result.player_state = lerpPlayerState(a.player_state.?, b.player_state.?, fraction);
     }
+    if (a.body != null and b.body != null) result.body = lerpBody(a.body.?, b.body.?, fraction);
+    return result;
+}
+
+fn lerpBody(a: sim.BodyState, b: sim.BodyState, fraction: f32) sim.BodyState {
+    var result = if (fraction < 0.5) a else b;
+    result.position = a.position.add(b.position.sub(a.position).scale(fraction));
+    result.velocity = a.velocity.add(b.velocity.sub(a.velocity).scale(fraction));
+    // Received rotations are quantized, so they are a little off unit length.
+    result.rotation = .slerp(a.rotation.normalized(), b.rotation.normalized(), fraction);
     return result;
 }
 
@@ -452,4 +465,37 @@ test "the view time drifts to a new delay at the drift limit, and snaps when far
     feed.interpolation.view_tick -= 40;
     feed.interpolation.advance(frame_seconds);
     try testing.expectApproxEqAbs(feed.interpolation.arrival_tick - target_delay, feed.interpolation.view_tick, 1e-6);
+}
+
+test "a body is drawn between two snapshots, turned part of the way, and coasts past the last" {
+    var interpolation: Interpolation = try .init(testing.allocator, .{}, .{}, 128);
+    defer interpolation.deinit();
+    var snapshot: Snapshot = .empty;
+    defer snapshot.deinit(testing.allocator);
+    const up: core.math.Vec3 = .{ .x = 0, .y = 1, .z = 0 };
+    for ([_]u32{ 10, 11 }) |tick| {
+        const along: f32 = @floatFromInt(tick - 10);
+        snapshot.tick = tick;
+        snapshot.entries.clearRetainingCapacity();
+        try snapshot.entries.append(testing.allocator, .{ .entity = test_entity, .components = .{ .body = .{
+            .kind = 2,
+            .position = .{ .x = along, .y = 0, .z = 0 },
+            .rotation = .fromAxisAngle(up, along),
+            .velocity = .{ .x = 128, .y = 0, .z = 0 },
+        } } });
+        try interpolation.observe(&snapshot, .empty);
+    }
+
+    interpolation.view_tick = 10.5;
+    interpolation.updateFrame();
+    const between = interpolation.sample(test_entity).?.body.?;
+    try testing.expectEqual(2, between.kind);
+    try testing.expectApproxEqAbs(0.5, between.position.x, 1e-6);
+    const half_turn: core.math.Quat = .fromAxisAngle(up, 0.5);
+    try testing.expectApproxEqAbs(half_turn.y, between.rotation.y, 1e-4);
+    try testing.expectApproxEqAbs(half_turn.w, between.rotation.w, 1e-4);
+
+    interpolation.view_tick = 11.5;
+    interpolation.updateFrame();
+    try testing.expectApproxEqAbs(1.5, interpolation.sample(test_entity).?.body.?.position.x, 1e-4);
 }

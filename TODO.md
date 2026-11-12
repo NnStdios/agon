@@ -702,8 +702,10 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: the human checks each model's position and its draw and reload motion in game, and removes the knife's `model` line if a knife should show nothing.
   - Done when: each weapon shows its own model and the human accepts its position.
 
-- [ ] **9.5 Grenades: throwing and physics**
+- [x] **9.5 Grenades: throwing and physics**
   - Files: `modules/grenades/`, a host API addition for spawning physics bodies (documented).
+  - Decided with the human: the grenade is a weapon in a new fourth slot (`+weapon_4`) that attack throws; every module's `weapons.zon` is merged by name in load order; kinds of body are data in `bodies.zon`, spawned with `body_spawn`; grenades pass through players until 9.6.
+  - Done: `physics.PhysicsWorld` shares the map's meshes and gives movers hulls; `sim/bodies/` (`Bodies`, `BodySet`, the replicated `body` component); `body_spawn`, `player_weapon`, `player_eye_position`, `player_view_direction`; `client/BodyModels`; `modules/grenades` with a placeholder model from `assets/dev/grenade.py`.
   - Do: thrown grenades as Box3D dynamic bodies with fuse timers. Create the `PhysicsWorld` with `gravity` from `MovementParams.gravity`, so grenades and players fall alike.
   - Do: load the map's collision meshes into the `PhysicsWorld` as well; it is a separate Box3D world from `CollisionWorld`, so grenades would otherwise fall through the map.
   - Do: make grenades collide with movers: Box3D builds no contacts for kinematic mesh bodies, so give each mover hull shapes in the `PhysicsWorld`, posed each tick from `Movers.pose`.
@@ -714,6 +716,8 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: radius damage with falloff, knockback on players and dynamic props.
   - Do: play the explosion effect on the client from a module's particle effect file (`src/client/ParticleEffects.zig`), with the values of `explosion` in `src/client/DebugEffects.zig`.
   - Do: let a server script send a module event to the client scripts of one player or all (reliable), as nothing carries one across yet; the explosion effect needs it, and so does the team menu in 9.7.
+  - Do: replace the `entity_destroy` at the end of the fuse in `modules/grenades/scripts/grenades.lua` with the explosion.
+  - Do: make bodies bounce off players: a box per player in `sim/bodies/Bodies`, posed each tick, that a grenade ignores while it leaves its thrower; knockback needs the same boxes.
   - Done when: grenades explode, damage players, and push props.
 
 - [ ] **9.7 Competitive mode: teams and round state**
@@ -767,7 +771,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: share one `TextureLoader` worker and each model's decoded data across players, instead of the one per `AnimatedModel` that `MaterialTextures` starts now.
   - Do: draw model parts with no alpha cutoff through `readOpaqueSurface` in a pipeline of their own, as `WorldPass` does, so a shader that can `discard` does not cost them early depth rejection.
   - Do: show the weapon another player holds in their model's hand: a world model each weapon names in `weapons.zon` beside its first-person `model`.
-  - Do: load weapon models in `client/ViewModels` on the shared worker too, in place of the main thread.
+  - Do: load weapon models in `client/ViewModels` and body models in `client/BodyModels` on the shared worker too, in place of the main thread.
   - Done when: another player shows as an animated model that runs when they move; a server with 32 players keeps its frame rate.
 
 ---

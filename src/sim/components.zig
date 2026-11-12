@@ -1,6 +1,7 @@
 //! The simulation's component types: one field per component, the set the
 //! world's `Ecs` is built over. Components are plain, pointer-free data.
 
+const BodyState = @import("bodies/BodyState.zig").BodyState;
 const MoverState = @import("MoverState.zig").MoverState;
 const PlayerState = @import("movement/PlayerState.zig").PlayerState;
 
@@ -15,4 +16,6 @@ pub const Components = struct {
     player_state: PlayerState,
     /// A piece of the map that moves; its copy of `Movers.states`.
     mover: MoverState,
+    /// A physics body: its kind and where the server's physics put it.
+    body: BodyState,
 };

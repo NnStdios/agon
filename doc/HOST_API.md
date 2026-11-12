@@ -33,14 +33,18 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `mover_find` | server | `name: string` | `integer` or nil | The mover with this object name in the map; nil if there is none. |
 | `mover_activate` | server | `mover: integer` | `boolean` | Sets a door or elevator going, as a player's use does; returns whether it started. An unknown mover is an error. |
 | `mover_property` | server | `mover: integer`, `name: string` | `any` or nil | The mover's custom property of this name in the map (`doc/MAPS.md`); nil if it has none, or one that is not a boolean, number, or string. An unknown mover is an error. |
+| `player_weapon` | server | `player: integer` | `string` or nil | The name of the weapon the player has in hand; nil with empty hands. |
+| `player_eye_position` | server | `player: integer` | `vec3` | Where the player's eye is, in metres, crouching included. |
+| `player_view_direction` | server | `player: integer` | `vec3` | The unit direction the player looked along in their latest command, without the weapon's kick. |
 | `mover_break` | server | `mover: integer` | - | Takes a mover out of the world for good. An unknown mover is an error. |
 | `entity_create` | server | - | `entity` | A new entity with no components. |
 | `entity_destroy` | server | `entity: entity` | - | Destroys an entity and its components. A stale entity is left alone; a player's entity is refused (the engine removes it when the player leaves). |
 | `entity_alive` | server | `entity: entity` | `boolean` | Whether the entity exists. |
-| `entity_position` | server | `entity: entity` | `vec3` or nil | Where the entity's feet are, in metres; nil if it has no position or is stale. |
-| `entity_set_position` | server | `entity: entity`, `position: vec3` | - | Moves the entity's feet to a point, giving it a position if it has none. A stale entity is an error. |
+| `entity_position` | server | `entity: entity` | `vec3` or nil | Where the entity is, in metres: a player's feet, a body's centre; nil if it has no position or is stale. |
+| `entity_set_position` | server | `entity: entity`, `position: vec3` | - | Moves the entity to a point at once, giving it a position if it has none. A stale entity, or a part that is not a finite number, is an error. |
 | `entity_velocity` | server | `entity: entity` | `vec3` or nil | The entity's velocity, in m/s; nil if it has no position or is stale. |
-| `entity_set_velocity` | server | `entity: entity`, `velocity: vec3` | - | Sets the entity's velocity, giving it a position if it has none. A stale entity is an error. |
+| `entity_set_velocity` | server | `entity: entity`, `velocity: vec3` | - | Sets the entity's velocity, giving it a position if it has none; a body keeps falling and bouncing from there. A stale entity, or a part that is not a finite number, is an error. |
+| `body_spawn` | server | `kind: string`, `position: vec3`, `velocity: vec3` | `entity` | A new entity that is a physics body of a kind from the server's `bodies.zon` (see "Physics bodies"), centred on `position` and moving at `velocity`. An unknown kind is an error. Destroy the entity to remove the body. |
 | `player_health` | server | `player: integer` | `integer` | The player's health. An empty slot is an error, as for every `player_` function. |
 | `player_set_health` | server | `player: integer`, `health: integer` | - | Sets the health shown on the player's HUD; death is the separate `player_kill`. |
 | `player_alive` | server | `player: integer` | `boolean` | Whether the player is alive. |
@@ -57,7 +61,7 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `view_position` | client | - | `vec3` | Where the local player's eye was in the last frame drawn. |
 | `view_direction` | client | - | `vec3` | The unit direction the local player looked in the last frame drawn. |
 
-Positions and velocities are those of the `player_state` component, the only component scripts can touch so far. Players' entities have one; an entity a script creates gets one the first time it is given a position or velocity.
+Positions and velocities are those of an entity's physics body when it is one, and otherwise of its `player_state` component. Players' entities have one; an entity a script creates without `body_spawn` gets one the first time it is given a position or velocity.
 
 ## Events
 
@@ -112,7 +116,13 @@ end)
 
 ## Weapons
 
-A module adds weapons with a `weapons.zon` at its root, version 1: `.{ .version = 1, .weapons = .{ .{ .name = "rifle", .sound = "/assets/dev/shot_rifle", .flash = "/effects/muzzle_flash.zon", .model = "/assets/dev/view_rifle.agm", .stats = .{ ... } } } }`. `stats` is `sim.WeaponDefinition.Stats`; every field has a default and is documented there. `flash` names a particle effect file, played at the muzzle for each shot; a weapon without one, like a knife, shows nothing. `model` names the packed model its holder sees in first person (`doc/MODELS.md`); a weapon without one shows nothing in hand. Each path is at most 55 bytes. The file mounts through the VFS, so a later module replaces it whole, and a bad file stops the server. Clients get the weapons from the server as they join. Firing, reloading, and switching run on both sides so they respond at once; everything a weapon does to the game comes from `player_shot` and `mover_shot`. The top fifth of a player's hitbox counts as the head.
+A module adds weapons with a `weapons.zon` at its root, version 1: `.{ .version = 1, .weapons = .{ .{ .name = "rifle", .sound = "/assets/dev/shot_rifle", .flash = "/effects/muzzle_flash.zon", .model = "/assets/dev/view_rifle.agm", .stats = .{ ... } } } }`. `stats` is `sim.WeaponDefinition.Stats`; every field has a default and is documented there. `flash` names a particle effect file, played at the muzzle for each shot; a weapon without one, like a knife, shows nothing. `model` names the packed model its holder sees in first person (`doc/MODELS.md`); a weapon without one shows nothing in hand. Each path is at most 55 bytes. `slot` is 0 to 3, drawn with `+weapon_1` to `+weapon_4`. A weapon with `damage = 0` hits nothing when fired, so a script can make the shot something else, as `modules/grenades` throws a grenade on `player_fired`. Every loaded module's own `weapons.zon` is read, in load order: its weapons are added to those before, and one with a name already taken replaces that weapon. A bad file stops the server. Clients get the weapons from the server as they join. Firing, reloading, and switching run on both sides so they respond at once; everything a weapon does to the game comes from `player_shot` and `mover_shot`. The top fifth of a player's hitbox counts as the head.
+
+## Physics bodies
+
+A module adds kinds of physics body with a `bodies.zon` at its root, version 1: `.{ .version = 1, .bodies = .{ .{ .name = "grenade", .model = "/assets/dev/grenade.agm", .stats = .{ .radius_metres = 0.045, .mass_kilograms = 0.4, .bounce = 0.45 } } } }`. `stats` is `sim.BodyDefinition.Stats`; every field has a default and is documented there. A body is a ball for now. `model` names the packed model drawn at it, built around its centre (`doc/MODELS.md`); each path is at most 55 bytes. Files are read from every loaded module in load order and merged by name, as for weapons, and a bad file stops the server. Clients get the kinds as they join.
+
+`body_spawn` makes one. The server simulates it: it falls at `sv_gravity`, as players do, bounces off the map and its doors and lifts, rests on and rides a lift, and falls once a breakable is broken. It passes through players for now. Clients draw it where the server says, a little in the past like other players.
 
 ## Particle effects
 

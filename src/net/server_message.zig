@@ -8,6 +8,7 @@ const movement_wire = @import("movement_wire.zig");
 pub const Kind = enum(u8) {
     movement = 1,
     weapon = 2,
+    body = 3,
     _,
 };
 
@@ -17,13 +18,18 @@ pub const Message = union(enum) {
     /// One of the server's weapons, sent to each client as it joins.
     weapon: Weapon,
 
+    /// One of the server's kinds of physics body, sent to each client as it joins.
+    body: Body,
+
     pub const Weapon = struct { index: u8, definition: sim.WeaponDefinition };
+    pub const Body = struct { index: u8, definition: sim.BodyDefinition };
 };
 
 const weapon_size = 1 + @sizeOf(sim.WeaponDefinition);
+const body_size = 1 + @sizeOf(sim.BodyDefinition);
 
 /// Largest encoded message, bytes.
-pub const size_max = 1 + @max(movement_wire.size, weapon_size);
+pub const size_max = 1 + @max(movement_wire.size, weapon_size, body_size);
 
 pub const DecodeError = error{
     /// An unknown kind, a wrong length, or a value `movement_wire` refuses; drop the server.
@@ -44,6 +50,12 @@ pub fn encode(message: Message, out: *[size_max]u8) []u8 {
             @memcpy(out[2..][0..@sizeOf(sim.WeaponDefinition)], std.mem.asBytes(&weapon.definition));
             return out[0 .. 1 + weapon_size];
         },
+        .body => |body| {
+            out[0] = @backingInt(Kind.body);
+            out[1] = body.index;
+            @memcpy(out[2..][0..@sizeOf(sim.BodyDefinition)], std.mem.asBytes(&body.definition));
+            return out[0 .. 1 + body_size];
+        },
     }
 }
 
@@ -60,6 +72,12 @@ pub fn decode(bytes: []const u8) DecodeError!Message {
             const definition = std.mem.bytesToValue(sim.WeaponDefinition, bytes[2..]);
             definition.validate() catch return error.Malformed;
             return .{ .weapon = .{ .index = bytes[1], .definition = definition } };
+        },
+        .body => {
+            if (bytes.len != 1 + body_size or bytes[1] >= sim.BodySet.count_max) return error.Malformed;
+            const definition = std.mem.bytesToValue(sim.BodyDefinition, bytes[2..]);
+            definition.validate() catch return error.Malformed;
+            return .{ .body = .{ .index = bytes[1], .definition = definition } };
         },
         _ => return error.Malformed,
     }
@@ -81,4 +99,18 @@ test "an empty, unknown, cut-short, or overlong message is refused" {
     try testing.expectError(error.Malformed, decode(buffer[0 .. size_max + 1]));
     buffer[0] = 99;
     try testing.expectError(error.Malformed, decode(buffer[0..size_max]));
+}
+
+test "a body message survives encoding and decoding, and a bad kind is refused" {
+    var buffer: [size_max]u8 = undefined;
+    var definition: sim.BodyDefinition = .{ .stats = .{ .radius_metres = 0.04, .bounce = 0.5 } };
+    @memcpy(definition.name[0..7], "grenade");
+    const decoded = try decode(encode(.{ .body = .{ .index = 5, .definition = definition } }, &buffer));
+    try testing.expectEqual(5, decoded.body.index);
+    try testing.expectEqual(definition, decoded.body.definition);
+
+    var bad = definition;
+    bad.stats.radius_metres = -1;
+    try testing.expectError(error.Malformed, decode(encode(.{ .body = .{ .index = 5, .definition = bad } }, &buffer)));
+    try testing.expectError(error.Malformed, decode(encode(.{ .body = .{ .index = sim.BodySet.count_max, .definition = definition } }, &buffer)));
 }

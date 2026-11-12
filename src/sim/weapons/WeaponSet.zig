@@ -1,5 +1,5 @@
-//! Every weapon a server has, from the `weapons.zon` a module ships. The
-//! file is mounted through the VFS, so a later module replaces it whole.
+//! Every weapon a server has, gathered from the `weapons.zon` of each
+//! module that ships one.
 
 const std = @import("std");
 const definition_file = @import("WeaponDefinition.zig");
@@ -15,8 +15,8 @@ count: u8 = 0,
 pub const count_max = 32;
 /// Version of `weapons.zon`.
 pub const file_version = 1;
-/// Where modules put the weapon file in the VFS.
-pub const file_path = "/weapons.zon";
+/// The weapon file's name at a module's root.
+pub const file_name = "weapons.zon";
 
 const File = struct {
     version: u32,
@@ -33,8 +33,12 @@ const File = struct {
 
 pub const ParseError = error{ InvalidWeaponFile, OutOfMemory };
 
-/// Reads and checks a `weapons.zon`. Keeps nothing from `text` or `gpa`.
-pub fn parse(gpa: std.mem.Allocator, text: [:0]const u8) ParseError!WeaponSet {
+/// Reads and checks a `weapons.zon` and adds its weapons. One whose name is
+/// already in the set replaces that weapon and keeps its index, so a later
+/// module can change an earlier one's; the same name twice in one file is
+/// refused. A refused file leaves the set as it was. Keeps nothing from
+/// `text` or `gpa`.
+pub fn add(set: *WeaponSet, gpa: std.mem.Allocator, text: [:0]const u8) ParseError!void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     var diagnostics: std.zon.parse.Diagnostics = undefined;
@@ -47,8 +51,9 @@ pub fn parse(gpa: std.mem.Allocator, text: [:0]const u8) ParseError!WeaponSet {
         error.OutOfMemory => return error.OutOfMemory,
         error.ParseZon => return error.InvalidWeaponFile,
     };
-    if (file.version != file_version or file.weapons.len > count_max) return error.InvalidWeaponFile;
-    var set: WeaponSet = .{};
+    if (file.version != file_version) return error.InvalidWeaponFile;
+    var merged = set.*;
+    var from_this_file: std.StaticBitSet(count_max) = .empty;
     for (file.weapons) |entry| {
         var definition: WeaponDefinition = .{ .stats = entry.stats };
         try copyText(&definition.name, entry.name);
@@ -56,11 +61,13 @@ pub fn parse(gpa: std.mem.Allocator, text: [:0]const u8) ParseError!WeaponSet {
         try copyText(&definition.flash, entry.flash);
         try copyText(&definition.model, entry.model);
         definition.validate() catch return error.InvalidWeaponFile;
-        if (set.find(entry.name) != null) return error.InvalidWeaponFile;
-        set.definitions[set.count] = definition;
-        set.count += 1;
+        const index = merged.find(entry.name) orelse merged.count;
+        if (index == count_max or from_this_file.isSet(index)) return error.InvalidWeaponFile;
+        from_this_file.set(index);
+        merged.definitions[index] = definition;
+        merged.count = @max(merged.count, index + 1);
     }
-    return set;
+    set.* = merged;
 }
 
 /// Copies `text` into the zero-padded `field`, which must keep a zero after it.
@@ -85,7 +92,8 @@ pub fn get(set: *const WeaponSet, index: u8) ?*const WeaponDefinition {
 const testing = std.testing;
 
 test "a weapon file parses, and bad ones are refused" {
-    const set = try parse(testing.allocator,
+    var set: WeaponSet = .{};
+    try set.add(testing.allocator,
         \\.{ .version = 1, .weapons = .{
         \\    .{ .name = "rifle", .sound = "assets/dev/shot", .flash = "/effects/flash.zon", .model = "/models/rifle.agm", .stats = .{ .damage = 33, .trigger = .automatic } },
         \\    .{ .name = "knife", .stats = .{ .slot = 2, .magazine = 0, .reserve = 0 } },
@@ -105,10 +113,38 @@ test "a weapon file parses, and bad ones are refused" {
         ".{ .version = 2, .weapons = .{} }",
         ".{ .version = 1, .weapons = .{ .{ .name = \"\" } } }",
         ".{ .version = 1, .weapons = .{ .{ .name = \"a\" }, .{ .name = \"a\" } } }",
-        ".{ .version = 1, .weapons = .{ .{ .name = \"a\", .stats = .{ .damage = 0 } } } }",
+        ".{ .version = 1, .weapons = .{ .{ .name = \"a\", .stats = .{ .damage = 99999 } } } }",
         ".{ .version = 1, .weapons = .{ .{ .name = \"a\", .unknown = 1 } } }",
         ".{ .version = 1, .weapons = .{ .{ .name = \"a\", .model = \"" ++ model_too_long ++ "\" } } }",
         "not zon",
     };
-    for (bad) |text| try testing.expectError(error.InvalidWeaponFile, parse(testing.allocator, text));
+    for (bad) |text| {
+        var refused = set;
+        try testing.expectError(error.InvalidWeaponFile, refused.add(testing.allocator, text));
+        try testing.expectEqual(set, refused);
+    }
+}
+
+test "a later weapon file adds its weapons and replaces those it names again, keeping their index" {
+    var set: WeaponSet = .{};
+    try set.add(testing.allocator, ".{ .version = 1, .weapons = .{ .{ .name = \"rifle\" }, .{ .name = \"knife\", .stats = .{ .slot = 2 } } } }");
+    try set.add(testing.allocator, ".{ .version = 1, .weapons = .{ .{ .name = \"grenade\", .stats = .{ .slot = 3 } }, .{ .name = \"rifle\", .stats = .{ .damage = 50 } } } }");
+    try testing.expectEqual(3, set.count);
+    try testing.expectEqual(0, set.find("rifle"));
+    try testing.expectEqual(50, set.get(0).?.stats.damage);
+    try testing.expectEqual(1, set.find("knife"));
+    try testing.expectEqual(2, set.find("grenade"));
+}
+
+test "a weapon file that would pass the most weapons a server holds is refused" {
+    var set: WeaponSet = .{};
+    var name_buffer: [64]u8 = undefined;
+    for (0..count_max) |i| {
+        const text = try std.mem.printSentinel(&name_buffer, ".{{ .version = 1, .weapons = .{{ .{{ .name = \"w{d}\" }} }} }}", .{i}, 0);
+        try set.add(testing.allocator, text);
+    }
+    try testing.expectEqual(count_max, set.count);
+    try testing.expectError(error.InvalidWeaponFile, set.add(testing.allocator, ".{ .version = 1, .weapons = .{ .{ .name = \"one_more\" } } }"));
+    try set.add(testing.allocator, ".{ .version = 1, .weapons = .{ .{ .name = \"w3\", .stats = .{ .damage = 7 } } } }");
+    try testing.expectEqual(7, set.get(3).?.stats.damage);
 }

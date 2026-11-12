@@ -348,3 +348,66 @@ test "a blocked mover hurts by its blocked_damage, rounded down, once a second h
     try game.runTicks(1);
     try testing.expectEqual(96, world.playerState(player).?.health);
 }
+
+test "a grenade thrown with the real modules flies, bounces on the map, reaches another client, and is gone after its fuse" {
+    var cvars = core.CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try modules.ServerScripts.registerCvars(&cvars);
+    try cvars.setFromString("sv_modules", "weapons grenades");
+
+    var game: TestGame = undefined;
+    try game.init(128, 2, .{});
+    defer game.deinit();
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var scripts: modules.ServerScripts = undefined;
+    try scripts.init(testing.allocator, io, &.{.{ .parent = std.Io.Dir.cwd(), .sub_path = "modules" }}, &vfs, &game.server.world, &cvars);
+    defer scripts.deinit();
+    try game.server.useScripts(&scripts);
+    const world = &game.server.world;
+    try testing.expectEqual(4, world.weapons.count);
+    try testing.expectEqual(1, world.body_kinds.count);
+    try game.runTicks(64);
+    try testing.expectEqual(1, game.clients[1].session.body_kinds.count);
+    try testing.expectEqual(4, game.clients[1].session.weapons.count);
+
+    game.clients[0].input = .{ .buttons = .{ .weapon_4 = true } };
+    try game.runTicks(96);
+    try testing.expectEqual(0, world.ecs.countOf(.body));
+    game.clients[0].input = .{ .buttons = .{ .attack = true } };
+    try game.runTicks(8);
+    game.clients[0].input = .{};
+    try testing.expectEqual(1, world.ecs.countOf(.body));
+    try testing.expectEqual(2, game.serverState(&game.clients[0]).weapon.fourth.reserve);
+
+    var query = world.ecs.query(&.{.body});
+    const grenade = query.next().?;
+    const thrown = world.ecs.get(grenade, .body).?.*;
+    var lowest = thrown.position.y;
+    var rose_after_falling = false;
+    var falling = false;
+    var seen_by_other = false;
+    for (0..160) |_| {
+        try game.runTicks(1);
+        const state = world.ecs.get(grenade, .body) orelse break;
+        try testing.expect(state.position.y > 0);
+        if (state.velocity.y < -1) falling = true;
+        if (falling and state.velocity.y > 1) rose_after_falling = true;
+        lowest = @min(lowest, state.position.y);
+        for (game.clients[1].interpolation().entities()) |entry| {
+            if (entry.components.body != null) seen_by_other = true;
+        }
+    }
+    const flew = world.ecs.get(grenade, .body).?.position.sub(thrown.position);
+    try testing.expect(@sqrt(flew.x * flew.x + flew.z * flew.z) > 3);
+    try testing.expect(rose_after_falling);
+    try testing.expect(lowest < 0.2);
+    try testing.expect(seen_by_other);
+
+    try game.runTicks(128);
+    try testing.expect(!world.ecs.isAlive(grenade));
+    try testing.expectEqual(0, world.ecs.countOf(.body));
+    try testing.expectEqual(0, world.bodies.?.live.items.len);
+    try game.runTicks(16);
+    for (game.clients[1].interpolation().entities()) |entry| try testing.expect(entry.components.body == null);
+}

@@ -22,10 +22,11 @@ pub const WeaponDefinition = extern struct {
     /// The numbers a weapon file sets. Every field is 32 bits, so the type
     /// has no padding and travels as its bytes.
     pub const Stats = extern struct {
-        /// Which of the three carried weapons this is: 0, 1, or 2.
+        /// Which of the four carried weapons this is: 0 to 3.
         slot: u32 = 0,
         trigger: Trigger = .single,
-        /// Health taken by a body shot.
+        /// Health taken by a body shot; 0 for a weapon whose shots hit nothing
+        /// themselves, such as one that is thrown.
         damage: u32 = 10,
         /// Damage scale of a shot in the top of the hitbox.
         head_damage_multiplier: f32 = 4,
@@ -80,7 +81,7 @@ pub const WeaponDefinition = extern struct {
         if (text(&definition.name).len == 0) return error.InvalidWeapon;
         if (stats.slot >= slots_carried) return error.InvalidWeapon;
         if (stats.trigger != .single and stats.trigger != .automatic) return error.InvalidWeapon;
-        if (stats.damage == 0 or stats.damage > damage_max) return error.InvalidWeapon;
+        if (stats.damage > damage_max) return error.InvalidWeapon;
         if (stats.magazine > rounds_max or stats.reserve > rounds_max) return error.InvalidWeapon;
         try inRange(stats.head_damage_multiplier, 0, 100);
         try inRange(stats.range_metres, 0.1, 10_000);
@@ -102,7 +103,7 @@ pub const WeaponDefinition = extern struct {
 };
 
 /// Weapons one player carries at once.
-pub const slots_carried = 3;
+pub const slots_carried = 4;
 /// Most health one shot takes before multipliers.
 pub const damage_max = 10_000;
 /// Most rounds in a magazine or reserve; `WeaponState` holds them in 16 bits.
@@ -126,7 +127,7 @@ test "bad weapon values are rejected" {
     const bad = [_]WeaponDefinition.Stats{
         .{ .slot = slots_carried },
         .{ .trigger = @fromBackingInt(@intCast(7)) },
-        .{ .damage = 0 },
+        .{ .damage = damage_max + 1 },
         .{ .magazine = rounds_max + 1 },
         .{ .fire_interval_seconds = 0 },
         .{ .fire_interval_seconds = std.math.nan(f32) },

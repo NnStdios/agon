@@ -1,0 +1,29 @@
+// The grenade as a carried weapon, in the fourth slot: firing it is the throw,
+// which scripts/grenades.lua turns into a body. Added to the weapons of the
+// modules loaded before this one. Field meanings are on `WeaponDefinition.Stats`.
+// `magazine` is the grenade in hand and `reserve` the ones behind it;
+// `reload_seconds` is the time to bring the next one out.
+.{
+    .version = 1,
+    .weapons = .{
+        .{
+            .name = "grenade",
+            .sound = "/assets/dev/swing_knife",
+            .model = "/assets/dev/grenade.agm",
+            .stats = .{
+                .slot = 3,
+                .trigger = .single,
+                .damage = 0,
+                .fire_interval_seconds = 0.5,
+                .reload_seconds = 0.8,
+                .deploy_seconds = 0.5,
+                .magazine = 1,
+                .reserve = 2,
+                .spread_degrees = 0,
+                .spread_moving_degrees = 0,
+                .spread_airborne_degrees = 0,
+                .recoil_per_shot_degrees = 0,
+            },
+        },
+    },
+}

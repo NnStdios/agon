@@ -93,7 +93,7 @@ fn findSpawns(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}![]con
 
 /// What a `Movers` needs of this map; valid while the map is.
 pub fn moverSource(map: *Map) Movers.Source {
-    return .{ .collision = &map.collision, .definitions = map.data.movers, .strings = map.data.strings };
+    return .{ .collision = &map.collision, .definitions = map.data.movers, .strings = map.data.strings, .collision_vertices = map.data.mover_collision_vertices };
 }
 
 /// A flat square floor reaching `half_size` m from the origin each way,

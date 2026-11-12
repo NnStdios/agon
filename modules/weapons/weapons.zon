@@ -1,4 +1,5 @@
-// Every weapon on a server. A module that mounts later replaces this file whole.
+// The guns and the knife. Modules loaded later add their own weapons.zon to
+// these, and one that names a weapon here again replaces it.
 // Field meanings are on `WeaponDefinition.Stats`; numbers are placeholders near CS 1.6.
 // `model` is what the holder sees in first person; a weapon without one shows nothing.
 .{

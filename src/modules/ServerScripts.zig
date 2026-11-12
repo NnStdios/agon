@@ -39,7 +39,7 @@ pub const Folder = struct {
     sub_path: []const u8,
 };
 
-pub const InitError = ModuleManager.ResolveError || ModuleManager.Module.HashError || core.Vfs.Error || ScriptRuntime.LoadError || error{ UnknownName, InvalidWeaponFile, OutOfMemory };
+pub const InitError = ModuleManager.ResolveError || ModuleManager.Module.HashError || core.Vfs.Error || ScriptRuntime.LoadError || error{ UnknownName, InvalidWeaponFile, InvalidBodyFile, OutOfMemory };
 
 /// Registers `sv_modules` and the `ScriptRuntime.Limits` cvars.
 pub fn registerCvars(cvars: *CvarRegistry) CvarRegistry.Error!void {
@@ -83,7 +83,7 @@ pub fn init(
         required.* = .{ .id = module.manifest.id, .hash = try module.contentHash(gpa) };
     }
     try ModuleManager.mount(vfs, order);
-    try loadWeapons(gpa, vfs, world);
+    try loadDefinitions(gpa, vfs, order, world);
     for (order) |module| {
         scripts.host.loadModule(scripts.lua_runtime.runtime(), &module.manifest) catch |err| {
             log.err(.modules, "module '{s}' failed to load", .{module.manifest.id});
@@ -93,18 +93,39 @@ pub fn init(
     }
 }
 
-/// Reads the weapon file a module mounted, if any. A bad file stops the
+/// Reads the `weapons.zon` and `bodies.zon` at the root of each module in
+/// `order` that has one, in load order, so a later module adds to an
+/// earlier one's and replaces what it names again. A bad file stops the
 /// server, like a bad entry script.
-fn loadWeapons(gpa: std.mem.Allocator, vfs: *core.Vfs, world: *sim.World) InitError!void {
-    const bytes = vfs.read(sim.WeaponSet.file_path, gpa) orelse return;
+fn loadDefinitions(gpa: std.mem.Allocator, vfs: *core.Vfs, order: []const *const ModuleManager.Module, world: *sim.World) InitError!void {
+    for (order) |module| {
+        const id = module.manifest.id;
+        if (try readModuleFile(gpa, vfs, id, sim.WeaponSet.file_name)) |text| {
+            defer gpa.free(text);
+            world.weapons.add(gpa, text) catch |err| {
+                log.err(.modules, "module '{s}': {s} is invalid: {t}", .{ id, sim.WeaponSet.file_name, err });
+                return error.InvalidWeaponFile;
+            };
+        }
+        if (try readModuleFile(gpa, vfs, id, sim.BodySet.file_name)) |text| {
+            defer gpa.free(text);
+            world.body_kinds.add(gpa, text) catch |err| {
+                log.err(.modules, "module '{s}': {s} is invalid: {t}", .{ id, sim.BodySet.file_name, err });
+                return error.InvalidBodyFile;
+            };
+        }
+    }
+    log.info(.modules, "loaded {d} weapons and {d} kinds of body", .{ world.weapons.count, world.body_kinds.count });
+}
+
+/// The text of `name` at the root of module `id`, or null when the module
+/// has no such file. The caller frees it.
+fn readModuleFile(gpa: std.mem.Allocator, vfs: *core.Vfs, id: []const u8, name: []const u8) error{OutOfMemory}!?[:0]u8 {
+    var buffer: [core.vfs_path.max_path_len]u8 = undefined;
+    const path = std.fmt.bufPrint(&buffer, "{s}/{s}/{s}", .{ ModuleManager.private_mount_root, id, name }) catch return null;
+    const bytes = vfs.read(path, gpa) orelse return null;
     defer gpa.free(bytes);
-    const text = try gpa.dupeSentinel(u8, bytes, 0);
-    defer gpa.free(text);
-    world.weapons = sim.WeaponSet.parse(gpa, text) catch |err| {
-        log.err(.modules, "{s} is invalid: {t}", .{ sim.WeaponSet.file_path, err });
-        return error.InvalidWeaponFile;
-    };
-    log.info(.modules, "loaded {d} weapons", .{world.weapons.count});
+    return try gpa.dupeSentinel(u8, bytes, 0);
 }
 
 /// The host first: it holds callbacks the runtime frees.

@@ -1,0 +1,19 @@
+// The thrown grenade as a physics body. Field meanings are on
+// `BodyDefinition.Stats`; numbers are placeholders. The model is built
+// around its centre by assets/dev/grenade.py, at the same radius.
+.{
+    .version = 1,
+    .bodies = .{
+        .{
+            .name = "grenade",
+            .model = "/assets/dev/grenade.agm",
+            .stats = .{
+                .radius_metres = 0.045,
+                .mass_kilograms = 0.4,
+                .bounce = 0.45,
+                .friction = 0.6,
+                .rolling_resistance = 0.15,
+            },
+        },
+    },
+}

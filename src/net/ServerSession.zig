@@ -50,6 +50,8 @@ interpolation: ?Interpolation = null,
 movement: sim.MovementParams = .{},
 /// The server's weapons, as received.
 weapons: sim.WeaponSet = .{},
+/// The server's kinds of physics body, as received.
+body_kinds: sim.BodySet = .{},
 /// Checks and loads the modules the server's welcome names before the game
 /// starts; the session leaves when one is missing or differs. Null joins
 /// without checking.
@@ -224,6 +226,10 @@ fn takeMessages(session: *ServerSession) std.mem.Allocator.Error!void {
             .weapon => |weapon| {
                 session.weapons.definitions[weapon.index] = weapon.definition;
                 session.weapons.count = @max(session.weapons.count, weapon.index + 1);
+            },
+            .body => |body| {
+                session.body_kinds.definitions[body.index] = body.definition;
+                session.body_kinds.count = @max(session.body_kinds.count, body.index + 1);
             },
         }
     }

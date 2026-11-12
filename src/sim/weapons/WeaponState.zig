@@ -19,6 +19,7 @@ pub const WeaponState = extern struct {
     first: Carried = .{},
     second: Carried = .{},
     third: Carried = .{},
+    fourth: Carried = .{},
     /// Which slot is in hand.
     held: u8 = 0,
     /// Ticks until the next shot.
@@ -40,6 +41,7 @@ pub const WeaponState = extern struct {
             0 => &state.first,
             1 => &state.second,
             2 => &state.third,
+            3 => &state.fourth,
             else => unreachable, // `firing` only stores checked slots
         };
     }
@@ -50,6 +52,6 @@ pub const WeaponState = extern struct {
     }
 
     comptime {
-        if (definition_file.slots_carried != 3) @compileError("WeaponState names each carried slot");
+        if (definition_file.slots_carried != 4) @compileError("WeaponState names each carried slot");
     }
 };

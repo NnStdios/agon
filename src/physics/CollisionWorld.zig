@@ -132,6 +132,8 @@ allocator: std.mem.Allocator,
 world: b3.World,
 body: b3.Body,
 meshes: std.ArrayList(*b3.MeshData),
+/// The entries of `meshes` that `addMesh` added, which `PhysicsWorld` shares.
+static_meshes: std.ArrayList(*const b3.MeshData),
 moving: std.ArrayList(MovingBody),
 
 /// An empty world. `allocator` holds the list of loaded meshes.
@@ -146,6 +148,7 @@ pub fn init(allocator: std.mem.Allocator) CollisionWorld {
         .world = world,
         .body = world.createBody(&b3.defaultBodyDef()),
         .meshes = .empty,
+        .static_meshes = .empty,
         .moving = .empty,
     };
 }
@@ -156,6 +159,7 @@ pub fn deinit(world: *CollisionWorld) void {
     world.world.destroy();
     for (world.meshes.items) |mesh| mesh.destroy();
     world.meshes.deinit(world.allocator);
+    world.static_meshes.deinit(world.allocator);
     world.moving.deinit(world.allocator);
 }
 
@@ -167,7 +171,9 @@ pub const AddMeshError = error{ OutOfMemory, InvalidMesh };
 /// the solid. The data is copied; the slices may be freed afterwards.
 /// Returns `error.InvalidMesh` for empty input or out-of-range indices.
 pub fn addMesh(world: *CollisionWorld, vertices: []const Vec3, triangles: []const [3]u32) AddMeshError!void {
+    try world.static_meshes.ensureUnusedCapacity(world.allocator, 1);
     const mesh = try world.createMesh(vertices, triangles);
+    world.static_meshes.appendAssumeCapacity(mesh);
     var shape_def = b3.defaultShapeDef();
     shape_def.filter.categoryBits = static_category;
     _ = world.body.createMeshShape(&shape_def, mesh, .one);
@@ -175,7 +181,7 @@ pub fn addMesh(world: *CollisionWorld, vertices: []const Vec3, triangles: []cons
 
 /// Adds a moving body with the shape of a triangle mesh in its own space,
 /// wound as for `addMesh`, at `pose`. Casts and overlap tests see it; Box3D
-/// builds no contacts for it, so `PhysicsWorld` bodies would pass through.
+/// builds no contacts for it, so `PhysicsWorld` has `addMovingHull` for its bodies.
 pub fn addBody(world: *CollisionWorld, vertices: []const Vec3, triangles: []const [3]u32, pose: Pose) AddMeshError!BodyId {
     if (world.moving.items.len > std.math.maxInt(u16)) return error.InvalidMesh;
     try world.moving.ensureUnusedCapacity(world.allocator, 1);

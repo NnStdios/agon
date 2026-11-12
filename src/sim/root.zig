@@ -37,6 +37,18 @@ pub const Movers = @import("Movers.zig");
 /// One mover's replicated state.
 pub const MoverState = @import("MoverState.zig").MoverState;
 
+/// The world's physics bodies and the rigid-body world they move in.
+pub const Bodies = @import("bodies/Bodies.zig");
+
+/// One kind of physics body.
+pub const BodyDefinition = @import("bodies/BodyDefinition.zig").BodyDefinition;
+
+/// Every kind of physics body a server has.
+pub const BodySet = @import("bodies/BodySet.zig");
+
+/// One physics body's replicated state.
+pub const BodyState = @import("bodies/BodyState.zig").BodyState;
+
 /// One weapon's rules.
 pub const WeaponDefinition = @import("weapons/WeaponDefinition.zig").WeaponDefinition;
 
@@ -72,6 +84,9 @@ test {
     _ = @import("TestLevel.zig");
     _ = @import("Map.zig");
     _ = @import("Movers.zig");
+    _ = @import("bodies/Bodies.zig");
+    _ = @import("bodies/BodyDefinition.zig");
+    _ = @import("bodies/BodySet.zig");
     _ = @import("Animation.zig");
     _ = @import("InputCommand.zig");
     _ = @import("HitboxHistory.zig");

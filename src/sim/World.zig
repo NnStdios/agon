@@ -17,6 +17,8 @@ const core = @import("core");
 const PlayerMover = @import("movement/PlayerMover.zig");
 const PlayerState = @import("movement/PlayerState.zig").PlayerState;
 const WeaponSet = @import("weapons/WeaponSet.zig");
+const Bodies = @import("bodies/Bodies.zig");
+const BodySet = @import("bodies/BodySet.zig");
 
 /// Owns its ECS and player slots; free with `deinit`. Never reads
 /// wall-clock time: the caller decides when a tick is due. Not thread-safe.
@@ -39,6 +41,9 @@ pub const Config = struct {
     movers: ?Movers.Source = null,
     /// Where players start and respawn; not empty, and must outlive the world.
     spawns: []const Map.Spawn = &Map.origin_spawn,
+    /// The map geometry physics bodies collide with, which must outlive the
+    /// world, or null for a world that never has any.
+    body_collision: ?*const CollisionWorld = null,
 };
 
 /// The most player slots a world can have, set by the width of `PlayerId`.
@@ -62,6 +67,11 @@ tick_rate_hz: u32,
 movement: MovementParams,
 /// Every weapon on this server; empty until a module brings a `weapons.zon`.
 weapons: WeaponSet = .{},
+/// Every kind of physics body on this server; empty until a module brings
+/// a `bodies.zon`.
+body_kinds: BodySet = .{},
+/// The physics bodies, or null when the world was given no `body_collision`.
+bodies: ?Bodies = null,
 /// Where players start and respawn; not empty. Borrowed.
 spawns: []const Map.Spawn,
 /// The entry of `spawns` the next player tries first.
@@ -81,6 +91,7 @@ events: std.ArrayList(EventRecord) = .empty,
 pub fn init(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!World {
     var world = try initPlayers(gpa, config);
     errdefer world.deinit();
+    if (config.body_collision) |collision| world.bodies = try .init(gpa, collision, config.movers, config.movement.gravity);
     const source = config.movers orelse return world;
     world.movers = try .init(gpa, source, world.tickSeconds());
     world.mover_entities = try gpa.alloc(Entity, source.definitions.len);
@@ -111,6 +122,7 @@ fn initPlayers(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!W
 }
 
 pub fn deinit(world: *World) void {
+    if (world.bodies) |*bodies| bodies.deinit();
     if (world.movers) |*movers| movers.deinit();
     world.gpa.free(world.mover_entities);
     world.ecs.deinit();
@@ -266,6 +278,9 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
         }
     }
     world.syncMovers();
+    if (world.bodies) |*bodies| {
+        bodies.step(&world.ecs, if (world.movers) |*movers| movers else null, world.tick_count, world.tickSeconds(), world.movement.gravity);
+    }
     world.tick_count +%= 1;
 }
 

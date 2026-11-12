@@ -111,7 +111,7 @@ pub fn init(
     const map_name = try gpa.dupe(u8, config.map_name);
     errdefer gpa.free(map_name);
 
-    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .movers = config.movers, .spawns = config.spawns };
+    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .movers = config.movers, .spawns = config.spawns, .body_collision = collision };
     var world: sim.World = try .init(gpa, world_config);
     errdefer world.deinit();
     std.debug.assert(config.lag_compensation_max_milliseconds <= sim.HitboxHistory.rewind_max_milliseconds_limit);
@@ -240,6 +240,7 @@ fn resolveShot(server: *Server, shooter: sim.PlayerId) void {
     const state = world.playerState(shooter) orelse return;
     const definition = world.weapons.get(state.weapon.inHand().weapon -% 1) orelse return;
     const stats = definition.stats;
+    if (stats.damage == 0) return;
     const command = world.players[shooter].?.input;
     const speed = @sqrt(state.velocity.x * state.velocity.x + state.velocity.z * state.velocity.z);
     const spread = sim.firing.spreadDegrees(stats, speed / world.movement.ground_speed, !state.on_ground);
@@ -264,6 +265,18 @@ fn sendWeapons(server: *Server, client: *Client) error{OutOfMemory}!void {
     for (weapons.definitions[0..weapons.count], 0..) |definition, i| {
         var buffer: [net.server_message.size_max]u8 = undefined;
         const message = net.server_message.encode(.{ .weapon = .{ .index = @intCast(i), .definition = definition } }, &buffer);
+        client.connection().enqueue(message) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
+        };
+    }
+}
+
+fn sendBodyKinds(server: *Server, client: *Client) error{OutOfMemory}!void {
+    const kinds = &server.world.body_kinds;
+    for (kinds.definitions[0..kinds.count], 0..) |definition, i| {
+        var buffer: [net.server_message.size_max]u8 = undefined;
+        const message = net.server_message.encode(.{ .body = .{ .index = @intCast(i), .definition = definition } }, &buffer);
         client.connection().enqueue(message) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
@@ -360,6 +373,7 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
     const inputs: InputReceiver = try .init(server.gpa, tick_rate, server.world.tick_count);
     server.clients[id] = .{ .server_connection = server_connection, .deltas = deltas, .inputs = inputs };
     try server.sendWeapons(&server.clients[id].?);
+    try server.sendBodyKinds(&server.clients[id].?);
     log.info(.server, "player {d} connected from {f}", .{ id, accepted.address });
     try receiveFrom(&server.clients[id].?, id, now, first_datagram);
 }

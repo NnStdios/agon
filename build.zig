@@ -31,7 +31,7 @@ const shader_names = [_][]const u8{ "quad", "mesh", "skinned", "world", "sprite"
 
 /// Every source model, converted by `assetc` at build time and installed
 /// under `built_data_dir` at the same path with the packed extension.
-const model_sources = [_][]const u8{ "assets/dev/test_model.glb", "assets/dev/test_crate.glb", "assets/dev/test_character.glb", "assets/dev/view_rifle.glb", "assets/dev/view_pistol.glb", "assets/dev/view_knife.glb" };
+const model_sources = [_][]const u8{ "assets/dev/test_model.glb", "assets/dev/test_crate.glb", "assets/dev/test_character.glb", "assets/dev/view_rifle.glb", "assets/dev/view_pistol.glb", "assets/dev/view_knife.glb", "assets/dev/grenade.glb" };
 
 /// Every source map, converted and installed like `model_sources`
 /// (`maps/test_level.glb` -> `data/maps/test_level.agmap`), with the

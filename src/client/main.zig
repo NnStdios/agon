@@ -25,6 +25,7 @@ const ParticleEffects = @import("ParticleEffects.zig");
 const ScriptPresentation = @import("ScriptPresentation.zig");
 const ShotEffects = @import("ShotEffects.zig");
 const ViewModels = @import("ViewModels.zig");
+const BodyModels = @import("BodyModels.zig");
 const Particles = @import("Particles.zig");
 const TickAccumulator = @import("TickAccumulator.zig");
 const UiInput = @import("UiInput.zig");
@@ -198,6 +199,8 @@ pub fn main(init: std.process.Init) u8 {
     defer if (test_crate) |*model| model.deinit(&gfx);
     var view_models: ViewModels = .init(gpa, io);
     defer view_models.deinit(&gfx);
+    var body_models: BodyModels = .init(gpa, io);
+    defer body_models.deinit(&gfx);
     var shot_effects: ShotEffects = .{};
     var test_character = AnimatedModel.load(gpa, io, &gfx, &vfs, test_character_path) catch null;
     defer if (test_character) |*character| character.deinit(&gfx);
@@ -327,6 +330,7 @@ pub fn main(init: std.process.Init) u8 {
         if (game_changed) {
             shot_effects = .{};
             view_models.clear(&gfx);
+            body_models.clear(&gfx);
             particles.clear();
             particle_effects.clear(&gfx);
         }
@@ -391,6 +395,8 @@ pub fn main(init: std.process.Init) u8 {
             character.draw(&draw_list, .fromTranslation(test_character_position), modelLight(&map_view, test_character_position), .scene) catch return outOfMemory();
         }
         drawOtherPlayers(&draw_list, session, player_mesh, &map_view) catch return outOfMemory();
+        body_models.update(&gfx, &vfs, &session.body_kinds);
+        if (session.interpolation) |*interpolation| body_models.draw(&draw_list, interpolation, &map_view) catch return outOfMemory();
         view_models.update(&gfx, &vfs, &session.weapons);
         view_models.draw(&draw_list, &session.weapons, own_player, .{
             .eye = eye,
@@ -873,6 +879,7 @@ test {
     _ = ScriptPresentation;
     _ = ShotEffects;
     _ = ViewModels;
+    _ = BodyModels;
     _ = @import("view_model.zig");
     _ = Particles;
     _ = PlayerInput;

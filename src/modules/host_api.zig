@@ -138,6 +138,11 @@ pub const Error = error{
     UnknownMover,
     UnknownPlayer,
     UnknownWeapon,
+    UnknownBody,
+    /// The server's world was made without physics bodies.
+    NoBodies,
+    /// A position or velocity with a part that is not a finite number.
+    NotFinite,
     /// The player is already dead, or already alive.
     WrongLifeState,
     InvalidTimerDelay,
@@ -164,6 +169,9 @@ pub fn errorMessage(err: Error) []const u8 {
         error.UnknownMover => "the map has no such mover",
         error.UnknownPlayer => "no player is in that slot",
         error.UnknownWeapon => "the server has no such weapon",
+        error.UnknownBody => "the server has no such kind of body",
+        error.NoBodies => "this server has no physics bodies",
+        error.NotFinite => "a position or velocity must be made of finite numbers",
         error.WrongLifeState => "the player is already in that state",
         error.InvalidTimerDelay => "the timer delay must be a number of seconds from 0 to a day",
         error.WrongSide => "that function does not exist on this side (server or client)",
@@ -310,6 +318,30 @@ pub const functions = [_]Function{
         .impl = playerGiveWeapon,
     },
     .{
+        .name = "player_weapon",
+        .doc = "The name of the weapon the player has in hand; nil with empty hands.",
+        .sides = .server,
+        .params = &.{.{ .name = "player", .type = .integer }},
+        .result = .string,
+        .impl = playerWeapon,
+    },
+    .{
+        .name = "player_eye_position",
+        .doc = "Where the player's eye is, in metres.",
+        .sides = .server,
+        .params = &.{.{ .name = "player", .type = .integer }},
+        .result = .vec3,
+        .impl = playerEyePosition,
+    },
+    .{
+        .name = "player_view_direction",
+        .doc = "The unit direction the player looked along in their latest command, without weapon kick.",
+        .sides = .server,
+        .params = &.{.{ .name = "player", .type = .integer }},
+        .result = .vec3,
+        .impl = playerViewDirection,
+    },
+    .{
         .name = "mover_break",
         .doc = "Takes a mover out of the world for good.",
         .sides = .server,
@@ -343,7 +375,7 @@ pub const functions = [_]Function{
     },
     .{
         .name = "entity_position",
-        .doc = "Where the entity's feet are, in metres; nil if it has no position or was destroyed.",
+        .doc = "Where the entity is, in metres: a player's feet, a body's centre; nil if it has no position or was destroyed.",
         .sides = .server,
         .params = &.{.{ .name = "entity", .type = .entity }},
         .result = .vec3,
@@ -351,7 +383,7 @@ pub const functions = [_]Function{
     },
     .{
         .name = "entity_set_position",
-        .doc = "Moves the entity's feet to a point, in metres, giving it a position if it has none.",
+        .doc = "Moves the entity to a point at once, in metres, giving it a position if it has none.",
         .sides = .server,
         .params = &.{ .{ .name = "entity", .type = .entity }, .{ .name = "position", .type = .vec3 } },
         .result = null,
@@ -372,6 +404,14 @@ pub const functions = [_]Function{
         .params = &.{ .{ .name = "entity", .type = .entity }, .{ .name = "velocity", .type = .vec3 } },
         .result = null,
         .impl = entitySetVelocity,
+    },
+    .{
+        .name = "body_spawn",
+        .doc = "A new entity that is a physics body of a kind from the server's bodies.zon, centred on a point and moving at a velocity.",
+        .sides = .server,
+        .params = &.{ .{ .name = "kind", .type = .string }, .{ .name = "position", .type = .vec3 }, .{ .name = "velocity", .type = .vec3 } },
+        .result = .entity,
+        .impl = bodySpawn,
     },
     .{
         .name = "event_subscribe",
@@ -449,6 +489,8 @@ pub const functions = [_]Function{
 };
 
 comptime {
+    // Every pair of names is compared, a character at a time.
+    @setEvalBranchQuota(functions.len * functions.len * 40);
     for (functions, 0..) |function, i| {
         for (functions[0..i]) |earlier| {
             if (std.mem.eql(u8, function.name, earlier.name)) @compileError("duplicate host function " ++ function.name);
@@ -617,6 +659,26 @@ fn playerGiveWeapon(host: *Host, caller: Caller, args: []const Value) Error!?Val
     return null;
 }
 
+fn playerWeapon(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const player = try playerArgument(host, args[0]);
+    const definition = host.world().weapons.get(player.state.weapon.inHand().weapon -% 1) orelse return null;
+    return .{ .string = sim.WeaponDefinition.text(&definition.name) };
+}
+
+fn playerEyePosition(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const state = (try playerArgument(host, args[0])).state;
+    const height = sim.crouch.eyeHeight(&host.world().movement, state.crouch_amount);
+    return .{ .vec3 = state.position.add(.{ .x = 0, .y = height, .z = 0 }) };
+}
+
+fn playerViewDirection(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const id = (try playerArgument(host, args[0])).id;
+    return .{ .vec3 = host.world().players[id].?.input.viewDirection() }; // `playerArgument` found the slot taken
+}
+
 fn moverBreak(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     const mover = try moverArgument(host, args[0]);
@@ -626,26 +688,61 @@ fn moverBreak(host: *Host, caller: Caller, args: []const Value) Error!?Value {
 
 fn entityPosition(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
+    if (host.world().ecs.get(args[0].entity, .body)) |body| return .{ .vec3 = body.position };
     const state = host.world().ecs.get(args[0].entity, .player_state) orelse return null;
     return .{ .vec3 = state.position };
 }
 
 fn entitySetPosition(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
-    (try playerState(host, args[0].entity)).position = args[1].vec3;
+    const world = host.world();
+    const position = try finite(args[1].vec3);
+    if (world.bodies) |*bodies| {
+        if (bodies.setPosition(&world.ecs, args[0].entity, position)) return null;
+    }
+    (try playerState(host, args[0].entity)).position = position;
     return null;
 }
 
 fn entityVelocity(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
+    if (host.world().ecs.get(args[0].entity, .body)) |body| return .{ .vec3 = body.velocity };
     const state = host.world().ecs.get(args[0].entity, .player_state) orelse return null;
     return .{ .vec3 = state.velocity };
 }
 
 fn entitySetVelocity(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
-    (try playerState(host, args[0].entity)).velocity = args[1].vec3;
+    const world = host.world();
+    const velocity = try finite(args[1].vec3);
+    if (world.bodies) |*bodies| {
+        if (bodies.setVelocity(&world.ecs, args[0].entity, velocity)) return null;
+    }
+    (try playerState(host, args[0].entity)).velocity = velocity;
     return null;
+}
+
+fn bodySpawn(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    const world = host.world();
+    const bodies = if (world.bodies) |*bodies| bodies else return error.NoBodies;
+    const kind = world.body_kinds.find(args[0].string) orelse return error.UnknownBody;
+    const position = try finite(args[1].vec3);
+    const velocity = try finite(args[2].vec3);
+    const entity = try host.createEntity(caller);
+    bodies.spawn(&world.ecs, entity, kind, world.body_kinds.get(kind).?, position, velocity) catch |err| switch (err) {
+        error.OutOfMemory => {
+            world.ecs.destroy(entity);
+            return error.OutOfMemory;
+        },
+        error.StaleEntity => unreachable, // just created
+    };
+    return .{ .entity = entity };
+}
+
+/// `vector`, refused when the physics or the wire could not hold it.
+fn finite(vector: Vec3) Error!Vec3 {
+    if (!std.math.isFinite(vector.x) or !std.math.isFinite(vector.y) or !std.math.isFinite(vector.z)) return error.NotFinite;
+    return vector;
 }
 
 /// The entity's `player_state`, added at its defaults when missing.

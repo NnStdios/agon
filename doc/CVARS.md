@@ -207,7 +207,7 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `+move_forward` `+move_back` | Move forward or back while held |
 | `+move_left` `+move_right` | Strafe while held |
 | `+attack` `+reload` | Fire while held; reload |
-| `+weapon_1` `+weapon_2` `+weapon_3` | Draw the weapon in that slot |
+| `+weapon_1` `+weapon_2` `+weapon_3` `+weapon_4` | Draw the weapon in that slot |
 | `+jump` | Jump; a mouse-wheel bind gives one press per notch |
 | `+use` | Use the door or elevator looked at within reach, or else the one stood on (bound to E) |
 | `+crouch` | Crouch while held; one wheel notch is a crouch tap |
