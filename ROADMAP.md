@@ -21,6 +21,7 @@ Sections:
 14. Combat extras
 15. Physics extras
 16. Audio extras
+17. Vim motions
 
 ---
 
@@ -114,18 +115,20 @@ Sections:
 
 ## 9. Rendering extras
 
-- Shadow-mapped dynamic lights and soft shadows (e.g. cube shadow maps for the nearest few; ReSTIR-sampled shadow maps, NVIDIA 2025, pick which lights get full-quality ones). Once dynamic lights cast shadows, reconsider making map lights dynamic by default.
+- Shadow-mapped point and spot lights (the sun is TODO 12.7) and soft shadows (e.g. cube shadow maps for the nearest few; ReSTIR-sampled shadow maps, NVIDIA 2025, pick which lights get full-quality ones). Once dynamic lights cast shadows, reconsider making map lights dynamic by default.
 - Stationary lights, as in Source 2: bounced light baked, direct light and shadows drawn live, so a light can flicker, change colour, or switch off while keeping baked bounces. Needs shadow-mapped lights.
-- Alpha blended materials: a sorted transparent pass for glass and the like. `assetc` keeps `AlphaMode.blend` in the packed formats and warns; they draw opaque until then.
-- Reflection probes: captured cubemaps, so metals show their surroundings sharply instead of the blurred baked light of the light probes or lightmap.
 - Directional lightmaps (e.g. spherical harmonics), so baked light shows normal maps and gives world surfaces real specular.
 - Emissive surfaces as light sources in the lightmap and probe bakers, and alpha masks letting light through in them.
 - Stochastic many-light direct lighting (UE5 MegaLights, NVIDIA RTXDI, ReSTIR) as a swappable lighting module beside clustered forward: thousands of shadowed lights on ray-tracing GPUs, at the cost of noise and temporal smearing; off by default for competitive play.
 - Light probe placement and interpolation as selectable modules beside the regular grid of TODO 7.7: a sparse grid with probes only in bricks near geometry (as Enlighten), and adaptive placement (Vardis et al. 2021, Wang et al. 2019) with tetrahedral interpolation (Unity).
 - Real-time global illumination as a swappable lighting module beside the baked one, chosen for cost at 1000+ fps: DDGI (the probe grid updated live by ray tracing, so it reuses the baked grid's sampling path), radiance cascades (Split Radiance Cascades, 2026), and similar.
-- Decals, post-processing (tone mapping, bloom, optional)
+- Decals
 - Vulkan backend refinements (async asset upload, bindless textures)
 - Optional alternative renderer backend behind the existing interface
+- Trixels: triangles in place of square pixels, supported natively (https://www.youtube.com/watch?v=cQt5YEQx0XY). Undecided what it means here (textures, sprites, or the whole picture); ask the human.
+- Blender's shader graphs: translate a useful subset of nodes to Slang at build time, baking to textures what cannot be translated. Geometry Nodes first as plain geometry, applied at export; evaluating them in the game is a much bigger job.
+- Snow that piles up and keeps footprints, after TODO 13.3.
+- A node editor for effect graphs (TODO 13.4), whose widgets the shader graphs could share.
 - Runtime mod-supplied JPEG XL (would put a decoder into the client; decide deliberately)
 
 ---
@@ -162,6 +165,8 @@ Dump new ideas here. When one grows, give it its own section above.
 - OAC (AOMedia's Open Audio Codec, the intended Opus successor) as another sound format beside Opus: revisit once it has a frozen bitstream, a published specification, and a stable file format. As of 2026-10 it is a work in progress based on libopus, its only tag is v0.0.0, and its README warns against distributing files made with its tools.
 - zgpu/Dawn evaluated: not planned. A WebGPU backend, if ever wanted, goes behind the renderer interface.
 - Localization system
+- System fonts kept fresh: font lists are read again each time a dropdown opens, and a change of the system font reaches the running game, if watching for it costs nothing measurable
+- Always works offline: singleplayer and hosting never need an account, a service, or the internet (true today; keep it so)
 - Server browser and master list (the list can also vouch for each server's identity key, so even a first join cannot be intercepted)
 - Modding documentation site generated from the host API definition; it also carries the content authoring guides (`doc/MODELS.md`, `doc/MAPS.md`), with the Backface Culling rule from `doc/MODELS.md` up front, since nothing in the build reports it
 - Per-character text animation (letters popping in as typed, other effects); only if it costs nothing measurable. Text already draws one quad per glyph (TODO 3.9)
@@ -184,7 +189,9 @@ Dump new ideas here. When one grows, give it its own section above.
 - An optional Blender add-on for map authors: a dropdown of acoustic materials, a preview of measured wall thickness, one-click export with the right settings. Convenience only: every map stays makeable with plain custom properties and no add-ons.
 - Window layers: a window can ask to sit on a desktop layer, such as the background below other windows (e.g. a music visualizer as a live wallpaper) or an overlay above them, behind the platform interface. Wayland first, through `wlr-layer-shell` (wlroots compositors, KDE, Hyprland, niri, COSMIC; GNOME does not support it, so fall back to a normal window and log it); SDL3 does not expose layer-shell, so the platform module needs its own Wayland surface for it. Then X11 (`_NET_WM_WINDOW_TYPE_DESKTOP`), Windows (parenting behind the desktop icons, an undocumented trick), and macOS (window levels) if it is ever supported. A visualizer also needs system audio capture (loopback), a separate audio-module feature.
 
-**Outline:** 1) decide the repository and naming split; 2) move engine code and its docs; 3) Agon depends on Ousia as a package; 4) rename engine-side namespaces, environment variables, and file names.
+**Now in TODO:** Phase 14 makes the layers usable from other projects first, without splitting anything.
+
+**Outline (TODO 14.4):** 1) decide the repository and naming split; 2) move engine code and its docs; 3) Agon depends on Ousia as a package; 4) rename engine-side namespaces, environment variables, and file names.
 
 ---
 
@@ -219,3 +226,15 @@ Beyond TODO Phase 8B, which covers the mix layer, HRTF, acoustic materials, occl
 - **DSP language:** Faust for writing effects, compiled at build time so nothing extra ships. Generated code takes the licence of its inputs, not the compiler's LGPL. The Cmajor engine is GPLv3 or commercial, though C++ generated from our own code is ours.
 - **Wave simulation:** low frequencies bend around corners in ways rays miss. As of 2026-10 there is nothing usable: Project Acoustics is archived and bakes on Azure, Planeverb is 2D, inactive, and carries patent caveats, and Wayverb and PFFDTD are offline tools. Revisit if a maintained FOSS baker appears; our baked format should allow one.
 - **Ruled out as of 2026-10:** FMOD and Wwise (not FOSS), Vercidium Audio (closed SDK, free only for non-commercial use), Resonance Audio (archived in 2022), OpenAL Soft (LGPL, and no geometry-based propagation found), Amplitude Audio SDK (beta, little beyond miniaudio), and Firewheel (good design, but Rust).
+
+---
+
+## 17. Vim motions
+
+**Idea:** Every input field optionally supports Vim motions: the basics first, then counts, text objects, registers, and macros. Possibly a Zig library of its own.
+
+**Notes:** Look for an existing engine in Zig or C before writing one. Embedding Neovim (`nvim --embed`) would give the user's own config and plugins, but starts another program, so it could only be an option loaded on first use, never at startup.
+
+**Constraints for current code:** keep editing a text field (cursor, selection, edits) apart from the widget that draws it; TODO 10.11 should build selection that way.
+
+**Outline:** 1) an editing model with no UI in it; 2) normal, insert, and visual modes with the basic motions; 3) text objects, registers, and macros; 4) decide on Neovim.

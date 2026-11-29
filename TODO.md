@@ -1,6 +1,8 @@
 # TODO: path to a working game
 
-Do **one step at a time**, then stop for review (see `AGENTS.md`). Steps are ordered; later ones depend on earlier ones.
+Do **one step at a time**, then stop for review (see `AGENTS.md`). Within a phase, steps are ordered and later ones depend on earlier ones.
+
+Phases 0 to 8B are done. The open phases (9 to 14) are **tracks**: the human picks which one to work on, in any order, and a step that needs one from another phase says so. Phases 11 to 14 hold what the human is most excited about, so suggest from those first.
 
 Each step has:
 - **Files:** where the code should live (suggested paths from `doc/ARCHITECTURE.md`; follow them unless there is a good reason, and say so).
@@ -715,7 +717,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Files: `modules/grenades/scripts/explode.lua`.
   - Do: radius damage with falloff, knockback on players and dynamic props.
   - Do: play the explosion effect on the client from a module's particle effect file (`src/client/ParticleEffects.zig`), with the values of `explosion` in `src/client/DebugEffects.zig`.
-  - Do: let a server script send a module event to the client scripts of one player or all (reliable), as nothing carries one across yet; the explosion effect needs it, and so does the team menu in 9.7.
+  - Needs: 11.3, which carries an event from a server script to client scripts.
   - Do: replace the `entity_destroy` at the end of the fuse in `modules/grenades/scripts/grenades.lua` with the explosion.
   - Do: make a thrown grenade clearly carry its thrower's velocity: at bunnyhop speed the human felt little of it in the throw or the bounce. `grenades.lua` already adds all of `entity_velocity`, so first measure in a headless test a throw at speed against one standing still (speed at spawn, distance, speed after a wall bounce); if they differ as they should, look at what the thrower sees (their view is predicted, the grenade interpolated behind it) and at `throw_speed_max`. The human confirms the feel.
   - Do: make bodies bounce off players: a box per player in `sim/bodies/Bodies`, posed each tick, that a grenade ignores while it leaves its thrower; knockback needs the same boxes.
@@ -723,6 +725,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 - [ ] **9.7 Competitive mode: teams and round state**
   - Files: `modules/competitive/`.
+  - Needs: 11.3, for the team menu.
   - Decided with the human, for this module only, none of it in the engine: two sides, CT and T; a round that times out goes to the CTs; a simple team menu like CS 1.6's, built on client scripting (9.4B); friendly fire is a setting of this module, on by default; a match is first to 16 rounds, and 15-15 is a tie with no overtime. Sides swap after round 15. Anything else unstated follows regular CS competitive.
   - Do: teams, spawn selection by team, round state machine (freeze, live, ended), round timer.
   - Do: raise round start and round end as events other modules can subscribe to, documented in `doc/HOST_API.md`.
@@ -851,3 +854,141 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 ---
 
 Container images, module downloading, replays, voice chat, bots, anti-cheat and more are in `ROADMAP.md`.
+
+---
+
+
+## Phase 11: Playground
+
+What makes trying gameplay ideas quick. After this, engine work for gameplay happens when an idea needs it.
+
+- [ ] **11.1 Reload modules while playing** `PLAN FIRST`
+  - Files: `src/modules/`, `src/client/LocalServer.zig`, `src/client/ModuleLoader.zig`.
+  - Do: a console command that reloads the modules of the singleplayer server and their client scripts without restarting the game, rereading `sv_modules`, so a new module list applies too. An option to reload when a module's file changes. Nothing a module made (entities, timers, HUD) outlives its reload, and a script error keeps the game running.
+  - Do: say in the console that `sv_modules` waits for a reload, as today it changes with no effect and no message.
+  - Done when: editing a Lua or `.zon` file and reloading shows the change in the running game; tests that a reload leaves no old timers, handlers, or entities.
+
+- [ ] **11.2 World queries for scripts**
+  - Files: `src/modules/host_api.zig`, `doc/HOST_API.md`.
+  - Do: a raycast against the map, movers, players, and bodies, and a list of the players and bodies within a radius.
+  - Done when: tests for hits, misses, and the radius edge; a script can tell whether a wall is between two points.
+
+- [ ] **11.3 Events from server scripts to client scripts** `PLAN FIRST`
+  - Files: `src/modules/`, `src/net/`, `src/game_server/Server.zig`, `doc/HOST_API.md`.
+  - Do: let a server script send a module event to the client scripts of one player or all (reliable), as nothing carries one across yet. 9.6 and 9.7 need it. The client checks size and types, and a server cannot flood it.
+  - Done when: a server script triggers an effect on chosen clients; tests for delivery, loss, and malformed messages.
+
+- [ ] **11.4 Black-hole grenade** `PLAN FIRST`
+  - Files: `modules/black_hole/`.
+  - ASK: confirm the human still wants this idea or takes another.
+  - Do: a grenade that stops, pulls players and bodies in with walls in the way blocking it, and collapses, as a module of its own using 11.1 to 11.3. It is the test of whether the API is pleasant; note what was missing.
+  - Done when: the human has played with it.
+
+---
+
+## Phase 12: Rendering
+
+Each technique is a cvar and costs nothing when off; competitive play must stay at 1000+ fps, so measure each with `hud_frame_profile`. An effect that could hide or reveal players is off by default.
+
+- [ ] **12.1 HDR scene, tone mapping, and bloom** `PLAN FIRST`
+  - Files: `src/renderer/vulkan/`, `shaders/`.
+  - Do: draw the scene to a floating-point target, then tone map it into the swapchain; today it is drawn straight to the swapchain. Optional bloom. The 2D pass stays after it, unchanged. Most steps below need this.
+  - Done when: bright surfaces no longer clip, the UI looks the same as before, and the frame cost is reported.
+
+- [ ] **12.2 OpenPBR: import and material format** `PLAN FIRST`
+  - Files: `tools/assetc/`, `src/core/material_format.zig`, `doc/MODELS.md`.
+  - Do: carry OpenPBR's parameters, which Blender's Principled BSDF follows, from Blender into packed materials: first through the glTF extensions (specular, ior, clearcoat, sheen, anisotropy, iridescence, transmission, volume, emissive strength), then custom properties for what glTF cannot hold. Find what Blender exports today before planning. A material pays only for the parts it uses.
+  - Done when: import tests for each parameter; today's materials look the same.
+
+- [ ] **12.3 OpenPBR: base, specular, and metal**
+  - Files: `shaders/scene.slang`.
+  - Do: OpenPBR's diffuse, dielectric specular, and metal models with energy conservation and anisotropy, compared with Blender renders of the same material.
+  - Done when: a test scene of material spheres is close to Cycles, differences listed.
+
+- [ ] **12.4 Reflection probes**
+  - Files: `tools/assetc/`, `src/renderer/`, `src/client/`.
+  - Do: captured cubemaps blurred by roughness, so metals and coats show their surroundings sharply in place of the blurred baked light. Placed automatically, with a way to place them by hand.
+  - Done when: a polished metal shows the room around it.
+
+- [ ] **12.5 OpenPBR: coat, fuzz, and thin film**
+  - Files: `shaders/`.
+  - Done when: each layer matches Cycles closely in the 12.3 scene and costs nothing for materials without it.
+
+- [ ] **12.6 OpenPBR: transparency** `PLAN FIRST`
+  - Files: `src/renderer/vulkan/`, `shaders/`.
+  - Do: a sorted transparent pass for `AlphaMode.blend`, which draws opaque today; then transmission (glass that refracts the opaque scene) and subsurface, as real-time approximations of OpenPBR.
+  - Done when: glass, tinted glass, and skin-like materials draw; the gaps to OpenPBR are documented.
+
+- [ ] **12.7 Live sun with shadows** `PLAN FIRST`
+  - Files: `src/renderer/`, `tools/assetc/`, `doc/MAPS.md`.
+  - Do: a sun drawn live, with its bounced light still baked; **Sun** lights can only be baked today. Cascaded shadow maps, with static casters cached. Baked stays the default.
+  - Done when: a map's sun casts players' shadows; frame cost reported.
+
+- [ ] **12.8 Horizon mapping** `PLAN FIRST`
+  - Files: `tools/assetc/`, `shaders/`, `doc/MODELS.md`.
+  - Needs: a light with a known direction, so 12.7 for the sun; dynamic lights work without it, baked light does not.
+  - Do: relief in a material shadows itself (Max 1988, Sloan and Cohen 2000; https://www.youtube.com/watch?v=Ush_iMq4fC8). `assetc` marches the height map in 8 or 16 directions per texel and stores the horizon angles, four to a BC7 texture, at about a quarter of the material's resolution; the shader compares them with the light's elevation through a smoothstep, in 1 to 2 fetches. Build a height map from the normal map when there is none.
+  - Done when: a brick wall's relief shadows move with a light; memory and frame cost reported. Known limits: the relief shades only itself, and very low light is less accurate.
+
+- [ ] **12.9 Screen-space displacement (SSDM+)** `PLAN FIRST`
+  - Files: `src/renderer/vulkan/`, `shaders/`.
+  - Do: research it (https://www.youtube.com/watch?v=KRziwSfB0jI and https://www.youtube.com/watch?v=TUAyiCswYt4), then prototype displaced surfaces with real silhouettes and no extra geometry. Needs depth and normals as textures. Shares height maps with 12.8.
+  - Done when: the human has compared it on and off, and keeps or drops it.
+
+- [ ] **12.10 Interactive ground fog** `PLAN FIRST`
+  - Files: `src/renderer/vulkan/`, `shaders/`, `src/client/`.
+  - Do: volumetric fog that players and bodies push aside (https://www.youtube.com/watch?v=Sm8x4lOGOYE), placed per map. Client only, so it never affects the simulation. Server operators can turn it off.
+  - Done when: walking and throwing through fog stirs it; frame cost reported.
+
+---
+
+## Phase 13: Particles and snow
+
+Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles are CPU sprites today (`src/client/Particles.zig`, 16384 at most) with no collision. Effects are graphs of nodes, not a stack of modules.
+
+- [ ] **13.1 GPU particles** `PLAN FIRST`
+  - Files: `src/renderer/`, `shaders/`, `src/client/Particles.zig`.
+  - Do: spawn, simulate, and draw on the GPU with compute and indirect draws. Existing effect files keep working.
+  - Done when: a million particles run with the frame cost reported; today's effects look the same.
+
+- [ ] **13.2 Particle collision** `PLAN FIRST`
+  - Files: `tools/assetc/`, `src/renderer/`, `src/client/`.
+  - Do: particles collide with the map, movers, players, and bodies with no setup by the author, and off screen too, so snow never falls through a roof. Compare a baked distance field, depth from above, and the scene's depth buffer, plus simple shapes for what moves.
+  - Done when: particles land on the map and on a moving platform, and stay out from under a roof.
+
+- [ ] **13.3 Snow**
+  - Files: `modules/snow/`, `doc/MAPS.md`.
+  - Do: snowfall that follows the view, blows in the wind, and lands. A map or module turns it on with a line or two. Snow that piles up and keeps footprints is ROADMAP.
+  - Done when: it snows outdoors and not indoors; the human likes it.
+
+- [ ] **13.4 Effect graphs** `PLAN FIRST`
+  - Files: `src/client/ParticleEffects.zig`, `tools/`.
+  - Do: a versioned graph format for effects (spawn, forces, curves, collision, events, sub-effects), compiled for the GPU at build time, with a plain-text form so no editor is needed; agree how mods' graphs compile without a shader compiler at run time. The node editor is ROADMAP.
+  - Done when: every existing effect is a graph, and a new one needs no Zig.
+
+---
+
+## Phase 14: Ousia as a library
+
+So another game, such as a 2D one, can be made on the engine. The layers `core`, `platform`, `renderer`, `ui`, and `audio` do not depend on game code already, so this starts inside this repository; splitting it is the last step.
+
+- [ ] **14.1 Engine layers as a Zig package** `PLAN FIRST`
+  - Files: `build.zig`.
+  - Do: expose the layers so another project can depend on this one and import only those it wants, linking only their libraries. Let that project use `assetc` and the shader build from its own `build.zig`. Move whatever of a layer is wired to Agon's own files (fonts, shaders, test assets) so it works from outside.
+  - Done when: a separate folder depends on this one by path, opens a window, and draws, without linking physics, Lua, or networking.
+
+- [ ] **14.2 A small application layer** `PLAN FIRST`
+  - Files: `src/client/main.zig`, a new layer.
+  - Do: take the parts any game needs out of `src/client/main.zig` (window, renderer, data folders, console, settings, frame loop, input) so a new game does not copy them. Optional: the layers stay usable without it.
+  - Done when: `src/client/main.zig` uses it, and a minimal game is under about 100 lines.
+
+- [ ] **14.3 2D example**
+  - Files: `examples/`.
+  - Do: a tiny 2D game with sprites, text, sound, and input. Add what 2D lacks (camera, atlases, sprite rotation, tilemaps) as the example needs it.
+  - Done when: the human can start a 2D project by copying it.
+
+- [ ] **14.4 Split the repository** `ASK`
+  - Do: once 14.1 to 14.3 have settled, see `ROADMAP.md` section 13. The human does all repository work.
+  - Done when: Agon builds on Ousia as a package.
+
+---
