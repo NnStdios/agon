@@ -853,11 +853,6 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 ---
 
-Container images, module downloading, replays, voice chat, bots, anti-cheat and more are in `ROADMAP.md`.
-
----
-
-
 ## Phase 11: Playground
 
 What makes trying gameplay ideas quick. After this, engine work for gameplay happens when an idea needs it.
@@ -992,3 +987,5 @@ So another game, such as a 2D one, can be made on the engine. The layers `core`,
   - Done when: Agon builds on Ousia as a package.
 
 ---
+
+Container images, module downloading, replays, voice chat, bots, anti-cheat and more are in `ROADMAP.md`.
