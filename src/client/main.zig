@@ -65,14 +65,14 @@ const catch_up_ns_max = std.time.ns_per_s / 16;
 const clear_color: renderer.DrawList.Color = .{ 0.18, 0.26, 0.4, 1.0 };
 
 /// A model converted by `assetc` at build time, shown in the test level.
-const test_model_path = "/assets/dev/test_model.agm";
+const test_model_path = "/assets/dev/test_model.oum";
 /// Where it stands: 3 m ahead of the spawn, which faces +Z.
 const test_model_position: core.math.Vec3 = .{ .x = 3, .y = 0, .z = -9 };
 
 /// A character with `idle` and `run` clips, shown beside the test model.
-const test_crate_path = "/assets/dev/test_crate.agm";
+const test_crate_path = "/assets/dev/test_crate.oum";
 const test_crate_position: core.math.Vec3 = .{ .x = 4.5, .y = 0, .z = -9 };
-const test_character_path = "/assets/dev/test_character.agm";
+const test_character_path = "/assets/dev/test_character.oum";
 const test_character_position: core.math.Vec3 = .{ .x = 1.5, .y = 0, .z = -9 };
 /// Seconds for it to go from idle to run and back.
 const test_character_cycle_seconds = 6.0;

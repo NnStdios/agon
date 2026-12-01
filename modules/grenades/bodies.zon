@@ -6,7 +6,7 @@
     .bodies = .{
         .{
             .name = "grenade",
-            .model = "/assets/dev/grenade.agm",
+            .model = "/assets/dev/grenade.oum",
             .stats = .{
                 .radius_metres = 0.045,
                 .mass_kilograms = 0.4,

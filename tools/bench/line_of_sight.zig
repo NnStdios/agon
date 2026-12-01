@@ -24,7 +24,7 @@ pub fn main(init: std.process.Init) !u8 {
     const gpa = init.gpa;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len != 2) {
-        std.debug.print("usage: bench_line_of_sight <map.agmap>\n", .{});
+        std.debug.print("usage: bench_line_of_sight <map.oumap>\n", .{});
         return 2;
     }
     const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, args[1], gpa, .unlimited);

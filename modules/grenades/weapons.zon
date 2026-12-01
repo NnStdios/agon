@@ -9,7 +9,7 @@
         .{
             .name = "grenade",
             .sound = "/assets/dev/swing_knife",
-            .model = "/assets/dev/grenade.agm",
+            .model = "/assets/dev/grenade.oum",
             .stats = .{
                 .slot = 3,
                 .trigger = .single,

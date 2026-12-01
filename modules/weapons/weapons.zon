@@ -9,7 +9,7 @@
             .name = "rifle",
             .sound = "/assets/dev/shot_rifle",
             .flash = "/effects/muzzle_flash.zon",
-            .model = "/assets/dev/view_rifle.agm",
+            .model = "/assets/dev/view_rifle.oum",
             .stats = .{
                 .slot = 0,
                 .trigger = .automatic,
@@ -31,7 +31,7 @@
             .name = "pistol",
             .sound = "/assets/dev/shot_pistol",
             .flash = "/effects/muzzle_flash.zon",
-            .model = "/assets/dev/view_pistol.agm",
+            .model = "/assets/dev/view_pistol.oum",
             .stats = .{
                 .slot = 1,
                 .trigger = .single,
@@ -52,7 +52,7 @@
         .{
             .name = "knife",
             .sound = "/assets/dev/swing_knife",
-            .model = "/assets/dev/view_knife.agm",
+            .model = "/assets/dev/view_knife.oum",
             .stats = .{
                 .slot = 2,
                 .trigger = .automatic,

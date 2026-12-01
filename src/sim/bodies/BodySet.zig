@@ -90,14 +90,14 @@ test "a body file parses, and bad ones are refused" {
     var set: BodySet = .{};
     try set.add(testing.allocator,
         \\.{ .version = 1, .bodies = .{
-        \\    .{ .name = "grenade", .model = "/models/grenade.agm", .stats = .{ .radius_metres = 0.04, .bounce = 0.5 } },
+        \\    .{ .name = "grenade", .model = "/models/grenade.oum", .stats = .{ .radius_metres = 0.04, .bounce = 0.5 } },
         \\    .{ .name = "ball" },
         \\} }
     );
     try testing.expectEqual(2, set.count);
     try testing.expectEqual(1, set.find("ball"));
     try testing.expectEqual(0.04, set.get(0).?.stats.radius_metres);
-    try testing.expectEqualStrings("/models/grenade.agm", BodyDefinition.text(&set.get(0).?.model));
+    try testing.expectEqualStrings("/models/grenade.oum", BodyDefinition.text(&set.get(0).?.model));
     try testing.expectEqualStrings("", BodyDefinition.text(&set.get(1).?.model));
     try testing.expectEqual(null, set.get(2));
 

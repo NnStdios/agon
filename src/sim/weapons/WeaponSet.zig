@@ -95,7 +95,7 @@ test "a weapon file parses, and bad ones are refused" {
     var set: WeaponSet = .{};
     try set.add(testing.allocator,
         \\.{ .version = 1, .weapons = .{
-        \\    .{ .name = "rifle", .sound = "assets/dev/shot", .flash = "/effects/flash.zon", .model = "/models/rifle.agm", .stats = .{ .damage = 33, .trigger = .automatic } },
+        \\    .{ .name = "rifle", .sound = "assets/dev/shot", .flash = "/effects/flash.zon", .model = "/models/rifle.oum", .stats = .{ .damage = 33, .trigger = .automatic } },
         \\    .{ .name = "knife", .stats = .{ .slot = 2, .magazine = 0, .reserve = 0 } },
         \\} }
     );
@@ -104,7 +104,7 @@ test "a weapon file parses, and bad ones are refused" {
     try testing.expectEqual(33, set.get(0).?.stats.damage);
     try testing.expectEqualStrings("assets/dev/shot", WeaponDefinition.text(&set.get(0).?.sound));
     try testing.expectEqualStrings("/effects/flash.zon", WeaponDefinition.text(&set.get(0).?.flash));
-    try testing.expectEqualStrings("/models/rifle.agm", WeaponDefinition.text(&set.get(0).?.model));
+    try testing.expectEqualStrings("/models/rifle.oum", WeaponDefinition.text(&set.get(0).?.model));
     try testing.expectEqualStrings("", WeaponDefinition.text(&set.get(1).?.model));
     try testing.expectEqual(null, set.get(2));
 
