@@ -180,18 +180,16 @@ Dump new ideas here. When one grows, give it its own section above.
 
 ## 13. Ousia: the engine split
 
-**Idea:** Extract the engine into its own project, **Ousia**, and make Agon a game built on it. Today the engine and the game share the name Agon.
+**Where it stands:** the engine is its own project, **Ousia**, and Agon is a game built on it (TODO 14.3). `sim`, `netcode`, `modules`, and `game_server` are still Agon's; `modules` follows once the modding direction is decided (section 7).
 
-**Constraints for current code:** keep the engine/game boundary clean: game content and rules stay in modules, the engine never depends on a first-party module, and nothing in a first-party module uses a private API.
+**Direction from the human (2026-12-01):** Ousia is to be a minimal engine, with physics, Steam Audio, and so on plugged into it: almost like a modding system, but more native and powerful, so the engine is fully modular. Today a game picks layers by name; next would be layers from other packages plugging in the same way as Ousia's own.
+
+**Constraints for current code:** the engine never names a game, its files, or its rules; a game's content and rules stay in modules, and nothing in a first-party module uses a private API.
 
 **Ideas for Ousia:**
 - Multiple timelines, natively, including stacking them. Details to come from the human.
 - An optional Blender add-on for map authors: a dropdown of acoustic materials, a preview of measured wall thickness, one-click export with the right settings. Convenience only: every map stays makeable with plain custom properties and no add-ons.
 - Window layers: a window can ask to sit on a desktop layer, such as the background below other windows (e.g. a music visualizer as a live wallpaper) or an overlay above them, behind the platform interface. Wayland first, through `wlr-layer-shell` (wlroots compositors, KDE, Hyprland, niri, COSMIC; GNOME does not support it, so fall back to a normal window and log it); SDL3 does not expose layer-shell, so the platform module needs its own Wayland surface for it. Then X11 (`_NET_WM_WINDOW_TYPE_DESKTOP`), Windows (parenting behind the desktop icons, an undocumented trick), and macOS (window levels) if it is ever supported. A visualizer also needs system audio capture (loopback), a separate audio-module feature.
-
-**Now in TODO:** Phase 14 makes the layers usable from other projects first, without splitting anything.
-
-**Outline (TODO 14.3):** 1) decide the repository and naming split; 2) move engine code and its docs; 3) Agon depends on Ousia as a package; 4) rename engine-side namespaces, environment variables, and file names.
 
 ---
 

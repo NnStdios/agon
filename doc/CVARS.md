@@ -5,6 +5,9 @@ Run `help` in the console for commands and `cvar_list` for cvars with their
 current values. When you add, rename, or remove one, update this file in the
 same commit.
 
+The engine's own (window, rendering, sound, connections, console) are in
+Ousia's `doc/CVARS.md`; this file holds the game's.
+
 ## Naming scheme
 
 A name should tell a player what it does without looking it up.
@@ -83,16 +86,9 @@ with them, never its own.
 | `sv_slope_degrees_max` | 45.6 | Steepest walkable slope, degrees |
 | `sv_look_pitch_degrees_max` | 89 | Highest look up or down, degrees |
 
-## Engine
-
-| Cvar | Default | Meaning |
-|---|---|---|
-| `sv_tick_rate` | 128 | Simulation ticks per second, 1 to 1000; the dedicated server reads it at start-up |
-| `sv_cheats` | off | Allow cheat cvars to leave their defaults; turning it off puts them back |
-
 ## Dedicated server
 
-Registered by `src/server/main.zig`, `net.net_cvars.registerServer`, and `modules.ServerScripts.registerCvars`. Singleplayer's local server reads the same `sv_modules` and script limits, so the client registers those too.
+Registered by `src/server/main.zig`, `netcode.netcode_cvars.registerServer`, and `modules.ServerScripts.registerCvars`. Singleplayer's local server reads the same `sv_modules` and script limits, so the client registers those too.
 Set them in `server.cfg` (in the game folder or `server_data/`), with
 `AGON_<NAME>` environment variables, or on the console.
 
@@ -100,7 +96,6 @@ Set them in `server.cfg` (in the game folder or `server_data/`), with
 |---|---|---|
 | `sv_port` | 27015 | UDP port the server listens on, over IPv4 and IPv6; read at start-up |
 | `sv_players_max` | 32 | Player slots, 1 to 255; read at start-up. A full server refuses connects |
-| `sv_connect_requests_per_second_max` | 128 | Most connect requests answered per second from everyone; each costs two X25519 operations |
 | `sv_interpolation_delay_min_milliseconds` | 0 | Least delay clients draw other entities with; read at start-up and sent to clients when they connect |
 | `sv_interpolation_delay_max_milliseconds` | 100 | Most delay clients draw other entities with, up to 1000; read at start-up and sent to clients when they connect. Lag compensation holds a shot's claimed delay to it |
 | `sv_lag_compensation_max_milliseconds` | 500 | Furthest back in time a shot is judged, up to 1000 (CS's `sv_maxunlag`); players with a higher ping are compensated only this far. Read at start-up |
@@ -113,33 +108,18 @@ Set them in `server.cfg` (in the game folder or `server_data/`), with
 
 ## Network
 
-Defined in `src/net/net_cvars.zig`. Each side has its own copy; a
-connection keeps the values it started with.
+Defined in `src/netcode/netcode_cvars.zig`, beside those of Ousia's `net`.
 
 | Cvar | Default | Meaning |
 |---|---|---|
-| `net_timeout_seconds` | 10 | Silence from the other side before a connection times out |
-| `net_send_interval_max_milliseconds` | 15 | Longest gap between sent packets; an empty one keeps acks fresh while idle. At most 20, the reliable resend floor |
-| `net_disconnect_copies` | 4 | Copies of a disconnect sent, since any may be lost |
-| `net_connect_request_interval_milliseconds` | 100 | Client: wait between connect requests until the server answers |
-| `net_connect_timeout_seconds` | 5 | Client: longest wait for a server to let this client in |
 | `net_prediction_smoothing_seconds` | 0.1 | Client: time a correction from the server takes to fade out of your own view (the time constant of an exponential fade); 0 shows it at once |
 | `net_prediction_snap_distance` | 2 | Client: corrections farther than this are shown at once instead of faded, m |
 | `net_input_lead_extra_milliseconds` | 16 | Client: time input is sent ahead beyond the round trip and twice its jitter, rounded to whole ticks (2 at 128 Hz); raise it if input arrives late |
 | `net_interpolation_delay_min_milliseconds` | 0 | Client: least delay other players are drawn with, like CS's `ex_interp`; 0 is as low as the network allows. Higher is smoother but shows them later. The server's bounds apply |
 | `net_interpolation_jitter_multiplier` | 2 | Client: multiplies the network jitter the interpolation delay covers; lower shows others sooner but is choppier on a bad network |
 
-Fake network, for testing netcode by hand (cheats: need `sv_cheats 1`).
-Each applies to this side's own outgoing packets, like CS 1.6's
-`net_fakelag` and `net_fakeloss`; set them on both sides for both ways.
-In singleplayer both sides read the same cvars, so they apply both ways.
-
-| Cvar | Default | Meaning |
-|---|---|---|
-| `net_fake_loss` | 0 | Share of outgoing packets dropped (0.05 = 5%) |
-| `net_fake_duplicate` | 0 | Share of outgoing packets sent twice |
-| `net_fake_latency_milliseconds` | 0 | Delay added to every outgoing packet |
-| `net_fake_jitter_milliseconds` | 0 | Most random extra delay per packet; reorders them |
+Ousia's `net_fake_` cvars test a bad network by hand; in singleplayer both sides
+read the same ones, so they apply both ways.
 
 ## Client
 
@@ -149,61 +129,19 @@ In singleplayer both sides read the same cvars, so they apply both ways.
 | `mouse_yaw_degrees_per_count` | 0.022 | Degrees turned per mouse count, before sensitivity |
 | `mouse_pitch_degrees_per_count` | 0.022 | Degrees looked up or down per mouse count, before sensitivity; negative inverts |
 | `mouse_capture` | on | Hide the cursor and turn with raw mouse motion while the console is closed |
-| `window_mode` | 0 | 0 windowed, 1 borderless fullscreen, 2 exclusive fullscreen |
-| `window_width` | 1280 | Windowed width, logical units |
-| `window_height` | 720 | Windowed height, logical units |
-| `content_width` | 0 | Width the game is laid out in, pixels; 0 follows the window |
-| `content_height` | 0 | Height the game is laid out in, pixels; 0 follows the window |
-| `content_scale_mode` | 1 | How content fits the window: 0 stretch, 1 fit with bars, 2 centre 1:1, 3 whole-number scale |
-| `content_scale_resolution` | 0 | 0 draws sharp at window resolution, 1 draws at the content size and scales it |
-| `content_scale_filter` | 1 | Filter for `content_scale_resolution 1`: 0 nearest, 1 linear |
-| `render_vsync` | on | Wait for the display before showing each frame (no tearing); off shows frames at once (mailbox, else immediate) |
-| `render_dynamic_lights_max` | 256 | Most dynamic lights drawn at once (0 to 1024), nearest the camera first |
 | `render_particles_max` | 4096 | Most particles alive at once (0 to 16384); new ones are dropped past it |
 | `render_debug_light` | off | Hang a light just ahead of the camera, for testing dynamic lights |
 | `render_debug_effects` | off | Loop a muzzle flash and an explosion beside the test models, for testing sprites and particles |
 | `hud_stats` | off | Show frame rate, frame time, tick rate, and the player's speed, position, and ground contact in a corner |
 | `hud_frame_profile` | off | Show where each frame's time goes on the CPU and GPU in a corner, and write it to the log twice a second |
-| `audio_volume` | 1 | Volume of everything, 0 to 1 |
-| `audio_volume_effects` | 1 | Volume of sound effects, 0 to 1, before `audio_volume` |
-| `audio_volume_music` | 1 | Volume of music, 0 to 1, before `audio_volume` |
-| `audio_volume_voice` | 1 | Volume of speech, 0 to 1, before `audio_volume` |
-| `audio_volume_ui` | 1 | Volume of menu sounds, 0 to 1, before `audio_volume` |
-| `audio_limiter` | false | Catch peaks before they clip, adding 1 ms of delay; off, a mix past full scale clips |
-| `audio_limiter_ceiling` | 0.97 | Highest level `audio_limiter` lets through, 0 to 1, before `audio_volume` |
-| `audio_ducking_depth` | 0.5 | How far music and effects turn down for louder sounds, 0 (off) to 1 (silent) |
-| `audio_output_mode` | 0 | What you listen on: 0 headphones place sounds all around you, 1 speakers only pan them; changes sounds already playing |
-| `audio_hrtf` | empty | SOFA file shaping sound for your ears, path without extension such as `/assets/hrtf/sadie_h12`; empty for Steam Audio's built-in one |
-| `audio_occlusion` | true | Walls and doors muffle and block sounds behind them |
-| `audio_occlusion_rate_hz` | 60 | How often sounds check what covers them, per second, 15 to 240; higher costs CPU, not the audio thread |
-| `audio_reverb` | true | Rooms ring with the sounds in them, each by its size and materials; needs a map with baked sound |
-| `audio_reverb_volume` | 1 | How loud a room rings, 0 to 1 |
-| `audio_reverb_covered_share` | 0.25 | How much a sound behind a wall still rings your room, 0 to 1 of the same sound in the open, with its highs cut as a wall would |
-| `audio_pathing` | true | Sounds behind walls come round the corners they reach you by, up to two ways at once |
-| `audio_period_frames` | 128 | Frames in each block of audio, 64 to 4096, lower for less delay; applies on restart |
-| `console_log_level` | 1 | Lowest log level the console shows: 0 debug, 1 info, 2 warn, 3 error |
 
 ## Commands
 
 | Command | Meaning |
 |---|---|
-| `help [name]` | List commands, or show one |
-| `cvar_list [prefix]` | List cvars and their values, optionally by prefix |
-| `echo <text>` | Print the arguments |
-| `exec <file>` | Run every line of a file as console input |
-| `bind <key> [command]` | Bind a key to a command, or show its binding |
-| `unbind <key>` | Remove a key's binding |
-| `unbind_all` | Remove every key's binding |
-| `clear` | Empty the console's scrollback |
 | `quit` | Dedicated server: disconnect every player and stop |
 | `connect <address>` | Client: leave the current game and join the server at `127.0.0.1`, `[::1]`, or a host name, each with `:port` if it is not 27015 |
 | `disconnect` | Client: leave the server and return to singleplayer; the same happens if the server closes or never answers |
-| `audio_play <path> [pitch]` | Play a sound once; the path has no extension, so any format serves |
-| `audio_play_music <path>` | Loop a sound on the music volume until `audio_stop` |
-| `audio_play_here <path> [radius]` | Loop a sound at the camera's position until `audio_stop`, to walk around it; `radius` is how many metres from it the sound starts to centre in the head, default 0.5, 0 for never |
-| `audio_play_orbit <path> [vertical]` | Loop a sound circling the camera until `audio_stop`, to hear it placed: around you, or with `vertical` ahead, above, behind, and below |
-| `audio_stop` | Stop every sound playing |
-| `audio_stats` | Log block size, voices heard and silent, mix cost, slowest block, late blocks, and what occlusion, paths, and the room cost per run since the last call |
 | `+move_forward` `+move_back` | Move forward or back while held |
 | `+move_left` `+move_right` | Strafe while held |
 | `+attack` `+reload` | Fire while held; reload |

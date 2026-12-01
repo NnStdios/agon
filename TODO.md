@@ -988,6 +988,7 @@ So another game, such as a 2D one, can be made on the engine. The layers `core`,
 - [ ] **14.4 2D example**
   - Files: `examples/` in Ousia.
   - Do: a tiny 2D game with sprites, text, sound, and input. Add what 2D lacks (camera, atlases, sprite rotation, tilemaps) as the example needs it.
+  - Do: split what `assetc` is built from by what it converts, so a game with only textures and sounds does not fetch Steam Audio, tinybvh, and xatlas.
   - Do: let a game draw with shaders of its own, which `ContentTools.addShaders` compiles but the renderer cannot use yet.
   - Done when: the human can start a 2D project by copying it.
 

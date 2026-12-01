@@ -9,6 +9,7 @@ Humans: edit the "Project settings" section freely; the rest is the stable ruleb
 
 - **Project name:** Agon (the game and prose name). Repo, binaries, namespaces, and file names use lowercase `agon`; environment variables use `AGON_`.
 - **Language / version:** Zig 0.17 (release). Pin the exact version in `build.zig.zon` once known.
+- **Engine:** Ousia, a project of its own pinned in `build.zig.zon`; its source is in `zig-pkg/ousia-*/`, or in `../ousia` when working on both (`doc/ARCHITECTURE.md`, "Working on Ousia"). It has its own `AGENTS.md`.
 - **Docs location:** dependency docs live in the dependencies themselves, as doc comments in the Zig bindings. Look there first: the fetched packages are in `zig-pkg/` (one directory per package; the binding's `src/` holds the commented API, and its tests show usage), then the wrapped library's own headers and `docs/` in its source package. `doc/` at the repo root is the exception: project docs, plus the Zig language reference split into one file per chapter in `doc/generated/zig/`. All of these can be large: follow "Reading documentation and large files" below.
 - **Zig std source:** found via `zig env` (the `.std_dir` field). Do not hard-code the path.
 - **Primary dev platform:** Linux, Wayland. Windows second. No macOS yet.
@@ -18,8 +19,8 @@ Humans: edit the "Project settings" section freely; the rest is the stable ruleb
 
 ## What this project is
 
-A from-scratch, minimal game engine and game in the spirit of Counter-Strike 1.6, written in Zig.
-Goals: instant startup, snappy feel, a clean native engine, and all game content as modules.
+A game in the spirit of Counter-Strike 1.6, written in Zig on Ousia, its own minimal engine.
+Goals: instant startup, snappy feel, and all game content as modules.
 Read `doc/ARCHITECTURE.md` before touching anything structural. Read `TODO.md` to find your task.
 `ROADMAP.md` holds future ideas. Do **not** implement roadmap items unless the human asks.
 
@@ -33,7 +34,7 @@ Read `doc/ARCHITECTURE.md` before touching anything structural. Read `TODO.md` t
 6. **Do not ask the human about things you can verify yourself** (APIs, compile errors, test failures). Ask about design choices, dependencies, and anything marked `ASK` in the TODO.
 7. **Do not invent features.** Implement what the step says. If you notice something worth doing, add a short note under "Notes for the human" in your final report, not in code.
 8. **Plan first for big steps.** If a step is marked `PLAN FIRST` in `TODO.md`, or you find it will touch more than about five files, post a short plan (files to create or change, key types, order of work) and wait for the human's go-ahead before writing code.
-9. **Small follow-ups go into `TODO.md`, not the report.** When your work leaves a small concrete task for later (debug logging to remove, a stopgap to replace, a cleanup a later step makes possible), add it as one line to the `Do:` of the future step where it belongs, so the agent doing that step does it then. Write it as a plain task; do not label it temporary. Report only what needs the human: questions, design concerns, and bugs or missing bindings in dependencies (verify those fully before reporting, and add each as an unticked item under its project in `UPSTREAM.md`).
+9. **Small follow-ups go into `TODO.md`, not the report.** When your work leaves a small concrete task for later (debug logging to remove, a stopgap to replace, a cleanup a later step makes possible), add it as one line to the `Do:` of the future step where it belongs, so the agent doing that step does it then. Write it as a plain task; do not label it temporary. Report only what needs the human: questions, design concerns, and bugs or missing bindings in dependencies (verify those fully before reporting, and add each as an unticked item under its project in `UPSTREAM.md`, Ousia's for the engine's dependencies).
 10. **Plain ASCII only.** Code, comments, docs, commit messages, and `TODO.md` use plain ASCII characters: `-` (never an em or en dash, or a Unicode minus), `*` (never a multiplication sign), `->`, `<=`, `>=`, `+/-`, `^2`, `deg`, `pi`. Write non-ASCII test data with `\u{...}` escapes. The only exceptions are the human's own text that is non-ASCII on purpose (the Greek in `README.md` and `src/ui/TestScreen.zig`). Before committing, check with `git diff --cached | grep -P '[^\x00-\x7F]'`.
 
 ## Reading documentation and large files
@@ -133,8 +134,8 @@ These are cheap now and expensive later.
 - **Serializable, pointer-free state.** Simulation state and events must be plain data, indexed by tick, with no pointers or allocator-owned references inside replicated components. This is required for networking and for future replays (see `ROADMAP.md`, section Replays). Do not build replays now; just do not make them impossible.
 - **Versioned formats.** Every on-disk or on-wire format (config, module manifest, map, packs, network protocol, future replays) carries a version number from its first commit.
 - **Everything tunable is a parameter.** Movement, weapons, and rules are driven by parameter structs with documented defaults, overridable by server config and modules. Defaults aim to *feel roughly like Counter-Strike 1.6*: snappy and responsive, not heavy. Do not hard-code behaviour that a server operator might want to change.
-- **Engine vs modules.** The native engine (ECS, movement, collision queries, netcode, rendering, module system) is Zig. Game content and rules (weapons, grenades, game modes, HUD, AI behaviour) are modules, which load through the module system. Nothing in a first-party module may use a private API that community modules cannot use.
-- **Everything is a swappable module.** The engine will be split off as its own project (Ousia), so every subsystem must be replaceable on its own: platform, renderer and each of its passes, lighting (baked and dynamic), physics, audio, networking, script runtimes, and each `assetc` stage (importers, texture codec, lightmap baker). Each sits behind a small interface owned by the engine, with plain data crossing it, and nothing else depends on how one is implemented. Do not spread SDL, Vulkan, Box3D, miniaudio, or any other library's types through the codebase; keep them inside their wrapper modules. A file format a stage writes must also be producible by other tools (e.g. a lightmap baked elsewhere), so no stage is mandatory.
+- **Engine vs modules.** The native game (movement, netcode, module system) and the engine under it are Zig. Game content and rules (weapons, grenades, game modes, HUD, AI behaviour) are modules, which load through the module system. Nothing in a first-party module may use a private API that community modules cannot use.
+- **Everything is a swappable module.** Ousia is to be a minimal engine that everything plugs into, so every subsystem, there and here, must be replaceable on its own: platform, renderer and each of its passes, lighting (baked and dynamic), physics, audio, networking, script runtimes, and each `assetc` stage (importers, texture codec, lightmap baker). Each sits behind a small interface owned by the engine, with plain data crossing it, and nothing else depends on how one is implemented. Do not spread SDL, Vulkan, Box3D, miniaudio, or any other library's types through the codebase; keep them inside their wrapper modules. A file format a stage writes must also be producible by other tools (e.g. a lightmap baked elsewhere), so no stage is mandatory.
 - **Instant startup.** Show the window early, load lazily, no runtime shader compilation, persist caches, push slow work (fonts, mod scanning, audio) onto background threads.
 
 ## Workflow for each step
@@ -166,7 +167,7 @@ When a file degrades mid-session - fragmented edits, stale compiler errors, read
 | `TODO.md` | Step-by-step path to a working game. Your task list. |
 | `ROADMAP.md` | Future ideas, split into independent sections. Not current work. |
 | `doc/ARCHITECTURE.md` | Module layout, layering rules, key decisions. |
-| `doc/CVARS.md` | Every cvar and command with its default, and the naming scheme. |
+| `doc/CVARS.md` | The game's cvars and commands with their defaults, and the naming scheme. The engine's are in Ousia's. |
 | `doc/ZIG_NOTES.md` | Zig 0.17 gotchas. Read before coding, append when you learn something. |
-| `UPSTREAM.md` | Bugs found in dependencies, to report to their projects. |
+| `UPSTREAM.md` | Bugs found in Agon's own dependencies. The engine's are in Ousia's. |
 | `CONTRIBUTING.md` | How human contributors and their agents work on this repo. |
