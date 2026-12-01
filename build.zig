@@ -27,7 +27,7 @@ const client_engine_layers = [_][]const u8{ "platform", "renderer", "ui", "app",
 
 /// Every source model, converted by `assetc` at build time and installed
 /// under `ContentTools.data_dir` at the same path with the packed extension.
-const model_sources = [_][]const u8{ "assets/dev/test_model.glb", "assets/dev/test_crate.glb", "assets/dev/test_character.glb", "assets/dev/view_rifle.glb", "assets/dev/view_pistol.glb", "assets/dev/view_knife.glb", "assets/dev/grenade.glb" };
+const model_sources = [_][]const u8{ "assets/dev/test_model.glb", "assets/dev/test_crate.glb", "assets/dev/test_character.glb", "assets/dev/view_rifle.glb", "assets/dev/view_pistol.glb", "assets/dev/view_knife.glb", "assets/dev/grenade.glb", "assets/dev/openpbr_spheres.glb" };
 
 /// Every source map, converted and installed like `model_sources`
 /// (`maps/test_level.glb` -> `data/maps/test_level.oumap`), with the
