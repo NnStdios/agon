@@ -70,7 +70,7 @@ Exact names may change; the layering may not.
 ## Working on Ousia
 
 - `zig build --fork=../ousia` builds Agon on a local checkout of Ousia, uncommitted changes included; it works with every step (`test`, `run`, `bench`) and leaves the pin as it is.
-- Once the engine change is pushed, move the pin: `zig fetch --save=ousia git+https://git.nnstdios.com/nnra6864/ousia`. Never commit game code that needs an engine change the pin does not have.
+- Once the engine change is pushed, move the pin: `zig fetch --save=ousia git+https://www.github.com/nnstdios/ousia`. Never commit game code that needs an engine change the pin does not have.
 - Engine code goes in Ousia only if another kind of game could use it, and never names Agon, its files, or its rules. What no other game would want stays here.
 
 ## Simulation and time

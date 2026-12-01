@@ -885,7 +885,7 @@ What makes trying gameplay ideas quick. After this, engine work for gameplay hap
 
 Each technique is a cvar and costs nothing when off; competitive play must stay at 1000+ fps, so measure each with `hud_frame_profile`. An effect that could hide or reveal players is off by default.
 
-- [ ] **12.1 Frame passes**
+- [x] **12.1 Frame passes**
   - Files (Ousia): `src/renderer/Frame.zig`, `src/renderer/frame_plan.zig`, `src/renderer/passes.zig`, `src/renderer/vulkan/`, `shaders/ousia_fullscreen.slang`, `examples/passes/`; Agon: `src/client/StatsOverlay.zig`.
   - Do: a frame is a list of passes written in plain code and run in order: scenes, 2D quads, full-screen shaders, and copies, each into a target the caller holds and can read later, depth included. The renderer works out barriers, skips what nothing reads, joins neighbouring passes, reuses images, and times each pass by its label. Passes built in (`passes.zig`) use only this interface, so a game can copy and change them, and UI stays out of any effect by being drawn after it. A game that records nothing gets the standard frame. Not here: compute passes (13.1), a scene's normals as a target (12.9), and targets kept from one frame to the next.
   - Done when: the standard frame records what it does today and is no slower; `examples/passes` shows a game's own effect, depth read by a shader, a half-size target, a mask of chosen objects, a second view, a snapshot, and UI left out of it all, with no validation messages; the planner is tested.
