@@ -13,6 +13,7 @@ const steam_audio = @import("steam_audio");
 const app_layer = @import("app");
 const AppAudio = @import("app_audio").AppAudio;
 const Camera = @import("Camera.zig");
+const LoadingScreen = @import("LoadingScreen.zig");
 const LocalServer = @import("LocalServer.zig");
 const ModuleLoader = @import("ModuleLoader.zig");
 const PlayerInput = @import("PlayerInput.zig");
@@ -164,6 +165,11 @@ pub fn main(init: std.process.Init) u8 {
     };
     defer debug_effects.deinit(gfx);
     app.start() catch return 1;
+    const loaded = LoadingScreen.run(&app) catch |err| {
+        core.log.err(.client, "showing the loading screen failed: {t}", .{err});
+        return 1;
+    };
+    if (!loaded) return 0;
 
     var module_folders: std.ArrayList(modules.ServerScripts.Folder) = .empty;
     defer module_folders.deinit(gpa);
