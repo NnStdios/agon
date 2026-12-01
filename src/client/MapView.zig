@@ -58,7 +58,7 @@ pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, 
         .lights = lights,
         .probes = probes,
     };
-    try view.materials.init(gpa, io, vfs, sim.Map.folder, map.strings, map.materials, paths.paths.items);
+    try view.materials.init(gpa, io, vfs, sim.Map.folder, .of(map), paths.paths.items);
     errdefer view.materials.deinit(gfx);
     view.surfaces = try buildSurfaces(gpa, map, view.materials.materials);
 }

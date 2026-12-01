@@ -63,7 +63,7 @@ pub fn load(gpa: std.mem.Allocator, io: std.Io, gfx: *renderer.Renderer, vfs: *c
     const storage = arena.allocator();
     const materials = try gpa.create(MaterialTextures);
     errdefer gpa.destroy(materials);
-    try materials.init(gpa, io, vfs, std.fs.path.dirname(path) orelse "", model.strings, model.materials, &.{});
+    try materials.init(gpa, io, vfs, std.fs.path.dirname(path) orelse "", .of(model), &.{});
     errdefer materials.deinit(gfx);
     var joint_max: u32 = 0;
     for (model.skins) |skin| joint_max = @max(joint_max, skin.joint_count);

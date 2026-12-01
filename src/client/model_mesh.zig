@@ -137,7 +137,7 @@ test "static meshes land where their node tree puts them, skinned ones bake apar
         .indices = &.{ 0, 1, 2 },
         .primitives = &.{.{ .first_vertex = 0, .vertex_count = 3, .first_index = 0, .index_count = 3, .material = 0 }},
         .meshes = &.{.{ .first_primitive = 0, .primitive_count = 1 }},
-        .materials = &.{.{ .base_color = .{ 1, 0, 0, 1 } }},
+        .materials = &.{.{ .base_color = .{ .value = .{ 1, 0, 0 } } }},
         .nodes = &.{
             .{ .translation = .{ .x = 1, .y = 0, .z = 0 } },
             .{ .parent = 0, .translation = .{ .x = 0, .y = 2, .z = 0 }, .mesh = 0 },
