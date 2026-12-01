@@ -26,8 +26,10 @@ const layers = [_]LayerSpec{
     .{ .name = "platform", .below = &.{"core"}, .shared = false, .public = true },
     .{ .name = "renderer", .below = &.{ "core", "platform" }, .shared = false, .public = true },
     .{ .name = "ui", .below = &.{ "core", "renderer" }, .shared = false, .public = true },
+    .{ .name = "app", .below = &.{ "core", "platform", "renderer", "ui" }, .shared = false, .public = true },
     .{ .name = "audio", .below = &.{"core"}, .shared = false, .public = true },
     .{ .name = "steam_audio", .below = &.{ "core", "audio" }, .shared = false, .public = true },
+    .{ .name = "app_audio", .below = &.{ "core", "platform", "audio", "app" }, .shared = false, .public = true },
 };
 
 /// The renderer's shaders, compiled to SPIR-V at build time; each reaches it

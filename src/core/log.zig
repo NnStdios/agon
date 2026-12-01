@@ -23,6 +23,7 @@ pub const Scope = enum {
     render,
     ui,
     audio,
+    app,
     client,
     server,
 };

@@ -59,6 +59,16 @@ pub fn get(reg: *const CvarRegistry, name: []const u8) ?*const Cvar {
     return reg.cvars.get(name);
 }
 
+/// The value of a boolean cvar, which must be registered.
+pub fn boolean(reg: *const CvarRegistry, name: []const u8) bool {
+    return reg.get(name).?.value.boolean;
+}
+
+/// The value of an integer cvar, which must be registered.
+pub fn integer(reg: *const CvarRegistry, name: []const u8) i64 {
+    return reg.get(name).?.value.integer;
+}
+
 fn getMutable(reg: *CvarRegistry, name: []const u8) ?*Cvar {
     return reg.cvars.get(name);
 }

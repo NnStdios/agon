@@ -107,7 +107,7 @@ fn cmdRelease(_: *CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _: *
 
 const testing = std.testing;
 const platform = @import("platform");
-const Bindings = @import("Bindings.zig");
+const Bindings = @import("app").Bindings;
 const Key = platform.InputEvent.Key;
 
 const TestSetup = struct {
