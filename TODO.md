@@ -885,10 +885,16 @@ What makes trying gameplay ideas quick. After this, engine work for gameplay hap
 
 Each technique is a cvar and costs nothing when off; competitive play must stay at 1000+ fps, so measure each with `hud_frame_profile`. An effect that could hide or reveal players is off by default.
 
-- [ ] **12.1 HDR scene, tone mapping, and bloom** `PLAN FIRST`
-  - Files: `src/renderer/vulkan/`, `shaders/`.
-  - Do: draw the scene to a floating-point target, then tone map it into the swapchain; today it is drawn straight to the swapchain. Optional bloom. The 2D pass stays after it, unchanged. Most steps below need this.
-  - Done when: bright surfaces no longer clip, the UI looks the same as before, and the frame cost is reported.
+- [ ] **12.1 Frame passes**
+  - Files (Ousia): `src/renderer/Frame.zig`, `src/renderer/frame_plan.zig`, `src/renderer/passes.zig`, `src/renderer/vulkan/`, `shaders/ousia_fullscreen.slang`, `examples/passes/`; Agon: `src/client/StatsOverlay.zig`.
+  - Do: a frame is a list of passes written in plain code and run in order: scenes, 2D quads, full-screen shaders, and copies, each into a target the caller holds and can read later, depth included. The renderer works out barriers, skips what nothing reads, joins neighbouring passes, reuses images, and times each pass by its label. Passes built in (`passes.zig`) use only this interface, so a game can copy and change them, and UI stays out of any effect by being drawn after it. A game that records nothing gets the standard frame. Not here: compute passes (13.1), a scene's normals as a target (12.9), and targets kept from one frame to the next.
+  - Done when: the standard frame records what it does today and is no slower; `examples/passes` shows a game's own effect, depth read by a shader, a half-size target, a mask of chosen objects, a second view, a snapshot, and UI left out of it all, with no validation messages; the planner is tested.
+
+- [ ] **12.1b HDR scene, tone mapping, and bloom**
+  - Files (Ousia): `src/renderer/passes.zig`, `shaders/`, `src/app/video_cvars.zig`; Agon: `src/client/menu/settings_tabs.zig`.
+  - Needs: 12.1.
+  - Do: `render_tone_mapping` (on) draws the scene to a floating-point target and tone maps it with Khronos PBR Neutral's shoulder without its dark end, so colours under 0.8 stay as they are; `render_bloom` (off) and `render_bloom_strength` add a glow from light over 1. Both are ordinary passes. Menu dimming is applied after the curve. Measure `B10G11R11` against `R16G16B16A16_SFLOAT`.
+  - Done when: bright surfaces no longer clip, the UI looks the same as before, off costs nothing, and the frame cost of each is reported; if tone mapping costs over about 0.1 ms, ask before it is on by default.
 
 - [ ] **12.2 OpenPBR: import and material format** `PLAN FIRST`
   - Files: `tools/assetc/`, `src/core/material_format.zig`, `doc/MODELS.md`.
