@@ -102,8 +102,10 @@ pub fn declareProfile(layout: *Ui, profile: *const FrameProfile) void {
     w.box(panel)({
         row(layout, "Frame", layout.print("{d:.3} ms", .{profile.frame_ms}));
         for (std.enums.values(FrameProfile.Zone)) |zone| {
-            if (zone.kind() == .gpu and !profile.hasGpuTimes()) continue;
             row(layout, zoneName(zone), layout.print("{d:.3} ms", .{profile.zone_ms.get(zone)}));
+        }
+        for (profile.gpuPasses()) |pass| {
+            row(layout, layout.print("GPU {s} {s}", .{ pass.label, pass.part }), layout.print("{d:.3} ms", .{pass.ms}));
         }
         row(layout, "Other", layout.print("{d:.3} ms", .{profile.other_ms}));
     });
@@ -111,10 +113,14 @@ pub fn declareProfile(layout: *Ui, profile: *const FrameProfile) void {
 
 /// Writes `profile`'s averages to the log as one line, so runs can be compared.
 pub fn logProfile(profile: *const FrameProfile) void {
-    var line_buffer: [1024]u8 = undefined;
+    var line_buffer: [4096]u8 = undefined;
     var line: std.Io.Writer = .fixed(&line_buffer);
     for (std.enums.values(FrameProfile.Zone)) |zone| {
         line.print(" {t}={d:.3}", .{ zone, profile.zone_ms.get(zone) }) catch break;
+    }
+    for (profile.gpuPasses()) |pass| {
+        const separator = if (pass.part.len == 0) "" else "_";
+        line.print(" gpu_{s}{s}{s}={d:.3}", .{ pass.label, separator, pass.part, pass.ms }) catch break;
     }
     core.log.info(.client, "frame profile, ms: frame={d:.3} other={d:.3}{s}", .{ profile.frame_ms, profile.other_ms, line.buffered() });
 }
@@ -139,13 +145,6 @@ fn zoneName(zone: FrameProfile.Zone) []const u8 {
         .draw_present => "Present",
         .text_measure => "UI text measuring",
         .text_shape => "UI text shaping",
-        .gpu_upload => "GPU uploads",
-        .gpu_world => "GPU world",
-        .gpu_mesh => "GPU meshes",
-        .gpu_skinned => "GPU skinned",
-        .gpu_sprites => "GPU sprites",
-        .gpu_quads => "GPU 2D",
-        .gpu_blit => "GPU blit",
     };
 }
 
