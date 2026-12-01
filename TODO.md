@@ -913,17 +913,18 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: apply a UV transform (Blender's Mapping node, glTF's `KHR_texture_transform`; ignored today) to the mesh's UVs; a material whose images need different ones is an error. Store each image's wrap modes.
   - Done when: import tests for each input, as a value and as an image; corrupt and truncated files are refused; today's materials look the same, compared in screenshots.
 
-- [ ] **12.2a Blender add-on: OpenPBR in glTF exports** `PLAN FIRST`
+- [x] **12.2a Blender add-on: OpenPBR in glTF exports** `PLAN FIRST`
   - Files (Ousia): `tools/blender/ousia/`, `doc/MODELS.md`; Agon: `assets/dev/`.
   - Needs: 12.2, and Blender 5.4.
   - Do: an optional add-on that hooks Blender's glTF exporter, so a normal export holds each OpenPBR BSDF's MaterialX and its images in the one GLB. It reads the nodes itself (`InlineShaderNodes` works out groups, reroutes, and constant math) and refuses by name what `assetc` cannot read, all problems at once; Principled materials stay glTF's. Clip images, Color Attribute nodes, and UV maps but the first are refused. A dev asset of material spheres that 12.3 compares with Cycles (`assets/dev/openpbr_spheres.py`).
-  - Do: on the 5.4 release, run `tools/blender/test_ousia.py`.
-  - Done when: every input of an OpenPBR BSDF node, as a value and as an image, reaches the packed material; checked again on the 5.4 release if made on an alpha.
+  - Done when: every input of an OpenPBR BSDF node, as a value and as an image, reaches the packed material.
 
-- [ ] **12.2b Blender add-on: baking** `PLAN FIRST`
+- [ ] **12.2b Blender add-on: baking** `PLAN FIRST` (plan agreed 2026-12-01)
   - Files (Ousia): `tools/blender/ousia/`, `doc/MODELS.md`, `doc/MAPS.md`.
   - Needs: 12.2a.
   - Do: bake with Cycles, on export, only the inputs the add-on refuses, keeping results for unchanged materials. A panel sets each material's resolution and mode: Auto (a bake per object on models; on maps, stop and ask for one of the others), Tile (one repeating square, checked for seams), Unique (a bake per object), Off. What depends on the camera, time, or (for Tile) the object's position is refused, naming the node.
+  - Do: bake in the exporter's `pre_export_hook`, in a scene of its own which the window shows while unwrapping; swap meshes and materials for the export and put them back even when it fails. Unique gives the material's faces new UVs in the exported copy's first UV map (from a UV map named `Bake` if there is one), rebaking its other images to match, and refuses tangents. Tile has a Blend Seams checkbox, off by default, that cross-fades the edges. Results are kept in the add-on's user folder, never in the `.blend`. Values above 1 are an image times a constant, which `assetc` must learn to read.
+  - Do: on the Blender 5.4 release, run `tools/blender/test_ousia.py`.
   - Done when: a procedural material exports with no manual work and looks as it does in Cycles; a second export bakes nothing.
 
 - [ ] **12.3 OpenPBR: base, specular, and metal**
