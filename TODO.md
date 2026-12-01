@@ -916,7 +916,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
 - [ ] **12.2a Blender add-on: OpenPBR in glTF exports** `PLAN FIRST`
   - Files (Ousia): `tools/blender/ousia/`, `doc/MODELS.md`; Agon: `assets/dev/`.
   - Needs: 12.2, and Blender 5.4.
-  - Do: an optional add-on that hooks Blender's glTF exporter, so a normal export holds each material's MaterialX (from Blender's own USD exporter) and its images in the one GLB. The node exports tangent nodes too, which the reader must take. A dev asset of material spheres that 12.3 compares with Cycles.
+  - Do: an optional add-on that hooks Blender's glTF exporter, so a normal export holds each material's MaterialX (from Blender's own USD exporter) and its images in the one GLB. The node exports tangent nodes too, which the reader must take. Blender's USD exporter turns a Mapping node the same way in Point as in Texture mode, though they are opposites; MaterialX's shaders turn clockwise, so Point is the wrong one: negate it, checked against Cycles. A Vector Rotate node's axis comes out with its Z negated and its centre as an add of 0, which the reader refuses: tidy both. Clip images, Color Attribute nodes, and UV maps but the first are refused too. A dev asset of material spheres that 12.3 compares with Cycles.
   - Done when: every input of an OpenPBR BSDF node, as a value and as an image, reaches the packed material; checked again on the 5.4 release if made on an alpha.
 
 - [ ] **12.2b Blender add-on: baking** `PLAN FIRST`
@@ -927,7 +927,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
 
 - [ ] **12.3 OpenPBR: base, specular, and metal**
   - Files: `shaders/scene.slang`.
-  - Do: OpenPBR's diffuse, dielectric specular, and metal models with energy conservation and anisotropy, compared with Cycles renders of the same OpenPBR nodes (EEVEE lacks parts of it). Draw the wrap modes 12.2 stores. Load only the images the shader reads.
+  - Do: OpenPBR's diffuse, dielectric specular, and metal models with energy conservation and anisotropy, compared with Cycles renders of the same OpenPBR nodes (EEVEE lacks parts of it). Draw the wrap modes 12.2 stores. Read every value from its own texture and channel: 12.2 draws metalness only when it shares roughness's texture, in glTF's channels. Load only the images the shader reads.
   - Done when: a test scene of material spheres is close to Cycles, differences listed.
 
 - [ ] **12.3a Surface shaders** `PLAN FIRST`
