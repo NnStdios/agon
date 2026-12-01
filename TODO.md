@@ -967,7 +967,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles are CP
 
 So another game, such as a 2D one, can be made on the engine. The layers `core`, `platform`, `renderer`, `ui`, and `audio` do not depend on game code already, so this starts inside this repository; splitting it is the last step.
 
-- [ ] **14.1 Engine layers as a Zig package** `PLAN FIRST`
+- [x] **14.1 Engine layers as a Zig package** `PLAN FIRST`
   - Files: `build.zig`.
   - Do: expose the layers so another project can depend on this one and import only those it wants, linking only their libraries. Let that project use `assetc` and the shader build from its own `build.zig`. Move whatever of a layer is wired to Agon's own files (fonts, shaders, test assets) so it works from outside.
   - Done when: a separate folder depends on this one by path, opens a window, and draws, without linking physics, Lua, or networking.
@@ -980,10 +980,13 @@ So another game, such as a 2D one, can be made on the engine. The layers `core`,
 - [ ] **14.3 2D example**
   - Files: `examples/`.
   - Do: a tiny 2D game with sprites, text, sound, and input. Add what 2D lacks (camera, atlases, sprite rotation, tilemaps) as the example needs it.
+  - Do: let a game draw with shaders of its own, which `ContentTools.addShaders` compiles but the renderer cannot use yet.
   - Done when: the human can start a 2D project by copying it.
 
 - [ ] **14.4 Split the repository** `ASK`
   - Do: once 14.1 to 14.3 have settled, see `ROADMAP.md` section 13. The human does all repository work.
+  - Do: make dependencies lazy, so a game fetches only those of the layers it uses; today it fetches all of them.
+  - Do: rename the engine's remaining `agon` names: the Vulkan engine name in `Instance.zig`, the C shim symbols, and the package.
   - Done when: Agon builds on Ousia as a package.
 
 ---

@@ -86,6 +86,8 @@ tools/
   assetc/      offline asset compiler (JPEG XL -> KTX2, glTF -> packed formats)
   shaderc/     build-time Slang -> SPIR-V compiler (zslang)
   bench/       benchmarks (`zig build bench -Doptimize=ReleaseFast`)
+  ContentTools.zig  build-time helpers that run the tools over a project's content
+examples/      separate projects that depend on this one
 shaders/       Slang shader sources
 maps/          map sources: Blender `.blend` files and their exported `.glb` (doc/MAPS.md)
 modules/       first-party game modules (same format community modules use)
@@ -93,6 +95,14 @@ doc/
 ```
 
 Exact names may change; the layering may not.
+
+## Using the engine from another project
+
+- The `public` layers in `build.zig` (`core`, `physics`, `platform`, `renderer`, `ui`, `audio`) are package modules: a project depends on this one under any name it likes (use `ousia`, the engine's name after the split) and imports `engine.module("renderer")`. Only imported layers and what is below them are compiled and linked. They must never name Agon, its files, or game rules: the game passes its own save folder, window title, and environment prefix.
+- `contentTools` in `build.zig` gives such a project a `ContentTools` (`tools/ContentTools.zig`) for its own models, maps, textures, sounds, HRTFs, and shaders; Agon builds its content through the same one. Paths in it are relative to the project, and output goes to `data/`, where `core.built_data` looks.
+- Test assets are attached to the layers only when this is the root project, so importing a layer never builds `assetc`. `examples/window` is the smallest such project; build it from its own folder after changing any of this.
+- A project that pins the engine by git URL can build on a local checkout, uncommitted changes included, with `zig build --fork=<path to it>`; the pin stays as it is.
+- Known limits: every dependency is fetched (not built or linked) even when its layer is unused; and compiled shaders cannot be drawn with yet, as the renderer has no public way to add a pass.
 
 ## World conventions
 
@@ -225,7 +235,7 @@ Lua 5.5 (built from source through the `zlua` binding) is the first implementati
 - 3D: meshes are renderer-owned handles uploaded once to device-local memory. Shaders read vertices and per-frame constants through buffer device addresses (vertex pulling, no vertex input state), so a draw is push constants plus an index buffer; this is the base for GPU-driven drawing later. Depth is 32-bit float with reverse Z and an infinite far plane (`Mat4.perspective`): clear to 0, nearer is greater. The draw list carries the camera's view and field of view; the renderer adds the projection for the content's aspect.
 - The content resolution is independent of the window: the game renders at its own resolution and the renderer places the result by scale mode (native, stretch, fit with black bars, centered). Never through display mode changes or driver scaling, so it works the same in every window mode and on every OS.
 - Game code submits scenes and draw lists, never Vulkan objects. The backend is replaceable by rewriting one module.
-- Shaders are written in Slang and compiled to SPIR-V at build time by `tools/shaderc` (listed in `shader_names` in `build.zig`, embedded in the binary). A pipeline cache is persisted to the user data folder.
+- Shaders are written in Slang and compiled to SPIR-V at build time by `tools/shaderc` (listed in `shader_sources` in `build.zig`, embedded in the binary). A pipeline cache is persisted to the user data folder.
 - Validation layers (including sync validation) are on in debug builds.
 - 2D is one instance per quad. A backdrop (`DrawList.Backdrop`) is a step in the 2D order, not a quad: blending across the window was the biggest cost of a menu, so a dim is applied as what lies under it is drawn, and effects that read the frame get their own pass there.
 
