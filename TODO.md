@@ -903,7 +903,7 @@ Each technique is a cvar and costs nothing when off; competitive play must stay 
 
 OpenPBR (v1.1) is the engine's material; every source format is converted into it. Found with Blender 5.4 alpha (2026-12-01): its glTF exporter writes nothing of an OpenPBR BSDF node, and glTF has no OpenPBR extension; its USD exporter (`generate_materialx_network`) writes the node whole, images included, as a MaterialX `open_pbr_surface` graph, and Principled materials too, but only one of a model's animations and no tangents. So shapes stay glTF and materials are MaterialX inside the GLB. MaterialX's definition of the node, with every input's default and range, comes with Blender (`MaterialX/libraries/bxdf/open_pbr_surface.mtlx`).
 
-- [ ] **12.2 OpenPBR: material format and import** `PLAN FIRST` (plan agreed 2026-12-01)
+- [x] **12.2 OpenPBR: material format and import** `PLAN FIRST` (plan agreed 2026-12-01)
   - Files (Ousia): `src/core/material_format.zig`, `model_format.zig`, `map_format.zig`; `tools/assetc/materialx.zig`, `gltf_material.zig`, `material_textures.zig`, `gltf_import.zig`, `map_import.zig`; `doc/MODELS.md`, `doc/MAPS.md`. Agon: `src/client/MaterialTextures.zig`.
   - Do: first a throwaway prototype of 12.2a, to prove a node's MaterialX and images fit in a GLB through the exporter's `gather_material_hook`; if not, stop and ask.
   - Do: packed materials hold OpenPBR's inputs under its names, units, and defaults, each number and colour with an optional image. Base, specular, and emission are always there; coat, fuzz, thin film, transmission, and subsurface are sections a material only has when it uses them.
