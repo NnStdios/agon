@@ -115,6 +115,9 @@ const video = [_]Item{
     .{ .cvar = "render_vsync" },
     .{ .cvar = "render_dynamic_lights_max" },
     .{ .cvar = "render_particles_max" },
+    .{ .cvar = "render_tone_mapping" },
+    .{ .cvar = "render_bloom" },
+    .{ .cvar = "render_bloom_strength" },
     .{ .cvar = "render_warm_up" },
 };
 
