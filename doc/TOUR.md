@@ -10,7 +10,7 @@ Agon is split into layers, and `build.zig` enforces who may import whom:
 
 - `core` - pure logic, no OS, no GPU, no audio. Everything else may use it.
 - `physics`, `sim`, `net`, `modules` - shared game logic (placeholder roots only).
-- `platform`, `renderer`, `ui`, `audio` - client-only; the dedicated server
+- `platform`, `renderer`, `ui`, `audio`, `steam_audio`, `app`, `app_audio` - client-only; the dedicated server
   must fail to build if it ever references them (`src/server/main.zig` has a
   `comptime` block that force-imports the shared layers, proving the server
   links none of the client-only ones).
@@ -255,7 +255,7 @@ tick-loop design (the registries are not thread-safe).
   `ui.TextMeasure`; `ui.clay_render` turns its commands into quads
   (rectangles, borders, text, images, clipping, rounded corners curved by
   `Theme.corner_power`). Colours given to Clay are linear 0..1 like
-  `DrawList`'s, and a text `font_id` is a `FontSet.FaceId`. The client's
+  `DrawList`'s, and a text `font_id` is a `FontSet.FaceId`. The app layer's
   `UiInput` maps the cursor into content pixels (null over bars or in
   relative mouse mode) and gathers mouse1, wheel, typed text, and editing
   keys into `ui.Ui.Input`. `ui.widgets` are immediate-mode functions
@@ -272,7 +272,7 @@ tick-loop design (the registries are not thread-safe).
   ring (the logger serialises writers; full means dropped and counted,
   never blocking), and `console_log_level` picks the lowest level shown. Command
   output (typed lines, binds, autoexec) goes to `console.writer()` and is
-  copied to stdout. The client's `console_keys` routes events: the toggle
+  copied to stdout. The app layer's `console_keys` routes events: the toggle
   key always, and while open every press, wheel turn, and typed text, so
   binds stay quiet; releases always reach binds. The scrollback eases with
   `ui.SmoothScroll`, follows the newest line through Clay's bottom
