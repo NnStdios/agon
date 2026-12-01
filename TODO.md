@@ -977,7 +977,7 @@ So another game, such as a 2D one, can be made on the engine. The layers `core`,
   - Do: take the parts any game needs out of `src/client/main.zig` (window, renderer, data folders, console, settings, frame loop, input) so a new game does not copy them. Optional: the layers stay usable without it.
   - Done when: `src/client/main.zig` uses it, and a minimal game is under about 100 lines.
 
-- [ ] **14.3 Split the repository** `ASK`
+- [x] **14.3 Split the repository** `ASK`
   - Do: after 14.2, see `ROADMAP.md` section 13. The human does all repository work. The target is the human's own repository at `../ousia`, which holds an old test the human no longer needs: everything in it may be replaced. Leave commits there to the human unless told otherwise.
   - Do: decide where `sim`, `net`, `modules`, and `game_server` go, as they mix engine and game.
   - Do: pin Ousia by git URL and document working on both at once with `zig build --fork=../ousia`.

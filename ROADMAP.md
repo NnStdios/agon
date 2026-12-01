@@ -184,6 +184,10 @@ Dump new ideas here. When one grows, give it its own section above.
 
 **Direction from the human (2026-12-01):** Ousia is to be a minimal engine, with physics, Steam Audio, and so on plugged into it: almost like a modding system, but more native and powerful, so the engine is fully modular. Today a game picks layers by name; next would be layers from other packages plugging in the same way as Ousia's own.
 
+Each system should also stand alone, so a project that has nothing to do with Ousia can use the networking or the audio as it is: useful components for everyone, with Ousia as one of their users. A component that needs something of Ousia's to fit in gets a small bridge on Ousia's side; otherwise it plugs in like anything else.
+
+How far each system is from that (2026-12-01): `ecs` needs nothing. `physics` needs only `core`'s math, and `animation` that and the model format. `net` needs only `core`'s log and cvars, and the cvars are all in `net_cvars.zig`, which is bridge material. `audio` leans most on `core`: cvars, commands, the virtual filesystem, and the map and acoustic formats. `renderer` and `ui` use it throughout. A first step is to move what is only glue into bridges and give `net` a package of its own.
+
 **Constraints for current code:** the engine never names a game, its files, or its rules; a game's content and rules stay in modules, and nothing in a first-party module uses a private API.
 
 **Ideas for Ousia:**
