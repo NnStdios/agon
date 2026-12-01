@@ -985,7 +985,7 @@ So another game, such as a 2D one, can be made on the engine. The layers `core`,
   - Do: rename the engine's remaining `agon` names: the Vulkan engine name in `Instance.zig`, the C shim symbols, and the package.
   - Done when: Agon builds on Ousia as a package.
 
-- [ ] **14.4 2D example**
+- [x] **14.4 2D example**
   - Files: `examples/` in Ousia.
   - Do: a tiny 2D game with sprites, text, sound, and input. Add what 2D lacks (camera, atlases, sprite rotation, tilemaps) as the example needs it.
   - Do: split what `assetc` is built from by what it converts, so a game with only textures and sounds does not fetch Steam Audio, tinybvh, and xatlas.
