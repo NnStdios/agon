@@ -1,7 +1,7 @@
 //! What happened in the simulation, as plain, pointer-free data stamped
 //! with its tick, for the module system and later replays.
 
-const Entity = @import("ecs/Entity.zig").Entity;
+const Entity = @import("ecs").Entity;
 const PlayerId = @import("components.zig").PlayerId;
 
 /// One thing that happened in the world.

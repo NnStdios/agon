@@ -1,5 +1,5 @@
 const std = @import("std");
-const RoundTripTime = @import("RoundTripTime.zig");
+const RoundTripTime = @import("net").RoundTripTime;
 
 /// Keeps the client's command ticks far enough ahead of the server's that
 /// each command arrives before its tick runs: about a round trip ahead of
@@ -70,7 +70,7 @@ hold_ticks: u32 = 0,
 jump_to: ?u32 = null,
 ticks_since_adjust: u32 = 0,
 
-/// `tick_rate` is the server's, from its `handshake.Welcome`.
+/// `tick_rate` is the server's, from its `Welcome`.
 pub fn init(params: Params, tick_rate: u32) InputLead {
     std.debug.assert(tick_rate > 0);
     return .{ .params = params, .tick_rate = tick_rate, .ticks = .at(params, tick_rate) };

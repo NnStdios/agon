@@ -1,4 +1,4 @@
-//! The reliable messages a server sends after the `handshake.Welcome`. Each
+//! The reliable messages a server sends after the `Welcome`. Each
 //! starts with a `Kind` byte; the rest depends on the kind.
 
 const std = @import("std");

@@ -6,6 +6,7 @@ const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
 const net = @import("net");
+const netcode = @import("netcode");
 const modules = @import("modules");
 const Server = @import("game_server").Server;
 const LocalServer = @import("LocalServer.zig");
@@ -38,7 +39,7 @@ route: Route,
 /// The `net_fake_` cvars applied to the client's outgoing packets.
 network: net.LossyTransport,
 /// The same object for as long as the link lives, reset for each game.
-session: net.ServerSession,
+session: netcode.ServerSession,
 close_reported: bool,
 /// False only while changing games, and after that failed.
 running: bool,
@@ -151,7 +152,7 @@ pub fn applyCvars(link: *ServerLink) std.mem.Allocator.Error!void {
 
 /// The tick rate to run at: the server's once it has said.
 pub fn tickRate(link: *const ServerLink) u32 {
-    if (link.session.connection.welcome) |welcome| return welcome.tick_rate;
+    if (link.session.welcome) |welcome| return welcome.tick_rate;
     return switch (link.route) {
         .local => |*local| local.server.world.tick_rate_hz,
         .remote => @intCast(link.context.cvars.get("sv_tick_rate").?.value.integer),
@@ -244,18 +245,18 @@ fn reportClose(link: *ServerLink) void {
     link.close_reported = true;
     var buffer: [256]u8 = undefined;
     var message: std.Io.Writer = .fixed(&buffer);
-    link.session.connection.writeCloseMessage(&message) catch {};
+    link.session.writeCloseMessage(&message) catch {};
     log.err(.client, "left the server: {s}", .{message.buffered()});
 }
 
 /// The client's network params from its `net_` cvars.
-fn sessionParams(cvars: *const core.CvarRegistry) net.ServerSession.Params {
+fn sessionParams(cvars: *const core.CvarRegistry) netcode.ServerSession.Params {
     // Every one is registered by the client.
     return .{
         .connection = net.net_cvars.clientParams(cvars) catch unreachable,
-        .prediction = net.net_cvars.predictionParams(cvars) catch unreachable,
-        .input_lead = net.net_cvars.inputLeadParams(cvars) catch unreachable,
-        .interpolation = net.net_cvars.interpolationParams(cvars) catch unreachable,
+        .prediction = netcode.netcode_cvars.predictionParams(cvars) catch unreachable,
+        .input_lead = netcode.netcode_cvars.inputLeadParams(cvars) catch unreachable,
+        .interpolation = netcode.netcode_cvars.interpolationParams(cvars) catch unreachable,
     };
 }
 
@@ -269,6 +270,7 @@ fn testCvars(cvars: *core.CvarRegistry) !void {
     try sim.MovementParams.registerCvars(cvars, .{});
     try net.net_cvars.registerShared(cvars);
     try net.net_cvars.registerClient(cvars);
+    try netcode.netcode_cvars.registerClient(cvars);
     try modules.ServerScripts.registerCvars(cvars);
     try cvars.setFromString("sv_modules", "weapons health");
 }

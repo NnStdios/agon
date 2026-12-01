@@ -19,10 +19,13 @@ const LayerSpec = struct {
 const layers = [_]LayerSpec{
     .{ .name = "core", .public = true },
     .{ .name = "physics", .below = &.{"core"}, .public = true },
-    .{ .name = "sim", .below = &.{ "core", "physics" } },
-    .{ .name = "net", .below = &.{ "core", "sim" } },
+    .{ .name = "ecs", .public = true },
+    .{ .name = "animation", .below = &.{"core"}, .public = true },
+    .{ .name = "net", .below = &.{"core"}, .public = true },
+    .{ .name = "sim", .below = &.{ "core", "physics", "ecs" } },
+    .{ .name = "netcode", .below = &.{ "core", "sim", "net" } },
     .{ .name = "modules", .below = &.{ "core", "sim" } },
-    .{ .name = "game_server", .below = &.{ "core", "physics", "sim", "net", "modules" } },
+    .{ .name = "game_server", .below = &.{ "core", "physics", "sim", "net", "netcode", "modules" } },
     .{ .name = "platform", .below = &.{"core"}, .shared = false, .public = true },
     .{ .name = "renderer", .below = &.{ "core", "platform" }, .shared = false, .public = true },
     .{ .name = "ui", .below = &.{ "core", "renderer" }, .shared = false, .public = true },
@@ -243,7 +246,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(assetc_tests).step);
 }
 
-/// `zig build bench`: times `net.LineOfSight` with a full server's players.
+/// `zig build bench`: times `netcode.LineOfSight` with a full server's players.
 /// Meaningful only with `-Doptimize=ReleaseFast`.
 fn addBenchmark(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, layer_mods: []const *std.Build.Module, content: ContentTools) void {
     const module = b.createModule(.{
@@ -257,7 +260,7 @@ fn addBenchmark(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     const bench = b.addExecutable(.{ .name = "bench_line_of_sight", .root_module = module });
     const run = b.addRunArtifact(bench);
     run.addFileArg2(content.convertWithTextures(.map, test_map_source).path(b, b.fmt("{s}.agmap", .{std.fs.path.stem(test_map_source)})), .{});
-    b.step("bench", "Time net.LineOfSight with 32 players (use -Doptimize=ReleaseFast)").dependOn(&run.step);
+    b.step("bench", "Time netcode.LineOfSight with 32 players (use -Doptimize=ReleaseFast)").dependOn(&run.step);
 }
 
 /// The offline asset compiler (`tools/assetc`), built for the host on a

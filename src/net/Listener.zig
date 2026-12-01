@@ -1,5 +1,5 @@
 const std = @import("std");
-const net = @import("root.zig");
+const ProtocolVersion = @import("ProtocolVersion.zig").ProtocolVersion;
 const Transport = @import("Transport.zig");
 const Address = Transport.Address;
 const PacketCrypto = @import("PacketCrypto.zig");
@@ -19,6 +19,7 @@ pub const Listener = @This();
 
 transport: Transport,
 identity: key_exchange.KeyPair,
+version: ProtocolVersion,
 token_key: ConnectToken.Key,
 used_tokens: UsedTokens = .empty,
 params: Params,
@@ -44,11 +45,13 @@ pub const Accepted = struct {
     token_id: ConnectToken.Id,
 };
 
-/// Makes a fresh token key, so tokens never outlive this listener.
-pub fn init(io: std.Io, transport: Transport, identity: key_exchange.KeyPair, now: Timestamp, params: Params) Listener {
+/// Makes a fresh token key, so tokens never outlive this listener. Clients
+/// on another `version` are refused.
+pub fn init(io: std.Io, transport: Transport, identity: key_exchange.KeyPair, version: ProtocolVersion, now: Timestamp, params: Params) Listener {
     return .{
         .transport = transport,
         .identity = identity,
+        .version = version,
         .token_key = ConnectToken.generateKey(io),
         .params = params,
         .answer_budget_ns = std.time.ns_per_s,
@@ -71,12 +74,12 @@ pub fn receive(listener: *Listener, io: std.Io, now: Timestamp, datagram: Transp
 
 fn answer(listener: *Listener, io: std.Io, now: Timestamp, from: Address, bytes: []const u8) Transport.SendError!void {
     const request = handshake.ConnectRequest.read(bytes) orelse return;
-    if (request.version != net.protocol_version) return listener.refuse(now, from, bytes, request, .version_mismatch);
+    if (request.version != listener.version) return listener.refuse(now, from, bytes, request, .version_mismatch);
     if (bytes.len < handshake.ConnectRequest.size) return;
     if (listener.full) return listener.refuse(now, from, bytes, request, .server_full);
     if (!listener.spendAnswer(now)) return;
 
-    var server_reply = key_exchange.reply(io, listener.identity, request.client_public_key) catch |err| switch (err) {
+    var server_reply = key_exchange.reply(io, listener.identity, request.client_public_key, listener.version) catch |err| switch (err) {
         error.WeakPublicKey => return,
     };
     defer std.crypto.secureZero(u8, std.mem.asBytes(&server_reply.keys));
@@ -103,7 +106,7 @@ fn refuse(
     handshake.ConnectRefused.write(.{
         .client_public_key = request.client_public_key,
         .reason = reason,
-        .server_version = net.protocol_version,
+        .server_version = listener.version,
     }, &refused);
     return send(listener.transport, from, &refused);
 }
@@ -152,7 +155,7 @@ const TestFront = struct {
         front.network = .init(testing.allocator);
         front.server_end = try front.network.open();
         front.client_end = try front.network.open();
-        front.listener = .init(testing.io, front.server_end.transport(), .generate(testing.io), .zero, params);
+        front.listener = .init(testing.io, front.server_end.transport(), .generate(testing.io), test_version, .zero, params);
     }
 
     fn deinit(front: *TestFront) void {
@@ -173,7 +176,9 @@ const TestFront = struct {
     }
 };
 
-fn testRequest(version: u32) [handshake.ConnectRequest.size]u8 {
+const test_version: ProtocolVersion = .{ .game = 3 };
+
+fn testRequest(version: ProtocolVersion) [handshake.ConnectRequest.size]u8 {
     var bytes: [handshake.ConnectRequest.size]u8 = undefined;
     handshake.ConnectRequest.write(.{ .version = version, .client_public_key = key_exchange.KeyPair.generate(testing.io).public_key }, &bytes);
     return bytes;
@@ -184,17 +189,17 @@ test "a request is answered with a reply, another version is refused, and short 
     try front.init(.{});
     defer front.deinit();
 
-    const request = testRequest(net.protocol_version);
+    const request = testRequest(test_version);
     _ = try front.request(.zero, &request);
     const reply = handshake.ConnectReply.read((try front.client_end.transport().receive(&front.buffer)).?.data).?;
     try testing.expectEqual(front.listener.identity.public_key, reply.identity_public_key);
     try testing.expectEqualSlices(u8, request[5..37], &reply.client_public_key);
 
-    const old = testRequest(net.protocol_version + 1);
+    const old = testRequest(.{ .game = test_version.game + 1 });
     _ = try front.request(.zero, old[0..handshake.ConnectRefused.size]);
     const refused = handshake.ConnectRefused.read((try front.client_end.transport().receive(&front.buffer)).?.data).?;
     try testing.expectEqual(.version_mismatch, refused.reason);
-    try testing.expectEqual(net.protocol_version, refused.server_version);
+    try testing.expectEqual(test_version, refused.server_version);
 
     _ = try front.request(.zero, request[0 .. handshake.ConnectRequest.size - 1]);
     _ = try front.request(.zero, old[0 .. handshake.ConnectRefused.size - 1]);
@@ -205,7 +210,7 @@ test "requests past the rate cap go unanswered until the budget refills" {
     var front: TestFront = undefined;
     try front.init(.{ .connect_requests_per_second_max = 100 });
     defer front.deinit();
-    const request = testRequest(net.protocol_version);
+    const request = testRequest(test_version);
 
     var answered: usize = 0;
     for (0..150) |_| {
@@ -226,7 +231,7 @@ test "a token comes back as one accepted connection, only from its address and o
     var front: TestFront = undefined;
     try front.init(.{});
     defer front.deinit();
-    _ = try front.request(.zero, &testRequest(net.protocol_version));
+    _ = try front.request(.zero, &testRequest(test_version));
     const reply = handshake.ConnectReply.read((try front.client_end.transport().receive(&front.buffer)).?.data).?;
 
     var first_packet: [1 + handshake.token_overhead + 8]u8 = @splat(0);
@@ -248,11 +253,11 @@ test "while full, requests are refused as full and tokens issued before are igno
     var front: TestFront = undefined;
     try front.init(.{});
     defer front.deinit();
-    _ = try front.request(.zero, &testRequest(net.protocol_version));
+    _ = try front.request(.zero, &testRequest(test_version));
     const reply = handshake.ConnectReply.read((try front.client_end.transport().receive(&front.buffer)).?.data).?;
 
     front.listener.full = true;
-    _ = try front.request(.zero, &testRequest(net.protocol_version));
+    _ = try front.request(.zero, &testRequest(test_version));
     const refused = handshake.ConnectRefused.read((try front.client_end.transport().receive(&front.buffer)).?.data).?;
     try testing.expectEqual(.server_full, refused.reason);
 

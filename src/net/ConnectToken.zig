@@ -198,10 +198,10 @@ test "a full connect: key exchange, token round trip, one claim, then packets fl
     var used: UsedTokens = .empty;
 
     const client_ephemeral: key_exchange.KeyPair = .generate(io);
-    const server_reply = try key_exchange.reply(io, identity, client_ephemeral.public_key);
+    const server_reply = try key_exchange.reply(io, identity, client_ephemeral.public_key, .{ .game = 1 });
     const sealed = issue(atSeconds(0), server_reply.keys).seal(io, token_key, client_address);
 
-    const client_keys = try key_exchange.finish(client_ephemeral, identity.public_key, server_reply.ephemeral_public_key);
+    const client_keys = try key_exchange.finish(client_ephemeral, identity.public_key, server_reply.ephemeral_public_key, .{ .game = 1 });
     var client: PacketCrypto = .init(client_keys, .client);
     var first_packet: [16 + PacketCrypto.overhead]u8 = undefined;
     const sealed_first = client.seal("join request....", &first_packet);

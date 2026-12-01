@@ -3,7 +3,7 @@ const core = @import("core");
 const BitWriter = core.BitWriter;
 const BitReader = core.BitReader;
 const InputCommand = @import("sim").InputCommand;
-const Connection = @import("Connection.zig");
+const Connection = @import("net").Connection;
 
 /// The client's side of input: keeps the latest commands and writes the
 /// unreliable bytes of each packet to the server, which carry the commands
@@ -64,7 +64,7 @@ comptime {
     std.debug.assert(packet_bytes_max <= Connection.unreliable_size_max);
 }
 
-/// `tick_rate` is the server's, from its `handshake.Welcome`; one packet
+/// `tick_rate` is the server's, from its `Welcome`; one packet
 /// is sent per tick.
 pub fn init(params: Params, tick_rate: u32) InputSender {
     std.debug.assert(tick_rate > 0);

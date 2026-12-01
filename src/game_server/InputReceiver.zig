@@ -99,15 +99,15 @@ fn addPresses(a: Presses, b: Presses) Presses {
 }
 
 const testing = std.testing;
-const net = @import("net");
+const netcode = @import("netcode");
 
 /// A client sending one packet per tick through `deliver`, and the server
 /// taking one command per tick.
 const TestLink = struct {
-    sender: net.InputSender,
+    sender: netcode.InputSender,
     receiver: InputReceiver,
-    commands: [net.InputSender.commands_max]InputCommand = undefined,
-    buffer: [net.InputSender.packet_bytes_max]u8 = undefined,
+    commands: [netcode.InputSender.commands_max]InputCommand = undefined,
+    buffer: [netcode.InputSender.packet_bytes_max]u8 = undefined,
 
     /// At 128 Hz, each packet carrying `commands_per_packet` commands.
     fn init(commands_per_packet: u8) !TestLink {
@@ -124,7 +124,7 @@ const TestLink = struct {
     }
 
     fn deliver(link: *TestLink, bytes: []const u8) !void {
-        const decoded = try net.InputSender.read(bytes, &link.commands);
+        const decoded = try netcode.InputSender.read(bytes, &link.commands);
         link.receiver.receive(decoded.commands);
     }
 };

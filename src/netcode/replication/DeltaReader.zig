@@ -146,8 +146,8 @@ fn lessByIndex(_: void, a: Change, b: Change) bool {
 const testing = std.testing;
 const BitWriter = @import("core").BitWriter;
 const TestReplication = @import("TestReplication.zig");
-const Channel = @import("../Channel.zig");
-const handshake = @import("../handshake.zig");
+const Channel = @import("net").Channel;
+const handshake = @import("net").handshake;
 const testState = TestReplication.testState;
 
 /// A snapshot's bytes kept past the next write.

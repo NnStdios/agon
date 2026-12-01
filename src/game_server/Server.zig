@@ -2,6 +2,7 @@ const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
 const net = @import("net");
+const netcode = @import("netcode");
 const physics = @import("physics");
 const modules = @import("modules");
 const log = core.log;
@@ -30,30 +31,30 @@ clients: []?Client,
 /// `InputReceiver`; null when none arrived in time.
 inputs: []?sim.InputCommand,
 /// The world after the latest tick, filtered and encoded for each client.
-snapshot: net.Snapshot = .empty,
+snapshot: netcode.Snapshot = .empty,
 /// Room for `snapshot` filtered to what one client may see.
-visible: net.Snapshot = .empty,
+visible: netcode.Snapshot = .empty,
 /// Decides what each client may see.
-line_of_sight: net.LineOfSight,
+line_of_sight: netcode.LineOfSight,
 /// Every player's hitbox over the last ticks, so shots are judged against
 /// the world as the shooter saw it.
 hitboxes: sim.HitboxHistory,
 /// Room for one rewound tick of `hitboxes`, one entry per player slot.
 rewound: []?sim.HitboxHistory.Hitbox,
 connection_params: net.Connection.Params,
-/// The map every `handshake.Welcome` names; owned.
+/// The map every `netcode.Welcome` names; owned.
 map_name: []u8,
-/// The interpolation delay range every `handshake.Welcome` allows.
-interpolation: net.Interpolation.Bounds,
-/// Room to encode each new connection's `handshake.Welcome`, which names
+/// The interpolation delay range every `netcode.Welcome` allows.
+interpolation: netcode.Interpolation.Bounds,
+/// Room to encode each new connection's `netcode.Welcome`, which names
 /// its player; owned.
-welcome_buffer: *[net.handshake.Welcome.size_max]u8,
+welcome_buffer: *[netcode.Welcome.size_max]u8,
 /// The module scripts run after each world tick, given the tick's events;
 /// borrowed, and pointing at `world`. Null runs no scripts; set by `useScripts`.
 scripts: ?*modules.Host = null,
-/// The modules every `handshake.Welcome` requires, in load order; owned,
+/// The modules every `netcode.Welcome` requires, in load order; owned,
 /// ids included.
-required_modules: []net.handshake.Welcome.Module = &.{},
+required_modules: []netcode.Welcome.Module = &.{},
 buffer: [Transport.max_packet_size]u8 = undefined,
 
 /// Settings fixed for the server's lifetime.
@@ -66,11 +67,11 @@ pub const Config = struct {
     movement: sim.MovementParams = .{},
     listener: net.Listener.Params = .{},
     connection: net.Connection.Params = .{},
-    interpolation: net.Interpolation.Bounds = .{},
+    interpolation: netcode.Interpolation.Bounds = .{},
     /// Furthest back a shot is judged, ms, at most
     /// `sim.HitboxHistory.rewind_max_milliseconds_limit`.
     lag_compensation_max_milliseconds: u16 = sim.HitboxHistory.rewind_max_milliseconds_default,
-    interest: net.LineOfSight.Params = .{},
+    interest: netcode.LineOfSight.Params = .{},
     /// The map's movers, or null when it has none.
     movers: ?sim.Movers.Source = null,
 };
@@ -78,7 +79,7 @@ pub const Config = struct {
 /// A connected client and the player it controls.
 const Client = struct {
     server_connection: net.ServerConnection,
-    deltas: net.DeltaWriter,
+    deltas: netcode.DeltaWriter,
     inputs: InputReceiver,
 
     fn connection(client: *Client) *net.Connection {
@@ -92,7 +93,7 @@ const Client = struct {
     }
 };
 
-pub const InitError = std.mem.Allocator.Error || net.handshake.Welcome.EncodeError;
+pub const InitError = std.mem.Allocator.Error || netcode.Welcome.EncodeError;
 
 /// Starts an empty game on `transport`, answering connects as `identity`.
 /// `collision` is the map's geometry and must outlive the server.
@@ -105,7 +106,7 @@ pub fn init(
     now: Timestamp,
     config: Config,
 ) InitError!Server {
-    const welcome_buffer = try gpa.create([net.handshake.Welcome.size_max]u8);
+    const welcome_buffer = try gpa.create([netcode.Welcome.size_max]u8);
     errdefer gpa.destroy(welcome_buffer);
     _ = try welcomeFor(config.tick_rate_hz, config.map_name, &.{}, config.interpolation, config.movement, 0).encode(welcome_buffer);
     const map_name = try gpa.dupe(u8, config.map_name);
@@ -129,7 +130,7 @@ pub fn init(
         .gpa = gpa,
         .io = io,
         .transport = transport,
-        .listener = .init(io, transport, identity, now, config.listener),
+        .listener = .init(io, transport, identity, .{ .game = netcode.protocol_version }, now, config.listener),
         .world = world,
         .hitboxes = hitboxes,
         .rewound = rewound,
@@ -147,11 +148,11 @@ pub fn init(
 fn welcomeFor(
     tick_rate: u16,
     map_name: []const u8,
-    required_modules: []const net.handshake.Welcome.Module,
-    interpolation: net.Interpolation.Bounds,
+    required_modules: []const netcode.Welcome.Module,
+    interpolation: netcode.Interpolation.Bounds,
     movement: sim.MovementParams,
     id: sim.PlayerId,
-) net.handshake.Welcome {
+) netcode.Welcome {
     return .{ .tick_rate = tick_rate, .player_id = id, .map_name = map_name, .modules = required_modules, .interpolation = interpolation, .movement = movement };
 }
 
@@ -159,7 +160,7 @@ fn welcomeFor(
 /// who connect from now on to have its modules. `scripts` must act on
 /// `world` and outlive the server.
 pub fn useScripts(server: *Server, scripts: *modules.ServerScripts) InitError!void {
-    const required = try server.gpa.alloc(net.handshake.Welcome.Module, scripts.required.len);
+    const required = try server.gpa.alloc(netcode.Welcome.Module, scripts.required.len);
     var duped: usize = 0;
     errdefer {
         for (required[0..duped]) |module| server.gpa.free(module.id);
@@ -263,8 +264,8 @@ fn resolveShot(server: *Server, shooter: sim.PlayerId) void {
 fn sendWeapons(server: *Server, client: *Client) error{OutOfMemory}!void {
     const weapons = &server.world.weapons;
     for (weapons.definitions[0..weapons.count], 0..) |definition, i| {
-        var buffer: [net.server_message.size_max]u8 = undefined;
-        const message = net.server_message.encode(.{ .weapon = .{ .index = @intCast(i), .definition = definition } }, &buffer);
+        var buffer: [netcode.server_message.size_max]u8 = undefined;
+        const message = netcode.server_message.encode(.{ .weapon = .{ .index = @intCast(i), .definition = definition } }, &buffer);
         client.connection().enqueue(message) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
@@ -275,8 +276,8 @@ fn sendWeapons(server: *Server, client: *Client) error{OutOfMemory}!void {
 fn sendBodyKinds(server: *Server, client: *Client) error{OutOfMemory}!void {
     const kinds = &server.world.body_kinds;
     for (kinds.definitions[0..kinds.count], 0..) |definition, i| {
-        var buffer: [net.server_message.size_max]u8 = undefined;
-        const message = net.server_message.encode(.{ .body = .{ .index = @intCast(i), .definition = definition } }, &buffer);
+        var buffer: [netcode.server_message.size_max]u8 = undefined;
+        const message = netcode.server_message.encode(.{ .body = .{ .index = @intCast(i), .definition = definition } }, &buffer);
         client.connection().enqueue(message) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
@@ -289,8 +290,8 @@ fn sendBodyKinds(server: *Server, client: *Client) error{OutOfMemory}!void {
 pub fn setMovement(server: *Server, movement: sim.MovementParams) error{OutOfMemory}!void {
     if (std.meta.eql(server.world.movement, movement)) return;
     server.world.movement = movement;
-    var buffer: [net.server_message.size_max]u8 = undefined;
-    const message = net.server_message.encode(.{ .movement = movement }, &buffer);
+    var buffer: [netcode.server_message.size_max]u8 = undefined;
+    const message = netcode.server_message.encode(.{ .movement = movement }, &buffer);
     for (server.clients) |*slot| {
         const client = &(slot.* orelse continue);
         client.connection().enqueue(message) catch |err| switch (err) {
@@ -368,7 +369,7 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
         error.MessageTooLarge => unreachable, // `Welcome.size_max` fits a reliable message
     };
     errdefer server_connection.deinit();
-    var deltas: net.DeltaWriter = try .init(server.gpa, net.SnapshotHistory.capacityAt(tick_rate));
+    var deltas: netcode.DeltaWriter = try .init(server.gpa, netcode.SnapshotHistory.capacityAt(tick_rate));
     errdefer deltas.deinit();
     const inputs: InputReceiver = try .init(server.gpa, tick_rate, server.world.tick_count);
     server.clients[id] = .{ .server_connection = server_connection, .deltas = deltas, .inputs = inputs };
@@ -385,8 +386,8 @@ fn receiveFrom(client: *Client, id: sim.PlayerId, now: Timestamp, datagram: []co
     while (client.connection().nextMessage()) |_| {}
     // Packets sent before the client was connected, and idle ones, carry no input.
     if (received.unreliable.len == 0) return;
-    var commands: [net.InputSender.commands_max]sim.InputCommand = undefined;
-    const packet = net.InputSender.read(received.unreliable, &commands) catch {
+    var commands: [netcode.InputSender.commands_max]sim.InputCommand = undefined;
+    const packet = netcode.InputSender.read(received.unreliable, &commands) catch {
         log.warn(.server, "dropping player {d}: malformed input", .{id});
         client.connection().closed = .malformed;
         return;
@@ -402,7 +403,7 @@ fn delayMaxSeconds(server: *const Server) f32 {
 /// Player `id` as `Interest` judges what it sees on the newest tick. Its
 /// lookahead is the gap between its latest command's tick and the time it
 /// drew other players then, within the lag compensation window.
-fn viewOf(server: *const Server, id: sim.PlayerId) net.Interest.View {
+fn viewOf(server: *const Server, id: sim.PlayerId) netcode.Interest.View {
     const player = server.world.players[id].?;
     const newest: f64 = @floatFromInt(server.hitboxes.newest_tick.?); // `step` records before sending
     const behind_ticks = newest - server.hitboxes.viewTick(player.input, server.delayMaxSeconds());
@@ -410,7 +411,7 @@ fn viewOf(server: *const Server, id: sim.PlayerId) net.Interest.View {
     return .{ .entity = player.entity, .lookahead_seconds = @floatCast(behind_ticks / tick_rate), .movement = &server.world.movement };
 }
 
-fn sendSnapshot(server: *Server, client: *Client, id: sim.PlayerId, now: Timestamp) (net.DeltaWriter.Error || net.Connection.SendError)!void {
+fn sendSnapshot(server: *Server, client: *Client, id: sim.PlayerId, now: Timestamp) (netcode.DeltaWriter.Error || net.Connection.SendError)!void {
     const connection = client.connection();
     if (connection.closed != null) return;
     try server.line_of_sight.interest().filter(server.gpa, server.viewOf(id), &server.snapshot, &server.visible);
@@ -465,9 +466,9 @@ const TestGame = struct {
     ends: [4]*net.LoopbackTransport.Endpoint,
     clients: [4]?net.ClientConnection = @splat(null),
     lossy: [4]?net.LossyTransport = @splat(null),
-    readers: [4]net.DeltaReader,
+    readers: [4]netcode.DeltaReader,
     decoded: [4]u32 = @splat(0),
-    senders: [4]net.InputSender,
+    senders: [4]netcode.InputSender,
     input: sim.InputCommand = .{},
     /// Ticks each player ran with a command, and without one since its first.
     inputs_taken: [4]u32 = @splat(0),
@@ -486,7 +487,7 @@ const TestGame = struct {
             .spawns = &sim.TestLevel.spawns,
         });
         const tick_rate = game.server.world.tick_rate_hz;
-        for (&game.readers) |*reader| reader.* = try .init(testing.allocator, net.SnapshotHistory.capacityAt(tick_rate));
+        for (&game.readers) |*reader| reader.* = try .init(testing.allocator, netcode.SnapshotHistory.capacityAt(tick_rate));
         for (&game.senders) |*sender| sender.* = .init(.{}, tick_rate);
     }
 
@@ -510,7 +511,7 @@ const TestGame = struct {
     }
 
     fn connectThrough(game: *TestGame, index: usize, transport: Transport) void {
-        game.clients[index] = .init(testing.allocator, testing.io, transport, game.server_end.address, game.server.listener.identity.public_key, atMilliseconds(game.now_ms), .{});
+        game.clients[index] = .init(testing.allocator, testing.io, transport, game.server_end.address, game.server.listener.identity.public_key, .{ .game = netcode.protocol_version }, atMilliseconds(game.now_ms), .{});
     }
 
     /// How far ahead of the server's tick clients send commands, so they
@@ -546,6 +547,13 @@ const TestGame = struct {
         }
     }
 
+    fn playerId(game: *const TestGame, index: usize) !sim.PlayerId {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const welcome: netcode.Welcome = try .decode(arena.allocator(), game.clients[index].?.welcome.?);
+        return welcome.player_id;
+    }
+
     fn countInputs(game: *TestGame) void {
         const count = game.server.inputs.len;
         for (game.server.inputs, game.inputs_taken[0..count], game.inputs_missing[0..count]) |input, *taken, *missing| {
@@ -559,6 +567,8 @@ const TestGame = struct {
 };
 
 test "two clients connect, receive the welcome, and decode snapshots holding both players" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
     var game: TestGame = undefined;
     try game.init(4);
     defer game.deinit();
@@ -568,14 +578,15 @@ test "two clients connect, receive the welcome, and decode snapshots holding bot
 
     for (game.clients[0..2], game.readers[0..2], game.decoded[0..2]) |client, reader, decoded| {
         try testing.expectEqual(.connected, client.?.phase);
-        try testing.expectEqualStrings("test_level", client.?.welcome.?.map_name);
-        try testing.expectEqual(128, client.?.welcome.?.tick_rate);
+        const welcome: netcode.Welcome = try .decode(arena.allocator(), client.?.welcome.?);
+        try testing.expectEqualStrings("test_level", welcome.map_name);
+        try testing.expectEqual(128, welcome.tick_rate);
         try testing.expect(decoded > 100);
         const newest = reader.history.get(reader.newest_tick.?).?;
         try testing.expectEqual(2, newest.entries.items.len);
     }
     try testing.expectEqual(2, game.server.playerCount());
-    const ids = [2]sim.PlayerId{ game.clients[0].?.welcome.?.player_id, game.clients[1].?.welcome.?.player_id };
+    const ids = [2]sim.PlayerId{ try game.playerId(0), try game.playerId(1) };
     try testing.expect(ids[0] != ids[1]);
     for (ids, game.ends[0..2]) |id, end_point| {
         try testing.expect(game.server.clients[id].?.server_connection.connection.remote.eql(&end_point.address));
@@ -652,7 +663,7 @@ test "a player behind the cover wall is left out of the other's snapshots until 
     game.connect(0);
     game.connect(1);
     try game.run(200);
-    const ids = [2]sim.PlayerId{ game.clients[0].?.welcome.?.player_id, game.clients[1].?.welcome.?.player_id };
+    const ids = [2]sim.PlayerId{ try game.playerId(0), try game.playerId(1) };
 
     placePlayer(&game.server, ids[0], sim.TestLevel.spawn_position.x, sim.TestLevel.spawn_position.z);
     placePlayer(&game.server, ids[1], -10, -1.5);

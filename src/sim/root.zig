@@ -1,11 +1,8 @@
-//! Simulation: the ECS, tick loop, movement, and game state. Pure: never
+//! Simulation: the tick loop, movement, and game state. Pure: never
 //! imports platform, renderer, ui, or audio code.
 
 /// A generational entity handle.
-pub const Entity = @import("ecs/Entity.zig").Entity;
-
-/// The entity-component store over a comptime component set.
-pub const Ecs = @import("ecs/ecs.zig").Ecs;
+pub const Entity = @import("ecs").Entity;
 
 /// The simulation state, advanced one fixed tick at a time.
 pub const World = @import("World.zig").World;
@@ -73,9 +70,6 @@ pub const Hitscan = @import("Hitscan.zig").Hitscan;
 /// A packed map loaded for play, with its collision world.
 pub const Map = @import("Map.zig");
 
-/// Skeletal animation: two looping clips, blended into a pose and joint matrices.
-pub const Animation = @import("Animation.zig").Animation;
-
 /// The hard-coded level headless tests run on; `maps/test_level.blend` matches it.
 pub const TestLevel = @import("TestLevel.zig");
 
@@ -87,7 +81,6 @@ test {
     _ = @import("bodies/Bodies.zig");
     _ = @import("bodies/BodyDefinition.zig");
     _ = @import("bodies/BodySet.zig");
-    _ = @import("Animation.zig");
     _ = @import("InputCommand.zig");
     _ = @import("HitboxHistory.zig");
     _ = @import("Hitscan.zig");
@@ -104,6 +97,4 @@ test {
     _ = @import("movement/mover_tests.zig");
     _ = @import("movement/tick_rate_tests.zig");
     _ = @import("movement/TickLimit.zig");
-    _ = @import("ecs/sparse_set.zig");
-    _ = @import("ecs/ecs.zig");
 }

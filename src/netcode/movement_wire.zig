@@ -1,7 +1,7 @@
 //! `sim.MovementParams` on the wire, so clients predict with the server's
 //! rules: every field in declaration order, little-endian, an `f32` as its
 //! bits, a `bool` as one byte. Adding, removing, or
-//! reordering a parameter changes the format: bump `net.protocol_version`.
+//! reordering a parameter changes the format: bump `netcode.protocol_version`.
 
 const std = @import("std");
 const sim = @import("sim");

@@ -8,7 +8,7 @@
 //! identity key also knows it talks to the real server.
 
 const std = @import("std");
-const net = @import("root.zig");
+const ProtocolVersion = @import("ProtocolVersion.zig").ProtocolVersion;
 const PacketCrypto = @import("PacketCrypto.zig");
 const X25519 = std.crypto.dh.X25519;
 const Hkdf = std.crypto.kdf.hkdf.HkdfSha256;
@@ -50,7 +50,7 @@ pub const ServerReply = struct {
 
 /// Server side: derives the connection's keys from the client's fresh public
 /// key, using a fresh key pair of its own that is forgotten on return.
-pub fn reply(io: std.Io, identity: KeyPair, client_public_key: PublicKey) Error!ServerReply {
+pub fn reply(io: std.Io, identity: KeyPair, client_public_key: PublicKey, version: ProtocolVersion) Error!ServerReply {
     var ephemeral: KeyPair = .generate(io);
     defer std.crypto.secureZero(u8, &ephemeral.secret_key);
     return .{
@@ -61,6 +61,7 @@ pub fn reply(io: std.Io, identity: KeyPair, client_public_key: PublicKey) Error!
             client_public_key,
             identity.public_key,
             ephemeral.public_key,
+            version,
         ),
     };
 }
@@ -71,6 +72,7 @@ pub fn finish(
     client: KeyPair,
     server_identity_public_key: PublicKey,
     server_ephemeral_public_key: PublicKey,
+    version: ProtocolVersion,
 ) Error!Keys {
     return derive(
         try sharedSecret(client.secret_key, server_ephemeral_public_key),
@@ -78,6 +80,7 @@ pub fn finish(
         client.public_key,
         server_identity_public_key,
         server_ephemeral_public_key,
+        version,
     );
 }
 
@@ -93,10 +96,11 @@ fn derive(
     client_public_key: PublicKey,
     server_identity_public_key: PublicKey,
     server_ephemeral_public_key: PublicKey,
+    version: ProtocolVersion,
 ) Keys {
     var salt: [12]u8 = undefined;
-    salt[0..8].* = "agon-key".*;
-    std.mem.writeInt(u32, salt[8..12], net.protocol_version, .little);
+    salt[0..8].* = "ousiakey".*;
+    std.mem.writeInt(u32, salt[8..12], version.toInt(), .little);
     var secret_material = ephemeral_secret ++ identity_secret;
     defer std.crypto.secureZero(u8, &secret_material);
     var pseudorandom_key = Hkdf.extract(&salt, &secret_material);
@@ -112,16 +116,17 @@ fn derive(
 }
 
 const testing = std.testing;
+const test_version: ProtocolVersion = .{ .game = 3 };
 
 test "client and server derive the same keys, and fresh keys differ every handshake" {
     const identity: KeyPair = .generate(testing.io);
     const client: KeyPair = .generate(testing.io);
-    const server = try reply(testing.io, identity, client.public_key);
-    const keys = try finish(client, identity.public_key, server.ephemeral_public_key);
+    const server = try reply(testing.io, identity, client.public_key, test_version);
+    const keys = try finish(client, identity.public_key, server.ephemeral_public_key, test_version);
     try testing.expectEqual(server.keys, keys);
     try testing.expect(!std.mem.eql(u8, &keys.client_to_server, &keys.server_to_client));
 
-    const again = try reply(testing.io, identity, client.public_key);
+    const again = try reply(testing.io, identity, client.public_key, test_version);
     try testing.expect(!std.mem.eql(u8, &server.keys.client_to_server, &again.keys.client_to_server));
 }
 
@@ -129,17 +134,25 @@ test "a client told the wrong identity key derives different keys" {
     const identity: KeyPair = .generate(testing.io);
     const impostor: KeyPair = .generate(testing.io);
     const client: KeyPair = .generate(testing.io);
-    const server = try reply(testing.io, identity, client.public_key);
-    const keys = try finish(client, impostor.public_key, server.ephemeral_public_key);
+    const server = try reply(testing.io, identity, client.public_key, test_version);
+    const keys = try finish(client, impostor.public_key, server.ephemeral_public_key, test_version);
+    try testing.expect(!std.mem.eql(u8, &server.keys.client_to_server, &keys.client_to_server));
+}
+
+test "a client on another game version derives different keys" {
+    const identity: KeyPair = .generate(testing.io);
+    const client: KeyPair = .generate(testing.io);
+    const server = try reply(testing.io, identity, client.public_key, test_version);
+    const keys = try finish(client, identity.public_key, server.ephemeral_public_key, .{ .game = test_version.game + 1 });
     try testing.expect(!std.mem.eql(u8, &server.keys.client_to_server, &keys.client_to_server));
 }
 
 test "a weak public key is refused" {
     const identity: KeyPair = .generate(testing.io);
     const zero: PublicKey = @splat(0);
-    try testing.expectError(error.WeakPublicKey, reply(testing.io, identity, zero));
+    try testing.expectError(error.WeakPublicKey, reply(testing.io, identity, zero, test_version));
     const client: KeyPair = .generate(testing.io);
-    try testing.expectError(error.WeakPublicKey, finish(client, identity.public_key, zero));
+    try testing.expectError(error.WeakPublicKey, finish(client, identity.public_key, zero, test_version));
 }
 
 test "a fingerprint is the first 8 bytes of the key's SHA-256 in lowercase hex, so it stays the same across versions" {

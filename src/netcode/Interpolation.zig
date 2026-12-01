@@ -3,7 +3,7 @@ const core = @import("core");
 const sim = @import("sim");
 const Entity = sim.Entity;
 const PlayerState = sim.PlayerState;
-const RoundTripTime = @import("RoundTripTime.zig");
+const RoundTripTime = @import("net").RoundTripTime;
 const Replicated = @import("replication/Replicated.zig");
 const Snapshot = @import("replication/Snapshot.zig");
 const SnapshotHistory = @import("replication/SnapshotHistory.zig");
@@ -35,7 +35,7 @@ pub const Params = struct {
     snap_seconds: f32 = 0.25,
 };
 
-/// The delay range the server allows, sent in `handshake.Welcome`.
+/// The delay range the server allows, sent in `Welcome`.
 pub const Bounds = struct {
     delay_min_milliseconds: u16 = 0,
     delay_max_milliseconds: u16 = 100,
@@ -92,7 +92,7 @@ delay_ticks: f64 = 0,
 loss: f64 = 0,
 frame: Frame = .{},
 
-/// `bounds` and `tick_rate` come from the server's `handshake.Welcome`.
+/// `bounds` and `tick_rate` come from the server's `Welcome`.
 pub fn init(gpa: std.mem.Allocator, params: Params, bounds: Bounds, tick_rate: u16) std.mem.Allocator.Error!Interpolation {
     std.debug.assert(bounds.isValid() and tick_rate > 0);
     const rate: f64 = @floatFromInt(tick_rate);

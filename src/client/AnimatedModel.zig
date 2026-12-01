@@ -3,12 +3,11 @@
 
 const std = @import("std");
 const core = @import("core");
-const sim = @import("sim");
 const renderer = @import("renderer");
 const model_mesh = @import("model_mesh.zig");
 const MaterialTextures = @import("MaterialTextures.zig");
 const format = core.model_format;
-const Animation = sim.Animation;
+const Animation = @import("animation").Animation;
 const AmbientCube = renderer.DrawList.AmbientCube;
 const Part = renderer.DrawList.Part;
 const Mat4 = core.math.Mat4;

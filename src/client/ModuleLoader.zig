@@ -1,4 +1,4 @@
-//! The client's side of `net.module_sync`: finds the modules a server
+//! The client's side of `netcode.module_sync`: finds the modules a server
 //! requires among the installed ones, checks their content hashes, and
 //! mounts them into the client's VFS in the server's load order, until the
 //! client leaves that server. Their client scripts run meanwhile.
@@ -7,10 +7,11 @@ const std = @import("std");
 const audio = @import("audio");
 const core = @import("core");
 const net = @import("net");
+const netcode = @import("netcode");
 const modules = @import("modules");
 const log = core.log;
 const ModuleManager = modules.ModuleManager;
-const Problem = net.module_sync.Problem;
+const Problem = netcode.module_sync.Problem;
 
 /// Owns the modules it found; borrows `vfs`, which must outlive it and,
 /// once modules are mounted, must not be read after `deinit`. Initialized
@@ -50,12 +51,12 @@ pub fn unmount(loader: *ModuleLoader) error{OutOfMemory}!void {
     if (loader.sound) |sound| sound.reloadSounds();
 }
 
-/// The check to give `net.ServerSession.module_check`.
-pub fn check(loader: *ModuleLoader) net.module_sync.Check {
+/// The check to give `netcode.ServerSession.module_check`.
+pub fn check(loader: *ModuleLoader) netcode.module_sync.Check {
     return .{ .ctx = loader, .check = checkAndLoad };
 }
 
-fn checkAndLoad(ctx: *anyopaque, required: []const net.handshake.Welcome.Module) error{OutOfMemory}!?Problem {
+fn checkAndLoad(ctx: *anyopaque, required: []const netcode.Welcome.Module) error{OutOfMemory}!?Problem {
     const loader: *ModuleLoader = @ptrCast(@alignCast(ctx));
     const order = try loader.gpa.alloc(*const ModuleManager.Module, required.len);
     defer loader.gpa.free(order);
@@ -107,6 +108,7 @@ fn joinWith(tmp: std.Io.Dir, client_folder: []const u8, vfs: *core.Vfs, close_me
     try sim.MovementParams.registerCvars(&cvars, .{});
     try net.net_cvars.registerShared(&cvars);
     try net.net_cvars.registerClient(&cvars);
+    try netcode.netcode_cvars.registerClient(&cvars);
     try modules.ServerScripts.registerCvars(&cvars);
     try cvars.setFromString("sv_modules", "maps");
     var test_map = try sim.Map.flatFloor(testing.allocator, 16);
@@ -118,7 +120,7 @@ fn joinWith(tmp: std.Io.Dir, client_folder: []const u8, vfs: *core.Vfs, close_me
     var loader: ModuleLoader = undefined;
     try loader.init(testing.allocator, test_io, &.{.{ .parent = tmp, .sub_path = client_folder }}, vfs);
     defer loader.deinit();
-    var session: net.ServerSession = try .init(testing.allocator, test_io, local.client_end.transport(), local.server_end.address, local.identity(), &test_map.collision, .zero, .{});
+    var session: netcode.ServerSession = try .init(testing.allocator, test_io, local.client_end.transport(), local.server_end.address, local.identity(), &test_map.collision, .zero, .{});
     defer session.deinit();
     session.module_check = loader.check();
 
@@ -132,7 +134,7 @@ fn joinWith(tmp: std.Io.Dir, client_folder: []const u8, vfs: *core.Vfs, close_me
         now_ns += tick_ns;
     }
     if (session.connection.phase == .closed) {
-        try session.connection.writeCloseMessage(close_message);
+        try session.writeCloseMessage(close_message);
         try testing.expectEqual(0, local.server.playerCount());
     } else {
         try testing.expect(session.prediction != null);

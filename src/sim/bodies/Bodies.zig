@@ -5,7 +5,7 @@ const std = @import("std");
 const core = @import("core");
 const physics = @import("physics");
 const components = @import("../components.zig");
-const Entity = @import("../ecs/Entity.zig").Entity;
+const Entity = @import("ecs").Entity;
 const Movers = @import("../Movers.zig");
 const BodyDefinition = @import("BodyDefinition.zig").BodyDefinition;
 const BodyState = @import("BodyState.zig").BodyState;
@@ -13,7 +13,7 @@ const BodyState = @import("BodyState.zig").BodyState;
 const CollisionWorld = physics.CollisionWorld;
 const PhysicsWorld = physics.PhysicsWorld;
 const Vec3 = core.math.Vec3;
-const Ecs = @import("../ecs/ecs.zig").Ecs(components.Components);
+const Ecs = @import("ecs").Ecs(components.Components);
 
 /// Owns the rigid-body world; free with `deinit`. Runs on the server only:
 /// clients draw bodies from their replicated `body` components. Not

@@ -2,7 +2,7 @@
 //! advanced one fixed step at a time.
 
 const std = @import("std");
-const Entity = @import("ecs/Entity.zig").Entity;
+const Entity = @import("ecs").Entity;
 const InputCommand = @import("InputCommand.zig").InputCommand;
 const components = @import("components.zig");
 const Event = @import("events.zig").Event;
@@ -25,7 +25,7 @@ const BodySet = @import("bodies/BodySet.zig");
 pub const World = @This();
 
 /// The ECS over the simulation's components.
-pub const Ecs = @import("ecs/ecs.zig").Ecs(components.Components);
+pub const Ecs = @import("ecs").Ecs(components.Components);
 
 pub const PlayerId = components.PlayerId;
 

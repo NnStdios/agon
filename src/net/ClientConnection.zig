@@ -1,11 +1,10 @@
 const std = @import("std");
-const net = @import("root.zig");
+const ProtocolVersion = @import("ProtocolVersion.zig").ProtocolVersion;
 const Transport = @import("Transport.zig");
 const Address = Transport.Address;
 const Connection = @import("Connection.zig");
 const key_exchange = @import("key_exchange.zig");
 const handshake = @import("handshake.zig");
-const module_sync = @import("module_sync.zig");
 const PublicKey = key_exchange.PublicKey;
 const Timestamp = std.Io.Timestamp;
 const Duration = std.Io.Duration;
@@ -29,21 +28,17 @@ expected_identity: ?PublicKey,
 /// After a first connect, save it to check against next time.
 server_identity: ?PublicKey = null,
 /// Set when the server refused this client's protocol version.
-server_version: ?u32 = null,
-/// The protocol version requested; only tests change it.
-version: u32 = net.protocol_version,
+server_version: ?ProtocolVersion = null,
+version: ProtocolVersion,
 phase: Phase = .requesting,
 /// Null once `closed`.
 close_reason: ?CloseReason = null,
-/// Set when closed for `module_mismatch`; its id lives in `welcome_arena`.
-module_problem: ?module_sync.Problem = null,
 started_at: Timestamp,
 last_request_at: ?Timestamp = null,
 /// Created once the server answers.
 connection: ?Connection = null,
-/// Set once `connected`; its names live in `welcome_arena`.
-welcome: ?handshake.Welcome = null,
-welcome_arena: std.heap.ArenaAllocator,
+/// The server's first message, the game's own bytes; set once `connected`. Owned.
+welcome: ?[]const u8 = null,
 
 pub const Params = struct {
     connection: Connection.Params = .{},
@@ -76,10 +71,8 @@ pub const CloseReason = enum {
     refused,
     /// The server's identity key is `server_identity`, not `expected_identity`.
     identity_mismatch,
-    /// The server's welcome did not decode.
-    malformed_welcome,
-    /// This client cannot load the server's modules; `module_problem` says which.
-    module_mismatch,
+    /// This side left over the server's welcome; see `refuseWelcome`.
+    welcome_refused,
     timed_out,
     disconnected_by_peer,
     disconnected,
@@ -87,13 +80,15 @@ pub const CloseReason = enum {
 };
 
 /// Starts connecting to `server` at `now`. With `expected_identity` null,
-/// any identity key is taken, as on a first connect.
+/// any identity key is taken, as on a first connect. A server on another
+/// `version` refuses this client.
 pub fn init(
     gpa: std.mem.Allocator,
     io: std.Io,
     transport: Transport,
     server: Address,
     expected_identity: ?PublicKey,
+    version: ProtocolVersion,
     now: Timestamp,
     params: Params,
 ) ClientConnection {
@@ -104,15 +99,15 @@ pub fn init(
         .gpa = gpa,
         .ephemeral = .generate(io),
         .expected_identity = expected_identity,
+        .version = version,
         .started_at = now,
-        .welcome_arena = .init(gpa),
     };
 }
 
 pub fn deinit(client: *ClientConnection) void {
     std.crypto.secureZero(u8, &client.ephemeral.secret_key);
     if (client.connection) |*connection| connection.deinit();
-    client.welcome_arena.deinit();
+    if (client.welcome) |welcome| client.gpa.free(welcome);
 }
 
 /// Call every frame: sends connect requests, keeps the connection sending,
@@ -181,7 +176,7 @@ fn takeReply(client: *ClientConnection, now: Timestamp, reply: handshake.Connect
     client.server_identity = reply.identity_public_key;
     const identity = client.expected_identity orelse reply.identity_public_key;
     if (!std.mem.eql(u8, &identity, &reply.identity_public_key)) return client.close(.identity_mismatch);
-    var keys = key_exchange.finish(client.ephemeral, identity, reply.ephemeral_public_key) catch |err| switch (err) {
+    var keys = key_exchange.finish(client.ephemeral, identity, reply.ephemeral_public_key, client.version) catch |err| switch (err) {
         error.WeakPublicKey => return,
     };
     defer std.crypto.secureZero(u8, std.mem.asBytes(&keys));
@@ -206,10 +201,7 @@ fn takeRefusal(client: *ClientConnection, refused: handshake.ConnectRefused) voi
 
 fn takeWelcome(client: *ClientConnection) error{OutOfMemory}!void {
     const message = client.connection.?.nextMessage() orelse return;
-    client.welcome = handshake.Welcome.decode(client.welcome_arena.allocator(), message) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.Malformed => return client.close(.malformed_welcome),
-    };
+    client.welcome = try client.gpa.dupe(u8, message);
     client.phase = .connected;
 }
 
@@ -243,12 +235,11 @@ pub fn disconnect(client: *ClientConnection, now: Timestamp) Transport.SendError
     if (client.connection) |*connection| try connection.disconnect(now);
 }
 
-/// Leaves the server, telling it, because this client cannot load the
-/// module `problem` names, whose id must point into `welcome`.
-pub fn refuseModules(client: *ClientConnection, now: Timestamp, problem: module_sync.Problem) Transport.SendError!void {
+/// Leaves the server, telling it, because the game cannot play on what the
+/// welcome says.
+pub fn refuseWelcome(client: *ClientConnection, now: Timestamp) Transport.SendError!void {
     if (client.phase == .closed) return;
-    client.close(.module_mismatch);
-    client.module_problem = problem;
+    client.close(.welcome_refused);
     if (client.connection) |*connection| try connection.disconnect(now);
 }
 
@@ -258,8 +249,8 @@ pub fn writeCloseMessage(client: *const ClientConnection, writer: *std.Io.Writer
     switch (reason) {
         .connect_timed_out => try writer.writeAll("The server did not answer."),
         .version_mismatch => try writer.print(
-            "The server runs protocol version {d} and this game runs {d}; update the older one.",
-            .{ client.server_version.?, client.version },
+            "The server runs protocol version {d}.{d} and this game runs {d}.{d}; update the older one.",
+            .{ client.server_version.?.engine, client.server_version.?.game, client.version.engine, client.version.game },
         ),
         .server_full => try writer.writeAll("The server is full."),
         .refused => try writer.writeAll("The server refused the connection."),
@@ -267,8 +258,7 @@ pub fn writeCloseMessage(client: *const ClientConnection, writer: *std.Io.Writer
             "The server's identity key is {s}, not the expected {s}: someone may be intercepting the connection, or the server was reinstalled.",
             .{ key_exchange.fingerprint(client.server_identity.?), key_exchange.fingerprint(client.expected_identity.?) },
         ),
-        .malformed_welcome => try writer.writeAll("The server sent a welcome this game cannot read."),
-        .module_mismatch => try client.module_problem.?.write(writer),
+        .welcome_refused => try writer.writeAll("This game cannot play on the server."),
         .timed_out => try writer.writeAll("The connection to the server timed out."),
         .disconnected_by_peer => try writer.writeAll("The server closed the connection."),
         .disconnected => try writer.writeAll("Disconnected."),
@@ -284,8 +274,8 @@ const Listener = @import("Listener.zig");
 const ServerConnection = @import("ServerConnection.zig");
 const atMilliseconds = @import("TestLink.zig").atMilliseconds;
 
-const test_modules = [_]handshake.Welcome.Module{.{ .id = "base", .hash = @splat(0x5A) }};
-const test_welcome: handshake.Welcome = .{ .tick_rate = 128, .player_id = 0, .map_name = "de_test", .modules = &test_modules };
+const test_welcome = "the game's welcome";
+const test_version: ProtocolVersion = .{ .game = 3 };
 
 /// A listener and one client slot, as the dedicated server will route them.
 const TestServer = struct {
@@ -293,13 +283,10 @@ const TestServer = struct {
     listener: Listener,
     connection: ?ServerConnection = null,
     accepted_count: u32 = 0,
-    welcome_buffer: [handshake.Welcome.size_max]u8 = undefined,
-    welcome: []const u8 = &.{},
     buffer: [Transport.max_packet_size]u8 = undefined,
 
     fn init(server: *TestServer, transport: Transport, identity: key_exchange.KeyPair) !void {
-        server.* = .{ .transport = transport, .listener = .init(testing.io, transport, identity, .zero, .{}) };
-        server.welcome = try test_welcome.encode(&server.welcome_buffer);
+        server.* = .{ .transport = transport, .listener = .init(testing.io, transport, identity, test_version, .zero, .{}) };
     }
 
     fn deinit(server: *TestServer) void {
@@ -316,7 +303,7 @@ const TestServer = struct {
             }
             const accepted = try server.listener.receive(testing.io, now, datagram) orelse continue;
             if (server.connection) |*old| old.deinit();
-            server.connection = try .init(testing.allocator, server.transport, accepted, now, server.welcome, .{});
+            server.connection = try .init(testing.allocator, server.transport, accepted, now, test_welcome, .{});
             server.accepted_count += 1;
             _ = try server.connection.?.receive(now, datagram.data);
         }
@@ -369,7 +356,7 @@ const TestNetwork = struct {
 
     fn connect(network: *TestNetwork, expected_identity: ?PublicKey) void {
         if (network.client) |*old| old.deinit();
-        network.client = .init(testing.allocator, testing.io, network.client_lossy.transport(), network.server_end.address, expected_identity, network.now(), .{});
+        network.client = .init(testing.allocator, testing.io, network.client_lossy.transport(), network.server_end.address, expected_identity, test_version, network.now(), .{});
     }
 
     fn step(network: *TestNetwork) !void {
@@ -428,11 +415,7 @@ test "under loss a client connects once, receives the welcome, and reliable mess
     defer network.deinit();
     try network.connectFully();
     const client = &network.client.?;
-    const welcome = client.welcome.?;
-    try testing.expectEqual(128, welcome.tick_rate);
-    try testing.expectEqualStrings("de_test", welcome.map_name);
-    try testing.expectEqualStrings("base", welcome.modules[0].id);
-    try testing.expectEqual(test_modules[0].hash, welcome.modules[0].hash);
+    try testing.expectEqualStrings(test_welcome, client.welcome.?);
     try testing.expectEqual(1, network.server.accepted_count);
 
     try client.connection.?.enqueue("to server");
@@ -473,20 +456,17 @@ test "a server with another identity key is refused, showing both fingerprints" 
     try expectCloseMessage(client, &.{ &key_exchange.fingerprint(expected.public_key), &key_exchange.fingerprint(network.identity.public_key) });
 }
 
-test "a client on another protocol version is refused with both versions in the message" {
+test "a client on another game version is refused with both versions in the message" {
     var network: TestNetwork = undefined;
     try network.init(lossy_options);
     defer network.deinit();
     network.connect(network.identity.public_key);
-    network.client.?.version = net.protocol_version + 1;
+    network.client.?.version.game += 1;
     try network.runWhile(.requesting, 5000);
     const client = &network.client.?;
     try testing.expectEqual(.version_mismatch, client.close_reason.?);
-    try testing.expectEqual(net.protocol_version, client.server_version.?);
-    var versions: [2][12]u8 = undefined;
-    const server_version = try std.fmt.bufPrint(&versions[0], "version {d}", .{net.protocol_version});
-    const client_version = try std.fmt.bufPrint(&versions[1], "runs {d}", .{net.protocol_version + 1});
-    try expectCloseMessage(client, &.{ server_version, client_version });
+    try testing.expectEqual(test_version, client.server_version.?);
+    try expectCloseMessage(client, &.{ "version 1.3", "runs 1.4" });
 }
 
 test "with no server the connect times out after the connect timeout, and not before" {
@@ -550,7 +530,7 @@ test "a reply or refusal that does not echo the client's key is ignored" {
     const stranger: PublicKey = @splat(0x42);
 
     var refused: [handshake.ConnectRefused.size]u8 = undefined;
-    handshake.ConnectRefused.write(.{ .client_public_key = stranger, .reason = .version_mismatch, .server_version = 1 }, &refused);
+    handshake.ConnectRefused.write(.{ .client_public_key = stranger, .reason = .version_mismatch, .server_version = .{ .game = 1 } }, &refused);
     var reply: [handshake.ConnectReply.size]u8 = undefined;
     handshake.ConnectReply.write(.{ .client_public_key = stranger, .identity_public_key = stranger, .ephemeral_public_key = stranger, .token = @splat(0) }, &reply);
     for ([_][]u8{ &refused, &reply }) |bytes| {
@@ -569,7 +549,7 @@ test "a client connects to a server over UDP on localhost and receives the welco
     var server: TestServer = undefined;
     try server.init(server_socket.transport(), .generate(testing.io));
     defer server.deinit();
-    var client: ClientConnection = .init(testing.allocator, testing.io, client_socket.transport(), server_socket.address(), server.listener.identity.public_key, .zero, .{});
+    var client: ClientConnection = .init(testing.allocator, testing.io, client_socket.transport(), server_socket.address(), server.listener.identity.public_key, test_version, .zero, .{});
     defer client.deinit();
 
     var buffer: [Transport.max_packet_size]u8 = undefined;
@@ -582,5 +562,5 @@ test "a client connects to a server over UDP on localhost and receives the welco
         try std.Io.sleep(testing.io, .fromMilliseconds(1), .awake);
     }
     try testing.expectEqual(.connected, client.phase);
-    try testing.expectEqualStrings("de_test", client.welcome.?.map_name);
+    try testing.expectEqualStrings(test_welcome, client.welcome.?);
 }

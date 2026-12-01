@@ -4,7 +4,7 @@
 const std = @import("std");
 const audio = @import("audio");
 const core = @import("core");
-const net = @import("net");
+const netcode = @import("netcode");
 const sim = @import("sim");
 const ParticleEffects = @import("ParticleEffects.zig");
 const Particles = @import("Particles.zig");
@@ -26,7 +26,7 @@ weapons_preloaded: u8 = 0,
 /// Checks for new shots. `eye` and `forward` are the local player's view.
 pub fn update(
     effects: *ShotEffects,
-    session: *const net.ServerSession,
+    session: *const netcode.ServerSession,
     sound: *audio.Audio,
     particles: *Particles,
     flashes: *ParticleEffects,

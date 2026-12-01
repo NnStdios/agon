@@ -8,6 +8,7 @@ const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
 const net = @import("net");
+const netcode = @import("netcode");
 const modules = @import("modules");
 const Server = @import("game_server").Server;
 const Timestamp = std.Io.Timestamp;
@@ -112,13 +113,14 @@ test "singleplayer connects over the loopback network, walks, and follows a chan
     try sim.MovementParams.registerCvars(&cvars, .{});
     try net.net_cvars.registerShared(&cvars);
     try net.net_cvars.registerClient(&cvars);
+    try netcode.netcode_cvars.registerClient(&cvars);
     try modules.ServerScripts.registerCvars(&cvars);
     var map = try sim.Map.flatFloor(testing.allocator, 16);
     defer map.deinit();
     var local: LocalServer = undefined;
     try local.init(testing.allocator, testing.io, &map, .zero, &cvars, &.{});
     defer local.deinit();
-    var session: net.ServerSession = try .init(testing.allocator, testing.io, local.client_end.transport(), local.server_end.address, local.identity(), &map.collision, .zero, .{});
+    var session: netcode.ServerSession = try .init(testing.allocator, testing.io, local.client_end.transport(), local.server_end.address, local.identity(), &map.collision, .zero, .{});
     defer session.deinit();
 
     const tick_ns = std.time.ns_per_s / 128;

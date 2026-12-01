@@ -16,7 +16,7 @@ player_state: ?sim.PlayerState = null,
 mover: ?sim.MoverState = null,
 body: ?sim.BodyState = null,
 
-/// Part of the protocol: bump `net.protocol_version` on any change here or
+/// Part of the protocol: bump `netcode.protocol_version` on any change here or
 /// to a replicated component's fields.
 const encodings: Encodings = .{
     .player = .exact,

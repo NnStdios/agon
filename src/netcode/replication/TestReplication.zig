@@ -8,7 +8,7 @@ const SnapshotHistory = @import("SnapshotHistory.zig");
 const DeltaWriter = @import("DeltaWriter.zig");
 const DeltaReader = @import("DeltaReader.zig");
 const Mirrors = @import("Mirrors.zig");
-const Channel = @import("../Channel.zig");
+const Channel = @import("net").Channel;
 
 /// A server world replicated to one client's world with no network between,
 /// for tests. Initialised in place, since it holds a large buffer. Free with

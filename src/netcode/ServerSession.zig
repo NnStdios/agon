@@ -1,8 +1,9 @@
 const std = @import("std");
 const sim = @import("sim");
-const Transport = @import("Transport.zig");
-const ClientConnection = @import("ClientConnection.zig");
-const Connection = @import("Connection.zig");
+const net = @import("net");
+const Transport = net.Transport;
+const ClientConnection = net.ClientConnection;
+const Connection = net.Connection;
 const DeltaReader = @import("replication/DeltaReader.zig");
 const Snapshot = @import("replication/Snapshot.zig");
 const SnapshotHistory = @import("replication/SnapshotHistory.zig");
@@ -10,10 +11,11 @@ const InputSender = @import("InputSender.zig");
 const InputLead = @import("InputLead.zig");
 const Prediction = @import("Prediction.zig");
 const Interpolation = @import("Interpolation.zig");
-const Channel = @import("Channel.zig");
+const Channel = net.Channel;
+const Welcome = @import("Welcome.zig");
 const server_message = @import("server_message.zig");
 const module_sync = @import("module_sync.zig");
-const key_exchange = @import("key_exchange.zig");
+const key_exchange = net.key_exchange;
 const BitWriter = @import("core").BitWriter;
 const Timestamp = std.Io.Timestamp;
 
@@ -39,6 +41,11 @@ transport: Transport,
 collision: Collision,
 params: Params,
 connection: ClientConnection,
+/// The server's welcome, decoded; its names live in `welcome_arena`.
+welcome: ?Welcome = null,
+welcome_arena: std.heap.ArenaAllocator,
+/// Set when this session left over the server's welcome.
+welcome_problem: ?WelcomeProblem = null,
 /// Created from the server's welcome, which gives the tick rate it is sized by.
 stream: ?Stream = null,
 /// Created from the first snapshot holding this client's player.
@@ -62,6 +69,14 @@ mover_source: ?sim.Movers.Source = null,
 /// their states.
 movers: ?sim.Movers = null,
 buffer: [Transport.max_packet_size]u8 = undefined,
+
+/// Why a session left over the server's welcome.
+pub const WelcomeProblem = union(enum) {
+    /// It did not decode.
+    malformed,
+    /// A module could not be loaded; its id lives in `welcome_arena`.
+    module: module_sync.Problem,
+};
 
 /// Snapshots in and commands out, sized in ticks of the server's rate.
 pub const Stream = struct {
@@ -91,12 +106,14 @@ pub fn init(
     now: Timestamp,
     params: Params,
 ) std.mem.Allocator.Error!ServerSession {
+    const version: net.ProtocolVersion = .{ .game = @import("root.zig").protocol_version };
     return .{
         .gpa = gpa,
         .transport = transport,
         .collision = collision,
         .params = params,
-        .connection = .init(gpa, io, transport, server, expected_identity, now, params.connection),
+        .connection = .init(gpa, io, transport, server, expected_identity, version, now, params.connection),
+        .welcome_arena = .init(gpa),
     };
 }
 
@@ -107,6 +124,7 @@ pub fn deinit(session: *ServerSession) void {
     if (session.stream) |*stream| stream.reader.deinit();
     if (session.movers) |*movers| movers.deinit();
     session.connection.deinit();
+    session.welcome_arena.deinit();
 }
 
 /// Applies changed client params to the parts already running. Connection
@@ -129,13 +147,10 @@ pub fn receive(session: *ServerSession, now: Timestamp) ReceiveError!void {
         const received = try session.connection.receive(now, datagram) orelse continue;
         if (session.connection.phase != .connected) continue;
         if (session.stream == null) {
-            const welcome = session.connection.welcome.?;
-            if (session.module_check) |check| {
-                if (try check.check(check.ctx, welcome.modules)) |problem| return session.connection.refuseModules(now, problem);
+            if (try session.takeWelcome()) |problem| {
+                session.welcome_problem = problem;
+                return session.connection.refuseWelcome(now);
             }
-            session.stream = try .init(session.gpa, session.params, welcome.tick_rate);
-            session.movement = welcome.movement;
-            if (session.mover_source) |source| session.movers = try .init(session.gpa, source, 1 / @as(f32, @floatFromInt(welcome.tick_rate)));
         }
         try session.takeMessages();
         if (session.connection.connection.?.closed != null) return;
@@ -147,6 +162,30 @@ pub fn receive(session: *ServerSession, now: Timestamp) ReceiveError!void {
             error.Malformed => return session.dropServer(),
         } orelse continue;
         try session.takeSnapshot(snapshot);
+    }
+}
+
+fn takeWelcome(session: *ServerSession) std.mem.Allocator.Error!?WelcomeProblem {
+    const welcome = Welcome.decode(session.welcome_arena.allocator(), session.connection.welcome.?) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Malformed => return .malformed,
+    };
+    if (session.module_check) |check| {
+        if (try check.check(check.ctx, welcome.modules)) |problem| return .{ .module = problem };
+    }
+    session.welcome = welcome;
+    session.movement = welcome.movement;
+    if (session.mover_source) |source| session.movers = try .init(session.gpa, source, session.tickSeconds().?);
+    session.stream = try .init(session.gpa, session.params, welcome.tick_rate);
+    return null;
+}
+
+/// Writes one sentence for the player saying why the session ended.
+pub fn writeCloseMessage(session: *const ServerSession, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+    const problem = session.welcome_problem orelse return session.connection.writeCloseMessage(writer);
+    switch (problem) {
+        .malformed => try writer.writeAll("The server sent a welcome this game cannot read."),
+        .module => |module| try module.write(writer),
     }
 }
 
@@ -184,13 +223,13 @@ pub fn frame(session: *ServerSession, elapsed_seconds: f64) void {
 
 /// The player this client controls, once connected.
 pub fn playerId(session: *const ServerSession) ?sim.PlayerId {
-    const welcome = session.connection.welcome orelse return null;
+    const welcome = session.welcome orelse return null;
     return welcome.player_id;
 }
 
 /// The server's tick length, s, once connected.
 pub fn tickSeconds(session: *const ServerSession) ?f32 {
-    const welcome = session.connection.welcome orelse return null;
+    const welcome = session.welcome orelse return null;
     return 1 / @as(f32, @floatFromInt(welcome.tick_rate));
 }
 
@@ -237,7 +276,7 @@ fn takeMessages(session: *ServerSession) std.mem.Allocator.Error!void {
 
 fn takeSnapshot(session: *ServerSession, snapshot: *const Snapshot) std.mem.Allocator.Error!void {
     const rtt = session.connection.connection.?.channel.rtt;
-    const welcome = session.connection.welcome.?;
+    const welcome = session.welcome.?;
     if (session.interpolation == null) {
         session.interpolation = try .init(session.gpa, session.params.interpolation, welcome.interpolation, welcome.tick_rate);
     }

@@ -1,4 +1,4 @@
-//! Measures `net.LineOfSight` the way the server runs it: every tick, each
+//! Measures `netcode.LineOfSight` the way the server runs it: every tick, each
 //! of `player_count` players is the viewer for the whole snapshot. Players
 //! stand at random spots on the packed map named on the command line
 //! (`zig build bench` passes the test map), moving at random ground
@@ -7,7 +7,7 @@
 const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
-const net = @import("net");
+const netcode = @import("netcode");
 
 const player_count = 32;
 const tick_count = 2000;
@@ -32,15 +32,15 @@ pub fn main(init: std.process.Init) !u8 {
     var map = try sim.Map.fromData(gpa, try core.map_format.decode(gpa, bytes));
     defer map.deinit();
     const movement: sim.MovementParams = .{};
-    var line_of_sight: net.LineOfSight = .{ .collision = &map.collision, .params = .{}, .tick_seconds = tick_seconds };
+    var line_of_sight: netcode.LineOfSight = .{ .collision = &map.collision, .params = .{}, .tick_seconds = tick_seconds };
     defer line_of_sight.deinit(gpa);
     const interest = line_of_sight.interest();
 
     var prng: std.Random.DefaultPrng = .init(0x5eed);
     const random = prng.random();
-    var all: net.Snapshot = .empty;
+    var all: netcode.Snapshot = .empty;
     defer all.deinit(gpa);
-    var out: net.Snapshot = .empty;
+    var out: netcode.Snapshot = .empty;
     defer out.deinit(gpa);
     const tick_ns = try gpa.alloc(u64, tick_count);
     defer gpa.free(tick_ns);
@@ -61,7 +61,7 @@ pub fn main(init: std.process.Init) !u8 {
         }
         const start = std.Io.Timestamp.now(init.io, .awake);
         for (all.entries.items) |viewer| {
-            const view: net.Interest.View = .{ .entity = viewer.entity, .lookahead_seconds = lookahead_seconds, .movement = &movement };
+            const view: netcode.Interest.View = .{ .entity = viewer.entity, .lookahead_seconds = lookahead_seconds, .movement = &movement };
             try interest.filter(gpa, view, &all, &out);
             kept += out.entries.items.len - 1;
         }

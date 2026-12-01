@@ -1,10 +1,10 @@
 //! Making sure a client runs the server's modules: the server's
-//! `handshake.Welcome` names each one by id and content hash, and the client
+//! `Welcome` names each one by id and content hash, and the client
 //! leaves, naming the module, when it cannot load one of them as the server
 //! has it. Downloading a missing module is not done yet.
 
 const std = @import("std");
-const handshake = @import("handshake.zig");
+const Welcome = @import("Welcome.zig");
 
 /// A module the client cannot load as the server has it.
 pub const Problem = struct {
@@ -38,5 +38,5 @@ pub const Check = struct {
     /// Called once, with the welcome's modules in load order, before any
     /// snapshot is taken in. Returns the first module the client cannot
     /// load, or null once it loaded them all.
-    check: *const fn (ctx: *anyopaque, required: []const handshake.Welcome.Module) error{OutOfMemory}!?Problem,
+    check: *const fn (ctx: *anyopaque, required: []const Welcome.Module) error{OutOfMemory}!?Problem,
 };

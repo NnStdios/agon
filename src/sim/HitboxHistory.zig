@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const Vec3 = @import("core").math.Vec3;
-const Entity = @import("ecs/Entity.zig").Entity;
+const Entity = @import("ecs").Entity;
 const InputCommand = @import("InputCommand.zig").InputCommand;
 const World = @import("World.zig");
 const crouch = @import("movement/crouch.zig");

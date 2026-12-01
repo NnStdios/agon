@@ -1,5 +1,5 @@
-//! Networking: transports, the channel and connections, snapshots, prediction,
-//! and lag compensation. Shared by the client and the dedicated server.
+//! Networking for any game: transports, channels, and encrypted connections.
+//! What a game sends over them is its own.
 
 /// The datagram interface the protocol sends and receives through.
 pub const Transport = @import("Transport.zig");
@@ -41,17 +41,8 @@ pub const ConnectToken = @import("ConnectToken.zig");
 /// The connect tokens a server has accepted, so each opens one connection.
 pub const UsedTokens = @import("UsedTokens.zig");
 
-/// The wire formats of connecting, sealed packets, and the welcome message.
+/// The wire formats of connecting and of sealed packets.
 pub const handshake = @import("handshake.zig");
-
-/// `sim.MovementParams` on the wire, checked against their ranges when read.
-pub const movement_wire = @import("movement_wire.zig");
-
-/// Checking at connect that the client has the server's modules.
-pub const module_sync = @import("module_sync.zig");
-
-/// The reliable messages a server sends after the welcome.
-pub const server_message = @import("server_message.zig");
 
 /// An open, encrypted connection with one peer, shared by client and server.
 pub const Connection = @import("Connection.zig");
@@ -65,51 +56,15 @@ pub const ServerConnection = @import("ServerConnection.zig");
 /// Connecting to a server and staying connected.
 pub const ClientConnection = @import("ClientConnection.zig");
 
-/// One entity's replicated components, and how each goes on the wire.
-pub const Replicated = @import("replication/Replicated.zig");
-
-/// The replicated part of the server's world on one tick.
-pub const Snapshot = @import("replication/Snapshot.zig");
-
-/// The snapshots of the last ticks, kept as delta baselines.
-pub const SnapshotHistory = @import("replication/SnapshotHistory.zig");
-
-/// Encodes one client's snapshots against the newest one it acknowledged.
-pub const DeltaWriter = @import("replication/DeltaWriter.zig");
-
-/// Decodes delta snapshots on the client.
-pub const DeltaReader = @import("replication/DeltaReader.zig");
-
-/// The client's recent input commands and the packets that carry them.
-pub const InputSender = @import("InputSender.zig");
-
-/// Predicting the client's own player and correcting it from snapshots.
-pub const Prediction = @import("Prediction.zig");
-
-/// Draws other entities a short, adaptive delay in the past, between snapshots.
-pub const Interpolation = @import("Interpolation.zig");
-
-/// Picks the client's command ticks, about a round trip ahead of the server's.
-pub const InputLead = @import("InputLead.zig");
-
-/// The client's side of a game on a server: prediction, interpolation, and input.
-pub const ServerSession = @import("ServerSession.zig");
-
 /// The cvars that tune connections, and the params read from them.
 pub const net_cvars = @import("net_cvars.zig");
 
-/// Which entities a client may know about, behind an interface.
-pub const Interest = @import("Interest.zig");
+/// The engine's and the game's protocol versions, which both sides must share.
+pub const ProtocolVersion = @import("ProtocolVersion.zig").ProtocolVersion;
 
-/// The first `Interest` strategy: distance plus rays through the map.
-pub const LineOfSight = @import("LineOfSight.zig");
-
-/// Mirrors decoded snapshots in the client's world.
-pub const Mirrors = @import("replication/Mirrors.zig");
-
-/// The version of every on-wire format; bump it on any change. The handshake
-/// refuses a mismatch and packet authentication binds it.
-pub const protocol_version: u32 = 15;
+/// The version of this layer's wire formats; bump it on any change. A game
+/// versions its own beside it; see `ProtocolVersion`.
+pub const protocol_version: u16 = 1;
 
 test {
     _ = @import("Transport.zig");
@@ -126,25 +81,9 @@ test {
     _ = @import("ConnectToken.zig");
     _ = @import("UsedTokens.zig");
     _ = @import("handshake.zig");
-    _ = @import("module_sync.zig");
-    _ = @import("movement_wire.zig");
-    _ = @import("server_message.zig");
     _ = @import("Connection.zig");
     _ = @import("Listener.zig");
     _ = @import("ServerConnection.zig");
     _ = @import("ClientConnection.zig");
-    _ = @import("replication/Replicated.zig");
-    _ = @import("replication/Snapshot.zig");
-    _ = @import("replication/SnapshotHistory.zig");
-    _ = @import("replication/DeltaWriter.zig");
-    _ = @import("replication/DeltaReader.zig");
-    _ = @import("replication/Mirrors.zig");
-    _ = @import("Interest.zig");
-    _ = @import("LineOfSight.zig");
     _ = @import("net_cvars.zig");
-    _ = @import("InputSender.zig");
-    _ = @import("Prediction.zig");
-    _ = @import("InputLead.zig");
-    _ = @import("Interpolation.zig");
-    _ = @import("ServerSession.zig");
 }

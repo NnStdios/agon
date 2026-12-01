@@ -7,6 +7,7 @@ const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
 const net = @import("net");
+const netcode = @import("netcode");
 const Server = @import("Server.zig");
 const Transport = net.Transport;
 const Timestamp = std.Io.Timestamp;
@@ -32,7 +33,7 @@ now_ns: i64 = 0,
 pub const Client = struct {
     end: *net.LoopbackTransport.Endpoint,
     lossy: net.LossyTransport,
-    session: net.ServerSession,
+    session: netcode.ServerSession,
     /// The command sent each tick; its tick is filled in.
     input: sim.InputCommand = .{},
 
@@ -45,11 +46,11 @@ pub const Client = struct {
         return client.session.playerId().?;
     }
 
-    pub fn prediction(client: *Client) *net.Prediction {
+    pub fn prediction(client: *Client) *netcode.Prediction {
         return &client.session.prediction.?;
     }
 
-    pub fn interpolation(client: *Client) *net.Interpolation {
+    pub fn interpolation(client: *Client) *netcode.Interpolation {
         return &client.session.interpolation.?;
     }
 };

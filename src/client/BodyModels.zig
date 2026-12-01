@@ -4,7 +4,7 @@
 const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
-const net = @import("net");
+const netcode = @import("netcode");
 const renderer = @import("renderer");
 const AnimatedModel = @import("AnimatedModel.zig");
 const MapView = @import("MapView.zig");
@@ -59,7 +59,7 @@ pub fn update(models: *BodyModels, gfx: *renderer.Renderer, vfs: *core.Vfs, kind
 
 /// Adds every body to `list` where `interpolation` shows it, lit by the
 /// map's light there. Nothing for a body whose kind has no model.
-pub fn draw(models: *BodyModels, list: *renderer.DrawList, interpolation: *const net.Interpolation, map_view: *const MapView) std.mem.Allocator.Error!void {
+pub fn draw(models: *BodyModels, list: *renderer.DrawList, interpolation: *const netcode.Interpolation, map_view: *const MapView) std.mem.Allocator.Error!void {
     for (interpolation.entities()) |entry| {
         if (entry.components.body == null) continue;
         const body = (interpolation.sample(entry.entity) orelse continue).body orelse continue;

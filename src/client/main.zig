@@ -5,6 +5,7 @@ const platform = @import("platform");
 const renderer = @import("renderer");
 const sim = @import("sim");
 const net = @import("net");
+const netcode = @import("netcode");
 const modules = @import("modules");
 const ui = @import("ui");
 const audio = @import("audio");
@@ -45,6 +46,7 @@ comptime {
     _ = @import("physics");
     _ = @import("sim");
     _ = @import("net");
+    _ = @import("netcode");
     _ = @import("modules");
     _ = @import("game_server");
     _ = @import("platform");
@@ -346,13 +348,13 @@ pub fn main(init: std.process.Init) u8 {
 
 /// The client's own player as predicted, or standing at the spawn before
 /// the first snapshot.
-fn ownPlayer(session: *const net.ServerSession, spawn_position: core.math.Vec3) sim.PlayerState {
+fn ownPlayer(session: *const netcode.ServerSession, spawn_position: core.math.Vec3) sim.PlayerState {
     if (session.prediction) |prediction| return prediction.current;
     return .{ .position = spawn_position };
 }
 
 /// The eye `alpha` (0..1) of the way from the previous tick to the latest.
-fn eyePosition(session: *const net.ServerSession, spawn_position: core.math.Vec3, alpha: f32) core.math.Vec3 {
+fn eyePosition(session: *const netcode.ServerSession, spawn_position: core.math.Vec3, alpha: f32) core.math.Vec3 {
     if (session.prediction) |*prediction| return prediction.eye(&session.movement, alpha);
     return spawn_position.add(.{ .x = 0, .y = session.movement.eye_height_standing, .z = 0 });
 }
@@ -386,7 +388,7 @@ fn testCharacterBlend(seconds: f32) f32 {
 const model_light_height = 1.0;
 
 /// Draws every other player where interpolation shows them.
-fn drawOtherPlayers(list: *renderer.DrawList, session: *const net.ServerSession, mesh: renderer.Mesh, map_view: *const MapView) std.mem.Allocator.Error!void {
+fn drawOtherPlayers(list: *renderer.DrawList, session: *const netcode.ServerSession, mesh: renderer.Mesh, map_view: *const MapView) std.mem.Allocator.Error!void {
     const interpolation = if (session.interpolation) |*interpolation| interpolation else return;
     const own = session.playerId() orelse return;
     for (interpolation.entities()) |entry| {
@@ -400,7 +402,7 @@ fn drawOtherPlayers(list: *renderer.DrawList, session: *const net.ServerSession,
 
 /// Draws the map's movers where they are on the player's predicted tick, so
 /// one being ridden keeps still under the camera.
-fn drawMovers(list: *renderer.DrawList, session: *const net.ServerSession, map_movers: *const MapMovers, map_view: *const MapView, alpha: f32) std.mem.Allocator.Error!void {
+fn drawMovers(list: *renderer.DrawList, session: *const netcode.ServerSession, map_movers: *const MapMovers, map_view: *const MapView, alpha: f32) std.mem.Allocator.Error!void {
     const movers = if (session.movers) |*movers| movers else return;
     const tick = if (session.prediction) |*prediction| prediction.next_tick else return;
     for (map_movers.meshes, map_movers.mover_parts, movers.states, 0..) |mesh, parts, state, i| {
@@ -412,7 +414,7 @@ fn drawMovers(list: *renderer.DrawList, session: *const net.ServerSession, map_m
 }
 
 /// Keeps movers blocking sound where they are drawn.
-fn moveSoundBodies(sound: *audio.Audio, session: *const net.ServerSession, alpha: f32) void {
+fn moveSoundBodies(sound: *audio.Audio, session: *const netcode.ServerSession, alpha: f32) void {
     const movers = if (session.movers) |*movers| movers else return;
     const tick = if (session.prediction) |*prediction| prediction.next_tick else return;
     for (movers.states, 0..) |state, i| {
@@ -430,6 +432,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try sim.MovementParams.registerCvars(cvars, .{});
     try net.net_cvars.registerShared(cvars);
     try net.net_cvars.registerClient(cvars);
+    try netcode.netcode_cvars.registerClient(cvars);
     try Camera.registerCvars(cvars);
     try StatsOverlay.registerCvars(cvars);
     try modules.ServerScripts.registerCvars(cvars);

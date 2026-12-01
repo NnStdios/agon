@@ -16,8 +16,8 @@ pub const ServerConnection = @This();
 connection: Connection,
 token_id: ConnectToken.Id,
 
-/// Starts the connection `accepted` describes and queues `welcome`, encoded
-/// with `handshake.Welcome.encode`, as its first reliable message. Pass the
+/// Starts the connection `accepted` describes and queues `welcome`,
+/// the game's own bytes, as its first reliable message. Pass the
 /// datagram the listener accepted to `receive` next.
 pub fn init(
     gpa: std.mem.Allocator,
