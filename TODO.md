@@ -927,7 +927,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: on the Blender 5.4 release, run `tools/blender/test_ousia.py`.
   - Done when: a procedural material exports with no manual work and looks as it does in Cycles; a second export bakes nothing.
 
-- [ ] **12.3 OpenPBR: base, specular, and metal**
+- [x] **12.3 OpenPBR: base, specular, and metal**
   - Files: `shaders/scene.slang`.
   - Do: OpenPBR's diffuse, dielectric specular, and metal models with energy conservation and anisotropy, compared with Cycles renders of the same OpenPBR nodes (EEVEE lacks parts of it). Draw the wrap modes 12.2 stores. Read every value from its own texture and channel: 12.2 draws metalness only when it shares roughness's texture, in glTF's channels. Load only the images the shader reads.
   - Done when: a test scene of material spheres is close to Cycles, differences listed.
@@ -951,7 +951,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
 
 - [ ] **12.5 OpenPBR: coat, fuzz, and thin film**
   - Files: `shaders/`.
-  - Do: draw the coat, fuzz, and thin film sections 12.2 stores.
+  - Do: draw the coat, fuzz, and thin film sections 12.2 stores, in the detailed pipelines (`MaterialConstants.isDetailed`), with their values in a buffer, as push constants are full.
   - Done when: each layer matches Cycles closely in the 12.3 scene and costs nothing for materials without it.
 
 - [ ] **12.6 OpenPBR: transparency** `PLAN FIRST`
