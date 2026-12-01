@@ -127,9 +127,12 @@ Sections:
 - Vulkan backend refinements (async asset upload, bindless textures)
 - Optional alternative renderer backend behind the existing interface
 - Trixels: triangles in place of square pixels, supported natively (https://www.youtube.com/watch?v=cQt5YEQx0XY). Undecided what it means here (textures, sprites, or the whole picture); ask the human.
-- Blender's shader graphs: translate a useful subset of nodes to Slang at build time, baking to textures what cannot be translated. Geometry Nodes first as plain geometry, applied at export; evaluating them in the game is a much bigger job.
+- Surface shaders that move vertices (flags, grass, water), after TODO 12.3b's nodes.
+- Blending tiling materials by painted vertex colours (moss on brick), so a big surface needs no unique texture.
+- More material sources beside TODO 12.2's: USD scenes, and a glTF extension for OpenPBR if Khronos makes one (`EXT_texture_procedurals_mx_1_39`, MaterialX procedural textures in glTF, is in progress).
+- Geometry Nodes, first as plain geometry applied at export; evaluating them in the game is a much bigger job.
 - Snow that piles up and keeps footprints, after TODO 13.3.
-- A node editor for effect graphs (TODO 13.4), whose widgets the shader graphs could share.
+- A node editor for effect graphs (TODO 13.4).
 - Runtime mod-supplied JPEG XL (would put a decoder into the client; decide deliberately)
 
 ---
@@ -161,7 +164,6 @@ Dump new ideas here. When one grows, give it its own section above.
 
 - Map editor workflow improvements on top of Blender (export add-on, entity palette)
 - Tracy profiling via ztracy (add when it supports 0.17)
-- A game's own shaders on 3D meshes and the world, as 2D quads have (`Renderer.createShader`): each 3D pass has its own inputs and lighting, so a material interface they share has to be designed first
 - Backdrop effects such as blur behind menus: a new `DrawList.Backdrop.Effect` kind that splits the 2D batches at its `first_quad` and reads the frame drawn so far
 - Neural audio codecs (DAC, EnCodec, and other residual vector quantization designs) for sound files: not planned. They reconstruct plausible audio rather than the original, and DAC's 44.1 kHz decoder took 15.4 s of CPU per 10 s of audio with about 77 million parameters (about 300 MB), against a sound budget of well under a millisecond. Revisit only for a small, verifiably faithful decoder that runs on the CPU.
 - OAC (AOMedia's Open Audio Codec, the intended Opus successor) as another sound format beside Opus: revisit once it has a frozen bitstream, a published specification, and a stable file format. As of 2026-10 it is a work in progress based on libopus, its only tag is v0.0.0, and its README warns against distributing files made with its tools.

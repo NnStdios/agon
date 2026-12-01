@@ -901,15 +901,46 @@ Each technique is a cvar and costs nothing when off; competitive play must stay 
   - Do: `render_tone_mapping` (on) draws the scene to a floating-point target and tone maps it with Khronos PBR Neutral's shoulder without its dark end, so colours under 0.8 stay as they are; `render_bloom` (off) and `render_bloom_strength` add a glow from light over 1. Both are ordinary passes. Menu dimming is applied after the curve. Measure `B10G11R11` against `R16G16B16A16_SFLOAT`.
   - Done when: bright surfaces no longer clip, the UI looks the same as before, off costs nothing, and the frame cost of each is reported; if tone mapping costs over about 0.1 ms, ask before it is on by default.
 
-- [ ] **12.2 OpenPBR: import and material format** `PLAN FIRST`
-  - Files: `tools/assetc/`, `src/core/material_format.zig`, `doc/MODELS.md`.
-  - Do: carry OpenPBR's parameters, which Blender's Principled BSDF follows, from Blender into packed materials: first through the glTF extensions (specular, ior, clearcoat, sheen, anisotropy, iridescence, transmission, volume, emissive strength), then custom properties for what glTF cannot hold. Find what Blender exports today before planning. A material pays only for the parts it uses.
-  - Done when: import tests for each parameter; today's materials look the same.
+OpenPBR (v1.1) is the engine's material; every source format is converted into it. Found with Blender 5.4 alpha (2026-12-01): its glTF exporter writes nothing of an OpenPBR BSDF node, and glTF has no OpenPBR extension; its USD exporter (`generate_materialx_network`) writes the node whole, images included, as a MaterialX `open_pbr_surface` graph, and Principled materials too, but only one of a model's animations and no tangents. So shapes stay glTF and materials are MaterialX inside the GLB. MaterialX's definition of the node, with every input's default and range, comes with Blender (`MaterialX/libraries/bxdf/open_pbr_surface.mtlx`).
+
+- [ ] **12.2 OpenPBR: material format and import** `PLAN FIRST` (plan agreed 2026-12-01)
+  - Files (Ousia): `src/core/material_format.zig`, `model_format.zig`, `map_format.zig`; `tools/assetc/materialx.zig`, `gltf_material.zig`, `material_textures.zig`, `gltf_import.zig`, `map_import.zig`; `doc/MODELS.md`, `doc/MAPS.md`. Agon: `src/client/MaterialTextures.zig`.
+  - Do: first a throwaway prototype of 12.2a, to prove a node's MaterialX and images fit in a GLB through the exporter's `gather_material_hook`; if not, stop and ask.
+  - Do: packed materials hold OpenPBR's inputs under its names, units, and defaults, each number and colour with an optional image. Base, specular, and emission are always there; coat, fuzz, thin film, transmission, and subsurface are sections a material only has when it uses them.
+  - Do: read MaterialX from an extension in the GLB, or from a `.mtlx` beside it, matched by material name: `open_pbr_surface` with values, images, channel picking, normal maps, and UV placement. Anything else is an error saying to bake it. Our own reader, no dependency.
+  - Do: without MaterialX, convert glTF's material and its extensions to the nearest OpenPBR values. Blender leaves out an IOR alone, sheen weight, coat tint and IOR, subsurface, and diffuse roughness, so `doc/MODELS.md` says what is lost. A material exported empty, as an OpenPBR node is without the add-on, is an error.
+  - Do: pack single-value images together, up to four to a texture, and turn an image of one flat value into a number. One image may hold a colour in RGB and a value in alpha.
+  - Do: apply a UV transform (Blender's Mapping node, glTF's `KHR_texture_transform`; ignored today) to the mesh's UVs; a material whose images need different ones is an error. Store each image's wrap modes.
+  - Done when: import tests for each input, as a value and as an image; corrupt and truncated files are refused; today's materials look the same, compared in screenshots.
+
+- [ ] **12.2a Blender add-on: OpenPBR in glTF exports** `PLAN FIRST`
+  - Files (Ousia): `tools/blender/ousia/`, `doc/MODELS.md`; Agon: `assets/dev/`.
+  - Needs: 12.2, and Blender 5.4.
+  - Do: an optional add-on that hooks Blender's glTF exporter, so a normal export holds each material's MaterialX (from Blender's own USD exporter) and its images in the one GLB. The node exports tangent nodes too, which the reader must take. A dev asset of material spheres that 12.3 compares with Cycles.
+  - Done when: every input of an OpenPBR BSDF node, as a value and as an image, reaches the packed material; checked again on the 5.4 release if made on an alpha.
+
+- [ ] **12.2b Blender add-on: baking** `PLAN FIRST`
+  - Files (Ousia): `tools/blender/ousia/`, `doc/MODELS.md`, `doc/MAPS.md`.
+  - Needs: 12.2a.
+  - Do: bake with Cycles, on export, only the inputs `assetc` cannot read, keeping results for unchanged materials. A panel sets each material's resolution and mode: Auto (a bake per object on models; on maps, stop and ask for one of the others), Tile (one repeating square, checked for seams), Unique (a bake per object), Off. What depends on the camera, time, or (for Tile) the object's position is refused, naming the node.
+  - Done when: a procedural material exports with no manual work and looks as it does in Cycles; a second export bakes nothing.
 
 - [ ] **12.3 OpenPBR: base, specular, and metal**
   - Files: `shaders/scene.slang`.
-  - Do: OpenPBR's diffuse, dielectric specular, and metal models with energy conservation and anisotropy, compared with Blender renders of the same material.
+  - Do: OpenPBR's diffuse, dielectric specular, and metal models with energy conservation and anisotropy, compared with Cycles renders of the same OpenPBR nodes (EEVEE lacks parts of it). Draw the wrap modes 12.2 stores. Load only the images the shader reads.
   - Done when: a test scene of material spheres is close to Cycles, differences listed.
+
+- [ ] **12.3a Surface shaders** `PLAN FIRST`
+  - Files (Ousia): `src/renderer/`, `shaders/ousia_surface.slang`, `tools/ContentTools.zig`, `examples/`.
+  - Needs: 12.3.
+  - Do: a game's own shaders on 3D meshes and the world: a Slang function that changes a material's OpenPBR inputs, given position, UVs, view direction, and time, while the engine keeps the lighting, skinning, and shadows. Compiled at build time and warmed up like the rest. A library beside it: noise (reading a small prebuilt texture by default), Voronoi, fresnel, dissolve, and UV scrolling.
+  - Done when: an animated noise shader and a dissolve draw on a static mesh, a skinned model, and a map surface; a material without a shader costs nothing more; frame cost reported.
+
+- [ ] **12.3b Ousia shader nodes for Blender** `PLAN FIRST`
+  - Files (Ousia): `tools/blender/ousia/`, `tools/assetc/`, `shaders/`.
+  - Needs: 12.2b and 12.3a.
+  - Do: node groups built from Blender's own nodes, so they preview in the viewport (noise, Voronoi, time, fresnel, UV scrolling), each matching a function of 12.3a's library; on export a material using them becomes a surface shader. Math, mix, ramp, separate and combine, and image nodes translate too. What else feeds it is baked as in 12.2b, or refused by name. About 30 to 40 nodes of our choosing, never all of Blender's. Report each shader's texture reads at build time.
+  - Done when: a shader made only of nodes looks the same in Blender and in the game, checked node by node.
 
 - [ ] **12.4 Reflection probes**
   - Files: `tools/assetc/`, `src/renderer/`, `src/client/`.
@@ -918,6 +949,7 @@ Each technique is a cvar and costs nothing when off; competitive play must stay 
 
 - [ ] **12.5 OpenPBR: coat, fuzz, and thin film**
   - Files: `shaders/`.
+  - Do: draw the coat, fuzz, and thin film sections 12.2 stores.
   - Done when: each layer matches Cycles closely in the 12.3 scene and costs nothing for materials without it.
 
 - [ ] **12.6 OpenPBR: transparency** `PLAN FIRST`
