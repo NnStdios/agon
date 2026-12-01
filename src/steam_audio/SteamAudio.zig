@@ -1,17 +1,18 @@
-//! Steam Audio as the `Spatializer`: only the `SteamAudio*.zig` files see it.
+//! Steam Audio as the `Spatializer`: nothing outside this layer sees it.
 //! Built without its optional proprietary parts.
 
 const std = @import("std");
 const core = @import("core");
+const audio = @import("audio");
 const phonon = @import("phonon");
-const Geometry = @import("Geometry.zig");
-const Listener = @import("Listener.zig");
-const Spatializer = @import("Spatializer.zig");
 const SteamAudioRoom = @import("SteamAudioRoom.zig");
 const SteamAudioSimulation = @import("SteamAudioSimulation.zig");
 const SteamAudioVoice = @import("SteamAudioVoice.zig");
-const VoiceEffect = @import("VoiceEffect.zig");
 
+const AcousticGeometry = core.AcousticGeometry;
+const Listener = audio.Listener;
+const Spatializer = audio.Spatializer;
+const VoiceEffect = audio.VoiceEffect;
 const log = core.log;
 
 /// Heap-allocated so voices and the loader thread can point back at it. Call
@@ -53,6 +54,7 @@ reflections: Spatializer.Reflections = .{},
 current_room: ?*SteamAudioRoom = null,
 
 const vtable: Spatializer.VTable = .{
+    .destroy = destroySpatializer,
     .acquire = acquire,
     .release = release,
     .useHrtf = useHrtf,
@@ -108,6 +110,16 @@ pub fn destroy(steam_audio: *SteamAudio) void {
 
 pub fn spatializer(steam_audio: *SteamAudio) Spatializer {
     return .{ .ctx = steam_audio, .vtable = &vtable };
+}
+
+/// For `Audio.useSpatializer`.
+pub fn createSpatializer(gpa: std.mem.Allocator, io: std.Io, frame_size: u32) Spatializer.Error!Spatializer {
+    const steam_audio = create(gpa, io, frame_size) catch return error.SpatializerFailed;
+    return steam_audio.spatializer();
+}
+
+fn destroySpatializer(ctx: *anyopaque) void {
+    of(ctx).destroy();
 }
 
 fn of(ctx: *anyopaque) *SteamAudio {
@@ -208,7 +220,7 @@ fn hrtfChanged(ctx: *anyopaque) bool {
     return true;
 }
 
-fn setGeometry(ctx: *anyopaque, geometry: ?*const Geometry, acoustics: ?core.acoustics_format.Acoustics) void {
+fn setGeometry(ctx: *anyopaque, geometry: ?*const AcousticGeometry, acoustics: ?core.acoustics_format.Acoustics) void {
     const steam_audio = of(ctx);
     steam_audio.dropRoom();
     if (steam_audio.simulation) |simulation| simulation.destroy();

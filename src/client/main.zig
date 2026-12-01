@@ -9,6 +9,7 @@ const net = @import("net");
 const modules = @import("modules");
 const ui = @import("ui");
 const audio = @import("audio");
+const steam_audio = @import("steam_audio");
 const Bindings = @import("Bindings.zig");
 const Camera = @import("Camera.zig");
 const LocalServer = @import("LocalServer.zig");
@@ -50,6 +51,7 @@ comptime {
     _ = @import("renderer");
     _ = @import("ui");
     _ = @import("audio");
+    _ = @import("steam_audio");
 }
 
 /// Most time simulated per frame before the loop drops time instead, ns: 8 ticks at 128 Hz.
@@ -248,6 +250,7 @@ pub fn main(init: std.process.Init) u8 {
     var audio_output: platform.AudioOutput = .{};
     // Windows stays on miniaudio, whose WASAPI path can already ask for short periods.
     if (builtin.os.tag == .linux) sound.useNativeOutput(nativeOutput(&audio_output));
+    sound.useSpatializer(steam_audio.SteamAudio.createSpatializer);
     var acoustics_path_buffer: [core.vfs_path.max_path_len]u8 = undefined;
     sound.setMap(map.data, std.fmt.bufPrint(&acoustics_path_buffer, "{s}/{s}/{s}", .{ sim.Map.folder, LocalServer.map_name, core.acoustics_format.file_name }) catch null);
     sound.start() catch |err| core.log.warn(.client, "no sound: cannot start the audio thread: {t}", .{err});

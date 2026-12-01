@@ -1,13 +1,14 @@
 //! Turns a sound into what each ear hears, as a `VoiceEffect` per voice. Plain
-//! data crosses it, so `SteamAudio` can be swapped out; with none, `Mixer` pans
+//! data crosses it, so any one can be swapped for another; with none, `Mixer` pans
 //! with miniaudio's own panner.
 
 const std = @import("std");
 const core = @import("core");
 const Emitter = @import("Emitter.zig");
-const Geometry = @import("Geometry.zig");
 const Listener = @import("Listener.zig");
 const VoiceEffect = @import("VoiceEffect.zig");
+
+const AcousticGeometry = core.AcousticGeometry;
 
 /// Copies freely; `ctx` must outlive every copy.
 const Spatializer = @This();
@@ -66,7 +67,13 @@ pub const Voice = struct {
 
 pub const Error = error{SpatializerFailed};
 
+/// Makes a spatializer for mix blocks of `frame_size` frames. Called on the
+/// audio worker; `io` is usable from any thread.
+pub const Create = *const fn (gpa: std.mem.Allocator, io: std.Io, frame_size: u32) Error!Spatializer;
+
 pub const VTable = struct {
+    /// Frees it, once every voice is released.
+    destroy: *const fn (ctx: *anyopaque) void,
     /// Gives a voice, reusing a released one if it can. Off the audio thread.
     acquire: *const fn (ctx: *anyopaque) Error!Voice,
     /// Takes `voice` back once no `EffectNode` runs it. Off the audio thread.
@@ -79,7 +86,7 @@ pub const VTable = struct {
     /// Replaces what sound can hit, which is only read during the call, or
     /// clears it, with baked sound for that world if there is any. May take a
     /// while. Every voice must be released first, and the `room` node gone.
-    setGeometry: *const fn (ctx: *anyopaque, geometry: ?*const Geometry, acoustics: ?core.acoustics_format.Acoustics) void,
+    setGeometry: *const fn (ctx: *anyopaque, geometry: ?*const AcousticGeometry, acoustics: ?core.acoustics_format.Acoustics) void,
     /// Moves the ears, in the world.
     setListener: *const fn (ctx: *anyopaque, listener: Listener) void,
     /// Moves a body of the geometry, or takes it away if `pose` is null.

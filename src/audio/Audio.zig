@@ -4,11 +4,10 @@
 
 const std = @import("std");
 const core = @import("core");
-const Geometry = @import("Geometry.zig");
 const Mixer = @import("Mixer.zig");
 const Spatializer = @import("Spatializer.zig");
-const SteamAudio = @import("SteamAudio.zig");
 
+const AcousticGeometry = core.AcousticGeometry;
 const log = core.log;
 const Pose = core.math.Pose;
 
@@ -53,7 +52,7 @@ const orbit_period = 4;
 const Move = struct { id: VoiceId, emitter: Emitter };
 const BodyMove = struct { index: usize, pose: ?Pose };
 const Occlusion = struct { enabled: bool, rate_hz: u32 };
-const MapGeometry = struct { geometry: *Geometry, acoustics_path: ?[]u8 };
+const MapGeometry = struct { geometry: *AcousticGeometry, acoustics_path: ?[]u8 };
 
 /// One body of the map: the newest pose from `setBodyPose`, kept here so only
 /// a real change wakes the worker.
@@ -109,6 +108,8 @@ volumes: Volumes = .{},
 dynamics: Dynamics = .{},
 /// Set by `useNativeOutput`.
 native_output: ?NativeOutput = null,
+/// Set by `useSpatializer`.
+create_spatializer: ?Spatializer.Create = null,
 /// When the worker last reviewed which sounds are heard.
 voices_updated: ?std.Io.Timestamp = null,
 /// `audio_hrtf` has named a file at least once, so emptying it means going back.
@@ -153,13 +154,19 @@ pub fn deinit(audio: *Audio) void {
     audio.gpa.free(audio.bodies);
 }
 
-/// Starts the worker; `audio` must not move until `deinit`. Call at most once.
 /// Sends finished sound through `output`, falling back to miniaudio's device
 /// when it fails to open. Call before `start`.
 pub fn useNativeOutput(audio: *Audio, output: NativeOutput) void {
     audio.native_output = output;
 }
 
+/// Places sounds with what `create` makes, falling back to panning when it
+/// fails. Call before `start`.
+pub fn useSpatializer(audio: *Audio, create: Spatializer.Create) void {
+    audio.create_spatializer = create;
+}
+
+/// Starts the worker; `audio` must not move until `deinit`. Call at most once.
 pub fn start(audio: *Audio) std.Thread.SpawnError!void {
     if (audio.cvars) |cvars| audio.period_frames = @intCast((cvars.get("audio_period_frames") orelse unreachable).value.integer); // registered by registerCvars
     audio.worker = try std.Thread.spawn(.{}, run, .{audio});
@@ -202,7 +209,6 @@ pub fn preload(audio: *Audio, path: []const u8) void {
     audio.push(.{ .preload = copy }, .unless_full);
 }
 
-/// Stops everything playing.
 /// Changes a playing sound's own volume, linear. Ignored once it has ended.
 pub fn setVoiceVolume(audio: *Audio, id: VoiceId, volume: f32) void {
     audio.push(.{ .voice_volume = .{ .id = id, .volume = volume } }, .unless_full);
@@ -214,6 +220,7 @@ pub fn setVoicePitch(audio: *Audio, id: VoiceId, pitch: f32) void {
     audio.push(.{ .voice_pitch = .{ .id = id, .pitch = pitch } }, .unless_full);
 }
 
+/// Stops everything playing.
 pub fn stopAll(audio: *Audio) void {
     audio.orbit = null;
     audio.push(.stop_all, .unless_full);
@@ -246,7 +253,7 @@ pub fn setListener(audio: *Audio, listener: Listener) void {
 /// may have any. Both are only read during the call; the slow part happens on
 /// the worker.
 pub fn setMap(audio: *Audio, map: core.map_format.Map, acoustics_path: ?[]const u8) void {
-    const geometry: *Geometry = Geometry.create(audio.gpa, map) catch return logOutOfMemory();
+    const geometry: *AcousticGeometry = AcousticGeometry.create(audio.gpa, map) catch return logOutOfMemory();
     const owned_path = if (acoustics_path) |path| audio.gpa.dupe(u8, path) catch {
         geometry.destroy();
         return logOutOfMemory();
@@ -608,16 +615,21 @@ fn takeBodyMove(audio: *Audio) ?BodyMove {
     return null;
 }
 
-fn run(audio: *Audio) void {
-    const steam_audio: ?*SteamAudio = SteamAudio.create(audio.gpa, audio.io, audio.period_frames) catch |err| blk: {
-        log.warn(.audio, "panning sounds, as Steam Audio cannot start: {t}", .{err});
-        break :blk null;
+fn createSpatializer(audio: *Audio) ?Spatializer {
+    const create = audio.create_spatializer orelse return null;
+    return create(audio.gpa, audio.io, audio.period_frames) catch |err| {
+        log.warn(.audio, "panning sounds, as the spatializer cannot start: {t}", .{err});
+        return null;
     };
-    defer if (steam_audio) |started| started.destroy();
+}
+
+fn run(audio: *Audio) void {
+    const spatializer = audio.createSpatializer();
+    defer if (spatializer) |created| created.vtable.destroy(created.ctx);
     var mixer: ?Mixer = Mixer.init(audio.gpa, audio.vfs, .{
         .native = audio.native_output,
         .period_frames = audio.period_frames,
-        .spatializer = if (steam_audio) |started| started.spatializer() else null,
+        .spatializer = spatializer,
     }) catch |err| blk: {
         log.warn(.audio, "no sound: cannot start the audio device: {t}", .{err});
         break :blk null;

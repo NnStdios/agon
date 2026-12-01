@@ -1,17 +1,17 @@
-//! What sound can hit, as plain data for a `Spatializer`: all it gets to know
-//! of a map. Solid triangles only, in world metres, with each wall's thickness
+//! What sound can hit, as plain data: all a spatializer or a sound bake gets
+//! to know of a map. Solid triangles only, in world metres, with each wall's thickness
 //! already worked into what it lets through.
 
 const std = @import("std");
-const core = @import("core");
+const format = @import("map_format.zig");
+const math = @import("math.zig");
 
-const format = core.map_format;
-const Acoustic = core.material_format.Acoustic;
-const Vec3 = core.math.Vec3;
-const Pose = core.math.Pose;
+const Acoustic = @import("material_format.zig").Acoustic;
+const Vec3 = math.Vec3;
+const Pose = math.Pose;
 
 /// Owns everything in it and depends on nothing else. Free with `destroy`.
-const Geometry = @This();
+const AcousticGeometry = @This();
 
 /// A material at one thickness.
 pub const Surface = struct {
@@ -24,7 +24,7 @@ pub const Surface = struct {
 pub const Mesh = struct {
     vertices: []const Vec3 = &.{},
     triangles: []const [3]u32 = &.{},
-    /// One per triangle, an index into `Geometry.surfaces`.
+    /// One per triangle, an index into `AcousticGeometry.surfaces`.
     surfaces: []const u32 = &.{},
 
     /// The smallest box round the mesh, or null if it has no triangles.
@@ -53,7 +53,7 @@ const SurfaceKey = struct {
     step: ?i16,
 };
 
-/// Finds or adds surfaces while a `Geometry` is built.
+/// Finds or adds surfaces while a `AcousticGeometry` is built.
 const SurfaceTable = struct {
     allocator: std.mem.Allocator,
     materials: []const format.Material,
@@ -91,8 +91,8 @@ bodies: []const Mesh,
 body_poses: []const Pose,
 
 /// Copies what sound needs from `map`, which is only read during the call.
-pub fn create(gpa: std.mem.Allocator, map: format.Map) std.mem.Allocator.Error!*Geometry {
-    const geometry = try gpa.create(Geometry);
+pub fn create(gpa: std.mem.Allocator, map: format.Map) std.mem.Allocator.Error!*AcousticGeometry {
+    const geometry = try gpa.create(AcousticGeometry);
     errdefer gpa.destroy(geometry);
     geometry.arena = .init(gpa);
     errdefer geometry.arena.deinit();
@@ -112,7 +112,7 @@ pub fn create(gpa: std.mem.Allocator, map: format.Map) std.mem.Allocator.Error!*
     return geometry;
 }
 
-pub fn destroy(geometry: *Geometry) void {
+pub fn destroy(geometry: *AcousticGeometry) void {
     const gpa = geometry.arena.child_allocator;
     geometry.arena.deinit();
     gpa.destroy(geometry);
@@ -148,7 +148,7 @@ fn bodyMesh(table: *SurfaceTable, map: format.Map, mover: format.Mover) std.mem.
 
 /// Tells apart worlds that sound differently, so a bake of another one can be
 /// refused. Changes with any triangle or surface, and not with movers.
-pub fn worldHash(geometry: *const Geometry) u64 {
+pub fn worldHash(geometry: *const AcousticGeometry) u64 {
     var hasher: std.hash.Wyhash = .init(0);
     hasher.update(std.mem.sliceAsBytes(geometry.world.vertices));
     hasher.update(std.mem.sliceAsBytes(geometry.world.triangles));
@@ -164,7 +164,7 @@ pub fn worldHash(geometry: *const Geometry) u64 {
 
 /// What a sound keeps on passing through body `index`, or null if it has no
 /// solid part. Its first triangle speaks for all of it.
-pub fn bodyTransmission(geometry: *const Geometry, index: usize) ?[3]f32 {
+pub fn bodyTransmission(geometry: *const AcousticGeometry, index: usize) ?[3]f32 {
     const surfaces = geometry.bodies[index].surfaces;
     if (surfaces.len == 0) return null;
     return geometry.surfaces[surfaces[0]].acoustic.transmission;
@@ -179,7 +179,7 @@ test "triangles keep their material, unnamed ones are generic, and sound-letting
         .collision_triangles = &.{ .{ 0, 1, 2 }, .{ 2, 1, 0 }, .{ 1, 2, 0 } },
         .collision_materials = &.{ 0, format.none, 1 },
     };
-    const geometry: *Geometry = try .create(testing.allocator, map);
+    const geometry: *AcousticGeometry = try .create(testing.allocator, map);
     defer geometry.destroy();
     try testing.expectEqualSlices([3]u32, &.{ .{ 0, 1, 2 }, .{ 2, 1, 0 } }, geometry.world.triangles);
     try testing.expectEqual(0.5, geometry.surfaces[geometry.world.surfaces[0]].acoustic.scattering);
@@ -191,7 +191,7 @@ test "a map that names no materials is all generic" {
         .collision_vertices = &.{ .zero, .{ .x = 1, .y = 0, .z = 0 }, .{ .x = 0, .y = 1, .z = 0 } },
         .collision_triangles = &.{.{ 0, 1, 2 }},
     };
-    const geometry: *Geometry = try .create(testing.allocator, map);
+    const geometry: *AcousticGeometry = try .create(testing.allocator, map);
     defer geometry.destroy();
     try testing.expectEqualSlices(u32, &.{0}, geometry.world.surfaces);
 }
@@ -204,7 +204,7 @@ test "a wall twice as thick lets through half, a thin one more, never over all o
         .collision_materials = &.{ 0, 0, 0, 0 },
         .collision_thickness = &.{ 0.1, 0.2, 0.0125, 0 },
     };
-    const geometry: *Geometry = try .create(testing.allocator, map);
+    const geometry: *AcousticGeometry = try .create(testing.allocator, map);
     defer geometry.destroy();
     const surfaces = geometry.world.surfaces;
     try testing.expectEqualSlices(f32, &.{ 0.4, 0.2, 0.1 }, &geometry.surfaces[surfaces[0]].acoustic.transmission);
@@ -223,7 +223,7 @@ test "walls of nearly the same thickness share a surface" {
         .collision_materials = &.{ 0, 0 },
         .collision_thickness = &.{ 0.2, 0.2001 },
     };
-    const geometry: *Geometry = try .create(testing.allocator, map);
+    const geometry: *AcousticGeometry = try .create(testing.allocator, map);
     defer geometry.destroy();
     try testing.expectEqual(1, geometry.surfaces.len);
 }
@@ -243,7 +243,7 @@ test "a body's triangles take their surface's material and its pose starts at th
         .mover_collision_vertices = &.{ .zero, .{ .x = 1, .y = 0, .z = 0 }, .{ .x = 0, .y = 1, .z = 0 } },
         .mover_collision_triangles = &.{ .{ 0, 1, 2 }, .{ 2, 1, 0 }, .{ 1, 2, 0 } },
     };
-    const geometry: *Geometry = try .create(testing.allocator, map);
+    const geometry: *AcousticGeometry = try .create(testing.allocator, map);
     defer geometry.destroy();
     const surfaces = geometry.bodies[0].surfaces;
     try testing.expectEqual(0.25, geometry.surfaces[surfaces[0]].acoustic.scattering);
@@ -259,24 +259,24 @@ test "a world's hash follows its triangles and what they are made of, not its mo
         .collision_triangles = &.{.{ 0, 1, 2 }},
         .collision_materials = &.{0},
     };
-    const geometry: *Geometry = try .create(testing.allocator, map);
+    const geometry: *AcousticGeometry = try .create(testing.allocator, map);
     defer geometry.destroy();
 
     var moved = map;
     moved.collision_vertices = &.{ .zero, .{ .x = 2, .y = 0, .z = 0 }, .{ .x = 0, .y = 1, .z = 0 } };
-    const moved_geometry: *Geometry = try .create(testing.allocator, moved);
+    const moved_geometry: *AcousticGeometry = try .create(testing.allocator, moved);
     defer moved_geometry.destroy();
     try testing.expect(geometry.worldHash() != moved_geometry.worldHash());
 
     var softer = map;
     softer.materials = &.{.{ .acoustic = .{ .scattering = 0.25 } }};
-    const softer_geometry: *Geometry = try .create(testing.allocator, softer);
+    const softer_geometry: *AcousticGeometry = try .create(testing.allocator, softer);
     defer softer_geometry.destroy();
     try testing.expect(geometry.worldHash() != softer_geometry.worldHash());
 
     var with_door = map;
     with_door.movers = &.{.{ .kind = .door }};
-    const door_geometry: *Geometry = try .create(testing.allocator, with_door);
+    const door_geometry: *AcousticGeometry = try .create(testing.allocator, with_door);
     defer door_geometry.destroy();
     try testing.expectEqual(geometry.worldHash(), door_geometry.worldHash());
 }

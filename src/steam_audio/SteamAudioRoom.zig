@@ -3,11 +3,13 @@
 //! serves them all and its cost does not grow with the number of voices.
 
 const std = @import("std");
+const audio = @import("audio");
 const phonon = @import("phonon");
 const SteamAudioProbes = @import("SteamAudioProbes.zig");
 const SteamAudioScene = @import("SteamAudioScene.zig");
 const SteamAudioSimulation = @import("SteamAudioSimulation.zig");
-const VoiceEffect = @import("VoiceEffect.zig");
+
+const VoiceEffect = audio.VoiceEffect;
 
 /// Created and destroyed off the audio thread, as both allocate; `process`
 /// neither allocates nor locks. Must not outlive `simulation`, and holds its

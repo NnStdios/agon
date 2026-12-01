@@ -5,20 +5,21 @@
 
 const std = @import("std");
 const core = @import("core");
+const audio = @import("audio");
 const phonon = @import("phonon");
-const Emitter = @import("Emitter.zig");
-const Geometry = @import("Geometry.zig");
-const Listener = @import("Listener.zig");
-const CornerGraph = @import("CornerGraph.zig");
-const Door = @import("Door.zig");
-const Routes = @import("Routes.zig");
-const Spatializer = @import("Spatializer.zig");
 const SteamAudioProbes = @import("SteamAudioProbes.zig");
 const SteamAudioRoom = @import("SteamAudioRoom.zig");
 const SteamAudioScene = @import("SteamAudioScene.zig");
 const SteamAudioVoice = @import("SteamAudioVoice.zig");
-const TriangleTree = @import("TriangleTree.zig");
 
+const AcousticGeometry = core.AcousticGeometry;
+const CornerGraph = audio.CornerGraph;
+const Door = audio.Door;
+const Emitter = audio.Emitter;
+const Listener = audio.Listener;
+const Routes = audio.Routes;
+const Spatializer = audio.Spatializer;
+const TriangleTree = audio.TriangleTree;
 const log = core.log;
 const Pose = core.math.Pose;
 const Vec3 = core.math.Vec3;
@@ -264,7 +265,7 @@ room_cost: Cost = .{},
 /// Builds `geometry`'s scene, slow for a big map, and starts running at
 /// `rate_hz`. `baked` is what `SteamAudioProbes.bake` wrote for this world, only
 /// read during the call; without it, or if it will not load, sounds get occlusion alone.
-pub fn create(gpa: std.mem.Allocator, io: std.Io, context: phonon.IPLContext, audio_settings: phonon.IPLAudioSettings, geometry: *const Geometry, baked: ?[]const u8, rate_hz: u32) Error!*SteamAudioSimulation {
+pub fn create(gpa: std.mem.Allocator, io: std.Io, context: phonon.IPLContext, audio_settings: phonon.IPLAudioSettings, geometry: *const AcousticGeometry, baked: ?[]const u8, rate_hz: u32) Error!*SteamAudioSimulation {
     const simulation = try gpa.create(SteamAudioSimulation);
     errdefer gpa.destroy(simulation);
     const pending_poses = try gpa.alloc(?Pose, geometry.bodies.len);
@@ -715,7 +716,7 @@ fn check(status: phonon.IPLerror) Error!void {
 }
 
 const testing = std.testing;
-const test_map = @import("test_map.zig");
+const test_map = @import("acoustic_test_map");
 const Acoustic = core.material_format.Acoustic;
 
 const concrete: Acoustic = .{ .transmission = .{ 0.015, 0.002, 0.001 } };
@@ -746,7 +747,7 @@ const door_map: core.map_format.Map = .{
 
 const TestWorld = struct {
     context: phonon.IPLContext,
-    geometry: *Geometry,
+    geometry: *AcousticGeometry,
     simulation: *SteamAudioSimulation,
 
     fn init(map: core.map_format.Map, bake: bool) !TestWorld {
@@ -754,7 +755,7 @@ const TestWorld = struct {
         var context: phonon.IPLContext = null;
         try check(phonon.iplContextCreate(&context_settings, &context));
         errdefer phonon.iplContextRelease(&context);
-        const geometry: *Geometry = try .create(testing.allocator, map);
+        const geometry: *AcousticGeometry = try .create(testing.allocator, map);
         errdefer geometry.destroy();
         const audio_settings: phonon.IPLAudioSettings = .{ .samplingRate = test_sample_rate, .frameSize = test_block_frames };
         const baked = if (bake) try SteamAudioProbes.bake(testing.allocator, context, geometry, test_bake, null) else null;

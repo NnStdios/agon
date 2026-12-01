@@ -3,17 +3,18 @@
 
 const std = @import("std");
 const core = @import("core");
+const audio = @import("audio");
 const phonon = @import("phonon");
-const Routes = @import("Routes.zig");
-const Spatializer = @import("Spatializer.zig");
 const SteamAudioSimulation = @import("SteamAudioSimulation.zig");
-const VoiceEffect = @import("VoiceEffect.zig");
+
+const Routes = audio.Routes;
+const Spatializer = audio.Spatializer;
+const VoiceEffect = audio.VoiceEffect;
+const Vec3 = core.math.Vec3;
 
 /// Created and destroyed off the audio thread, as both allocate; `process`
 /// neither allocates nor locks. Holds its own reference to `hrtf`.
 const SteamAudioVoice = @This();
-
-const Vec3 = core.math.Vec3;
 
 const bands = phonon.IPL_NUM_BANDS;
 const channels = 2;

@@ -9,7 +9,7 @@ const Bvh = @import("Bvh.zig");
 const sampling = @import("sampling.zig");
 
 const format = core.acoustics_format;
-const Geometry = probes.Geometry;
+const AcousticGeometry = core.AcousticGeometry;
 const Map = core.map_format.Map;
 const Vec3 = core.math.Vec3;
 
@@ -32,7 +32,7 @@ pub const Error = probes.Error || error{ TooManyTriangles, WriteFailed };
 /// or null if it gets none. Slow. The caller owns the result.
 pub fn bake(allocator: std.mem.Allocator, map: Map, settings: Settings, diagnostics: *std.Io.Writer) Error!?[]u8 {
     if (settings.mode == .none or map.collision_triangles.len == 0) return null;
-    const geometry: *Geometry = try .create(allocator, map);
+    const geometry: *AcousticGeometry = try .create(allocator, map);
     defer geometry.destroy();
     var solids: Solids = try .init(allocator, map);
     defer solids.deinit(allocator);
@@ -139,7 +139,7 @@ test "a room bakes into a file the game can read, unless the map says none" {
     var acoustics = try format.decode(testing.allocator, bytes);
     defer acoustics.deinit(testing.allocator);
     try testing.expect(acoustics.data.len > 0);
-    const geometry: *Geometry = try .create(testing.allocator, map);
+    const geometry: *AcousticGeometry = try .create(testing.allocator, map);
     defer geometry.destroy();
     try testing.expectEqual(geometry.worldHash(), acoustics.header[0].world_hash);
 

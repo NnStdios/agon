@@ -10,6 +10,7 @@ const CornerGraph = @import("CornerGraph.zig");
 const Door = @import("Door.zig");
 const TriangleTree = @import("TriangleTree.zig");
 
+const AcousticGeometry = core.AcousticGeometry;
 const Vec3 = core.math.Vec3;
 
 /// Owns what it allocates; free with `deinit`. Keeps two answers, so that one
@@ -327,12 +328,11 @@ fn angleBetween(a: Vec3, b: Vec3) f32 {
 }
 
 const testing = std.testing;
-const Geometry = @import("Geometry.zig");
-const test_map = @import("test_map.zig");
+const test_map = @import("acoustic_test_map");
 
 const TestWorld = struct {
     arena: std.heap.ArenaAllocator,
-    geometry: *Geometry,
+    geometry: *AcousticGeometry,
     tree: TriangleTree,
     graph: CornerGraph,
 
@@ -382,7 +382,7 @@ test "sound takes an open way before a shut door, and the door when it opens" {
     var world: TestWorld = undefined;
     try world.init();
     defer world.deinit();
-    const box: Geometry.Box = .{ .min = .{ .x = -15, .y = 0, .z = -9.1 }, .max = .{ .x = -13, .y = 2.5, .z = -8.9 } };
+    const box: AcousticGeometry.Box = .{ .min = .{ .x = -15, .y = 0, .z = -9.1 }, .max = .{ .x = -13, .y = 2.5, .z = -8.9 } };
     var doors = [_]Door{.init(box, @splat(0.01), .{})};
     const source: Vec3 = .{ .x = -14, .y = 1.5, .z = -10 };
     const listener: Vec3 = .{ .x = -14, .y = 1.5, .z = -8 };

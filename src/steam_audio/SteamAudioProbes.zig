@@ -4,11 +4,9 @@
 const std = @import("std");
 const core = @import("core");
 const phonon = @import("phonon");
-
-/// For `assetc`, which reaches this file as a module of its own.
-pub const Geometry = @import("Geometry.zig");
 const SteamAudioScene = @import("SteamAudioScene.zig");
 
+const AcousticGeometry = core.AcousticGeometry;
 const Vec3 = core.math.Vec3;
 
 pub const Error = SteamAudioScene.Error;
@@ -67,7 +65,7 @@ pub fn releaseContext(context: phonon.IPLContext) void {
 
 /// Bakes `geometry`'s world and returns the serialized probe batch, or null if
 /// no probe found a floor. Slow. The caller owns the result.
-pub fn bake(gpa: std.mem.Allocator, context: phonon.IPLContext, geometry: *const Geometry, params: Params, filter: ?ProbeFilter) Error!?[]u8 {
+pub fn bake(gpa: std.mem.Allocator, context: phonon.IPLContext, geometry: *const AcousticGeometry, params: Params, filter: ?ProbeFilter) Error!?[]u8 {
     var world = geometry.*;
     world.bodies = &.{};
     world.body_poses = &.{};
@@ -123,7 +121,7 @@ pub fn load(context: phonon.IPLContext, bytes: []const u8) Error!phonon.IPLProbe
 }
 
 /// Places probes over every floor of `world`; false if none landed.
-fn addProbes(context: phonon.IPLContext, scene: phonon.IPLScene, batch: phonon.IPLProbeBatch, world: Geometry.Mesh, params: Params, filter: ?ProbeFilter) Error!bool {
+fn addProbes(context: phonon.IPLContext, scene: phonon.IPLScene, batch: phonon.IPLProbeBatch, world: AcousticGeometry.Mesh, params: Params, filter: ?ProbeFilter) Error!bool {
     var probes: phonon.IPLProbeArray = null;
     try check(phonon.iplProbeArrayCreate(context, &probes));
     defer phonon.iplProbeArrayRelease(&probes);
@@ -149,7 +147,7 @@ fn addProbes(context: phonon.IPLContext, scene: phonon.IPLScene, batch: phonon.I
 /// A box round `world` with room above its highest point, for rays to start
 /// from. `probe_generator.cpp` maps a cube centred on the origin, not the
 /// corner-based one `phonon.h` describes.
-fn probeVolume(world: Geometry.Mesh) phonon.IPLMatrix4x4 {
+fn probeVolume(world: AcousticGeometry.Mesh) phonon.IPLMatrix4x4 {
     const margin = 1;
     var low: [3]f32 = @splat(std.math.inf(f32));
     var high: [3]f32 = @splat(-std.math.inf(f32));

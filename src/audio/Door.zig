@@ -4,8 +4,8 @@
 
 const std = @import("std");
 const core = @import("core");
-const Geometry = @import("Geometry.zig");
 
+const AcousticGeometry = core.AcousticGeometry;
 const Vec3 = core.math.Vec3;
 const Pose = core.math.Pose;
 
@@ -18,7 +18,7 @@ const bands = 3;
 const open_distance = 0.5;
 
 /// The mover in its own space. The gap it closes stays here as it moves away.
-solid: Geometry.Box,
+solid: AcousticGeometry.Box,
 /// How much a sound keeps on passing through it.
 transmission: [bands]f32,
 /// Where it stands shut.
@@ -26,7 +26,7 @@ start: Pose,
 /// 1 shut, 0 open or gone.
 shut: f32 = 1,
 
-pub fn init(solid: Geometry.Box, transmission: [bands]f32, start: Pose) Door {
+pub fn init(solid: AcousticGeometry.Box, transmission: [bands]f32, start: Pose) Door {
     return .{ .solid = solid, .transmission = transmission, .start = start };
 }
 

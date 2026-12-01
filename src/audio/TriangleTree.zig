@@ -3,8 +3,8 @@
 
 const std = @import("std");
 const core = @import("core");
-const Geometry = @import("Geometry.zig");
 
+const AcousticGeometry = core.AcousticGeometry;
 const Vec3 = core.math.Vec3;
 
 /// Owns what it allocates; free with `deinit`. Read-only once built, so any
@@ -40,7 +40,7 @@ nodes: []Node,
 triangles: []Triangle,
 
 /// Copies `mesh`, which is only read during the call.
-pub fn init(gpa: std.mem.Allocator, mesh: Geometry.Mesh, surfaces: []const Geometry.Surface) std.mem.Allocator.Error!TriangleTree {
+pub fn init(gpa: std.mem.Allocator, mesh: AcousticGeometry.Mesh, surfaces: []const AcousticGeometry.Surface) std.mem.Allocator.Error!TriangleTree {
     const triangles = try gpa.alloc(Triangle, mesh.triangles.len);
     errdefer gpa.free(triangles);
     for (triangles, mesh.triangles, mesh.surfaces) |*triangle, indices, surface| {
@@ -206,8 +206,8 @@ const box_triangles = [_][3]u32{
 };
 
 fn testTree(closed: bool) !TriangleTree {
-    const surfaces = [_]Geometry.Surface{.{ .acoustic = .{}, .closed = closed }};
-    const mesh: Geometry.Mesh = .{ .vertices = &box_vertices, .triangles = &box_triangles, .surfaces = &(@as([box_triangles.len]u32, @splat(0))) };
+    const surfaces = [_]AcousticGeometry.Surface{.{ .acoustic = .{}, .closed = closed }};
+    const mesh: AcousticGeometry.Mesh = .{ .vertices = &box_vertices, .triangles = &box_triangles, .surfaces = &(@as([box_triangles.len]u32, @splat(0))) };
     return .init(testing.allocator, mesh, &surfaces);
 }
 

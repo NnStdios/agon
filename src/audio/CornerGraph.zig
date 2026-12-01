@@ -5,9 +5,9 @@
 
 const std = @import("std");
 const core = @import("core");
-const Geometry = @import("Geometry.zig");
 const TriangleTree = @import("TriangleTree.zig");
 
+const AcousticGeometry = core.AcousticGeometry;
 const Vec3 = core.math.Vec3;
 
 /// Owns what it allocates; free with `deinit`. Read-only once built.
@@ -50,7 +50,7 @@ link_starts: []const u32,
 links: []const Link,
 
 /// Slow for a big map: not for the audio thread. `tree` must be `mesh`'s.
-pub fn init(gpa: std.mem.Allocator, mesh: Geometry.Mesh, tree: *const TriangleTree) std.mem.Allocator.Error!CornerGraph {
+pub fn init(gpa: std.mem.Allocator, mesh: AcousticGeometry.Mesh, tree: *const TriangleTree) std.mem.Allocator.Error!CornerGraph {
     var graph: CornerGraph = .{ .arena = .init(gpa), .corners = &.{}, .edges = &.{}, .link_starts = &.{}, .links = &.{} };
     errdefer graph.arena.deinit();
     const allocator = graph.arena.allocator();
@@ -122,7 +122,7 @@ fn isBefore(a: VertexKey, b: VertexKey) bool {
     return std.mem.order(i32, &a, &b) == .lt;
 }
 
-fn collectFaces(allocator: std.mem.Allocator, mesh: Geometry.Mesh) std.mem.Allocator.Error!std.AutoHashMapUnmanaged(EdgeKey, SharedEdge) {
+fn collectFaces(allocator: std.mem.Allocator, mesh: AcousticGeometry.Mesh) std.mem.Allocator.Error!std.AutoHashMapUnmanaged(EdgeKey, SharedEdge) {
     var faces: std.AutoHashMapUnmanaged(EdgeKey, SharedEdge) = .empty;
     for (mesh.triangles) |triangle| {
         const points = [3]Vec3{ mesh.vertices[triangle[0]], mesh.vertices[triangle[1]], mesh.vertices[triangle[2]] };

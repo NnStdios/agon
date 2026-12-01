@@ -27,6 +27,7 @@ const layers = [_]LayerSpec{
     .{ .name = "renderer", .below = &.{ "core", "platform" }, .shared = false, .public = true },
     .{ .name = "ui", .below = &.{ "core", "renderer" }, .shared = false, .public = true },
     .{ .name = "audio", .below = &.{"core"}, .shared = false, .public = true },
+    .{ .name = "steam_audio", .below = &.{ "core", "audio" }, .shared = false, .public = true },
 };
 
 /// The renderer's shaders, compiled to SPIR-V at build time; each reaches it
@@ -171,11 +172,20 @@ pub fn build(b: *std.Build) void {
     audio_mod.addCSourceFile(.{ .file = b.path("src/audio/owned_node.c"), .flags = &.{"-std=c99"} });
     // Leave its deep-plc, dred, and osce options unset; see UPSTREAM.md.
     audio_mod.addImport("opus", b.dependency("opus", .{ .target = target, .optimize = c_libraries_optimize }).module("opus"));
-    audio_mod.addImport("phonon", steamAudioModule(b, target));
+    const steam_audio_mod = layerModule(&layers, &layer_mods, "steam_audio");
+    steam_audio_mod.addImport("phonon", steamAudioModule(b, target));
     if (is_root_project) {
-        audio_mod.addImport("test_flac", embedFile(b, test_flac_source));
+        const test_flac = embedFile(b, test_flac_source);
+        audio_mod.addImport("test_flac", test_flac);
         audio_mod.addImport("test_opus", embedFile(b, test_opus_source));
-        audio_mod.addImport("test_sofa", embedLazyFile(b, b.dependency("steam_audio", .{}).path("core/data/hrtf/cipic_124.sofa"), "cipic_124.sofa"));
+        const test_map = b.createModule(.{
+            .root_source_file = b.path("src/audio/acoustic_test_map.zig"),
+            .imports = &.{.{ .name = "core", .module = layerModule(&layers, &layer_mods, "core") }},
+        });
+        audio_mod.addImport("acoustic_test_map", test_map);
+        steam_audio_mod.addImport("acoustic_test_map", test_map);
+        steam_audio_mod.addImport("test_flac", test_flac);
+        steam_audio_mod.addImport("test_sofa", embedLazyFile(b, b.dependency("steam_audio", .{}).path("core/data/hrtf/cipic_124.sofa"), "cipic_124.sofa"));
     }
 
     const client_mod = b.createModule(.{
@@ -285,7 +295,7 @@ fn addAssetCompiler(b: *std.Build) *std.Build.Step.Compile {
     module.addImport("test_flac", embedFile(b, test_flac_source));
     // The bake shares the game's code, so what it writes is what the game reads.
     module.addImport("steam_audio_probes", b.createModule(.{
-        .root_source_file = b.path("src/audio/SteamAudioProbes.zig"),
+        .root_source_file = b.path("src/steam_audio/SteamAudioProbes.zig"),
         .target = host,
         .optimize = .safe,
         .imports = &.{
@@ -492,7 +502,7 @@ fn steamAudioModule(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.
         source,
         source.path(b, "sh"),
         headers.getDirectory(),
-        b.path("src/audio/phonon_schemas"),
+        b.path("src/steam_audio/phonon_schemas"),
         b.dependency("flatbuffers", .{}).path("include"),
         pffft,
         mysofa.path(b, "hrtf"),

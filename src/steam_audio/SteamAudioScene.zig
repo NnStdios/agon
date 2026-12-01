@@ -1,12 +1,12 @@
-//! A `Geometry` as Steam Audio sees it: a static mesh for the world and an
+//! An `AcousticGeometry` as Steam Audio sees it: a static mesh for the world and an
 //! instanced one per body. Our world is left-handed and its is right-handed,
 //! so Z flips here and nowhere else, keeping normals right for reflections.
 
 const std = @import("std");
 const core = @import("core");
 const phonon = @import("phonon");
-const Geometry = @import("Geometry.zig");
 
+const AcousticGeometry = core.AcousticGeometry;
 const Vec3 = core.math.Vec3;
 const Pose = core.math.Pose;
 
@@ -28,7 +28,7 @@ world: phonon.IPLStaticMesh = null,
 bodies: []Body = &.{},
 
 /// Builds and commits the scene; slow for a big map, so run it off the frame loop.
-pub fn init(scene: *SteamAudioScene, gpa: std.mem.Allocator, context: phonon.IPLContext, geometry: *const Geometry) Error!void {
+pub fn init(scene: *SteamAudioScene, gpa: std.mem.Allocator, context: phonon.IPLContext, geometry: *const AcousticGeometry) Error!void {
     scene.* = .{ .gpa = gpa };
     errdefer scene.deinit();
     var settings: phonon.IPLSceneSettings = .{ .type = phonon.IPL_SCENETYPE_DEFAULT };
@@ -106,7 +106,7 @@ fn transform(pose: Pose) phonon.IPLMatrix4x4 {
     } };
 }
 
-fn createMesh(gpa: std.mem.Allocator, scene: phonon.IPLScene, mesh: Geometry.Mesh, geometry: *const Geometry) Error!phonon.IPLStaticMesh {
+fn createMesh(gpa: std.mem.Allocator, scene: phonon.IPLScene, mesh: AcousticGeometry.Mesh, geometry: *const AcousticGeometry) Error!phonon.IPLStaticMesh {
     const vertices = try gpa.alloc(phonon.IPLVector3, mesh.vertices.len);
     defer gpa.free(vertices);
     for (vertices, mesh.vertices) |*vertex, position| vertex.* = point(position);
@@ -138,7 +138,7 @@ fn createMesh(gpa: std.mem.Allocator, scene: phonon.IPLScene, mesh: Geometry.Mes
 
 /// A ray through a closed wall counts three of its sides and takes the square
 /// root, so `t` comes out as `t ^ 1.5`; undo that so a wall's value is what passes.
-fn phononMaterial(surface: Geometry.Surface) phonon.IPLMaterial {
+fn phononMaterial(surface: AcousticGeometry.Surface) phonon.IPLMaterial {
     var transmission = surface.acoustic.transmission;
     if (surface.closed) {
         for (&transmission) |*band| band.* = std.math.pow(f32, band.*, 2.0 / 3.0);
