@@ -21,7 +21,7 @@ gpa: std.mem.Allocator,
 materials: []Material,
 /// Per distinct path, its texture once loaded; null before, or when it failed.
 textures: []?renderer.Texture,
-/// Per material, its entries in `textures`.
+/// Every image the renderer draws.
 wanted: []Wanted,
 /// How many paths came before the materials' own; see `init`.
 leading_count: u32,
@@ -29,12 +29,31 @@ leading_count: u32,
 loaded: usize = 0,
 loader: TextureLoader,
 
-/// What the renderer draws of a material's textures; null when untextured.
+/// An image of a material, and its entry in `textures`.
 const Wanted = struct {
-    color: ?u32 = null,
-    normal: ?u32 = null,
-    metallic_roughness: ?u32 = null,
-    emissive: ?u32 = null,
+    /// Index in `materials`.
+    material: u32,
+    input: Input,
+    texture: u32,
+    wrap_u: packed_format.Wrap,
+    wrap_v: packed_format.Wrap,
+};
+
+/// The inputs of a renderer material that can have an image. Named as they are in the packed one.
+const Input = enum {
+    base_weight,
+    base_color,
+    base_diffuse_roughness,
+    base_metalness,
+    specular_weight,
+    specular_color,
+    specular_roughness,
+    specular_ior,
+    specular_roughness_anisotropy,
+    emission_luminance,
+    emission_color,
+    geometry_opacity,
+    geometry_normal,
 };
 
 /// Converts the materials of `set`, finds their textures in VFS folder
@@ -56,19 +75,27 @@ pub fn init(
     var paths: std.ArrayList([]const u8) = .empty;
     try paths.appendSlice(arena, leading);
 
-    const wanted = try gpa.alloc(Wanted, set.materials.len);
-    errdefer gpa.free(wanted);
+    var wanted: std.ArrayList(Wanted) = .empty;
+    errdefer wanted.deinit(gpa);
     const converted = try gpa.alloc(Material, set.materials.len);
     errdefer gpa.free(converted);
-    for (set.materials, wanted, converted) |material, *slots, *to| {
+    for (set.materials, converted, 0..) |material, *to, i| {
         to.* = convert(material);
-        slots.* = .{
-            .color = try textureIndex(arena, &paths, folder, set, material.base_color.texture),
-            .normal = try textureIndex(arena, &paths, folder, set, material.geometry_normal.texture),
-            .metallic_roughness = try textureIndex(arena, &paths, folder, set, metallicRoughness(material)),
-            .emissive = try textureIndex(arena, &paths, folder, set, material.emission_color.texture),
-        };
+        for (std.enums.values(Input)) |input| {
+            const image = packedTexture(material, input);
+            if (image == packed_format.none or !isDrawn(material, input)) continue;
+            const from = set.textures[image];
+            try wanted.append(gpa, .{
+                .material = @intCast(i),
+                .input = input,
+                .texture = try textureIndex(arena, &paths, folder, set, image),
+                .wrap_u = from.wrap_u,
+                .wrap_v = from.wrap_v,
+            });
+        }
     }
+    const owned_wanted = try wanted.toOwnedSlice(gpa);
+    errdefer gpa.free(owned_wanted);
     const textures = try gpa.alloc(?renderer.Texture, paths.items.len);
     errdefer gpa.free(textures);
     @memset(textures, null);
@@ -77,7 +104,7 @@ pub fn init(
         .gpa = gpa,
         .materials = converted,
         .textures = textures,
-        .wanted = wanted,
+        .wanted = owned_wanted,
         .leading_count = @intCast(leading.len),
         .loader = .init(gpa, io, vfs),
     };
@@ -111,11 +138,9 @@ pub fn update(view: *MaterialTextures, gfx: *renderer.Renderer) bool {
         };
         view.textures[index] = texture;
         if (index < view.leading_count) leading_arrived = true;
-        for (view.materials, view.wanted) |*material, wanted| {
-            if (wanted.color == index) material.texture = texture;
-            if (wanted.normal == index) material.normal_texture = texture;
-            if (wanted.metallic_roughness == index) material.metallic_roughness_texture = texture;
-            if (wanted.emissive == index) material.emissive_texture = texture;
+        for (view.wanted) |wanted| {
+            if (wanted.texture != index) continue;
+            setImage(&view.materials[wanted.material], wanted.input, .{ .texture = texture, .wrap_u = wanted.wrap_u, .wrap_v = wanted.wrap_v });
         }
     }
     return leading_arrived;
@@ -127,8 +152,7 @@ pub fn leadingTexture(view: *const MaterialTextures, index: u32) ?renderer.Textu
 }
 
 /// Where `texture` of `set` is in `paths`, where it is added the first time.
-fn textureIndex(arena: std.mem.Allocator, paths: *std.ArrayList([]const u8), folder: []const u8, set: packed_format.Set, texture: u32) error{OutOfMemory}!?u32 {
-    if (texture == packed_format.none) return null;
+fn textureIndex(arena: std.mem.Allocator, paths: *std.ArrayList([]const u8), folder: []const u8, set: packed_format.Set, texture: u32) error{OutOfMemory}!u32 {
     const path = try std.fmt.allocPrint(arena, "{s}/{s}", .{ folder, set.string(set.textures[texture].path) });
     for (paths.items, 0..) |existing, i| {
         if (std.mem.eql(u8, existing, path)) return @intCast(i);
@@ -137,30 +161,52 @@ fn textureIndex(arena: std.mem.Allocator, paths: *std.ArrayList([]const u8), fol
     return @intCast(paths.items.len - 1);
 }
 
-/// The texture of roughness and metalness, which `assetc` puts in green and
-/// blue of the same one unless they wrap differently.
-fn metallicRoughness(material: packed_format.Material) u32 {
-    const roughness = material.specular_roughness.texture;
-    return if (roughness != packed_format.none) roughness else material.base_metalness.texture;
+/// Index in the packed file's textures, or `packed_format.none`.
+fn packedTexture(material: packed_format.Material, input: Input) u32 {
+    return switch (input) {
+        inline else => |tag| @field(material, @tagName(tag)).texture,
+    };
 }
 
-/// `material` as the renderer takes it, without its textures.
+/// Whether the renderer reads `input`'s image.
+fn isDrawn(material: packed_format.Material, input: Input) bool {
+    return switch (input) {
+        .geometry_opacity => material.alpha_mode == .mask,
+        .emission_color => material.emission_luminance.used(),
+        else => true,
+    };
+}
+
+fn setImage(material: *Material, input: Input, image: Material.Image) void {
+    switch (input) {
+        inline else => |tag| @field(material, @tagName(tag)).image = image,
+    }
+}
+
+/// `material` as the renderer takes it, without its images.
 fn convert(material: packed_format.Material) Material {
-    const weight = material.base_weight.value;
-    const base = material.base_color.value;
-    const luminance = material.emission_luminance.value;
-    const glow = material.emission_color.value;
-    const metalness = material.base_metalness;
-    const metalness_drawn = metalness.texture == packed_format.none or metalness.texture == metallicRoughness(material);
     return .{
-        .color = .{ base[0] * weight, base[1] * weight, base[2] * weight, material.geometry_opacity.value },
-        .normal_scale = material.geometry_normal.scale,
-        .metallic = if (metalness_drawn) metalness.value else 0,
-        .roughness = material.specular_roughness.value,
-        .emissive = .{ glow[0] * luminance, glow[1] * luminance, glow[2] * luminance },
+        .base_weight = value(material.base_weight),
+        .base_color = .{ .value = material.base_color.value },
+        .base_diffuse_roughness = value(material.base_diffuse_roughness),
+        .base_metalness = value(material.base_metalness),
+        .specular_weight = value(material.specular_weight),
+        .specular_color = .{ .value = material.specular_color.value },
+        .specular_roughness = value(material.specular_roughness),
+        .specular_ior = value(material.specular_ior),
+        .specular_roughness_anisotropy = value(material.specular_roughness_anisotropy),
+        .emission_luminance = value(material.emission_luminance),
+        .emission_color = .{ .value = material.emission_color.value },
+        .geometry_opacity = value(material.geometry_opacity),
+        .geometry_normal = .{ .scale = material.geometry_normal.scale },
+        .geometry_tangent_rotation = material.geometry_tangent_rotation,
         .alpha_cutoff = if (material.alpha_mode == .mask) material.alpha_cutoff else 0,
         .double_sided = material.double_sided != 0,
     };
+}
+
+fn value(from: packed_format.Value) Material.Value {
+    return .{ .value = from.value, .channel = from.channel };
 }
 
 const testing = std.testing;
@@ -169,35 +215,28 @@ test "only masked materials cut, and packed values carry over" {
     const masked = convert(.{
         .base_weight = .of(0.5),
         .base_color = .{ .value = .{ 1, 0.5, 0 } },
-        .base_metalness = .of(0.5),
-        .specular_roughness = .of(0.75),
-        .emission_luminance = .of(2),
-        .emission_color = .{ .value = .{ 0.5, 1, 1.5 } },
-        .geometry_opacity = .of(0.8),
+        .specular_roughness = .{ .value = 0.75, .channel = .b },
+        .geometry_tangent_rotation = 0.5,
         .alpha_mode = .mask,
         .alpha_cutoff = 0.25,
         .double_sided = 1,
     });
-    try testing.expectEqual([4]f32{ 0.5, 0.25, 0, 0.8 }, masked.color);
+    try testing.expectEqual(0.5, masked.base_weight.value);
+    try testing.expectEqual([3]f32{ 1, 0.5, 0 }, masked.base_color.value);
+    try testing.expectEqual(Material.Value{ .value = 0.75, .channel = .b }, masked.specular_roughness);
+    try testing.expectEqual(0.5, masked.geometry_tangent_rotation);
     try testing.expectEqual(0.25, masked.alpha_cutoff);
-    try testing.expectEqual(0.5, masked.metallic);
-    try testing.expectEqual(0.75, masked.roughness);
-    try testing.expectEqual([3]f32{ 1, 2, 3 }, masked.emissive);
     try testing.expect(masked.double_sided);
     try testing.expectEqual(0, convert(.{ .alpha_mode = .blend, .alpha_cutoff = 0.25 }).alpha_cutoff);
     try testing.expectEqual(0, convert(.{ .alpha_cutoff = 0.25 }).alpha_cutoff);
 }
 
-test "metalness in another texture than roughness is left out, not full" {
-    var material: packed_format.Material = .{
-        .specular_roughness = .{ .value = 1, .texture = 0, .channel = .g },
-        .base_metalness = .{ .value = 1, .texture = 0, .channel = .b },
-    };
-    try testing.expectEqual(1, convert(material).metallic);
-    material.base_metalness.texture = 1;
-    try testing.expectEqual(0, convert(material).metallic);
-    material.specular_roughness.texture = packed_format.none;
-    try testing.expectEqual(1, convert(material).metallic);
+test "images nothing draws are not loaded" {
+    const image = packed_format.Value{ .value = 1, .texture = 0 };
+    try testing.expect(!isDrawn(.{ .geometry_opacity = image }, .geometry_opacity));
+    try testing.expect(isDrawn(.{ .geometry_opacity = image, .alpha_mode = .mask }, .geometry_opacity));
+    try testing.expect(!isDrawn(.{}, .emission_color));
+    try testing.expect(isDrawn(.{ .emission_luminance = .of(1) }, .emission_color));
 }
 
 test "materials sharing an image load it once, after the leading paths" {
@@ -210,7 +249,6 @@ test "materials sharing an image load it once, after the leading paths" {
     };
     var paths: std.ArrayList([]const u8) = .empty;
     try paths.append(allocator, "/maps/a/lightmap.ktx2");
-    try testing.expectEqual(null, try textureIndex(allocator, &paths, "/maps", set, packed_format.none));
     try testing.expectEqual(1, try textureIndex(allocator, &paths, "/maps", set, 0));
     try testing.expectEqual(0, try textureIndex(allocator, &paths, "/maps", set, 1));
     try testing.expectEqual(1, try textureIndex(allocator, &paths, "/maps", set, 0));

@@ -220,7 +220,7 @@ test "surfaces get their triangles' bounds and their material" {
         },
         .materials = &.{ .{}, .{} },
     };
-    const materials = [_]Material{ .{ .color = .{ 1, 0.5, 0.25, 1 } }, .{} };
+    const materials = [_]Material{ .{ .base_color = .{ .value = .{ 1, 0.5, 0.25 } } }, .{} };
     const surfaces = try buildSurfaces(testing.allocator, map, &materials);
     defer testing.allocator.free(surfaces);
     try testing.expectEqual(Aabb{ .min = .{ .x = 0, .y = 0, .z = 0 }, .max = .{ .x = 1, .y = 2, .z = 3 } }, surfaces[0].bounds);
