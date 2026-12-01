@@ -972,7 +972,7 @@ So another game, such as a 2D one, can be made on the engine. The layers `core`,
   - Do: expose the layers so another project can depend on this one and import only those it wants, linking only their libraries. Let that project use `assetc` and the shader build from its own `build.zig`. Move whatever of a layer is wired to Agon's own files (fonts, shaders, test assets) so it works from outside.
   - Done when: a separate folder depends on this one by path, opens a window, and draws, without linking physics, Lua, or networking.
 
-- [ ] **14.2 A small application layer** `PLAN FIRST`
+- [x] **14.2 A small application layer** `PLAN FIRST`
   - Files: `src/client/main.zig`, a new layer.
   - Do: take the parts any game needs out of `src/client/main.zig` (window, renderer, data folders, console, settings, frame loop, input) so a new game does not copy them. Optional: the layers stay usable without it.
   - Done when: `src/client/main.zig` uses it, and a minimal game is under about 100 lines.
