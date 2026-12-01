@@ -978,7 +978,7 @@ So another game, such as a 2D one, can be made on the engine. The layers `core`,
   - Done when: `src/client/main.zig` uses it, and a minimal game is under about 100 lines.
 
 - [ ] **14.3 Split the repository** `ASK`
-  - Do: after 14.2, see `ROADMAP.md` section 13. The human does all repository work. The target is the human's own repository at `../ousia`, which already has code and history: agree what of it stays before writing there.
+  - Do: after 14.2, see `ROADMAP.md` section 13. The human does all repository work. The target is the human's own repository at `../ousia`, which holds an old test the human no longer needs: everything in it may be replaced. Leave commits there to the human unless told otherwise.
   - Do: decide where `sim`, `net`, `modules`, and `game_server` go, as they mix engine and game.
   - Do: pin Ousia by git URL and document working on both at once with `zig build --fork=../ousia`.
   - Do: make dependencies lazy, so a game fetches only those of the layers it uses; today it fetches all of them.
