@@ -895,7 +895,7 @@ Each technique is a cvar and costs nothing when off; competitive play must stay 
   - Do: `Renderer.warmUp` compiles what a recorded frame draws with in the background, with progress for a loading screen the player can skip; the standard frame is warmed up at start. `render_warm_up` turns it off. Agon shows a loading screen while there is something to wait for.
   - Done when: with no caches, nothing compiles while playing; with them, no loading screen is seen; the queue is tested; both launches measured.
 
-- [ ] **12.1b HDR scene, tone mapping, and bloom**
+- [x] **12.1b HDR scene, tone mapping, and bloom**
   - Files (Ousia): `src/renderer/passes.zig`, `shaders/`, `src/app/video_cvars.zig`; Agon: `src/client/menu/settings_tabs.zig`.
   - Needs: 12.1.
   - Do: `render_tone_mapping` (on) draws the scene to a floating-point target and tone maps it with Khronos PBR Neutral's shoulder without its dark end, so colours under 0.8 stay as they are; `render_bloom` (off) and `render_bloom_strength` add a glow from light over 1. Both are ordinary passes. Menu dimming is applied after the curve. Measure `B10G11R11` against `R16G16B16A16_SFLOAT`.

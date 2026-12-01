@@ -123,6 +123,7 @@ Sections:
 - Light probe placement and interpolation as selectable modules beside the regular grid of TODO 7.7: a sparse grid with probes only in bricks near geometry (as Enlighten), and adaptive placement (Vardis et al. 2021, Wang et al. 2019) with tetrahedral interpolation (Unity).
 - Real-time global illumination as a swappable lighting module beside the baked one, chosen for cost at 1000+ fps: DDGI (the probe grid updated live by ray tracing, so it reuses the baked grid's sampling path), radiance cascades (Split Radiance Cascades, 2026), and similar.
 - Decals
+- More tone mapping curves to choose from (ACES, AgX) beside the one of TODO 12.1b.
 - Vulkan backend refinements (async asset upload, bindless textures)
 - Optional alternative renderer backend behind the existing interface
 - Trixels: triangles in place of square pixels, supported natively (https://www.youtube.com/watch?v=cQt5YEQx0XY). Undecided what it means here (textures, sprites, or the whole picture); ask the human.
