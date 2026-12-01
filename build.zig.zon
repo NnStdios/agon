@@ -2,12 +2,13 @@
     .name = .agon,
     .version = "0.0.1",
     .dependencies = .{
-        .ousia = .{
-            .path = "../ousia",
-        },
         .zlua = .{
             .url = "git+https://github.com/natecraddock/ziglua#bf2fb9abc166864e5ddc77c76bf009471139f6a7",
             .hash = "zlua-0.1.0-hGRpC7KqBQCJQLGzzzGXersJaMRLXkiuRABoxD5zebHf",
+        },
+        .ousia = .{
+            .url = "git+https://git.nnstdios.com/nnra6864/ousia#957d862f6bf2a1e5f00686e67a8f6a4bef69bdeb",
+            .hash = "ousia-0.0.1-cGUv5JPERAC0nmwEwrZ43YN0AK1coV3Eq5zWkqJVkEEo",
         },
     },
     .minimum_zig_version = "0.17.0",
