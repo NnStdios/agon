@@ -1,4 +1,4 @@
-//! The game data the build converts (`built_data_dir` in `build.zig`):
+//! The game data the build converts (`ContentTools.data_dir`):
 //! packed models and maps, installed in a `data` folder beside the
 //! programs' `bin` folder and mounted over the game tree.
 

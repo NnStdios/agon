@@ -1,36 +1,40 @@
 const std = @import("std");
 
+/// Converts and installs a project's content; see `contentTools`.
+pub const ContentTools = @import("tools/ContentTools.zig");
+
 /// One row per engine layer, mirroring the layering diagram in doc/ARCHITECTURE.md.
 /// `below` lists the layers a module may import; any other project import fails
 /// to compile because it is missing from the module's import table. Layers with
 /// `shared = false` are client-only and are never linked into the dedicated server.
+/// `public` layers know nothing of Agon and are modules other projects can import.
 const LayerSpec = struct {
     name: []const u8,
     below: []const []const u8 = &.{},
     shared: bool = true,
+    public: bool = false,
 };
 
 // Ordered bottom-up: every name in `below` is already created when it is referenced.
 const layers = [_]LayerSpec{
-    .{ .name = "core" },
-    .{ .name = "physics", .below = &.{"core"} },
+    .{ .name = "core", .public = true },
+    .{ .name = "physics", .below = &.{"core"}, .public = true },
     .{ .name = "sim", .below = &.{ "core", "physics" } },
     .{ .name = "net", .below = &.{ "core", "sim" } },
     .{ .name = "modules", .below = &.{ "core", "sim" } },
     .{ .name = "game_server", .below = &.{ "core", "physics", "sim", "net", "modules" } },
-    .{ .name = "platform", .below = &.{"core"}, .shared = false },
-    .{ .name = "renderer", .below = &.{ "core", "platform" }, .shared = false },
-    .{ .name = "ui", .below = &.{ "core", "renderer" }, .shared = false },
-    .{ .name = "audio", .below = &.{"core"}, .shared = false },
+    .{ .name = "platform", .below = &.{"core"}, .shared = false, .public = true },
+    .{ .name = "renderer", .below = &.{ "core", "platform" }, .shared = false, .public = true },
+    .{ .name = "ui", .below = &.{ "core", "renderer" }, .shared = false, .public = true },
+    .{ .name = "audio", .below = &.{"core"}, .shared = false, .public = true },
 };
 
-/// Every shader in `shaders/`, by file name without `.slang`. Each one is
-/// compiled to SPIR-V at build time and reaches the renderer as
-/// `@import("shaders").<name>`.
-const shader_names = [_][]const u8{ "quad", "mesh", "skinned", "world", "sprite" };
+/// The renderer's shaders, compiled to SPIR-V at build time; each reaches it
+/// as `@import("shaders").<name>`.
+const shader_sources = [_][]const u8{ "shaders/quad.slang", "shaders/mesh.slang", "shaders/skinned.slang", "shaders/world.slang", "shaders/sprite.slang" };
 
 /// Every source model, converted by `assetc` at build time and installed
-/// under `built_data_dir` at the same path with the packed extension.
+/// under `ContentTools.data_dir` at the same path with the packed extension.
 const model_sources = [_][]const u8{ "assets/dev/test_model.glb", "assets/dev/test_crate.glb", "assets/dev/test_character.glb", "assets/dev/view_rifle.glb", "assets/dev/view_pistol.glb", "assets/dev/view_knife.glb", "assets/dev/grenade.glb" };
 
 /// Every source map, converted and installed like `model_sources`
@@ -43,12 +47,9 @@ const map_sources = [_][]const u8{test_map_source};
 /// (`assets/dev/checker.png` -> `data/assets/dev/checker.ktx2`).
 const texture_sources = [_][]const u8{ test_texture_source, "assets/dev/muzzle_flash.png", "assets/dev/particle_soft.png" };
 
-/// Every sound, installed under `built_data_dir` at its own path: unchanged,
+/// Every sound, installed under `ContentTools.data_dir` at its own path: unchanged,
 /// or with `-Dopus-sounds` as Opus when it is FLAC or WAV.
 const sound_sources = [_][]const u8{ test_flac_source, test_opus_source, test_noise_source, "assets/dev/shot_rifle.flac", "assets/dev/shot_pistol.flac", "assets/dev/swing_knife.flac" };
-/// SADIE II's human subject H12, covering every direction. CIPIC's subject 124
-/// has nothing below -50 deg, and SADIE's D1 dummy head is 37 MB and slow to load.
-const hrtf_files = [_][]const u8{"sadie_h12.sofa"};
 
 /// The sounds the audio tests decode.
 const test_flac_source = "assets/dev/test_tone.flac";
@@ -65,9 +66,20 @@ const test_texture_source = "assets/dev/checker.png";
 /// The map `zig build bench` measures on.
 const test_map_source = "maps/test_level.glb";
 
-/// Built game data, inside the install prefix; the client mounts it over
-/// the game tree, so converted assets sit at their source paths.
-const built_data_dir = "data";
+/// The names `contentTools` finds the host tools under.
+const assetc_path_name = "assetc";
+const shaderc_path_name = "shaderc";
+
+/// The tools for `project`'s own content, from a project that depends on this
+/// package as `engine`.
+pub fn contentTools(project: *std.Build, engine: *std.Build.Dependency) ContentTools {
+    return .{
+        .project = project,
+        .engine = engine.builder,
+        .assetc = engine.namedLazyPath(assetc_path_name),
+        .shaderc = engine.namedLazyPath(shaderc_path_name),
+    };
+}
 
 /// Declares the layered module graph, the `client` and `server` executables,
 /// a `run` step for the client, and test binaries per layer and for both apps.
@@ -80,11 +92,12 @@ pub fn build(b: *std.Build) void {
 
     var layer_mods: [layers.len]*std.Build.Module = undefined;
     for (layers, 0..) |spec, i| {
-        const mod = b.createModule(.{
+        const options: std.Build.Module.CreateOptions = .{
             .root_source_file = b.path(b.fmt("src/{s}/root.zig", .{spec.name})),
             .target = target,
             .optimize = optimize,
-        });
+        };
+        const mod = if (spec.public) b.addModule(spec.name, options) else b.createModule(options);
         for (spec.below) |name| {
             mod.addImport(name, layerModule(layers[0..i], layer_mods[0..i], name));
         }
@@ -116,8 +129,19 @@ pub fn build(b: *std.Build) void {
     renderer_mod.addImport("zpool", b.dependency("zpool", .{}).module("root"));
     renderer_mod.linkLibrary(basisLibrary(b, target, .transcoder));
     const assetc = addAssetCompiler(b);
+    const shaderc = addShaderCompiler(b);
+    const content: ContentTools = .{
+        .project = b,
+        .engine = b,
+        .assetc = assetc.getEmittedBin(),
+        .shaderc = shaderc.program(b, shaderc.exe),
+    };
+    b.addNamedLazyPath(assetc_path_name, content.assetc);
+    b.addNamedLazyPath(shaderc_path_name, content.shaderc);
+    // Another project importing a layer must not build `assetc` for the layer's tests.
+    const is_root_project = b.isRoot();
     // For `ktx2.zig`'s tests: a real texture, converted the way the game's are.
-    renderer_mod.addImport("test_texture", embedLazyFile(b, convert(b, assetc, .texture, test_texture_source), "test_texture.ktx2"));
+    if (is_root_project) renderer_mod.addImport("test_texture", embedLazyFile(b, content.convert(.texture, test_texture_source), "test_texture.ktx2"));
     const vk_registry = b.option(
         std.Build.LazyPath,
         "vk_registry",
@@ -126,8 +150,7 @@ pub fn build(b: *std.Build) void {
     renderer_mod.addImport("vulkan", b.dependency("vulkan", .{
         .registry = vk_registry,
     }).module("vulkan-zig"));
-    const shaderc = addShaderCompiler(b);
-    renderer_mod.addImport("shaders", addShaders(b, shaderc));
+    renderer_mod.addImport("shaders", content.addShaders(&shader_sources));
     layerModule(&layers, &layer_mods, "ui").addImport("zclay", b.dependency("zclay", .{
         .target = target,
         .optimize = c_libraries_optimize,
@@ -149,9 +172,11 @@ pub fn build(b: *std.Build) void {
     // Leave its deep-plc, dred, and osce options unset; see UPSTREAM.md.
     audio_mod.addImport("opus", b.dependency("opus", .{ .target = target, .optimize = c_libraries_optimize }).module("opus"));
     audio_mod.addImport("phonon", steamAudioModule(b, target));
-    audio_mod.addImport("test_flac", embedFile(b, test_flac_source));
-    audio_mod.addImport("test_opus", embedFile(b, test_opus_source));
-    audio_mod.addImport("test_sofa", embedLazyFile(b, b.dependency("steam_audio", .{}).path("core/data/hrtf/cipic_124.sofa"), "cipic_124.sofa"));
+    if (is_root_project) {
+        audio_mod.addImport("test_flac", embedFile(b, test_flac_source));
+        audio_mod.addImport("test_opus", embedFile(b, test_opus_source));
+        audio_mod.addImport("test_sofa", embedLazyFile(b, b.dependency("steam_audio", .{}).path("core/data/hrtf/cipic_124.sofa"), "cipic_124.sofa"));
+    }
 
     const client_mod = b.createModule(.{
         .root_source_file = b.path("src/client/main.zig"),
@@ -192,23 +217,23 @@ pub fn build(b: *std.Build) void {
     const server_tests = b.addTest(.{ .root_module = server_mod });
     test_step.dependOn(&b.addRunArtifact(server_tests).step);
     const shaderc_tests = b.addTest(.{ .root_module = shaderc.exe.root_module });
-    test_step.dependOn(&shaderc.run(b, shaderc_tests).step);
+    test_step.dependOn(&shaderc.runTests(b, shaderc_tests).step);
 
-    for (model_sources) |source| installWithTextures(b, assetc, .model, source);
-    for (map_sources) |source| installWithTextures(b, assetc, .map, source);
-    for (texture_sources) |source| installConverted(b, assetc, .texture, source);
+    for (model_sources) |source| content.installAsset(.model, source);
+    for (map_sources) |source| content.installAsset(.map, source);
+    for (texture_sources) |source| content.installAsset(.texture, source);
     const opus_sounds = b.option(bool, "opus-sounds", "Convert every FLAC and WAV sound to Opus, for builds short on space (default: off)") orelse false;
     const opus_bitrate = b.option(u32, "opus-bitrate", "Bitrate of sounds converted by -Dopus-sounds, kbit/s, 6 to 510 (default: 96)") orelse opus_bitrate_kbps_default;
-    for (sound_sources) |source| installSound(b, assetc, source, if (opus_sounds) opus_bitrate else null);
-    installHrtfs(b);
-    addBenchmark(b, target, optimize, &layer_mods, assetc);
+    for (sound_sources) |source| content.installSound(source, if (opus_sounds) opus_bitrate else null);
+    content.installHrtfs();
+    addBenchmark(b, target, optimize, &layer_mods, content);
     const assetc_tests = b.addTest(.{ .root_module = assetc.root_module });
     test_step.dependOn(&b.addRunArtifact(assetc_tests).step);
 }
 
 /// `zig build bench`: times `net.LineOfSight` with a full server's players.
 /// Meaningful only with `-Doptimize=ReleaseFast`.
-fn addBenchmark(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, layer_mods: []const *std.Build.Module, assetc: *std.Build.Step.Compile) void {
+fn addBenchmark(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, layer_mods: []const *std.Build.Module, content: ContentTools) void {
     const module = b.createModule(.{
         .root_source_file = b.path("tools/bench/line_of_sight.zig"),
         .target = target,
@@ -219,7 +244,7 @@ fn addBenchmark(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     }
     const bench = b.addExecutable(.{ .name = "bench_line_of_sight", .root_module = module });
     const run = b.addRunArtifact(bench);
-    run.addFileArg2(convertWithTextures(b, assetc, .map, test_map_source).path(b, b.fmt("{s}.agmap", .{std.fs.path.stem(test_map_source)})), .{});
+    run.addFileArg2(content.convertWithTextures(.map, test_map_source).path(b, b.fmt("{s}.agmap", .{std.fs.path.stem(test_map_source)})), .{});
     b.step("bench", "Time net.LineOfSight with 32 players (use -Doptimize=ReleaseFast)").dependOn(&run.step);
 }
 
@@ -583,90 +608,6 @@ const basis_encoder_sources = [_][]const u8{
     "transcoder/basisu_transcoder.cpp",
 };
 
-/// What `assetc` converts a source into, and the packed file's extension.
-const AssetKind = enum {
-    model,
-    map,
-    texture,
-
-    fn extension(kind: AssetKind) []const u8 {
-        return switch (kind) {
-            .model => ".agm",
-            .map => ".agmap",
-            .texture => ".ktx2",
-        };
-    }
-};
-
-/// Converts `source` and installs it under `built_data_dir` at its own
-/// path with the packed extension.
-fn installConverted(b: *std.Build, assetc: *std.Build.Step.Compile, kind: AssetKind, source: []const u8) void {
-    const packed_path = b.fmt("{s}{s}", .{ source[0 .. source.len - std.fs.path.extension(source).len], kind.extension() });
-    const output = convert(b, assetc, kind, source);
-    b.getInstallStep().dependOn(&b.addInstallFileWithDir(output, .prefix, b.fmt("{s}/{s}", .{ built_data_dir, packed_path })).step);
-}
-
-/// Converts the model or map `source` and installs it and its texture
-/// folder under `built_data_dir`, beside where the source sits.
-fn installWithTextures(b: *std.Build, assetc: *std.Build.Step.Compile, kind: AssetKind, source: []const u8) void {
-    const install = b.addInstallDirectory(.{
-        .source_dir = convertWithTextures(b, assetc, kind, source),
-        .install_dir = .prefix,
-        .install_subdir = b.fmt("{s}/{s}", .{ built_data_dir, std.fs.path.dirname(source) orelse "" }),
-    });
-    b.getInstallStep().dependOn(&install.step);
-}
-
-/// The HRTFs players can pick with `audio_hrtf`, from the Steam Audio package.
-/// Their licences are in `assets/hrtf/LICENSES.md`, installed beside them.
-fn installHrtfs(b: *std.Build) void {
-    const installed_dir = b.fmt("{s}/assets/hrtf", .{built_data_dir});
-    const steam_audio = b.dependency("steam_audio", .{});
-    for (hrtf_files) |file| {
-        b.getInstallStep().dependOn(&b.addInstallFile(steam_audio.path(b.fmt("core/data/hrtf/{s}", .{file})), b.fmt("{s}/{s}", .{ installed_dir, file })).step);
-    }
-    b.getInstallStep().dependOn(&b.addInstallFile(b.path("assets/hrtf/LICENSES.md"), b.fmt("{s}/LICENSES.md", .{installed_dir})).step);
-}
-
-/// Installs the sound `source` under `built_data_dir`: converted to Opus at
-/// `opus_bitrate` kbit/s if given and it is FLAC or WAV, otherwise as it is.
-/// Lossy sources stay as they are, as encoding them twice loses quality.
-fn installSound(b: *std.Build, assetc: *std.Build.Step.Compile, source: []const u8, opus_bitrate: ?u32) void {
-    const extension = std.fs.path.extension(source);
-    const lossless = std.mem.eql(u8, extension, ".flac") or std.mem.eql(u8, extension, ".wav");
-    if (opus_bitrate == null or !lossless) {
-        b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path(source), .prefix, b.fmt("{s}/{s}", .{ built_data_dir, source })).step);
-        return;
-    }
-    const run = b.addRunArtifact(assetc);
-    run.addArg("sound");
-    run.addFileArg2(b.path(source), .{});
-    const output = run.addOutputFileArg2(b.fmt("{s}.opus", .{std.fs.path.stem(source)}), .{});
-    run.addArgs(&.{ "--bitrate", b.fmt("{d}", .{opus_bitrate.?}) });
-    const installed = b.fmt("{s}/{s}.opus", .{ built_data_dir, source[0 .. source.len - extension.len] });
-    b.getInstallStep().dependOn(&b.addInstallFileWithDir(output, .prefix, installed).step);
-}
-
-/// Runs `assetc` on the model or map `source` and returns the folder
-/// holding the packed file and its textures' `<name>/` folder.
-fn convertWithTextures(b: *std.Build, assetc: *std.Build.Step.Compile, kind: AssetKind, source: []const u8) std.Build.LazyPath {
-    const run = b.addRunArtifact(assetc);
-    run.addArg(@tagName(kind));
-    run.addFileArg2(b.path(source), .{});
-    const output = run.addOutputDirectoryArg2(std.fs.path.stem(source), .{});
-    _ = run.addDepFileOutputArg2(b.fmt("{s}.d", .{std.fs.path.stem(source)}), .{});
-    return output;
-}
-
-/// Runs `assetc` on `source` and returns the packed file.
-fn convert(b: *std.Build, assetc: *std.Build.Step.Compile, kind: AssetKind, source: []const u8) std.Build.LazyPath {
-    const run = b.addRunArtifact(assetc);
-    run.addArg(@tagName(kind));
-    run.addFileArg2(b.path(source), .{});
-    const stem = std.fs.path.stem(source);
-    return run.addOutputFileArg2(b.fmt("{s}{s}", .{ stem, kind.extension() }), .{});
-}
-
 /// The build-time Slang compiler (`tools/shaderc`). It runs on the build
 /// machine, so it is built for the host whatever the game's target.
 const ShaderCompiler = struct {
@@ -674,17 +615,21 @@ const ShaderCompiler = struct {
     /// Slang's shared libraries, which programs linking Slang load at startup.
     slang_runtime_dir: std.Build.LazyPath,
 
-    /// A command running `artifact`, a host program linking Slang. Windows
-    /// has no rpath but finds DLLs beside the program first, so there the
-    /// command runs a copy of `artifact` placed next to Slang's DLLs.
-    fn run(compiler: ShaderCompiler, b: *std.Build, artifact: *std.Build.Step.Compile) *std.Build.Step.Run {
-        if (b.graph.host.result.os.tag != .windows) return b.addRunArtifact(artifact);
+    /// `artifact`, a host program linking Slang, where it can be run. Windows
+    /// has no rpath but finds DLLs beside the program first, so there it is a
+    /// copy of `artifact` placed next to Slang's DLLs.
+    fn program(compiler: ShaderCompiler, b: *std.Build, artifact: *std.Build.Step.Compile) std.Build.LazyPath {
+        if (b.graph.host.result.os.tag != .windows) return artifact.getEmittedBin();
         const bundle = b.addWriteFiles();
         _ = bundle.addCopyDirectory(compiler.slang_runtime_dir, "", .{ .include_extensions = &.{".dll"} });
-        const program = bundle.addCopyFile(artifact.getEmittedBin(), artifact.out_filename);
-        const command = std.Build.Step.Run.create(b, b.fmt("run {s}", .{artifact.name}));
-        command.addFileArg(program);
-        return command;
+        return bundle.addCopyFile(artifact.getEmittedBin(), artifact.out_filename);
+    }
+
+    fn runTests(compiler: ShaderCompiler, b: *std.Build, tests: *std.Build.Step.Compile) *std.Build.Step.Run {
+        if (b.graph.host.result.os.tag != .windows) return b.addRunArtifact(tests);
+        const run = std.Build.Step.Run.create(b, "run shaderc tests");
+        run.addFileArg2(compiler.program(b, tests), .{});
+        return run;
     }
 };
 
@@ -779,28 +724,6 @@ fn fontconfigModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
     });
     translate.linkSystemLibrary("fontconfig", .{});
     return translate.createModule();
-}
-
-/// Compiles every shader in `shader_names` and returns a module exposing
-/// each one's SPIR-V as a 4-byte-aligned array, as Vulkan requires.
-fn addShaders(b: *std.Build, shaderc: ShaderCompiler) *std.Build.Module {
-    const files = b.addWriteFiles();
-    var root: []const u8 = "//! SPIR-V for each shader in `shaders/`, compiled at build time.\n";
-    for (shader_names) |name| {
-        const spv_name = b.fmt("{s}.spv", .{name});
-        const compile = shaderc.run(b, shaderc.exe);
-        compile.addFileArg2(b.path(b.fmt("shaders/{s}.slang", .{name})), .{});
-        const spv = compile.addOutputFileArg2(spv_name, .{});
-        _ = compile.addDepFileOutputArg2(b.fmt("{s}.d", .{name}), .{});
-        _ = files.addCopyFile(spv, spv_name);
-        root = b.fmt(
-            \\{s}
-            \\/// `shaders/{s}.slang`, every entry point in one SPIR-V module.
-            \\pub const {s} align(4) = @embedFile("{s}").*;
-            \\
-        , .{ root, name, name, spv_name });
-    }
-    return b.createModule(.{ .root_source_file = files.add("root.zig", root) });
 }
 
 fn layerModule(specs: []const LayerSpec, mods: []*std.Build.Module, name: []const u8) *std.Build.Module {
