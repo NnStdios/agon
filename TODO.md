@@ -965,7 +965,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles are CP
 
 ## Phase 14: Ousia as a library
 
-So another game, such as a 2D one, can be made on the engine. The layers `core`, `platform`, `renderer`, `ui`, and `audio` do not depend on game code already, so this starts inside this repository; splitting it is the last step.
+So another game, such as a 2D one, can be made on the engine. The layers `core`, `platform`, `renderer`, `ui`, and `audio` do not depend on game code already, so this starts inside this repository, which is split after 14.2.
 
 - [x] **14.1 Engine layers as a Zig package** `PLAN FIRST`
   - Files: `build.zig`.
@@ -977,17 +977,19 @@ So another game, such as a 2D one, can be made on the engine. The layers `core`,
   - Do: take the parts any game needs out of `src/client/main.zig` (window, renderer, data folders, console, settings, frame loop, input) so a new game does not copy them. Optional: the layers stay usable without it.
   - Done when: `src/client/main.zig` uses it, and a minimal game is under about 100 lines.
 
-- [ ] **14.3 2D example**
-  - Files: `examples/`.
-  - Do: a tiny 2D game with sprites, text, sound, and input. Add what 2D lacks (camera, atlases, sprite rotation, tilemaps) as the example needs it.
-  - Do: let a game draw with shaders of its own, which `ContentTools.addShaders` compiles but the renderer cannot use yet.
-  - Done when: the human can start a 2D project by copying it.
-
-- [ ] **14.4 Split the repository** `ASK`
-  - Do: once 14.1 to 14.3 have settled, see `ROADMAP.md` section 13. The human does all repository work.
+- [ ] **14.3 Split the repository** `ASK`
+  - Do: after 14.2, see `ROADMAP.md` section 13. The human does all repository work. The target is the human's own repository at `../ousia`, which already has code and history: agree what of it stays before writing there.
+  - Do: decide where `sim`, `net`, `modules`, and `game_server` go, as they mix engine and game.
+  - Do: pin Ousia by git URL and document working on both at once with `zig build --fork=../ousia`.
   - Do: make dependencies lazy, so a game fetches only those of the layers it uses; today it fetches all of them.
   - Do: rename the engine's remaining `agon` names: the Vulkan engine name in `Instance.zig`, the C shim symbols, and the package.
   - Done when: Agon builds on Ousia as a package.
+
+- [ ] **14.4 2D example**
+  - Files: `examples/` in Ousia.
+  - Do: a tiny 2D game with sprites, text, sound, and input. Add what 2D lacks (camera, atlases, sprite rotation, tilemaps) as the example needs it.
+  - Do: let a game draw with shaders of its own, which `ContentTools.addShaders` compiles but the renderer cannot use yet.
+  - Done when: the human can start a 2D project by copying it.
 
 ---
 

@@ -191,7 +191,7 @@ Dump new ideas here. When one grows, give it its own section above.
 
 **Now in TODO:** Phase 14 makes the layers usable from other projects first, without splitting anything.
 
-**Outline (TODO 14.4):** 1) decide the repository and naming split; 2) move engine code and its docs; 3) Agon depends on Ousia as a package; 4) rename engine-side namespaces, environment variables, and file names.
+**Outline (TODO 14.3):** 1) decide the repository and naming split; 2) move engine code and its docs; 3) Agon depends on Ousia as a package; 4) rename engine-side namespaces, environment variables, and file names.
 
 ---
 
