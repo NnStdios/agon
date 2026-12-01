@@ -890,7 +890,7 @@ Each technique is a cvar and costs nothing when off; competitive play must stay 
   - Do: a frame is a list of passes written in plain code and run in order: scenes, 2D quads, full-screen shaders, and copies, each into a target the caller holds and can read later, depth included. The renderer works out barriers, skips what nothing reads, joins neighbouring passes, reuses images, and times each pass by its label. Passes built in (`passes.zig`) use only this interface, so a game can copy and change them, and UI stays out of any effect by being drawn after it. A game that records nothing gets the standard frame. Not here: compute passes (13.1), a scene's normals as a target (12.9), and targets kept from one frame to the next.
   - Done when: the standard frame records what it does today and is no slower; `examples/passes` shows a game's own effect, depth read by a shader, a half-size target, a mask of chosen objects, a second view, a snapshot, and UI left out of it all, with no validation messages; the planner is tested.
 
-- [ ] **12.1a Shader warm-up**
+- [x] **12.1a Shader warm-up**
   - Files (Ousia): `src/renderer/vulkan/PipelineWarmUp.zig`, `src/renderer/vulkan/PipelineQueue.zig`, `src/renderer/WarmUpProgress.zig`, `src/app/App.zig`, `examples/passes/`; Agon: `src/client/LoadingScreen.zig`.
   - Do: `Renderer.warmUp` compiles what a recorded frame draws with in the background, with progress for a loading screen the player can skip; the standard frame is warmed up at start. `render_warm_up` turns it off. Agon shows a loading screen while there is something to wait for.
   - Done when: with no caches, nothing compiles while playing; with them, no loading screen is seen; the queue is tested; both launches measured.
