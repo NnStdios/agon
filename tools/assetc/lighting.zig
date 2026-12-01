@@ -73,7 +73,6 @@ pub const Error = error{
 /// come from `allocator`; so does the result.
 pub fn apply(
     allocator: std.mem.Allocator,
-    io: std.Io,
     map: *Map,
     settings: Settings,
     has_lightmap_uvs: bool,
@@ -110,7 +109,7 @@ pub fn apply(
     else image: {
         const full_path = try std.fs.path.joinZ(allocator, &.{ input_folder, settings.lightmap_image.? });
         defer allocator.free(full_path);
-        break :image try loadImage(allocator, io, full_path, diagnostics);
+        break :image try loadImage(allocator, full_path, diagnostics);
     };
     defer image.deinit(allocator);
     const probes = try probe_bake.bake(allocator, .{ .rays = &rays, .lightmap = image }, settings.probes, diagnostics);
@@ -155,8 +154,8 @@ fn storeProbes(allocator: std.mem.Allocator, map: *Map, probes: probe_bake.Resul
 
 /// A lightmap image from another baker: Radiance HDR (`.hdr`) as stored,
 /// or an 8- or 16-bit PNG or JPEG read as sRGB.
-fn loadImage(allocator: std.mem.Allocator, io: std.Io, path: [:0]const u8, diagnostics: *std.Io.Writer) Error!lightmap_bake.Image {
-    zstbi.init(io, allocator);
+fn loadImage(allocator: std.mem.Allocator, path: [:0]const u8, diagnostics: *std.Io.Writer) Error!lightmap_bake.Image {
+    zstbi.init(allocator) catch unreachable; // paired with deinit below, so never still in use
     defer zstbi.deinit();
     var decoded = zstbi.Image.loadFromFile(path, 4) catch {
         try diagnostics.print("{s}: not an image zstbi can decode (HDR, PNG, or JPEG)\n", .{path});
@@ -209,7 +208,7 @@ test "an external Radiance HDR lightmap is read as stored" {
     defer testing.allocator.free(path);
     var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
     defer diagnostics.deinit();
-    var image = try loadImage(testing.allocator, testing.io, path, &diagnostics.writer);
+    var image = try loadImage(testing.allocator, path, &diagnostics.writer);
     defer image.deinit(testing.allocator);
     try testing.expectEqual(@as(u32, 2), image.width);
     try testing.expectEqual(@as(u32, 1), image.height);
@@ -222,6 +221,6 @@ test "external lighting needs lightmap UVs and an image" {
     defer testing.allocator.free(map.indices);
     var diagnostics: std.Io.Writer.Allocating = .init(testing.allocator);
     defer diagnostics.deinit();
-    try testing.expectError(error.InvalidLighting, apply(testing.allocator, testing.io, &map, .{ .mode = .external, .lightmap_image = "a.hdr" }, false, &.{}, ".", "m/lightmap.ktx2", &diagnostics.writer));
-    try testing.expectError(error.InvalidLighting, apply(testing.allocator, testing.io, &map, .{ .mode = .external }, true, &.{}, ".", "m/lightmap.ktx2", &diagnostics.writer));
+    try testing.expectError(error.InvalidLighting, apply(testing.allocator, &map, .{ .mode = .external, .lightmap_image = "a.hdr" }, false, &.{}, ".", "m/lightmap.ktx2", &diagnostics.writer));
+    try testing.expectError(error.InvalidLighting, apply(testing.allocator, &map, .{ .mode = .external }, true, &.{}, ".", "m/lightmap.ktx2", &diagnostics.writer));
 }

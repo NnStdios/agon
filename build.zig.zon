@@ -19,8 +19,8 @@
             .hash = "zmesh-0.11.0-dev-oO3A5u4-EAB3hsnSTrpDC4M4DknrBb6HUmbUNpERxWBt",
         },
         .zstbi = .{
-            .url = "git+https://github.com/nnra6864/zstbi#bc96f28d341f9c7fb9cbc5dc65aa4c5cf0c8f007",
-            .hash = "zstbi-0.11.0-dev-L0Ea_3GWBwCpNHVwGU4MPR_oDd0FoQOYNrGodwvJ6Z45",
+            .url = "git+https://github.com/zig-gamedev/zstbi#6b9bea1fd13eb7c8299f23605b4c6b04fccd9aa7",
+            .hash = "zstbi-0.11.0-dev-L0Ea_wGXBwCvXIzUWRNZe-6FpofI_nz4uAOQ4O0Fuxko",
         },
         .zig_sdl3 = .{
             .url = "git+https://github.com/nnra6864/zig-sdl3#8af89bd90943567fe110f76ef3c0409cc0c4c08a",

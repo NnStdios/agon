@@ -56,7 +56,7 @@ pub fn main(init: std.process.Init) !u8 {
     const result = switch (kind.?) {
         .model => writeModel(arena, init.io, input, output, depPath(args), &diagnostics.writer),
         .map => writeMap(arena, init.io, input, output, depPath(args), &diagnostics.writer),
-        .texture => writeFile(init.io, output, texture_import.importFile(arena, init.io, input, texture_options.?, &diagnostics.writer)),
+        .texture => writeFile(init.io, output, texture_import.importFile(arena, input, texture_options.?, &diagnostics.writer)),
         .sound => writeFile(init.io, output, sound_import.importFile(arena, init.io, input, sound_options.?, &diagnostics.writer)),
     };
     if (diagnostics.written().len != 0) std.debug.print("{s}", .{diagnostics.written()});
@@ -103,10 +103,10 @@ fn writeTextures(
     const texture_colors = try arena.alloc([3]f32, textures.len);
     for (textures, texture_colors) |texture, *average| {
         var pixels = switch (texture.source) {
-            .embedded => |bytes| try texture_import.decodeBytes(arena, io, bytes, texture.path, diagnostics),
+            .embedded => |bytes| try texture_import.decodeBytes(arena, bytes, texture.path, diagnostics),
             .file => |file| pixels: {
                 try inputs.append(arena, file);
-                break :pixels try texture_import.decodeFile(arena, io, try std.fs.path.joinZ(arena, &.{ input_folder, file }), diagnostics);
+                break :pixels try texture_import.decodeFile(arena, try std.fs.path.joinZ(arena, &.{ input_folder, file }), diagnostics);
             },
         };
         average.* = pixels.averageColor();
@@ -140,7 +140,7 @@ fn writeMap(arena: std.mem.Allocator, io: std.Io, input: [:0]const u8, output_fo
     try inputs.appendSlice(arena, try acoustics.apply(arena, io, &imported.map, input_folder, diagnostics));
 
     const lightmap_path = try std.fmt.allocPrint(arena, "{s}/lightmap.ktx2", .{name});
-    const lit = try lighting.apply(arena, io, &imported.map, imported.lighting, imported.has_lightmap_uvs, try materialColors(arena, imported, texture_colors), input_folder, lightmap_path, diagnostics);
+    const lit = try lighting.apply(arena, &imported.map, imported.lighting, imported.has_lightmap_uvs, try materialColors(arena, imported, texture_colors), input_folder, lightmap_path, diagnostics);
     try inputs.appendSlice(arena, lit.inputs);
     if (lit.ktx2) |ktx2| try folder.writeFile(io, .{ .sub_path = lightmap_path, .data = ktx2 });
 

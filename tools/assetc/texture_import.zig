@@ -61,8 +61,8 @@ pub const Pixels = struct {
 
 /// Decodes the PNG or JPEG at `path`. Messages go to `diagnostics`. The
 /// result is allocated with `allocator`.
-pub fn decodeFile(allocator: std.mem.Allocator, io: std.Io, path: [:0]const u8, diagnostics: *std.Io.Writer) (Error || error{ImageLoadFailed})!Pixels {
-    zstbi.init(io, allocator);
+pub fn decodeFile(allocator: std.mem.Allocator, path: [:0]const u8, diagnostics: *std.Io.Writer) (Error || error{ImageLoadFailed})!Pixels {
+    zstbi.init(allocator) catch unreachable; // paired with deinit below, so never still in use
     defer zstbi.deinit();
     const image = zstbi.Image.loadFromFile(path, 4) catch {
         diagnostics.print("{s}: not a PNG or JPEG zstbi can decode\n", .{path}) catch {};
@@ -72,8 +72,8 @@ pub fn decodeFile(allocator: std.mem.Allocator, io: std.Io, path: [:0]const u8, 
 }
 
 /// Like `decodeFile`, for an encoded PNG or JPEG in memory; `name` is for messages.
-pub fn decodeBytes(allocator: std.mem.Allocator, io: std.Io, bytes: []const u8, name: []const u8, diagnostics: *std.Io.Writer) (Error || error{ImageLoadFailed})!Pixels {
-    zstbi.init(io, allocator);
+pub fn decodeBytes(allocator: std.mem.Allocator, bytes: []const u8, name: []const u8, diagnostics: *std.Io.Writer) (Error || error{ImageLoadFailed})!Pixels {
+    zstbi.init(allocator) catch unreachable; // paired with deinit below, so never still in use
     defer zstbi.deinit();
     const image = zstbi.Image.loadFromMemory(bytes, 4) catch {
         diagnostics.print("{s}: not a PNG or JPEG zstbi can decode\n", .{name}) catch {};
@@ -84,8 +84,8 @@ pub fn decodeBytes(allocator: std.mem.Allocator, io: std.Io, bytes: []const u8, 
 
 /// Decodes the image at `path` and converts it. Messages go to
 /// `diagnostics`. The result is allocated with `allocator`.
-pub fn importFile(allocator: std.mem.Allocator, io: std.Io, path: [:0]const u8, options: Options, diagnostics: *std.Io.Writer) (Error || error{ImageLoadFailed})![]u8 {
-    var pixels = try decodeFile(allocator, io, path, diagnostics);
+pub fn importFile(allocator: std.mem.Allocator, path: [:0]const u8, options: Options, diagnostics: *std.Io.Writer) (Error || error{ImageLoadFailed})![]u8 {
+    var pixels = try decodeFile(allocator, path, diagnostics);
     defer pixels.deinit(allocator);
     return convert(allocator, pixels.rgba, pixels.width, pixels.height, options);
 }
