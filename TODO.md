@@ -932,7 +932,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: OpenPBR's diffuse, dielectric specular, and metal models with energy conservation and anisotropy, compared with Cycles renders of the same OpenPBR nodes (EEVEE lacks parts of it). Draw the wrap modes 12.2 stores. Read every value from its own texture and channel: 12.2 draws metalness only when it shares roughness's texture, in glTF's channels. Load only the images the shader reads.
   - Done when: a test scene of material spheres is close to Cycles, differences listed.
 
-- [ ] **12.3a Surface shaders** `PLAN FIRST`
+- [x] **12.3a Surface shaders** `PLAN FIRST`
   - Files (Ousia): `src/renderer/`, `shaders/ousia_surface.slang`, `tools/ContentTools.zig`, `examples/`.
   - Needs: 12.3.
   - Do: a game's own shaders on 3D meshes and the world: a Slang function that changes a material's OpenPBR inputs, given position, UVs, view direction, and time, while the engine keeps the lighting, skinning, and shadows. Compiled at build time and warmed up like the rest. A library beside it: noise (reading a small prebuilt texture by default), Voronoi, fresnel, dissolve, and UV scrolling.
@@ -941,7 +941,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
 - [ ] **12.3b Ousia shader nodes for Blender** `PLAN FIRST`
   - Files (Ousia): `tools/blender/ousia/`, `tools/assetc/`, `shaders/`.
   - Needs: 12.2b and 12.3a.
-  - Do: node groups built from Blender's own nodes, so they preview in the viewport (noise, Voronoi, time, fresnel, UV scrolling), each matching a function of 12.3a's library; on export a material using them becomes a surface shader. Math, mix, ramp, separate and combine, and image nodes translate too. What else feeds it is baked as in 12.2b, or refused by name. About 30 to 40 nodes of our choosing, never all of Blender's. Report each shader's texture reads at build time.
+  - Do: node groups built from Blender's own nodes, so they preview in the viewport (noise, Voronoi, time, fresnel, UV scrolling), each matching a function of 12.3a's library; on export a material using them becomes a surface shader. Math, mix, ramp, separate and combine, and image nodes translate too. What else feeds it is baked as in 12.2b, or refused by name. About 30 to 40 nodes of our choosing, never all of Blender's. Noise previews with the image `ousia/src/renderer/noise_image.zig` makes, so it is the same noise. Packed materials name their shader, which a game sets in code until then (`Material.shader`). Report each shader's texture reads at build time.
   - Done when: a shader made only of nodes looks the same in Blender and in the game, checked node by node.
 
 - [ ] **12.4 Reflection probes**
@@ -951,7 +951,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
 
 - [ ] **12.5 OpenPBR: coat, fuzz, and thin film**
   - Files: `shaders/`.
-  - Do: draw the coat, fuzz, and thin film sections 12.2 stores, in the detailed pipelines (`MaterialConstants.isDetailed`), with their values in a buffer, as push constants are full.
+  - Do: draw the coat, fuzz, and thin film sections 12.2 stores, in the detailed pipelines (`MaterialConstants.isDetailed`), with their values behind `shader_data` (`SurfaceDrawing`), as push constants are full. Surface shaders can set them too.
   - Done when: each layer matches Cycles closely in the 12.3 scene and costs nothing for materials without it.
 
 - [ ] **12.6 OpenPBR: transparency** `PLAN FIRST`
