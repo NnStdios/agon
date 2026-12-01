@@ -22,12 +22,12 @@ instance: Instance,
 gpu: PhysicalDevice,
 device: Device,
 
-/// Brings Vulkan up on the best GPU and logs which one. `library` must
-/// outlive the context; `gpa` owns the context itself.
-pub fn create(gpa: std.mem.Allocator, library: *const platform.VulkanLibrary) Error!*Context {
+/// Brings Vulkan up for `app_name` on the best GPU and logs which one.
+/// `library` must outlive the context; `gpa` owns the context itself.
+pub fn create(gpa: std.mem.Allocator, library: *const platform.VulkanLibrary, app_name: [:0]const u8) Error!*Context {
     const context = try gpa.create(Context);
     errdefer gpa.destroy(context);
-    context.instance = try .init(gpa, library);
+    context.instance = try .init(gpa, library, app_name);
     errdefer context.instance.deinit();
     context.gpu = try .select(gpa, &context.instance, library);
     context.device = try .init(&context.instance, &context.gpu);

@@ -83,6 +83,9 @@ const autoexec_path = "autoexec.cfg";
 /// Where modules are installed, in the game tree and in the user data folder.
 const modules_folder = "modules";
 
+/// Whose per-user folder holds the settings and caches.
+const user_data_app: platform.paths.App = .{ .organisation = "nnstdios", .name = "agon" };
+
 pub fn main(init: std.process.Init) u8 {
     const io = init.io;
     const start = std.Io.Timestamp.now(io, .awake);
@@ -583,17 +586,18 @@ fn saveSettings(vfs: *core.Vfs, cvars: *const core.CvarRegistry, bindings: *cons
 /// them instead of first showing a default windowed frame. Defaults when
 /// nothing is saved; a bad saved value keeps that cvar's default.
 fn savedWindowConfig(gpa: std.mem.Allocator, saved_config: ?[]const u8) platform.Window.Config {
-    const text = saved_config orelse return .{};
+    const text = saved_config orelse return default_window;
     var cvars = core.CvarRegistry.init(gpa);
     defer cvars.deinit();
     var commands = core.CommandRegistry.init(gpa, &cvars);
     defer commands.deinit();
-    registerWindowCvars(&cvars) catch return .{};
+    registerWindowCvars(&cvars) catch return default_window;
     // Only the window cvars exist here, so every other line fails quietly.
     var discard: std.Io.Writer.Discarding = .init(&.{});
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |line| commands.execute(line, &discard.writer);
     return .{
+        .title = default_window.title,
         .mode = @fromBackingInt(@intCast(intCvar(&cvars, "window_mode"))), // range-checked by the cvar
         .width = @intCast(intCvar(&cvars, "window_width")),
         .height = @intCast(intCvar(&cvars, "window_height")),
@@ -743,7 +747,7 @@ const default_scaling: renderer.scaling.Scaling = .{};
 const follow_window = 0;
 
 /// The window size the `window_width` and `window_height` defaults match.
-const default_window: platform.Window.Config = .{};
+const default_window: platform.Window.Config = .{ .title = "Agon" };
 
 /// Bounds for `window_width` and `window_height`, in logical units.
 const min_window_size = 320;
@@ -829,7 +833,7 @@ fn intCvar(cvars: *const core.CvarRegistry, name: []const u8) i64 {
 /// The per-user folder for caches and settings, or null (logged) when the
 /// engine has to run without one.
 fn openUserData(gpa: std.mem.Allocator, io: std.Io) ?std.Io.Dir {
-    const path = platform.paths.userData(gpa) catch return null;
+    const path = platform.paths.userData(gpa, user_data_app) catch return null;
     defer gpa.free(path);
     return std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |err| {
         core.log.warn(.client, "cannot open user data folder {s}: {t}", .{ path, err });
@@ -900,7 +904,7 @@ test {
 
 test "the window opens in the saved mode and size, and keeps defaults for bad or missing values" {
     const gpa = std.testing.allocator;
-    try std.testing.expectEqual(platform.Window.Config{}, savedWindowConfig(gpa, null));
+    try std.testing.expectEqual(default_window, savedWindowConfig(gpa, null));
     const saved =
         \\# comment
         \\window_mode 1

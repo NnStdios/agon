@@ -119,7 +119,7 @@ gpu_timers: GpuTimers,
 /// Brings up Vulkan for `window`. `library`, `window`, and `storage.dir`
 /// must outlive the backend; `gpa` owns it and its swapchain arrays.
 pub fn create(gpa: std.mem.Allocator, storage: Storage, library: *const platform.VulkanLibrary, window: *platform.Window) Error!*Backend {
-    const context = try Context.create(gpa, library);
+    const context = try Context.create(gpa, library, window.title);
     errdefer context.destroy(gpa);
     const instance = @intFromPtr(context.instance.handle);
     const surface: vk.SurfaceKHR = @fromBackingInt(@intCast(try window.createVulkanSurface(instance)));

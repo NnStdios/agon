@@ -85,7 +85,7 @@ Design points that survived two review rounds:
   registers `sv_tick_rate` (default 128, range 1..1000, `server|replicated`);
   server and tests share it so they cannot drift.
 
-`applyEnvMap(reg, env)` applies `AGON_<NAME>` overrides from anything with a
+`applyEnvMap(reg, env, "AGON_")` applies `AGON_<NAME>` overrides from anything with a
 `get` (tested with a fake map). **Not wired to the real process environment
 yet** - that hookup, and verifying `std.process.Environ.Map` against this
 API, is noted on step 5.8.

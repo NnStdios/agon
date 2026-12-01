@@ -36,7 +36,8 @@ pub const Mode = enum(u8) {
 
 /// Creation settings; sizes are logical units, scaled by the compositor.
 pub const Config = struct {
-    title: [:0]const u8 = "Agon",
+    /// The game's name, also reported to the GPU driver; must outlive the window.
+    title: [:0]const u8,
     /// Applied before the first frame, so a fullscreen window never shows windowed first.
     mode: Mode = .windowed,
     /// Size when windowed.
@@ -45,6 +46,8 @@ pub const Config = struct {
 };
 
 handle: *sdl.Window,
+/// `Config.title`.
+title: [:0]const u8,
 /// Logical size; mouse coordinates and UI layout use this.
 size: Size,
 /// Drawable size in physical pixels; the swapchain uses this.
@@ -87,6 +90,7 @@ pub fn init(config: Config) Error!Window {
 
     var window = Window{
         .handle = handle,
+        .title = config.title,
         .size = .{ .width = config.width, .height = config.height },
         .pixel_size = .{ .width = config.width, .height = config.height },
         .display_scale = 1.0,

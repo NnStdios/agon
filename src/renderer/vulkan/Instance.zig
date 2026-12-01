@@ -32,8 +32,9 @@ handle: vk.Instance,
 /// Null when validation is off or its layer is not installed.
 messenger: ?vk.DebugUtilsMessengerEXT,
 
-/// Creates the instance. `gpa` is used only for temporary queries.
-pub fn init(gpa: std.mem.Allocator, library: *const platform.VulkanLibrary) Error!Instance {
+/// Creates the instance. Drivers see `app_name`, and some tune for it.
+/// `gpa` is used only for temporary queries.
+pub fn init(gpa: std.mem.Allocator, library: *const platform.VulkanLibrary, app_name: [:0]const u8) Error!Instance {
     const get_proc_addr: vk.PfnGetInstanceProcAddr = @ptrCast(library.get_instance_proc_addr);
     const base = vk.BaseWrapper.load(get_proc_addr);
     try requireVersion(base);
@@ -65,7 +66,7 @@ pub fn init(gpa: std.mem.Allocator, library: *const platform.VulkanLibrary) Erro
     if (validation.layer_settings) messenger_info.p_next = &settings_info;
 
     const app_info: vk.ApplicationInfo = .{
-        .p_application_name = "Agon",
+        .p_application_name = app_name,
         .application_version = 0,
         .p_engine_name = "agon",
         .engine_version = 0,
@@ -121,7 +122,7 @@ fn requireVersion(base: vk.BaseWrapper) Error!void {
     };
     if (raw < required_version.toU32()) {
         const version: vk.Version = @bitCast(raw);
-        log.err(.render, "Vulkan {d}.{d} found; Agon needs Vulkan 1.3 or newer (update the GPU driver)", .{ version.major, version.minor });
+        log.err(.render, "Vulkan {d}.{d} found; Vulkan 1.3 or newer is needed (update the GPU driver)", .{ version.major, version.minor });
         return error.VulkanTooOld;
     }
 }

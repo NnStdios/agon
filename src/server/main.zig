@@ -32,6 +32,9 @@ const modules_folder = "modules";
 /// The map every server runs until there is a way to pick one.
 const map_name = "test_level";
 
+/// Starts the environment variables that set cvars.
+const env_prefix = "AGON_";
+
 pub fn main(init: std.process.Init) u8 {
     const io = init.io;
     const gpa = std.heap.smp_allocator;
@@ -80,8 +83,8 @@ pub fn main(init: std.process.Init) u8 {
     inline for (config_paths) |path| {
         if (vfs.exists("/" ++ path)) runLine(&commands, &stdout, "exec " ++ path);
     }
-    const env_count = cvars.applyEnvMap(init.environ_map);
-    if (env_count > 0) core.log.info(.server, "{d} cvars set from AGON_ environment variables", .{env_count});
+    const env_count = cvars.applyEnvMap(init.environ_map, env_prefix);
+    if (env_count > 0) core.log.info(.server, "{d} cvars set from {s} environment variables", .{ env_count, env_prefix });
 
     const identity = identity_file.loadOrCreate(&vfs, io, gpa) catch |err| {
         core.log.err(.server, "cannot load or save the identity key: {t}", .{err});

@@ -1,5 +1,5 @@
 //! Registry of typed configuration variables: validation, change
-//! callbacks, `AGON_*` environment overrides. The `name value` config file
+//! callbacks, environment overrides. The `name value` config file
 //! format lives in `config_file.zig`.
 
 const std = @import("std");
@@ -158,22 +158,22 @@ pub fn setFromString(reg: *CvarRegistry, name: []const u8, text: []const u8) Err
     try reg.setCvar(cvar, value);
 }
 
-/// Applies `AGON_<UPPERCASED NAME>` overrides from anything with a
-/// `get(name) []const u8` lookup (e.g. `std.process.Environ.Map`).
+/// Applies `<prefix><UPPERCASED NAME>` overrides (`prefix` is the game's own,
+/// such as `AGON_`) from anything with a `get(name) []const u8` lookup (e.g. `std.process.Environ.Map`).
 /// Environment beats the config file, so call this after loading config.
 /// Applied values become the current value, so a later
 /// `config_file.save` persists them. Bad values are logged and skipped,
 /// never fatal; returns the count applied.
-pub fn applyEnvMap(reg: *CvarRegistry, env: anytype) usize {
+pub fn applyEnvMap(reg: *CvarRegistry, env: anytype, prefix: []const u8) usize {
     var applied: usize = 0;
     var buf: [256]u8 = undefined;
     var it = reg.cvars.iterator();
     while (it.next()) |entry| {
         const cvar = entry.value_ptr.*;
-        if ("AGON_".len + cvar.name.len > buf.len) continue;
-        @memcpy(buf[0.."AGON_".len], "AGON_");
-        for (cvar.name, 0..) |c, i| buf["AGON_".len + i] = std.ascii.toUpper(c);
-        const env_name = buf[0 .. "AGON_".len + cvar.name.len];
+        if (prefix.len + cvar.name.len > buf.len) continue;
+        @memcpy(buf[0..prefix.len], prefix);
+        for (cvar.name, 0..) |c, i| buf[prefix.len + i] = std.ascii.toUpper(c);
+        const env_name = buf[0 .. prefix.len + cvar.name.len];
 
         const raw = env.get(env_name) orelse continue;
         reg.setFromString(cvar.name, raw) catch |err| {
@@ -490,14 +490,17 @@ test "CvarRegistry applyEnvMap overrides values and reports bad ones" {
         .{ "AGON_SV_TICK_RATE", "64" },
         .{ "AGON_MOTD", "from env" },
         .{ "AGON_UNREGISTERED", "1" },
-    } });
+    } }, "AGON_");
     try std.testing.expectEqual(@as(usize, 2), applied);
     try std.testing.expectEqual(@as(i64, 64), reg.get("sv_tick_rate").?.value.integer);
     try std.testing.expectEqualStrings("from env", reg.get("motd").?.value.string);
 
     const applied_bad = reg.applyEnvMap(FakeEnv{ .pairs = &.{
         .{ "AGON_SV_TICK_RATE", "not a number" },
-    } });
+    } }, "AGON_");
+    try std.testing.expectEqual(@as(usize, 0), reg.applyEnvMap(FakeEnv{ .pairs = &.{
+        .{ "AGON_SV_TICK_RATE", "32" },
+    } }, "OTHER_GAME_"));
     try std.testing.expectEqual(@as(usize, 0), applied_bad);
     try std.testing.expectEqual(@as(i64, 64), reg.get("sv_tick_rate").?.value.integer);
 }
