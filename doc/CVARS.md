@@ -142,6 +142,7 @@ read the same ones, so they apply both ways.
 | `quit` | Dedicated server: disconnect every player and stop |
 | `connect <address>` | Client: leave the current game and join the server at `127.0.0.1`, `[::1]`, or a host name, each with `:port` if it is not 27015 |
 | `disconnect` | Client: leave the server and return to singleplayer; the same happens if the server closes or never answers |
+| `capture_reflection_probes` | Client: capture what shiny surfaces mirror again, as after changing how the map looks |
 | `+move_forward` `+move_back` | Move forward or back while held |
 | `+move_left` `+move_right` | Strafe while held |
 | `+attack` `+reload` | Fire while held; reload |
