@@ -1,0 +1,74 @@
+//! The loaded map's reflection probes: captured once its lightmaps and
+//! textures have loaded, a few a frame, then mirrored by shiny surfaces.
+//! `render_reflection_probes` turns them off, which costs nothing.
+
+const std = @import("std");
+const core = @import("core");
+const renderer = @import("renderer");
+const MapView = @import("MapView.zig");
+
+const format = core.map_format;
+const ReflectionProbes = renderer.ReflectionProbes;
+
+/// Owns the probes' cubemaps; free with `deinit` before the renderer goes. Main thread only.
+pub const MapReflections = @This();
+
+probes: ReflectionProbes,
+/// Where each probe of the map is, kept to place them once lighting is known.
+placements: []ReflectionProbes.Placement,
+/// Whether the probes were given their placements and started capturing.
+started: bool = false,
+
+/// Probes for `map`'s reflection probes at `size` pixels a face; nothing is
+/// captured until `frame` sees the map loaded.
+pub fn init(gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: format.Map, map_view: *const MapView, size: u32) !MapReflections {
+    const placements = try gpa.alloc(ReflectionProbes.Placement, map.reflection_probes.len);
+    errdefer gpa.free(placements);
+    for (placements, map.reflection_probes) |*placement, probe| {
+        placement.* = .{
+            .position = probe.position,
+            .box_min = probe.box_min,
+            .box_max = probe.box_max,
+            .blend_distance = probe.blend_distance,
+            .ambient = map_view.ambientAt(probe.position) orelse @splat(@splat(1)),
+        };
+    }
+    return .{ .probes = try .init(gpa, gfx, size), .placements = placements };
+}
+
+pub fn deinit(reflections: *MapReflections, gfx: *renderer.Renderer) void {
+    reflections.probes.gpa.free(reflections.placements);
+    reflections.probes.deinit(gfx);
+}
+
+/// Captures what is due into `frame` and has `list` reflect the probes
+/// captured so far, or none when `enabled` is off. Call once a frame after
+/// `list.world` is set.
+pub fn frame(reflections: *MapReflections, gfx: *renderer.Renderer, map_view: *const MapView, enabled: bool, pass_frame: *renderer.Frame, list: *renderer.DrawList) !void {
+    if (!enabled) {
+        list.reflection_probes = &.{};
+        return;
+    }
+    if (!reflections.started and map_view.isLoaded()) {
+        try reflections.probes.set(gfx, reflections.placements);
+        reflections.started = true;
+    }
+    if (reflections.probes.isCapturing()) try reflections.probes.captureNext(pass_frame, gfx, list);
+    list.reflection_probes = reflections.probes.drawn();
+}
+
+/// Adds `capture_reflection_probes`, which captures every probe again, as
+/// when the map's look changed. `reflections` must outlive `commands`' use of it.
+pub fn registerCommands(reflections: *MapReflections, commands: *core.CommandRegistry) core.CommandRegistry.Error!void {
+    try commands.register(.{
+        .name = "capture_reflection_probes",
+        .description = "Capture what shiny surfaces mirror again, as after changing how the map looks",
+        .handler = cmdCapture,
+        .ctx = reflections,
+    });
+}
+
+fn cmdCapture(_: *core.CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _: *std.Io.Writer) core.CommandRegistry.RunError!void {
+    const reflections: *MapReflections = @ptrCast(@alignCast(ctx.?));
+    reflections.probes.recapture();
+}

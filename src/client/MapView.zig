@@ -82,6 +82,11 @@ pub fn update(view: *MapView, gfx: *renderer.Renderer) void {
     }
 }
 
+/// Whether every lightmap and texture has loaded, or failed to.
+pub fn isLoaded(view: *const MapView) bool {
+    return view.materials.isLoaded();
+}
+
 /// The map as a draw list's world; valid until `update` or `deinit`.
 pub fn world(view: *const MapView) World {
     return .{ .mesh = view.mesh, .surfaces = view.surfaces };

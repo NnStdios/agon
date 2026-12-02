@@ -147,6 +147,11 @@ pub fn update(view: *MaterialTextures, gfx: *renderer.Renderer) bool {
     return leading_arrived;
 }
 
+/// Whether every image has been loaded, or has failed to.
+pub fn isLoaded(view: *const MaterialTextures) bool {
+    return view.loaded == view.textures.len;
+}
+
 /// The texture of `leading[index]` once loaded.
 pub fn leadingTexture(view: *const MaterialTextures, index: u32) ?renderer.Texture {
     return view.textures[index];

@@ -34,6 +34,7 @@ const PauseMenu = @import("menu/PauseMenu.zig");
 const Settings = @import("menu/Settings.zig");
 const settings_tabs = @import("menu/settings_tabs.zig");
 const MapView = @import("MapView.zig");
+const MapReflections = @import("MapReflections.zig");
 const MapMovers = @import("MapMovers.zig");
 
 const App = app_layer.App;
@@ -136,6 +137,15 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer map_view.deinit(gfx);
+    var map_reflections = MapReflections.init(gpa, gfx, map.data, &map_view, @intCast(cvars.integer("render_reflection_probe_size"))) catch |err| {
+        core.log.err(.client, "making the map's reflection probes failed: {t}", .{err});
+        return 1;
+    };
+    defer map_reflections.deinit(gfx);
+    map_reflections.registerCommands(&app.commands) catch |err| {
+        core.log.err(.client, "command registration failed: {}", .{err});
+        return 1;
+    };
     var map_movers = MapMovers.init(gpa, gfx, map.data, map_view.materials.materials) catch |err| {
         core.log.err(.client, "drawing the map's movers failed: {t}", .{err});
         return 1;
@@ -279,6 +289,10 @@ pub fn main(init: std.process.Init) u8 {
         if (cvars.boolean("render_debug_light")) draw_list.addLight(debugLight(eye, camera.forward())) catch return outOfMemory();
         map_view.update(gfx);
         draw_list.world = map_view.world();
+        map_reflections.frame(gfx, &map_view, cvars.boolean("render_reflection_probes"), &app.passes, draw_list) catch |err| {
+            core.log.err(.client, "capturing reflection probes failed: {t}", .{err});
+            return 1;
+        };
         map_view.addLights(draw_list) catch return outOfMemory();
         drawMovers(draw_list, session, &map_movers, &map_view, step.alpha) catch return outOfMemory();
         moveSoundBodies(sound, session, step.alpha);
@@ -339,6 +353,10 @@ pub fn main(init: std.process.Init) u8 {
         if (cvars.boolean("hud_stats")) stats.declare(layout, ownPlayer(session, spawn.position));
         if (app.profile.enabled) StatsOverlay.declareProfile(layout, &app.profile);
         probe.stop(.ui_overlay, overlay_started);
+        if (!app.passes.isEmpty()) renderer.passes.standard(&app.passes, gfx, draw_list) catch |err| {
+            core.log.err(.client, "recording the frame failed: {t}", .{err});
+            return 1;
+        };
         app.endFrame(accumulator.nsUntilNextTick()) catch |err| {
             core.log.err(.client, "drawing the frame failed: {t}", .{err});
             return 1;

@@ -957,7 +957,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: each module writes its shared textures in a folder of its own, and the game shares equal ones across modules when loading, as hashes change with every edit and are never names. Modules use and override each other's images and materials by their paths, through dependencies and mount order as today. Models and maps still name their textures through their materials: a mod changes one weapon's metal by shipping that weapon's model or material with its own image, and every other weapon keeps the shared one. `doc/MODELS.md` says so for modders.
   - Done when: two models exported separately with the same image share one texture on disk and in VRAM, and, with image files on, one source file in the repo; a test mod changing one model's image leaves the other's alone; a material with roughness at 1/2 and normals at x1 builds and draws; sizes and VRAM before and after reported.
 
-- [ ] **12.4 Reflection probes**
+- [x] **12.4 Reflection probes**
   - Files: `tools/assetc/`, `src/renderer/`, `src/client/`.
   - Do: captured cubemaps blurred by roughness, so metals and coats show their surroundings sharply in place of the blurred baked light. Placed automatically, with a way to place them by hand.
   - Done when: a polished metal shows the room around it.
