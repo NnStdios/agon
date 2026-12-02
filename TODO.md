@@ -919,11 +919,12 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: an optional add-on that hooks Blender's glTF exporter, so a normal export holds each OpenPBR BSDF's MaterialX and its images in the one GLB. It reads the nodes itself (`InlineShaderNodes` works out groups, reroutes, and constant math) and refuses by name what `assetc` cannot read, all problems at once; Principled materials stay glTF's. Clip images, Color Attribute nodes, and UV maps but the first are refused. A dev asset of material spheres that 12.3 compares with Cycles (`assets/dev/openpbr_spheres.py`).
   - Done when: every input of an OpenPBR BSDF node, as a value and as an image, reaches the packed material.
 
-- [x] **12.2b Blender add-on: baking** `PLAN FIRST` (plan agreed 2026-12-01)
+- [ ] **12.2b Blender add-on: baking** `PLAN FIRST` (plan agreed 2026-12-01)
   - Files (Ousia): `tools/blender/ousia/`, `doc/MODELS.md`, `doc/MAPS.md`.
   - Needs: 12.2a.
   - Do: bake with Cycles, on export, only the inputs the add-on refuses, keeping results for unchanged materials. A panel sets each material's resolution and mode: Auto (a bake per object on models; on maps, stop and ask for one of the others), Tile (one repeating square, checked for seams), Unique (a bake per object), Off. What depends on the camera, time, or (for Tile) the object's position is refused, naming the node.
   - Do: bake in the exporter's `pre_export_hook`, in a scene of its own which the window shows while unwrapping; swap meshes and materials for the export and put them back even when it fails. Unique gives the material's faces new UVs in the exported copy's first UV map (from a UV map named `Bake` if there is one), rebaking its other images to match, and refuses tangents. Tile has a Blend Seams checkbox, off by default, that cross-fades the edges. Results are kept in the add-on's user folder, never in the `.blend`. Values above 1 are an image times a constant, which `assetc` must learn to read.
+  - Do: anisotropy follows the UVs, as glTF, MaterialX, and other engines do, so an unconnected Tangent is exported with no warning (Cycles' Radial Z preview differs; `doc/MODELS.md` says to preview with a Tangent node set to UV Map). Unique no longer refuses tangents: it bakes the original UVs' direction into the anisotropy image's spare channels, glTF's layout (direction in red and green, strength in blue), which `assetc` reads from MaterialX and from `KHR_materials_anisotropy` and the shader turns the tangent by. Radial and Geometry tangents are refused with a message saying the game takes tangents from UVs; no message suggests baking what cannot be baked by hand.
   - Done when: a procedural material exports with no manual work and looks as it does in Cycles; a second export bakes nothing.
 
 - [x] **12.3 OpenPBR: base, specular, and metal**
@@ -941,8 +942,18 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Files (Ousia): `tools/blender/ousia/`, `tools/assetc/`, `shaders/`.
   - Needs: 12.2b and 12.3a.
   - Do: node groups built from Blender's own nodes, so they preview in the viewport (noise, Voronoi, time, fresnel, UV scrolling), each matching a function of 12.3a's library; on export a material using them becomes a surface shader. Math, mix, ramp, separate and combine, and image nodes translate too. What else feeds it is baked as in 12.2b, or refused by name. About 30 to 40 nodes of our choosing, never all of Blender's. Noise previews with the image `ousia/src/renderer/noise_image.zig` makes, so it is the same noise. Packed materials name their shader, which a game sets in code until then (`Material.shader`). Report each shader's texture reads at build time.
+  - Do: when a material could be baked or drawn live, the add-on reports which it chose and why ("baked: Noise Texture has no live version"), so a shared material never quietly becomes a bake per object.
   - Do: on the Blender 5.4 release, run `tools/blender/test_ousia.py`.
   - Done when: a shader made only of nodes looks the same in Blender and in the game, checked node by node.
+
+- [ ] **12.3c Texture sizes, formats, and sharing** `PLAN FIRST`
+  - Files (Ousia): `tools/assetc/`, `tools/blender/ousia/`, `src/renderer/`, `src/core/material_format.zig`, `doc/MODELS.md`.
+  - Needs: 12.2b.
+  - Do: a size per map as a factor of a base size (x2, x1, 1/2, 1/4), with defaults per kind (normal, colour, roughness, ...) and per-material overrides, set in the add-on and saved as Blender presets of factors; `assetc` scales down images, baked or painted, to their kind's size.
+  - Do: formats by kind: BC7 for colour, BC5 for normal maps (the shader rebuilds Z), BC4 for single values; pack values into one texture only when they share a size. Find out whether Basis Universal can make BC4 and BC5, or store them as KTX2 with zstd.
+  - Do: when mips are built, fold the normal map's lost detail into roughness (Toksvig), so distant bumps do not shimmer or turn shiny.
+  - Do: textures are named by a hash of their decoded pixels and how they were made (channels, size, format), written once to a shared folder that every model and map points at, and loaded once by the game, counted by use. Five guns sharing a metal image then ship and load it once with no setup, across modules too; an encode already done is skipped.
+  - Done when: two models exported separately with the same image share one texture on disk and in VRAM; a material with roughness at 1/2 and normals at x1 builds and draws; sizes and VRAM before and after reported.
 
 - [ ] **12.4 Reflection probes**
   - Files: `tools/assetc/`, `src/renderer/`, `src/client/`.
