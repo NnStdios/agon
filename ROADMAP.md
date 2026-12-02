@@ -129,6 +129,7 @@ Sections:
 - Trixels: triangles in place of square pixels, supported natively (https://www.youtube.com/watch?v=cQt5YEQx0XY). Undecided what it means here (textures, sprites, or the whole picture); ask the human.
 - Surface shaders that move vertices (flags, grass, water), after TODO 12.3b's nodes.
 - Blending tiling materials by painted vertex colours (moss on brick), so a big surface needs no unique texture.
+- Runtime virtual textures (as Unreal's): the GPU blends layered materials (vertex-colour mixes, decals) into a cached texture once, so later frames read one texture instead of blending again. Only after those blends exist, and only if measured to cost something.
 - More material sources beside TODO 12.2's: USD scenes, and a glTF extension for OpenPBR if Khronos makes one (`EXT_texture_procedurals_mx_1_39`, MaterialX procedural textures in glTF, is in progress).
 - Geometry Nodes, first as plain geometry applied at export; evaluating them in the game is a much bigger job.
 - Snow that piles up and keeps footprints, after TODO 13.3.
