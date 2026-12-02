@@ -54,6 +54,7 @@ const Input = enum {
     emission_color,
     geometry_opacity,
     geometry_normal,
+    geometry_tangent,
 };
 
 /// Converts the materials of `set`, finds their textures in VFS folder
@@ -173,6 +174,7 @@ fn isDrawn(material: packed_format.Material, input: Input) bool {
     return switch (input) {
         .geometry_opacity => material.alpha_mode == .mask,
         .emission_color => material.emission_luminance.used(),
+        .geometry_tangent => material.specular_roughness_anisotropy.used(),
         else => true,
     };
 }
@@ -199,7 +201,7 @@ fn convert(material: packed_format.Material) Material {
         .emission_color = .{ .value = material.emission_color.value },
         .geometry_opacity = value(material.geometry_opacity),
         .geometry_normal = .{ .scale = material.geometry_normal.scale },
-        .geometry_tangent_rotation = material.geometry_tangent_rotation,
+        .geometry_tangent = .{ .rotation = material.geometry_tangent.rotation },
         .alpha_cutoff = if (material.alpha_mode == .mask) material.alpha_cutoff else 0,
         .double_sided = material.double_sided != 0,
     };
@@ -216,7 +218,7 @@ test "only masked materials cut, and packed values carry over" {
         .base_weight = .of(0.5),
         .base_color = .{ .value = .{ 1, 0.5, 0 } },
         .specular_roughness = .{ .value = 0.75, .channel = .b },
-        .geometry_tangent_rotation = 0.5,
+        .geometry_tangent = .{ .rotation = 0.5 },
         .alpha_mode = .mask,
         .alpha_cutoff = 0.25,
         .double_sided = 1,
@@ -224,7 +226,7 @@ test "only masked materials cut, and packed values carry over" {
     try testing.expectEqual(0.5, masked.base_weight.value);
     try testing.expectEqual([3]f32{ 1, 0.5, 0 }, masked.base_color.value);
     try testing.expectEqual(Material.Value{ .value = 0.75, .channel = .b }, masked.specular_roughness);
-    try testing.expectEqual(0.5, masked.geometry_tangent_rotation);
+    try testing.expectEqual(0.5, masked.geometry_tangent.rotation);
     try testing.expectEqual(0.25, masked.alpha_cutoff);
     try testing.expect(masked.double_sided);
     try testing.expectEqual(0, convert(.{ .alpha_mode = .blend, .alpha_cutoff = 0.25 }).alpha_cutoff);
