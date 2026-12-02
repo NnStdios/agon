@@ -716,7 +716,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 - [ ] **9.6 Explosions**
   - Files: `modules/grenades/scripts/explode.lua`.
   - Do: radius damage with falloff, knockback on players and dynamic props.
-  - Do: play the explosion effect on the client from a module's particle effect file (`src/client/ParticleEffects.zig`), with the values of `explosion` in `src/client/DebugEffects.zig`.
+  - Do: play the explosion effect on the client from a module's particle effect file (`src/client/ParticleEffects.zig`), with the values of `explosion` and `explosion_light` in `src/client/DebugEffects.zig` (the light as the file's `light`).
   - Needs: 11.3, which carries an event from a server script to client scripts.
   - Do: replace the `entity_destroy` at the end of the fuse in `modules/grenades/scripts/grenades.lua` with the explosion.
   - Do: make a thrown grenade clearly carry its thrower's velocity: at bunnyhop speed the human felt little of it in the throw or the bounce. `grenades.lua` already adds all of `entity_velocity`, so first measure in a headless test a throw at speed against one standing still (speed at spawn, distance, speed after a wall bounce); if they differ as they should, look at what the thrower sees (their view is predicted, the grenade interpolated behind it) and at `throw_speed_max`. The human confirms the feel.
