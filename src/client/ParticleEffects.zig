@@ -1,16 +1,19 @@
 //! Particle effects that modules define in `.zon` files, each a list of
-//! emitters. A file is read when first asked for, and its textures load on a
-//! worker thread; until they are in, the effect plays as nothing.
+//! emitters and an optional light. A file is read when first asked for, and
+//! its textures load on a worker thread; until they are in, the effect plays
+//! as nothing.
 
 const std = @import("std");
 const core = @import("core");
 const renderer = @import("renderer");
+const EffectLights = @import("EffectLights.zig");
 const Particles = @import("Particles.zig");
 const TextureLoader = @import("TextureLoader.zig");
 
 const Emitter = Particles.Emitter;
 const Range = Particles.Range;
 const log = core.log;
+const Vec3 = core.math.Vec3;
 
 /// Owns the effects and their textures; free with `deinit`, before anything
 /// mounted in `vfs` goes away. Main thread only.
@@ -72,12 +75,14 @@ const FileEmitter = struct {
 const File = struct {
     version: u32,
     emitters: []const FileEmitter,
+    /// Lit where the effect plays; fields documented on `EffectLights.Flash`.
+    light: ?EffectLights.Flash = null,
 };
 
 const ParseError = error{ InvalidEffectFile, OutOfMemory };
 
 /// Reads and checks an effect file. The result lives in `arena`.
-fn parse(arena: std.mem.Allocator, text: [:0]const u8) ParseError![]const FileEmitter {
+fn parse(arena: std.mem.Allocator, text: [:0]const u8) ParseError!File {
     var diagnostics: std.zon.parse.Diagnostics = undefined;
     const file = std.zon.parse.fromSlice(File, .{
         .gpa = arena,
@@ -92,7 +97,10 @@ fn parse(arena: std.mem.Allocator, text: [:0]const u8) ParseError![]const FileEm
     for (file.emitters) |emitter| {
         if (!emitter.valid()) return error.InvalidEffectFile;
     }
-    return file.emitters;
+    if (file.light) |light| {
+        if (!light.valid()) return error.InvalidEffectFile;
+    }
+    return file;
 }
 
 /// One file, whose memory is all in `arena`. Empty `emitters` if it is unusable.
@@ -100,6 +108,7 @@ const Effect = struct {
     arena: std.heap.ArenaAllocator,
     path: []const u8,
     emitters: []Emitter = &.{},
+    light: ?EffectLights.Flash = null,
     /// One per emitter; empty for solid colour.
     texture_paths: [][]const u8 = &.{},
     loader: TextureLoader,
@@ -165,7 +174,8 @@ fn load(library: *ParticleEffects, effect: *Effect) !void {
     const arena = effect.arena.allocator();
     const bytes = library.vfs.read(effect.path, library.gpa) orelse return error.NotFound;
     defer library.gpa.free(bytes);
-    const parsed = try parse(arena, try arena.dupeSentinel(u8, bytes, 0));
+    const file = try parse(arena, try arena.dupeSentinel(u8, bytes, 0));
+    const parsed = file.emitters;
     const emitters = try arena.alloc(Emitter, parsed.len);
     effect.texture_paths = try arena.alloc([]const u8, parsed.len);
     var unique: std.ArrayList([]const u8) = .empty;
@@ -177,6 +187,7 @@ fn load(library: *ParticleEffects, effect: *Effect) !void {
     }
     try effect.loader.start(unique.items);
     effect.emitters = emitters;
+    effect.light = file.light;
 }
 
 fn contains(paths: []const []const u8, path: []const u8) bool {
@@ -215,13 +226,16 @@ fn takeTexture(library: *ParticleEffects, effect: *Effect, gfx: *renderer.Render
 /// An effect missing a texture would draw solid squares.
 fn drop(effect: *Effect) void {
     effect.emitters = &.{};
+    effect.light = null;
 }
 
-/// The effect at `path`, to give `Particles.play`; empty until `preload` and
-/// its textures are done.
-pub fn get(library: *const ParticleEffects, path: []const u8) []const Emitter {
-    const effect = library.find(path) orelse return &.{};
-    return if (effect.loaded) effect.emitters else &.{};
+/// Plays the effect at `path` at `position`, into `particles` and `lights`;
+/// nothing until `preload` and its textures are done.
+pub fn play(library: *const ParticleEffects, path: []const u8, particles: *Particles, lights: *EffectLights, position: Vec3) void {
+    const effect = library.find(path) orelse return;
+    if (!effect.loaded) return;
+    particles.play(effect.emitters, position);
+    if (effect.light) |light| lights.add(light, position);
 }
 
 fn find(library: *const ParticleEffects, path: []const u8) ?*Effect {
@@ -240,12 +254,18 @@ test "an effect file parses with defaults, and bad ones are refused" {
         \\.lifetime_seconds = .{ .min = 0.1, .max = 0.2 }, .size_start = .{ .min = 1, .max = 1 }, .size_end = .{ .min = 2, .max = 2 },
         \\.color_start = .{ 1, 1, 1, 1 }, .color_end = .{ 1, 1, 1, 0 }
     ;
-    const emitters = try parse(arena.allocator(), ".{ .version = 1, .emitters = .{ .{ .texture = \"/puff.ktx2\", .blend = .additive, " ++ puff ++ " } } }");
+    const file = try parse(arena.allocator(), ".{ .version = 1, .emitters = .{ .{ .texture = \"/puff.ktx2\", .blend = .additive, " ++ puff ++ " } } }");
+    const emitters = file.emitters;
+    try testing.expectEqual(null, file.light);
     try testing.expectEqual(1, emitters.len);
     try testing.expectEqualStrings("/puff.ktx2", emitters[0].texture);
     try testing.expectEqual(1, emitters[0].count);
     try testing.expectEqual(.additive, emitters[0].blend);
     try testing.expectEqual(0.2, emitters[0].lifetime_seconds.max);
+
+    const lit = try parse(arena.allocator(), ".{ .version = 1, .emitters = .{ .{ " ++ puff ++ " } }, .light = .{ .intensity = 8, .range = 4, .lifetime_seconds = 0.1 } }");
+    try testing.expectEqual(8, lit.light.?.intensity);
+    try testing.expectEqual(@as([3]f32, @splat(1)), lit.light.?.color);
 
     const bad = [_][:0]const u8{
         ".{ .version = 2, .emitters = .{ .{ " ++ puff ++ " } } }",
@@ -255,6 +275,8 @@ test "an effect file parses with defaults, and bad ones are refused" {
         ".{ .version = 1, .emitters = .{ .{ .speed = .{ .min = 2, .max = 1 }, " ++ puff ++ " } } }",
         ".{ .version = 1, .emitters = .{ .{ .unknown = 1, " ++ puff ++ " } } }",
         ".{ .version = 1, .emitters = .{ .{ .lifetime_seconds = .{ .min = 0, .max = 1 }, .size_start = .{ .min = 1, .max = 1 }, .size_end = .{ .min = 1, .max = 1 }, .color_start = .{ 1, 1, 1, 1 }, .color_end = .{ 1, 1, 1, 1 } } } }",
+        ".{ .version = 1, .emitters = .{ .{ " ++ puff ++ " } }, .light = .{ .intensity = 8, .range = 0, .lifetime_seconds = 0.1 } }",
+        ".{ .version = 1, .emitters = .{ .{ " ++ puff ++ " } }, .light = .{ .intensity = 8, .range = 4 } }",
         "not zon",
     };
     for (bad) |text| try testing.expectError(error.InvalidEffectFile, parse(arena.allocator(), text));

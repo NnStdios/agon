@@ -23,6 +23,7 @@ const player_model = @import("player_model.zig");
 const model_mesh = @import("model_mesh.zig");
 const AnimatedModel = @import("AnimatedModel.zig");
 const DebugEffects = @import("DebugEffects.zig");
+const EffectLights = @import("EffectLights.zig");
 const Hud = @import("Hud.zig");
 const ParticleEffects = @import("ParticleEffects.zig");
 const ScriptPresentation = @import("ScriptPresentation.zig");
@@ -168,6 +169,7 @@ pub fn main(init: std.process.Init) u8 {
     var test_character_seconds: f32 = 0;
     var particles = Particles.init(gpa, Particles.capacity_max, particles_seed) catch return outOfMemory();
     defer particles.deinit();
+    var effect_lights: EffectLights = .{};
     var debug_effects: DebugEffects = undefined;
     debug_effects.init(gpa, io, vfs) catch |err| {
         core.log.err(.client, "starting the test effects failed: {t}", .{err});
@@ -197,7 +199,7 @@ pub fn main(init: std.process.Init) u8 {
     app_sound.start();
     // After `module_loader`, whose mounts its worker reads.
     defer app_sound.deinit();
-    var script_presentation: ScriptPresentation = .{ .sound = sound, .particles = &particles, .effects = &particle_effects };
+    var script_presentation: ScriptPresentation = .{ .sound = sound, .particles = &particles, .lights = &effect_lights, .effects = &particle_effects };
     var client_scripts: modules.ClientScripts = undefined;
     client_scripts.init(gpa, vfs, cvars, script_presentation.presentation(), @intCast(cvars.integer("sv_tick_rate")));
     defer client_scripts.deinit();
@@ -255,6 +257,7 @@ pub fn main(init: std.process.Init) u8 {
             view_models.clear(gfx);
             body_models.clear(gfx);
             particles.clear();
+            effect_lights.clear();
             particle_effects.clear(gfx);
         }
         link.applyCvars() catch return outOfMemory();
@@ -324,11 +327,13 @@ pub fn main(init: std.process.Init) u8 {
             .alpha = step.alpha,
         }) catch return outOfMemory();
         particles.limit = @intCast(cvars.integer("render_particles_max"));
-        debug_effects.update(gfx, &particles, frame.dt, cvars.boolean("render_debug_effects"));
+        debug_effects.update(gfx, &particles, &effect_lights, frame.dt, cvars.boolean("render_debug_effects"));
         particle_effects.update(gfx);
-        shot_effects.update(session, sound, &particles, &particle_effects, eye, kicked_camera.forward());
+        shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, eye, kicked_camera.forward());
         particles.update(frame.dt);
         particles.draw(draw_list) catch return outOfMemory();
+        effect_lights.update(frame.dt);
+        if (cvars.boolean("render_effect_lights")) effect_lights.draw(draw_list) catch return outOfMemory();
         probe.stop(.scene, scene_started);
         app.beginUi() catch return outOfMemory();
         const declare_started = probe.start();
@@ -474,6 +479,12 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .max = Particles.capacity_max,
     });
     _ = try cvars.register(.{
+        .name = "render_effect_lights",
+        .description = "Let muzzle flashes, explosions, and other effects light what is near them for a moment; the light shines through walls",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = false },
+    });
+    _ = try cvars.register(.{
         .name = "render_debug_light",
         .description = "Hang a light just ahead of the camera, for testing dynamic lights",
         .flags = .initOne(.client),
@@ -543,6 +554,7 @@ test {
     _ = model_mesh;
     _ = AnimatedModel;
     _ = DebugEffects;
+    _ = EffectLights;
     _ = ParticleEffects;
     _ = ScriptPresentation;
     _ = ShotEffects;

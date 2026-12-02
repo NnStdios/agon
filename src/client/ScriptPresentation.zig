@@ -6,6 +6,7 @@ const audio = @import("audio");
 const core = @import("core");
 const modules = @import("modules");
 const ui = @import("ui");
+const EffectLights = @import("EffectLights.zig");
 const ParticleEffects = @import("ParticleEffects.zig");
 const Particles = @import("Particles.zig");
 const Presentation = modules.Presentation;
@@ -13,12 +14,13 @@ const Ui = ui.Ui;
 const Vec3 = core.math.Vec3;
 const w = ui.widgets;
 
-/// Borrows the sound, particles, and effects, which must outlive it. Must
+/// Borrows the sound, particles, lights, and effects, which must outlive it. Must
 /// not move once `presentation` has been handed out. Main thread only.
 const ScriptPresentation = @This();
 
 sound: *audio.Audio,
 particles: *Particles,
+lights: *EffectLights,
 effects: *ParticleEffects,
 /// The local player's view; set it each frame before scripts run.
 view: Presentation.View = .{ .position = .zero, .direction = .{ .x = 0, .y = 0, .z = -1 } },
@@ -66,7 +68,7 @@ fn uiAnchor(anchor: Presentation.Anchor) UiAnchor {
 fn effectPlay(ptr: *anyopaque, path: []const u8, position: Vec3) void {
     const target: *ScriptPresentation = @ptrCast(@alignCast(ptr));
     target.effects.preload(path);
-    target.particles.play(target.effects.get(path), position);
+    target.effects.play(path, target.particles, target.lights, position);
 }
 
 fn soundPlay(ptr: *anyopaque, path: []const u8) void {

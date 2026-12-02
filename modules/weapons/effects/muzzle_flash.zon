@@ -1,4 +1,5 @@
-// One bright puff at a weapon's muzzle. Field meanings are on `Particles.Emitter`.
+// One bright puff at a weapon's muzzle, and its glint on what is near. Field
+// meanings are on `Particles.Emitter` and, for the light, `EffectLights.Flash`.
 .{
     .version = 1,
     .emitters = .{
@@ -13,4 +14,5 @@
             .color_end = .{ 1.5, 0.8, 0.3, 0 },
         },
     },
+    .light = .{ .color = .{ 1, 0.75, 0.45 }, .intensity = 12, .range = 5, .lifetime_seconds = 0.08 },
 }

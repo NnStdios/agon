@@ -1,10 +1,11 @@
 //! The `render_debug_effects` test stand: loops a muzzle flash and an
-//! explosion beside the test models, so sprites and particles can be seen
-//! without any weapon. Loads its textures once, on a worker thread.
+//! explosion beside the test models, so sprites, particles, and their lights
+//! can be seen without any weapon. Loads its textures once, on a worker thread.
 
 const std = @import("std");
 const core = @import("core");
 const renderer = @import("renderer");
+const EffectLights = @import("EffectLights.zig");
 const Particles = @import("Particles.zig");
 const TextureLoader = @import("TextureLoader.zig");
 const Vec3 = core.math.Vec3;
@@ -20,6 +21,9 @@ const flash_position: Vec3 = .{ .x = 1.5, .y = 1.5, .z = -8.2 };
 const explosion_position: Vec3 = .{ .x = 0, .y = 1, .z = -9 };
 const flash_interval_seconds = 0.5;
 const explosion_interval_seconds = 3.0;
+
+const muzzle_flash_light: EffectLights.Flash = .{ .color = .{ 1, 0.75, 0.45 }, .intensity = 12, .range = 5, .lifetime_seconds = 0.08 };
+const explosion_light: EffectLights.Flash = .{ .color = .{ 1, 0.55, 0.25 }, .intensity = 120, .range = 10, .lifetime_seconds = 0.5 };
 
 loader: TextureLoader,
 flash: ?renderer.Texture = null,
@@ -43,7 +47,7 @@ pub fn deinit(effects: *DebugEffects, gfx: *renderer.Renderer) void {
 
 /// Takes finished textures and, when `enabled`, plays what is due after
 /// `seconds` more.
-pub fn update(effects: *DebugEffects, gfx: *renderer.Renderer, particles: *Particles, seconds: f32, enabled: bool) void {
+pub fn update(effects: *DebugEffects, gfx: *renderer.Renderer, particles: *Particles, lights: *EffectLights, seconds: f32, enabled: bool) void {
     effects.takeTextures(gfx);
     if (!enabled) return;
     const flash = effects.flash orelse return;
@@ -52,11 +56,13 @@ pub fn update(effects: *DebugEffects, gfx: *renderer.Renderer, particles: *Parti
     if (effects.seconds_to_flash <= 0) {
         effects.seconds_to_flash = flash_interval_seconds;
         particles.play(&.{muzzleFlash(flash)}, flash_position);
+        lights.add(muzzle_flash_light, flash_position);
     }
     effects.seconds_to_explosion -= seconds;
     if (effects.seconds_to_explosion <= 0) {
         effects.seconds_to_explosion = explosion_interval_seconds;
         particles.play(&explosion(soft), explosion_position);
+        lights.add(explosion_light, explosion_position);
     }
 }
 

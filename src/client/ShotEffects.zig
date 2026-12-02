@@ -6,6 +6,7 @@ const audio = @import("audio");
 const core = @import("core");
 const netcode = @import("netcode");
 const sim = @import("sim");
+const EffectLights = @import("EffectLights.zig");
 const ParticleEffects = @import("ParticleEffects.zig");
 const Particles = @import("Particles.zig");
 const Vec3 = core.math.Vec3;
@@ -29,6 +30,7 @@ pub fn update(
     session: *const netcode.ServerSession,
     sound: *audio.Audio,
     particles: *Particles,
+    lights: *EffectLights,
     flashes: *ParticleEffects,
     eye: Vec3,
     forward: Vec3,
@@ -38,7 +40,7 @@ pub fn update(
     if (session.prediction) |*prediction| {
         var state = prediction.current;
         if (moved(&effects.own_shots, state.weapon.shots_fired)) {
-            playShot(&session.weapons, &state, sound, particles, flashes, eye.add(forward.scale(flash_distance)), null);
+            playShot(&session.weapons, &state, sound, .{ .particles = particles, .lights = lights, .flashes = flashes }, eye.add(forward.scale(flash_distance)), null);
         }
     }
     const interpolation = if (session.interpolation) |*interpolation| interpolation else return;
@@ -48,7 +50,7 @@ pub fn update(
         var state = (interpolation.sample(entry.entity) orelse continue).player_state orelse continue;
         if (!moved(&effects.others[id], state.weapon.shots_fired)) continue;
         const muzzle = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&session.movement, state.crouch_amount), .z = 0 });
-        playShot(&session.weapons, &state, sound, particles, flashes, muzzle, muzzle);
+        playShot(&session.weapons, &state, sound, .{ .particles = particles, .lights = lights, .flashes = flashes }, muzzle, muzzle);
     }
 }
 
@@ -75,12 +77,18 @@ fn moved(seen: *?u8, count: u8) bool {
     return true;
 }
 
+/// Where a shot's flash plays.
+const FlashTargets = struct {
+    particles: *Particles,
+    lights: *EffectLights,
+    flashes: *const ParticleEffects,
+};
+
 fn playShot(
     weapons: *const sim.WeaponSet,
     state: *sim.PlayerState,
     sound: *audio.Audio,
-    particles: *Particles,
-    flashes: *const ParticleEffects,
+    flash: FlashTargets,
     flash_position: Vec3,
     sound_position: ?Vec3,
 ) void {
@@ -89,7 +97,7 @@ fn playShot(
     if (path.len > 0) {
         _ = sound.play(path, .{ .priority = .high, .emitter = if (sound_position) |position| .{ .position = position } else null });
     }
-    particles.play(flashes.get(sim.WeaponDefinition.text(&definition.flash)), flash_position);
+    flash.flashes.play(sim.WeaponDefinition.text(&definition.flash), flash.particles, flash.lights, flash_position);
 }
 
 test "a shot count only moves forward, across the wrap, and the first sight is no shot" {
