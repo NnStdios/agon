@@ -122,6 +122,8 @@ Sections:
 - Stochastic many-light direct lighting (UE5 MegaLights, NVIDIA RTXDI, ReSTIR) as a swappable lighting module beside clustered forward: thousands of shadowed lights on ray-tracing GPUs, at the cost of noise and temporal smearing; off by default for competitive play.
 - Light probe placement and interpolation as selectable modules beside the regular grid of TODO 7.7: a sparse grid with probes only in bricks near geometry (as Enlighten), and adaptive placement (Vardis et al. 2021, Wang et al. 2019) with tetrahedral interpolation (Unity).
 - Real-time global illumination as a swappable lighting module beside the baked one, chosen for cost at 1000+ fps: DDGI (the probe grid updated live by ray tracing, so it reuses the baked grid's sampling path), radiance cascades (Split Radiance Cascades, 2026), and similar.
+- Planar reflections for flat mirrors and calm water, on GPUs without ray tracing: the camera mirrored in the plane draws only the moving things, laid over the probe where they are nearer than its static wall (the probe stores its distance). Exact and cheap for flat surfaces; waves and curved surfaces still need TODO 12.12's rays.
+- Screen-space reflections as a fallback for GPUs without ray tracing, never the main layer: they cannot show what is off screen.
 - Decals
 - More tone mapping curves to choose from (ACES, AgX) beside the one of TODO 12.1b.
 - Vulkan backend refinements (async asset upload, bindless textures)

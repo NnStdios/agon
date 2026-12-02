@@ -993,6 +993,29 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: volumetric fog that players and bodies push aside (https://www.youtube.com/watch?v=Sm8x4lOGOYE), placed per map. Client only, so it never affects the simulation. Server operators can turn it off.
   - Done when: walking and throwing through fog stirs it; frame cost reported.
 
+- [ ] **12.11 Reflection bounces and flash lights**
+  - Files: `src/renderer/`, `src/client/`, `doc/CVARS.md`.
+  - Do: capture reflection probes more than once as a map loads, each capture seeing the last one's reflections, so shiny things show in each other; the count is a cvar, 1 (today) by default. Explosions, muzzle flashes, and similar effects add short-lived dynamic lights, so nearby metal and walls catch their glint.
+  - Done when: two polished spheres show each other with bounces at 2 and not at 1; a flash lights up a nearby gun; load and frame cost reported.
+
+- [ ] **12.12 Ray-traced reflections of moving things** `PLAN FIRST`
+  - Files: `src/renderer/vulkan/`, `shaders/`, `src/client/`, `doc/CVARS.md`.
+  - Needs: 12.6 for tinted glass.
+  - Do: on ray-tracing GPUs (Vulkan ray queries), surfaces smoother than a roughness cvar trace a reflected ray against a small structure of the moving things (players, weapons, doors) and the map's collision mesh, which only blocks; a miss reads the probe as today. Probes list the moving things near their box, so pixels in a probe with none skip tracing. Glass panes in the structure tint the ray by their colour where it crosses and let it go on. A hit may reflect again up to a bounce cvar, separate from 12.11's. Off, and on GPUs without ray tracing, it costs nothing.
+  - Done when: a polished gun shows a player standing behind the camera, a wall between them hides the player, red glass tints them red; frame cost reported on the RTX 3060.
+
+- [ ] **12.13 Particles and smoke in traced reflections** `PLAN FIRST`
+  - Files: `src/renderer/vulkan/`, `shaders/`, `src/client/`.
+  - Needs: 12.12, and Phase 13's effects.
+  - Do: effects give the ray structure a few simple glowing shapes (spheres, a line for lightning), so explosions and lightning show in sharp reflections. Smoke clouds go in as a few blobs with a density that dim a ray crossing them by a closed form, with no marching; a ray stops once almost nothing gets through, skipping its later bounces. A mirror must never show what a smoke hides from direct sight.
+  - Done when: an explosion shows in a polished gun; a player behind a smoke is hidden in a mirror as directly; frame cost reported.
+
+- [ ] **12.14 Fog in traced reflections** `PLAN FIRST`
+  - Files: `shaders/`.
+  - Needs: 12.10 and 12.12.
+  - Do: fog between the eye and a shiny surface is already on that pixel, so only the reflected ray's own path needs it: even and height fog by a closed form, the interactive fog by a few steps through a coarse copy of its grid, the step count a cvar. As in 12.13, a ray stops once the fog lets almost nothing through.
+  - Done when: a player reflected through fog fades as one seen through it directly; frame cost reported.
+
 ---
 
 ## Phase 13: Particles and snow
