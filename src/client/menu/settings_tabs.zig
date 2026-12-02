@@ -121,6 +121,9 @@ const video = [_]Item{
     .{ .cvar = "render_reflection_probes" },
     .{ .cvar = "render_reflection_probe_size" },
     .{ .cvar = "render_reflection_probe_bounces" },
+    .{ .cvar = "render_glass_refraction" },
+    .{ .cvar = "render_glass_spectrum_samples" },
+    .{ .cvar = "render_transparent_layers_max" },
     .{ .cvar = "render_effect_lights" },
     .{ .cvar = "render_warm_up" },
 };
