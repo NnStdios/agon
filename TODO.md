@@ -1034,6 +1034,14 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: fog between the eye and a shiny surface is already on that pixel, so only the reflected ray's own path needs it: even and height fog by a closed form, the interactive fog by a few steps through a coarse copy of its grid, the step count a cvar. As in 12.13, a ray stops once the fog lets almost nothing through.
   - Done when: a player reflected through fog fades as one seen through it directly; frame cost reported.
 
+- [ ] **12.15 Feature playground map** `PLAN FIRST`
+  - Files: `maps/`, `assets/dev/`, `build.zig`, `src/client/`, `src/server/`, `src/game_server/`, `doc/MAPS.md`.
+  - Needs: the other Phase 12 steps; feature steps after it add their own area to the map as part of their work.
+  - Do: replace `maps/test_level.blend` as the map the game starts on with a playground the human can walk through to see every supported feature, each in its own labelled area, built by a Blender script in `assets/dev/` so it can be rebuilt: OpenPBR materials (the 12.3 spheres, metals, coat, fuzz, thin film), reflection probes and bounces, glass of every kind (clear, tinted, rough, dispersive, murky, concave, crossing panes, smoke and a player behind panes), subsurface, the live sun and shadows, horizon mapping, displacement, ground fog, flash lights and particles, and the acoustic walls `test_level` has today. Each area has a sign naming what it shows and the cvars that toggle it.
+  - Do: a small movement section: steps and stairs, ramps of several slopes including a surf ramp, gaps for long jumps and crouch jumps, a bunnyhop strip, and a low tunnel to crouch through.
+  - Do: keep what other steps measure on working (`zig build bench`, the audio sweep tests on `test_level`, `TestLevel` for headless tests): move them to the new map or keep the old one for them, and update `map_sources`, `LocalServer.map_name`, the server's default map, and the docs.
+  - Done when: the client starts on the playground; every area shows its feature, checked by screenshot; the human can walk through it, and the movement section's jumps are makeable at default movement settings.
+
 ---
 
 ## Phase 13: Particles and snow
