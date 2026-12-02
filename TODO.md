@@ -964,8 +964,8 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
 
 - [ ] **12.5 OpenPBR: coat, fuzz, and thin film**
   - Files: `shaders/`.
-  - Do: draw the coat, fuzz, and thin film sections 12.2 stores, in the detailed pipelines (`MaterialConstants.isDetailed`), with their values behind `shader_data` (`SurfaceDrawing`), as push constants are full. Surface shaders can set them too.
-  - Done when: each layer matches Cycles closely in the 12.3 scene and costs nothing for materials without it.
+  - Do: draw the coat, fuzz, and thin film sections 12.2 stores, in the detailed pipelines (`MaterialConstants.isDetailed`), with their values in the per-draw sections 12.6 added (`MaterialSections`), as push constants are full. Surface shaders can set them too.
+  - Done when: each layer follows OpenPBR's spec, is compared with Cycles in the 12.3 scene with differences listed, and costs nothing for materials without it.
 
 - [x] **12.6 OpenPBR: transparency and glass** `PLAN FIRST`
   - Files (Ousia): `src/renderer/`, `src/renderer/vulkan/`, `shaders/`, `doc/MODELS.md`, `doc/CVARS.md`; Agon: `src/client/MaterialTextures.zig`, `src/client/menu/settings_tabs.zig`, `doc/CVARS.md`.
@@ -982,7 +982,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Files (Ousia): `src/renderer/`, `src/renderer/vulkan/`, `shaders/`, `doc/MODELS.md`.
   - Needs: 12.6.
   - Do: scene passes draw into more than one target at once, so subsurface materials keep their diffuse light apart from their reflections. A deterministic blur in two passes fitted to Burley's profile spreads it by `subsurface_radius` and `subsurface_color`; light passes through thin parts (ears) by the thickness 12.6 finds. A cheaper option without the blur.
-  - ASK: murky glass (`transmission_scatter`) follows OpenPBR's medium, so it blurs and lightens what is behind it, while Cycles keeps it sharp and darker (`doc/MODELS.md` in Ousia). Find out whether Cycles' OpenPBR node scatters inside transmission at all, before matching subsurface to it, or keep the spec's behaviour?
+  - Do: subsurface follows OpenPBR's spec, as murky glass (`transmission_scatter`) does, where Cycles differs (`doc/MODELS.md` in Ousia).
   - Done when: a skin-like material matches Cycles' closely; ears glow against a light; frame cost reported, and nothing for scenes without it.
 
 - [ ] **12.6b Ray-traced glass** `PLAN FIRST`
