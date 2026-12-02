@@ -14,5 +14,5 @@
             .color_end = .{ 1.5, 0.8, 0.3, 0 },
         },
     },
-    .light = .{ .color = .{ 1, 0.75, 0.45 }, .intensity = 12, .range = 5, .lifetime_seconds = 0.08 },
+    .light = .{ .color = .{ 1, 0.75, 0.45 }, .intensity = 60, .range = 6, .lifetime_seconds = 0.08 },
 }

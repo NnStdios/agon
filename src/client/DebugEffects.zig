@@ -22,7 +22,7 @@ const explosion_position: Vec3 = .{ .x = 0, .y = 1, .z = -9 };
 const flash_interval_seconds = 0.5;
 const explosion_interval_seconds = 3.0;
 
-const muzzle_flash_light: EffectLights.Flash = .{ .color = .{ 1, 0.75, 0.45 }, .intensity = 12, .range = 5, .lifetime_seconds = 0.08 };
+const muzzle_flash_light: EffectLights.Flash = .{ .color = .{ 1, 0.75, 0.45 }, .intensity = 60, .range = 6, .lifetime_seconds = 0.08 };
 const explosion_light: EffectLights.Flash = .{ .color = .{ 1, 0.55, 0.25 }, .intensity = 120, .range = 10, .lifetime_seconds = 0.5 };
 
 loader: TextureLoader,
