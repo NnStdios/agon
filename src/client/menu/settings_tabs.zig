@@ -120,6 +120,7 @@ const video = [_]Item{
     .{ .cvar = "render_bloom_strength" },
     .{ .cvar = "render_reflection_probes" },
     .{ .cvar = "render_reflection_probe_size" },
+    .{ .cvar = "render_reflection_probe_bounces" },
     .{ .cvar = "render_effect_lights" },
     .{ .cvar = "render_warm_up" },
 };

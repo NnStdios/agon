@@ -993,7 +993,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: volumetric fog that players and bodies push aside (https://www.youtube.com/watch?v=Sm8x4lOGOYE), placed per map. Client only, so it never affects the simulation. Server operators can turn it off.
   - Done when: walking and throwing through fog stirs it; frame cost reported.
 
-- [ ] **12.11 Reflection bounces and flash lights**
+- [x] **12.11 Reflection bounces and flash lights**
   - Files: `src/renderer/`, `src/client/`, `doc/CVARS.md`.
   - Do: capture reflection probes more than once as a map loads, each capture seeing the last one's reflections, so shiny things show in each other; the count is a cvar, 1 (today) by default. Explosions, muzzle flashes, and similar effects add short-lived dynamic lights, so nearby metal and walls catch their glint.
   - Done when: two polished spheres show each other with bounces at 2 and not at 1; a flash lights up a nearby gun; load and frame cost reported.

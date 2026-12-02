@@ -292,7 +292,11 @@ pub fn main(init: std.process.Init) u8 {
         if (cvars.boolean("render_debug_light")) draw_list.addLight(debugLight(eye, camera.forward())) catch return outOfMemory();
         map_view.update(gfx);
         draw_list.world = map_view.world();
-        map_reflections.frame(gfx, &map_view, cvars.boolean("render_reflection_probes"), &app.passes, draw_list) catch |err| {
+        const reflection_settings: MapReflections.Settings = .{
+            .enabled = cvars.boolean("render_reflection_probes"),
+            .bounces = @intCast(cvars.integer("render_reflection_probe_bounces")),
+        };
+        map_reflections.frame(gfx, &map_view, reflection_settings, &app.passes, draw_list) catch |err| {
             core.log.err(.client, "capturing reflection probes failed: {t}", .{err});
             return 1;
         };

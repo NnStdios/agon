@@ -1,6 +1,7 @@
 //! The loaded map's reflection probes: captured once its lightmaps and
 //! textures have loaded, a few a frame, then mirrored by shiny surfaces.
-//! `render_reflection_probes` turns them off, which costs nothing.
+//! `render_reflection_probes` turns them off, which costs nothing, and
+//! `render_reflection_probe_bounces` sets how often they are captured.
 
 const std = @import("std");
 const core = @import("core");
@@ -41,14 +42,22 @@ pub fn deinit(reflections: *MapReflections, gfx: *renderer.Renderer) void {
     reflections.probes.deinit(gfx);
 }
 
+/// What `frame` captures and draws.
+pub const Settings = struct {
+    enabled: bool,
+    /// See `ReflectionProbes.setBounces`.
+    bounces: u32,
+};
+
 /// Captures what is due into `frame` and has `list` reflect the probes
-/// captured so far, or none when `enabled` is off. Call once a frame after
+/// captured so far, or none when disabled. Call once a frame after
 /// `list.world` is set.
-pub fn frame(reflections: *MapReflections, gfx: *renderer.Renderer, map_view: *const MapView, enabled: bool, pass_frame: *renderer.Frame, list: *renderer.DrawList) !void {
-    if (!enabled) {
+pub fn frame(reflections: *MapReflections, gfx: *renderer.Renderer, map_view: *const MapView, settings: Settings, pass_frame: *renderer.Frame, list: *renderer.DrawList) !void {
+    if (!settings.enabled) {
         list.reflection_probes = &.{};
         return;
     }
+    reflections.probes.setBounces(gfx, settings.bounces);
     if (!reflections.started and map_view.isLoaded()) {
         try reflections.probes.set(gfx, reflections.placements);
         reflections.started = true;
