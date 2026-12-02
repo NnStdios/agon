@@ -11,7 +11,8 @@ Agon is a game on Ousia, the engine, which is a project of its own: https://git.
 - The same codebase builds the client and a headless dedicated server.
 - Always works offline: nothing but joining a remote server needs the network (no online checks, no required downloads).
 - Readability and maintainability first, performance a close second.
-- No smearing of anything that moves: players, weapons, and anything else a player tracks look right from a single frame, never a trail of copies (no TAA by default). Temporal accumulation is allowed sparingly, only for slow, soft things whose history never holds a moving object: sky, clouds, and fog accumulated in their own world-space grid rather than on screen, so a player crossing them never enters the history. Elsewhere noise is avoided by deterministic or prefiltered methods, or cleaned within the frame.
+- No smearing of anything that moves: players, weapons, and anything else a player tracks look right from a single frame, never a trail of copies (no TAA by default). Temporal accumulation is allowed sparingly, only for slow, soft things whose history never holds a moving object: sky, clouds, and fog accumulated in their own world-space grid rather than on screen, so a player crossing them never enters the history. Elsewhere noise is avoided by deterministic or prefiltered methods, or cleaned within the frame. Temporal methods may also be offered as options (a cheaper or richer path a player picks), but every effect has a deterministic one beside them, and that one is the default for anything that can hold a moving object.
+- No built-in limitations: an effect is built properly, with cheaper approximations offered as tested options beside it, never in its place. A part left for later is its own step in `TODO.md`.
 
 ## Approved technology
 

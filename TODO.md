@@ -967,10 +967,28 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: draw the coat, fuzz, and thin film sections 12.2 stores, in the detailed pipelines (`MaterialConstants.isDetailed`), with their values behind `shader_data` (`SurfaceDrawing`), as push constants are full. Surface shaders can set them too.
   - Done when: each layer matches Cycles closely in the 12.3 scene and costs nothing for materials without it.
 
-- [ ] **12.6 OpenPBR: transparency** `PLAN FIRST`
-  - Files: `src/renderer/vulkan/`, `shaders/`.
-  - Do: a sorted transparent pass for `AlphaMode.blend`, which draws opaque today; then transmission (glass that refracts the opaque scene) and subsurface, as real-time approximations of OpenPBR.
-  - Done when: glass, tinted glass, and skin-like materials draw; the gaps to OpenPBR are documented.
+- [ ] **12.6 OpenPBR: transparency and glass** `PLAN FIRST`
+  - Files (Ousia): `src/renderer/`, `src/renderer/vulkan/`, `shaders/`, `doc/MODELS.md`, `doc/CVARS.md`; Agon: `src/client/MaterialTextures.zig`, `src/client/menu/settings_tabs.zig`, `doc/CVARS.md`.
+  - Do: draw `AlphaMode.blend` (opaque today) and transmission. Every transparent thing, glass and sprites alike, is drawn back to front in one list after the opaque scene, without writing depth.
+  - Do: before each glass layer, copy the part of the target it covers, with a blurred chain of smaller copies, so glass bends and blurs everything behind it: smoke, sprites, and other glass included. Panes that do not overlap on screen share a copy.
+  - Do: before each glass object, draw its back faces' depth and normals, so light bends in and out of it and travels its real distance inside. From that: absorption (`transmission_color` over `transmission_depth`), roughness picking how blurred a copy it reads, dispersion from the Abbe number sampled at several wavelengths into a smooth spectrum, and scatter widening and tinting what is seen through. Thin-walled materials bend nothing.
+  - Do: depth-peel concave objects and objects that cross each other, so their layers are ordered per pixel; the layer count is a cvar.
+  - Do: where a bent ray lands off screen or on something in front of the glass, read the reflection probe along it.
+  - Do: cheaper approximations as cvar options, each tested: tinting what is behind without bending (dual-source blending, no copies), fewer spectrum samples, no peeling.
+  - Do: transmission and subsurface reach the shaders through a per-draw buffer named in the push constants, which 12.5 reuses for its layers.
+  - Done when: clear, tinted, rough, dispersive, and murky glass draw and are compared with Cycles in the 12.3 scene; a smoke and a player behind two panes show through both, bent; a concave glass and two crossing panes are ordered right; frame cost with no glass, and with several panes behind each other, reported for each option.
+
+- [ ] **12.6a OpenPBR: subsurface** `PLAN FIRST`
+  - Files (Ousia): `src/renderer/`, `src/renderer/vulkan/`, `shaders/`, `doc/MODELS.md`.
+  - Needs: 12.6.
+  - Do: scene passes draw into more than one target at once, so subsurface materials keep their diffuse light apart from their reflections. A deterministic blur in two passes fitted to Burley's profile spreads it by `subsurface_radius` and `subsurface_color`; light passes through thin parts (ears) by the thickness 12.6 finds. A cheaper option without the blur.
+  - Done when: a skin-like material matches Cycles' closely; ears glow against a light; frame cost reported, and nothing for scenes without it.
+
+- [ ] **12.6b Ray-traced glass** `PLAN FIRST`
+  - Files (Ousia): `src/renderer/vulkan/`, `shaders/`.
+  - Needs: 12.6 and 12.12.
+  - Do: on ray-tracing GPUs, a bent ray that 12.6 sends to the reflection probe (off screen, or behind something in front of the glass) traces 12.12's structure instead, so moving things show there too. A cvar; off, and without ray tracing, 12.6's probe is read.
+  - Done when: a player off screen shows through a glass bent toward them; frame cost reported on the RTX 3060.
 
 - [ ] **12.7 Live sun with shadows** `PLAN FIRST`
   - Files: `src/renderer/`, `tools/assetc/`, `doc/MAPS.md`.
