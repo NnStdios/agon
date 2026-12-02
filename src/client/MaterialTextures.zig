@@ -39,7 +39,8 @@ const Wanted = struct {
     wrap_v: packed_format.Wrap,
 };
 
-/// The inputs of a renderer material that can have an image. Named as they are in the packed one.
+/// The inputs of a renderer material that can have an image. Named as they
+/// are in the packed one; those of its transmission start with `transmission_`.
 const Input = enum {
     base_weight,
     base_color,
@@ -55,12 +56,27 @@ const Input = enum {
     geometry_opacity,
     geometry_normal,
     geometry_tangent,
+    transmission_weight,
+    transmission_color,
+    transmission_depth,
+    transmission_scatter,
+    transmission_scatter_anisotropy,
+    transmission_dispersion_scale,
+    transmission_dispersion_abbe_number,
+
+    const transmission_prefix = "transmission_";
+
+    /// The name of `input`'s field in a transmission, or null when it is not one of its.
+    fn transmissionField(comptime input: Input) ?[]const u8 {
+        const name = @tagName(input);
+        if (!std.mem.startsWith(u8, name, transmission_prefix)) return null;
+        return name[transmission_prefix.len..];
+    }
 };
 
 /// Converts the materials of `set`, finds their textures in VFS folder
 /// `folder`, and starts loading `leading` (absolute VFS paths, loaded first,
 /// for `leadingTexture`), then those. `set` is only read during the call.
-/// Materials with `AlphaMode.blend` draw opaque.
 pub fn init(
     view: *MaterialTextures,
     gpa: std.mem.Allocator,
@@ -81,10 +97,10 @@ pub fn init(
     const converted = try gpa.alloc(Material, set.materials.len);
     errdefer gpa.free(converted);
     for (set.materials, converted, 0..) |material, *to, i| {
-        to.* = convert(material);
+        to.* = convert(set, material);
         for (std.enums.values(Input)) |input| {
-            const image = packedTexture(material, input);
-            if (image == packed_format.none or !isDrawn(material, input)) continue;
+            const image = packedTexture(set, material, input);
+            if (image == packed_format.none or !isDrawn(set, material, input)) continue;
             const from = set.textures[image];
             try wanted.append(gpa, .{
                 .material = @intCast(i),
@@ -168,30 +184,51 @@ fn textureIndex(arena: std.mem.Allocator, paths: *std.ArrayList([]const u8), fol
 }
 
 /// Index in the packed file's textures, or `packed_format.none`.
-fn packedTexture(material: packed_format.Material, input: Input) u32 {
+fn packedTexture(set: packed_format.Set, material: packed_format.Material, input: Input) u32 {
     return switch (input) {
-        inline else => |tag| @field(material, @tagName(tag)).texture,
+        inline else => |tag| if (comptime tag.transmissionField()) |field|
+            if (packedTransmission(set, material)) |transmission| @field(transmission, field).texture else packed_format.none
+        else
+            @field(material, @tagName(tag)).texture,
     };
 }
 
 /// Whether the renderer reads `input`'s image.
-fn isDrawn(material: packed_format.Material, input: Input) bool {
+fn isDrawn(set: packed_format.Set, material: packed_format.Material, input: Input) bool {
     return switch (input) {
         .geometry_opacity => material.alpha_mode != .@"opaque",
         .emission_color => material.emission_luminance.used(),
         .geometry_tangent => material.specular_roughness_anisotropy.used(),
+        .transmission_weight,
+        .transmission_color,
+        .transmission_depth,
+        .transmission_scatter,
+        .transmission_scatter_anisotropy,
+        .transmission_dispersion_scale,
+        .transmission_dispersion_abbe_number,
+        => if (packedTransmission(set, material)) |transmission| transmission.weight.used() else false,
         else => true,
     };
 }
 
+/// Only called for inputs `material` has, so a transmission input has its transmission.
 fn setImage(material: *Material, input: Input, image: Material.Image) void {
     switch (input) {
-        inline else => |tag| @field(material, @tagName(tag)).image = image,
+        inline else => |tag| if (comptime tag.transmissionField()) |field| {
+            @field(material.transmission.?, field).image = image;
+        } else {
+            @field(material, @tagName(tag)).image = image;
+        },
     }
 }
 
-/// `material` as the renderer takes it, without its images.
-fn convert(material: packed_format.Material) Material {
+fn packedTransmission(set: packed_format.Set, material: packed_format.Material) ?packed_format.Transmission {
+    if (material.transmission == packed_format.none) return null;
+    return set.transmissions[material.transmission];
+}
+
+/// `material` of `set` as the renderer takes it, without its images.
+fn convert(set: packed_format.Set, material: packed_format.Material) Material {
     return .{
         .base_weight = value(material.base_weight),
         .base_color = .{ .value = material.base_color.value },
@@ -209,7 +246,21 @@ fn convert(material: packed_format.Material) Material {
         .geometry_tangent = .{ .rotation = material.geometry_tangent.rotation },
         .alpha_cutoff = if (material.alpha_mode == .mask) material.alpha_cutoff else 0,
         .blend = material.alpha_mode == .blend,
+        .transmission = if (packedTransmission(set, material)) |transmission| convertTransmission(transmission) else null,
+        .thin_walled = material.geometry_thin_walled != 0,
         .double_sided = material.double_sided != 0,
+    };
+}
+
+fn convertTransmission(transmission: packed_format.Transmission) Material.Transmission {
+    return .{
+        .weight = value(transmission.weight),
+        .color = .{ .value = transmission.color.value },
+        .depth = value(transmission.depth),
+        .scatter = .{ .value = transmission.scatter.value },
+        .scatter_anisotropy = value(transmission.scatter_anisotropy),
+        .dispersion_scale = value(transmission.dispersion_scale),
+        .dispersion_abbe_number = value(transmission.dispersion_abbe_number),
     };
 }
 
@@ -220,7 +271,7 @@ fn value(from: packed_format.Value) Material.Value {
 const testing = std.testing;
 
 test "only masked materials cut, and packed values carry over" {
-    const masked = convert(.{
+    const masked = convert(.{}, .{
         .base_weight = .of(0.5),
         .base_color = .{ .value = .{ 1, 0.5, 0 } },
         .specular_roughness = .{ .value = 0.75, .channel = .b },
@@ -235,23 +286,68 @@ test "only masked materials cut, and packed values carry over" {
     try testing.expectEqual(0.5, masked.geometry_tangent.rotation);
     try testing.expectEqual(0.25, masked.alpha_cutoff);
     try testing.expect(masked.double_sided);
-    try testing.expectEqual(0, convert(.{ .alpha_mode = .blend, .alpha_cutoff = 0.25 }).alpha_cutoff);
-    try testing.expectEqual(0, convert(.{ .alpha_cutoff = 0.25 }).alpha_cutoff);
+    try testing.expectEqual(0, convert(.{}, .{ .alpha_mode = .blend, .alpha_cutoff = 0.25 }).alpha_cutoff);
+    try testing.expectEqual(0, convert(.{}, .{ .alpha_cutoff = 0.25 }).alpha_cutoff);
 }
 
 test "only blended materials blend" {
-    try testing.expect(convert(.{ .alpha_mode = .blend }).blend);
-    try testing.expect(!convert(.{ .alpha_mode = .mask }).blend);
-    try testing.expect(!convert(.{}).blend);
+    try testing.expect(convert(.{}, .{ .alpha_mode = .blend }).blend);
+    try testing.expect(!convert(.{}, .{ .alpha_mode = .mask }).blend);
+    try testing.expect(!convert(.{}, .{}).blend);
+}
+
+test "transmission and thin walls carry over, and only materials with one let light through" {
+    const glass: packed_format.Set = .{
+        .materials = &.{ .{ .transmission = 0, .geometry_thin_walled = 1 }, .{} },
+        .transmissions = &.{.{
+            .weight = .of(0.9),
+            .color = .{ .value = .{ 0, 1, 0 } },
+            .depth = .of(2),
+            .scatter = .{ .value = .{ 0.5, 0.5, 0.5 } },
+            .scatter_anisotropy = .{ .value = 0.25, .channel = .g },
+            .dispersion_scale = .of(0.5),
+        }},
+    };
+    const converted = convert(glass, glass.materials[0]);
+    const transmission = converted.transmission.?;
+    try testing.expectEqual(0.9, transmission.weight.value);
+    try testing.expectEqual([3]f32{ 0, 1, 0 }, transmission.color.value);
+    try testing.expectEqual(2, transmission.depth.value);
+    try testing.expectEqual([3]f32{ 0.5, 0.5, 0.5 }, transmission.scatter.value);
+    try testing.expectEqual(Material.Value{ .value = 0.25, .channel = .g }, transmission.scatter_anisotropy);
+    try testing.expectEqual(0.5, transmission.dispersion_scale.value);
+    try testing.expectEqual(20, transmission.dispersion_abbe_number.value);
+    try testing.expect(converted.thin_walled and converted.letsLightThrough());
+    try testing.expect(convert(glass, glass.materials[1]).transmission == null);
+    try testing.expect(!convert(glass, glass.materials[1]).thin_walled);
+}
+
+test "transmission images are found in its section, and loaded only while it lets light through" {
+    const image = packed_format.Value{ .value = 1, .texture = 0 };
+    const set: packed_format.Set = .{
+        .materials = &.{ .{ .transmission = 0 }, .{ .transmission = 1 }, .{} },
+        .transmissions = &.{ .{ .weight = image, .depth = .{ .value = 1, .texture = 3 } }, .{ .weight = .of(0), .depth = image } },
+    };
+    try testing.expectEqual(3, packedTexture(set, set.materials[0], .transmission_depth));
+    try testing.expectEqual(packed_format.none, packedTexture(set, set.materials[0], .transmission_color));
+    try testing.expectEqual(packed_format.none, packedTexture(set, set.materials[2], .transmission_weight));
+    try testing.expect(isDrawn(set, set.materials[0], .transmission_depth));
+    try testing.expect(!isDrawn(set, set.materials[1], .transmission_depth));
+    try testing.expect(!isDrawn(set, set.materials[2], .transmission_weight));
+
+    var material = convert(set, set.materials[0]);
+    const texture: renderer.Texture = .{ .handle = .nil };
+    setImage(&material, .transmission_depth, .{ .texture = texture });
+    try testing.expectEqual(texture, material.transmission.?.depth.image.?.texture);
 }
 
 test "images nothing draws are not loaded" {
     const image = packed_format.Value{ .value = 1, .texture = 0 };
-    try testing.expect(!isDrawn(.{ .geometry_opacity = image }, .geometry_opacity));
-    try testing.expect(isDrawn(.{ .geometry_opacity = image, .alpha_mode = .mask }, .geometry_opacity));
-    try testing.expect(isDrawn(.{ .geometry_opacity = image, .alpha_mode = .blend }, .geometry_opacity));
-    try testing.expect(!isDrawn(.{}, .emission_color));
-    try testing.expect(isDrawn(.{ .emission_luminance = .of(1) }, .emission_color));
+    try testing.expect(!isDrawn(.{}, .{ .geometry_opacity = image }, .geometry_opacity));
+    try testing.expect(isDrawn(.{}, .{ .geometry_opacity = image, .alpha_mode = .mask }, .geometry_opacity));
+    try testing.expect(isDrawn(.{}, .{ .geometry_opacity = image, .alpha_mode = .blend }, .geometry_opacity));
+    try testing.expect(!isDrawn(.{}, .{}, .emission_color));
+    try testing.expect(isDrawn(.{}, .{ .emission_luminance = .of(1) }, .emission_color));
 }
 
 test "materials sharing an image load it once, after the leading paths" {

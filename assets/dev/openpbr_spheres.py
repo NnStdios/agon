@@ -1,5 +1,6 @@
 # Builds assets/dev/openpbr_spheres.glb: a wall of spheres, each row showing one
-# part of OpenPBR, to compare with Cycles. Needs Blender 5.4 and the Ousia
+# part of OpenPBR, to compare with Cycles. A checker glows behind the glass rows,
+# for what they bend, tint, and blur to show. Needs Blender 5.4 and the Ousia
 # add-on's source, in ../ousia unless told otherwise. Run with
 #   blender --background --factory-startup --python assets/dev/openpbr_spheres.py -- [--ousia <folder>] [--render <image.png>]
 # --render draws the same scene in Cycles.
@@ -33,10 +34,18 @@ TILES = 8
 RED = (0.6, 0.06, 0.04, 1)
 GOLD = (0.94, 0.65, 0.26, 1)
 WHITE = (0.9, 0.9, 0.9, 1)
+BLUE = (0.2, 0.5, 1, 1)
+AMBER = (0.6, 0.45, 0.3, 1)
+BACKDROP_DISTANCE = 2.5
+BACKDROP_TILES = 14
 
 
 def sweep(first, last):
     return [first + (last - first) * i / (COLUMNS - 1) for i in range(COLUMNS)]
+
+
+def gray(value):
+    return (value, value, value, 1)
 
 
 def row(name, values, same):
@@ -62,6 +71,10 @@ VALUE_ROWS = {
     "fuzz_roughness": row("Fuzz Roughness", sweep(0.05, 1), {"Base Color": (0.05, 0.05, 0.2, 1), "Specular Weight": 0, "Fuzz Weight": 1}),
     "thin_film_thickness": row("Thin Film Thickness", sweep(0.1, 0.9), {**METAL, "Base Color": WHITE, "Specular Roughness": 0.1, "Thin Film Weight": 1}),
     "transmission_roughness": row("Specular Roughness", sweep(0, 0.8), {"Transmission Weight": 1, "Transmission Color": (0.7, 0.9, 1, 1)}),
+    "transmission_depth": row("Transmission Depth", [0.05, 0.1, 0.25, 0.5, 1], {"Transmission Weight": 1, "Transmission Color": BLUE, "Specular Roughness": 0}),
+    "transmission_dispersion": row("Transmission Dispersion Scale", sweep(0, 1), {"Transmission Weight": 1, "Specular Roughness": 0}),
+    "transmission_scatter": row("Transmission Scatter", [gray(x) for x in sweep(0, 0.95)], {"Transmission Weight": 1, "Transmission Color": AMBER, "Transmission Depth": 0.3, "Specular Roughness": 0}),
+    "thin_walled": row("Transmission Weight", sweep(0, 1), {"Geometry Thin Walled": True, "Transmission Color": BLUE, "Specular Roughness": 0, "double_sided": True}),
     "subsurface_weight": row("Subsurface Weight", sweep(0, 1), {"Subsurface Color": (0.9, 0.5, 0.35, 1), "Subsurface Radius": 0.2}),
     "emission": row("Emission Luminance", [0, 0.5, 1, 2, 4], {"Emission Color": (0.2, 0.7, 1, 1), "Base Color": (0, 0, 0, 1)}),
 }
@@ -97,6 +110,9 @@ class Sphere:
         for name, value in inputs.items():
             if name == "turn":
                 self.turn_tangent(value)
+            elif name == "double_sided":
+                # Cycles draws back faces anyway; a thin wall's far side is a sheet of its own.
+                self.material.use_backface_culling = not value
             else:
                 self.shader.inputs[name].default_value = value
 
@@ -168,6 +184,31 @@ def coat_image(sphere, images):
 IMAGE_ROW = [color_image, packed_image, normal_image, mask_image, coat_image]
 
 
+def add_backdrop(first_row, last_row):
+    """A glowing checker behind rows `first_row` to `last_row`, the same lit or not."""
+    height = (last_row - first_row + 2) * SPACING
+    bpy.ops.mesh.primitive_plane_add(size=1, calc_uvs=True)
+    backdrop = bpy.context.object
+    backdrop.name = "backdrop"
+    backdrop.scale = (height, height, 1)
+    backdrop.rotation_euler = (math.pi / 2, 0, 0)
+    backdrop.location = (0, BACKDROP_DISTANCE, RADIUS + (first_row + last_row) / 2 * SPACING)
+    material = bpy.data.materials.new("backdrop")
+    material.use_backface_culling = True
+    nodes = material.node_tree.nodes
+    nodes.clear()
+    shader = nodes.new("ShaderNodeBsdfOpenPBR")
+    shader.inputs["Base Weight"].default_value = 0
+    shader.inputs["Specular Weight"].default_value = 0
+    shader.inputs["Emission Luminance"].default_value = 1
+    squares = make_image("backdrop", IMAGE_SIZE, lambda u, v: gray(0.9 if (int(u * BACKDROP_TILES) + int(v * BACKDROP_TILES)) % 2 else 0.05))
+    texture = nodes.new("ShaderNodeTexImage")
+    texture.image = squares
+    material.node_tree.links.new(texture.outputs["Color"], shader.inputs["Emission Color"])
+    material.node_tree.links.new(shader.outputs[0], nodes.new("ShaderNodeOutputMaterial").inputs["Surface"])
+    backdrop.data.materials.append(material)
+
+
 def make_sphere_mesh():
     bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=RADIUS, calc_uvs=True)
     sphere = bpy.context.object
@@ -216,6 +257,8 @@ sphere_mesh = make_sphere_mesh()
 for row_index, (row_name, spheres) in enumerate(VALUE_ROWS.items()):
     for column, inputs in enumerate(spheres):
         Sphere(sphere_mesh, f"{row_name}_{column}", row_index, column).set(inputs)
+glass_rows = [index for index, name in enumerate(VALUE_ROWS) if name.startswith(("transmission", "thin_walled"))]
+add_backdrop(glass_rows[0], glass_rows[-1])
 made_images = Images()
 for column, build in enumerate(IMAGE_ROW):
     build(Sphere(sphere_mesh, build.__name__, len(VALUE_ROWS), column), made_images)

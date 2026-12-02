@@ -1,5 +1,6 @@
 //! The loaded map as the renderer draws it: its render mesh, uploaded once,
-//! one world surface per map surface, culled by its bounds, its dynamic
+//! one world surface per map surface (per piece for transparent ones),
+//! culled by its bounds, its dynamic
 //! lights, and its light probes. Lightmaps and material textures load on a
 //! background thread; until one arrives, its surfaces show without it, or lit
 //! by the fixed light.
@@ -10,6 +11,7 @@ const renderer = @import("renderer");
 const sim = @import("sim");
 const MaterialTextures = @import("MaterialTextures.zig");
 const LightProbes = @import("LightProbes.zig");
+const part_pieces = @import("part_pieces.zig");
 
 const format = core.map_format;
 const log = core.log;
@@ -38,29 +40,35 @@ probes: ?LightProbes,
 pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, gfx: *renderer.Renderer, map: format.Map) !void {
     var paths = try lightmapPaths(gpa, map);
     defer paths.deinit(gpa);
-    const surface_lightmaps = try gpa.alloc(?u32, map.surfaces.len);
-    errdefer gpa.free(surface_lightmaps);
-    for (map.surfaces, surface_lightmaps) |surface, *lightmap| {
-        lightmap.* = if (surface.lightmap == format.none) null else paths.lightmaps[surface.lightmap];
-    }
     const lights = try dynamicLights(gpa, map);
     errdefer gpa.free(lights);
     var probes = try LightProbes.init(gpa, map);
     errdefer if (probes) |*p| p.deinit();
-    const mesh = try createMesh(gpa, gfx, map);
-    errdefer gfx.destroyMesh(mesh);
     view.* = .{
         .gpa = gpa,
-        .mesh = mesh,
+        .mesh = undefined,
         .surfaces = &.{},
-        .surface_lightmaps = surface_lightmaps,
+        .surface_lightmaps = &.{},
         .materials = undefined,
         .lights = lights,
         .probes = probes,
     };
     try view.materials.init(gpa, io, vfs, sim.Map.folder, .of(map), paths.paths.items);
     errdefer view.materials.deinit(gfx);
-    view.surfaces = try buildSurfaces(gpa, map, view.materials.materials);
+    const indices = try gpa.dupe(u32, map.indices);
+    defer gpa.free(indices);
+    const built = try buildSurfaces(gpa, map, view.materials.materials, indices);
+    defer gpa.free(built.from);
+    errdefer gpa.free(built.surfaces);
+    const surface_lightmaps = try gpa.alloc(?u32, built.from.len);
+    errdefer gpa.free(surface_lightmaps);
+    for (built.from, surface_lightmaps) |from, *lightmap| {
+        const index = map.surfaces[from].lightmap;
+        lightmap.* = if (index == format.none) null else paths.lightmaps[index];
+    }
+    view.mesh = try createMesh(gpa, gfx, map, indices);
+    view.surfaces = built.surfaces;
+    view.surface_lightmaps = surface_lightmaps;
 }
 
 /// Stops loading and frees the mesh, textures, and lists.
@@ -169,68 +177,82 @@ fn lightmapPaths(gpa: std.mem.Allocator, map: format.Map) error{OutOfMemory}!Lig
     return result;
 }
 
-/// One world surface per map surface, with its entry of `materials`
-/// (indexed like `Map.materials`), the bounds of its triangles, and for
-/// transparent ones whether they are convex. The caller owns the result.
-fn buildSurfaces(gpa: std.mem.Allocator, map: format.Map, materials: []const Material) error{OutOfMemory}![]World.Surface {
-    const surfaces = try gpa.alloc(World.Surface, map.surfaces.len);
-    for (map.surfaces, surfaces) |from, *to| {
-        const material = if (from.material == format.none) &Material.default else &materials[from.material];
-        const indices = map.indices[from.first_index..][0..from.index_count];
-        to.* = .{
-            .first_index = from.first_index,
-            .index_count = from.index_count,
-            .bounds = bounds(map, from),
-            .material = material,
-            .convex = material.isTransparent() and renderer.Mesh.indexedConvex(map.vertices, indices),
-        };
+/// World surfaces, and the map surface each comes from.
+const BuiltSurfaces = struct {
+    surfaces: []World.Surface,
+    /// Indexed like `surfaces`; indices into `Map.surfaces`.
+    from: []u32,
+};
+
+/// One world surface per map surface, or per piece of a transparent one,
+/// with its entry of `materials` (indexed like `Map.materials`) and the
+/// bounds of its triangles: a point box at the origin when it has none.
+/// `indices` is a copy of the map's, which transparent surfaces reorder.
+/// The caller owns both slices.
+fn buildSurfaces(gpa: std.mem.Allocator, map: format.Map, materials: []const Material, indices: []u32) error{OutOfMemory}!BuiltSurfaces {
+    var surfaces: std.ArrayList(World.Surface) = .empty;
+    defer surfaces.deinit(gpa);
+    var from: std.ArrayList(u32) = .empty;
+    defer from.deinit(gpa);
+    for (map.surfaces, 0..) |surface, index| {
+        const material = if (surface.material == format.none) &Material.default else &materials[surface.material];
+        const pieces = try part_pieces.split(gpa, map.vertices, indices, surface.first_index, surface.index_count, material.isTransparent());
+        defer gpa.free(pieces);
+        for (pieces) |piece| {
+            try surfaces.append(gpa, .{
+                .first_index = piece.first_index,
+                .index_count = piece.index_count,
+                .bounds = piece.bounds orelse .{ .min = .zero, .max = .zero },
+                .material = material,
+                .convex = piece.convex,
+                .oriented_bounds = piece.oriented_bounds,
+            });
+            try from.append(gpa, @intCast(index));
+        }
     }
-    return surfaces;
+    const owned = try surfaces.toOwnedSlice(gpa);
+    errdefer gpa.free(owned);
+    return .{ .surfaces = owned, .from = try from.toOwnedSlice(gpa) };
 }
 
-/// The box around `surface`'s vertices; a point box at the origin when it has none.
-fn bounds(map: format.Map, surface: format.Surface) Aabb {
-    const indices = map.indices[surface.first_index..][0..surface.index_count];
-    if (indices.len == 0) return .{ .min = .zero, .max = .zero };
-    const first = map.vertices[indices[0]].position;
-    var box: Aabb = .{ .min = first, .max = first };
-    for (indices[1..]) |index| {
-        const p = map.vertices[index].position;
-        box = box.merged(.{ .min = p, .max = p });
-    }
-    return box;
-}
-
-fn createMesh(gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: format.Map) !renderer.Mesh {
+fn createMesh(gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: format.Map, indices: []const u32) !renderer.Mesh {
     const vertices = try gpa.alloc(renderer.Mesh.Vertex, map.vertices.len);
     defer gpa.free(vertices);
     for (map.vertices, vertices) |from, *to| {
         to.* = .{ .position = from.position, .color = from.color, .normal = from.normal, .uv = from.uv, .lightmap_uv = from.lightmap_uv };
     }
-    return gfx.createMesh(.{ .vertices = vertices, .indices = map.indices, .name = "map" });
+    return gfx.createMesh(.{ .vertices = vertices, .indices = indices, .name = "map" });
 }
 
 const testing = std.testing;
 
-test "surfaces get their triangles' bounds and their material" {
+test "surfaces get their triangles' bounds and their material, and transparent ones split into pieces" {
     const v = struct {
         fn at(x: f32, y: f32, z: f32) format.Vertex {
             return .{ .position = .{ .x = x, .y = y, .z = z }, .normal = .{ .x = 0, .y = 1, .z = 0 }, .uv = .{ .x = 0, .y = 0 } };
         }
     }.at;
+    const map_indices = [_]u32{ 0, 1, 2, 3, 4, 5, 3, 5, 4, 0, 1, 2, 3, 4, 5 };
     const map: format.Map = .{
         .vertices = &.{ v(0, 0, 0), v(1, 2, 0), v(0, 0, 3), v(-5, 0, 0), v(-4, 0, 0), v(-5, 0, -1), v(9, 9, 9) },
-        .indices = &.{ 0, 1, 2, 3, 4, 5, 3, 5, 4 },
+        .indices = &map_indices,
         .surfaces = &.{
             .{ .first_index = 0, .index_count = 3, .material = 0 },
             .{ .first_index = 3, .index_count = 6, .material = 1 },
             .{ .first_index = 0, .index_count = 3 },
+            .{ .first_index = 9, .index_count = 6, .material = 1 },
         },
         .materials = &.{ .{}, .{} },
     };
-    const materials = [_]Material{ .{ .base_color = .{ .value = .{ 1, 0.5, 0.25 } } }, .{} };
-    const surfaces = try buildSurfaces(testing.allocator, map, &materials);
+    const materials = [_]Material{ .{ .base_color = .{ .value = .{ 1, 0.5, 0.25 } } }, .{ .blend = true } };
+    var indices = map_indices;
+    const built = try buildSurfaces(testing.allocator, map, &materials, &indices);
+    defer testing.allocator.free(built.from);
+    const surfaces = built.surfaces;
     defer testing.allocator.free(surfaces);
+    try testing.expectEqualSlices(u32, &.{ 0, 1, 2, 3, 3 }, built.from);
+    try testing.expect(surfaces[1].convex and surfaces[3].convex and !surfaces[0].convex);
+    try testing.expectEqual(Aabb{ .min = .{ .x = -5, .y = 0, .z = -1 }, .max = .{ .x = -4, .y = 0, .z = 0 } }, surfaces[4].bounds);
     try testing.expectEqual(Aabb{ .min = .{ .x = 0, .y = 0, .z = 0 }, .max = .{ .x = 1, .y = 2, .z = 3 } }, surfaces[0].bounds);
     try testing.expectEqual(Aabb{ .min = .{ .x = -5, .y = 0, .z = -1 }, .max = .{ .x = -4, .y = 0, .z = 0 } }, surfaces[1].bounds);
     try testing.expectEqual(&materials[0], surfaces[0].material);

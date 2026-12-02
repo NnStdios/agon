@@ -77,6 +77,10 @@ const test_crate_path = "/assets/dev/test_crate.oum";
 const test_crate_position: core.math.Vec3 = .{ .x = 4.5, .y = 0, .z = -9 };
 const test_character_path = "/assets/dev/test_character.oum";
 const test_character_position: core.math.Vec3 = .{ .x = 1.5, .y = 0, .z = -9 };
+/// Two windows between the spawn and the test character and debug
+/// explosion, with a torus and two crossing panes past the test crate.
+const test_glass_path = "/assets/dev/test_glass.oum";
+const test_glass_position: core.math.Vec3 = .{ .x = 0.75, .y = 0, .z = -9 };
 /// Seconds for it to go from idle to run and back.
 const test_character_cycle_seconds = 6.0;
 
@@ -158,6 +162,8 @@ pub fn main(init: std.process.Init) u8 {
     defer if (test_model) |*model| model.deinit(gfx);
     var test_crate = AnimatedModel.load(gpa, io, gfx, vfs, test_crate_path) catch null;
     defer if (test_crate) |*model| model.deinit(gfx);
+    var test_glass = AnimatedModel.load(gpa, io, gfx, vfs, test_glass_path) catch null;
+    defer if (test_glass) |*model| model.deinit(gfx);
     var view_models: ViewModels = .init(gpa, io);
     defer view_models.deinit(gfx);
     var body_models: BodyModels = .init(gpa, io);
@@ -311,6 +317,10 @@ pub fn main(init: std.process.Init) u8 {
         if (test_crate) |*model| {
             model.pollTextures(gfx);
             model.draw(draw_list, .fromTranslation(test_crate_position), modelLight(&map_view, test_crate_position), .scene) catch return outOfMemory();
+        }
+        if (test_glass) |*model| {
+            model.pollTextures(gfx);
+            model.draw(draw_list, .fromTranslation(test_glass_position), modelLight(&map_view, test_glass_position), .scene) catch return outOfMemory();
         }
         if (test_character) |*character| {
             character.pollTextures(gfx);
@@ -575,6 +585,7 @@ test {
     _ = MapView;
     _ = @import("LightProbes.zig");
     _ = @import("MaterialTextures.zig");
+    _ = @import("part_pieces.zig");
     _ = @import("TextureLoader.zig");
 }
 

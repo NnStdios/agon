@@ -5,6 +5,7 @@ const std = @import("std");
 const core = @import("core");
 const renderer = @import("renderer");
 const model_mesh = @import("model_mesh.zig");
+const part_pieces = @import("part_pieces.zig");
 const MaterialTextures = @import("MaterialTextures.zig");
 const format = core.model_format;
 const Animation = @import("animation").Animation;
@@ -86,7 +87,7 @@ pub fn load(gpa: std.mem.Allocator, io: std.Io, gfx: *renderer.Renderer, vfs: *c
         var baked = try model_mesh.Baked.initSkin(gpa, model, skin);
         defer baked.deinit(gpa);
         if (baked.indices.len == 0) continue;
-        const parts = try drawParts(storage, baked, materials);
+        const parts = try drawParts(gpa, storage, baked, materials);
         skinned.appendAssumeCapacity(.{ .mesh = try createMesh(gfx, baked, path), .parts = parts, .skin = skin });
     }
     result.skinned = skinned.items;
@@ -94,7 +95,7 @@ pub fn load(gpa: std.mem.Allocator, io: std.Io, gfx: *renderer.Renderer, vfs: *c
     var baked = try model_mesh.Baked.initStatic(gpa, model);
     defer baked.deinit(gpa);
     if (baked.indices.len != 0) {
-        result.static_parts = try drawParts(storage, baked, materials);
+        result.static_parts = try drawParts(gpa, storage, baked, materials);
         result.static_mesh = try createMesh(gfx, baked, path);
     }
     errdefer if (result.static_mesh) |mesh| gfx.destroyMesh(mesh);
@@ -107,20 +108,19 @@ pub fn load(gpa: std.mem.Allocator, io: std.Io, gfx: *renderer.Renderer, vfs: *c
 }
 
 /// `baked`'s parts as the draw list takes them, pointing into `materials`,
-/// with whether transparent ones are convex.
-fn drawParts(storage: std.mem.Allocator, baked: model_mesh.Baked, materials: *const MaterialTextures) error{OutOfMemory}![]const Part {
-    const parts = try storage.alloc(Part, baked.parts.len);
-    for (baked.parts, parts) |from, *to| {
-        const own = baked.indices[from.first_index..][0..from.index_count];
-        to.* = .{
-            .first_index = from.first_index,
-            .index_count = from.index_count,
-            .bounds = renderer.Mesh.indexedBounds(baked.vertices, own),
-        };
-        if (from.material != format.none) to.material = &materials.materials[from.material];
-        to.convex = to.material.isTransparent() and renderer.Mesh.indexedConvex(baked.vertices, own);
+/// transparent ones split into their pieces (reordering `baked.indices`).
+/// `gpa` is only used during the call; the parts are in `storage`.
+fn drawParts(gpa: std.mem.Allocator, storage: std.mem.Allocator, baked: model_mesh.Baked, materials: *const MaterialTextures) error{OutOfMemory}![]const Part {
+    var parts: std.ArrayList(Part) = .empty;
+    for (baked.parts) |from| {
+        const material: *const renderer.DrawList.Material = if (from.material != format.none) &materials.materials[from.material] else &.default;
+        const pieces = try part_pieces.split(gpa, baked.vertices, baked.indices, from.first_index, from.index_count, material.isTransparent());
+        defer gpa.free(pieces);
+        for (pieces) |piece| {
+            try parts.append(storage, .{ .first_index = piece.first_index, .index_count = piece.index_count, .bounds = piece.bounds, .material = material, .convex = piece.convex, .oriented_bounds = piece.oriented_bounds });
+        }
     }
-    return parts;
+    return parts.items;
 }
 
 fn createMesh(gfx: *renderer.Renderer, baked: model_mesh.Baked, path: []const u8) renderer.Renderer.MeshError!renderer.Mesh {
