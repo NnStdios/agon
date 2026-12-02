@@ -51,9 +51,21 @@ pub fn transform(pose: Pose) Mat4 {
 
 fn buildParts(gpa: std.mem.Allocator, map: format.Map, materials: []const DrawList.Material) error{OutOfMemory}![]DrawList.Part {
     const parts = try gpa.alloc(DrawList.Part, map.mover_surfaces.len);
-    for (map.mover_surfaces, parts) |surface, *part| {
-        part.* = .{ .first_index = surface.first_index, .index_count = surface.index_count };
-        if (surface.material != format.none) part.material = &materials[surface.material];
+    @memset(parts, .{ .first_index = 0, .index_count = 0 });
+    for (map.movers) |mover| {
+        const vertices = map.mover_vertices[mover.first_vertex..][0..mover.vertex_count];
+        const indices = map.mover_indices[mover.first_index..][0..mover.index_count];
+        const surfaces = map.mover_surfaces[mover.first_surface..][0..mover.surface_count];
+        for (surfaces, parts[mover.first_surface..][0..mover.surface_count]) |surface, *part| {
+            const own = indices[surface.first_index..][0..surface.index_count];
+            part.* = .{
+                .first_index = surface.first_index,
+                .index_count = surface.index_count,
+                .bounds = renderer.Mesh.indexedBounds(vertices, own),
+            };
+            if (surface.material != format.none) part.material = &materials[surface.material];
+            part.convex = part.material.isTransparent() and renderer.Mesh.indexedConvex(vertices, own);
+        }
     }
     return parts;
 }

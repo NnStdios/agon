@@ -161,3 +161,4 @@ When unsure about any std function, grep the std source for its definition befor
 - `std.Io.net.IpAddress.parseLiteral` needs brackets for IPv6 even with no port (`[::1]`) and returns port 0 when none is given; `parseIp6` takes the bare form.
 - `**` (array repetition) is gone; the compiler reads it as `*` and says "binary operator '*' has whitespace on one side". Use `@splat` with a result type: `const text: [56]u8 = @splat('m');`.
 - **Two modules with the same generated file clash in one compilation:** build steps with equal output share a cache path, so embedding one asset twice fails with "file exists in modules 'x' and 'x0'". Make the module once and import it from both layers.
+- `std.StaticBitSet` (an `Integer` bit set for small sizes) starts from `.empty`/`.full`; there is no `initEmpty` there.

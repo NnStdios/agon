@@ -170,16 +170,19 @@ fn lightmapPaths(gpa: std.mem.Allocator, map: format.Map) error{OutOfMemory}!Lig
 }
 
 /// One world surface per map surface, with its entry of `materials`
-/// (indexed like `Map.materials`) and the bounds of its triangles. The
-/// caller owns the result.
+/// (indexed like `Map.materials`), the bounds of its triangles, and for
+/// transparent ones whether they are convex. The caller owns the result.
 fn buildSurfaces(gpa: std.mem.Allocator, map: format.Map, materials: []const Material) error{OutOfMemory}![]World.Surface {
     const surfaces = try gpa.alloc(World.Surface, map.surfaces.len);
     for (map.surfaces, surfaces) |from, *to| {
+        const material = if (from.material == format.none) &Material.default else &materials[from.material];
+        const indices = map.indices[from.first_index..][0..from.index_count];
         to.* = .{
             .first_index = from.first_index,
             .index_count = from.index_count,
             .bounds = bounds(map, from),
-            .material = if (from.material == format.none) &.default else &materials[from.material],
+            .material = material,
+            .convex = material.isTransparent() and renderer.Mesh.indexedConvex(map.vertices, indices),
         };
     }
     return surfaces;

@@ -106,12 +106,19 @@ pub fn load(gpa: std.mem.Allocator, io: std.Io, gfx: *renderer.Renderer, vfs: *c
     return result;
 }
 
-/// `baked`'s parts as the draw list takes them, pointing into `materials`.
+/// `baked`'s parts as the draw list takes them, pointing into `materials`,
+/// with whether transparent ones are convex.
 fn drawParts(storage: std.mem.Allocator, baked: model_mesh.Baked, materials: *const MaterialTextures) error{OutOfMemory}![]const Part {
     const parts = try storage.alloc(Part, baked.parts.len);
     for (baked.parts, parts) |from, *to| {
-        to.* = .{ .first_index = from.first_index, .index_count = from.index_count };
+        const own = baked.indices[from.first_index..][0..from.index_count];
+        to.* = .{
+            .first_index = from.first_index,
+            .index_count = from.index_count,
+            .bounds = renderer.Mesh.indexedBounds(baked.vertices, own),
+        };
         if (from.material != format.none) to.material = &materials.materials[from.material];
+        to.convex = to.material.isTransparent() and renderer.Mesh.indexedConvex(baked.vertices, own);
     }
     return parts;
 }

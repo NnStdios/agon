@@ -7,8 +7,8 @@
             .hash = "zlua-0.1.0-hGRpC7KqBQCJQLGzzzGXersJaMRLXkiuRABoxD5zebHf",
         },
         .ousia = .{
-            .url = "git+https://www.github.com/nnstdios/ousia#9cc5716c4bf769d2155beecf7e540a53ba9d0539",
-            .hash = "ousia-0.0.1-cGUv5OtLUQDWSD8jfXM-jFOocbrIQPBlpXDjZ-B5x-Gv",
+            .url = "git+https://www.github.com/nnstdios/ousia#e88a2b77cbfce2785b5f2aec4d6f60e5f3e01274",
+            .hash = "ousia-0.0.1-cGUv5HacUwAVdBJ4KkX0cW05m9rw_qFSZm_7xZM6eUYd",
         },
     },
     .minimum_zig_version = "0.17.0",

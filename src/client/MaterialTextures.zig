@@ -177,7 +177,7 @@ fn packedTexture(material: packed_format.Material, input: Input) u32 {
 /// Whether the renderer reads `input`'s image.
 fn isDrawn(material: packed_format.Material, input: Input) bool {
     return switch (input) {
-        .geometry_opacity => material.alpha_mode == .mask,
+        .geometry_opacity => material.alpha_mode != .@"opaque",
         .emission_color => material.emission_luminance.used(),
         .geometry_tangent => material.specular_roughness_anisotropy.used(),
         else => true,
@@ -208,6 +208,7 @@ fn convert(material: packed_format.Material) Material {
         .geometry_normal = .{ .scale = material.geometry_normal.scale },
         .geometry_tangent = .{ .rotation = material.geometry_tangent.rotation },
         .alpha_cutoff = if (material.alpha_mode == .mask) material.alpha_cutoff else 0,
+        .blend = material.alpha_mode == .blend,
         .double_sided = material.double_sided != 0,
     };
 }
@@ -238,10 +239,17 @@ test "only masked materials cut, and packed values carry over" {
     try testing.expectEqual(0, convert(.{ .alpha_cutoff = 0.25 }).alpha_cutoff);
 }
 
+test "only blended materials blend" {
+    try testing.expect(convert(.{ .alpha_mode = .blend }).blend);
+    try testing.expect(!convert(.{ .alpha_mode = .mask }).blend);
+    try testing.expect(!convert(.{}).blend);
+}
+
 test "images nothing draws are not loaded" {
     const image = packed_format.Value{ .value = 1, .texture = 0 };
     try testing.expect(!isDrawn(.{ .geometry_opacity = image }, .geometry_opacity));
     try testing.expect(isDrawn(.{ .geometry_opacity = image, .alpha_mode = .mask }, .geometry_opacity));
+    try testing.expect(isDrawn(.{ .geometry_opacity = image, .alpha_mode = .blend }, .geometry_opacity));
     try testing.expect(!isDrawn(.{}, .emission_color));
     try testing.expect(isDrawn(.{ .emission_luminance = .of(1) }, .emission_color));
 }
