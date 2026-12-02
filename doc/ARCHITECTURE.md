@@ -11,6 +11,7 @@ Agon is a game on Ousia, the engine, which is a project of its own: https://git.
 - The same codebase builds the client and a headless dedicated server.
 - Always works offline: nothing but joining a remote server needs the network (no online checks, no required downloads).
 - Readability and maintainability first, performance a close second.
+- A sharp picture with no smearing: every rendering effect looks right from a single frame, with no history (no TAA, no temporal denoising or upscaling by default). Noise is avoided by deterministic or prefiltered methods, or cleaned spatially within the frame. Temporal techniques may exist as opt-in settings, never as what an effect needs to look right.
 
 ## Approved technology
 
