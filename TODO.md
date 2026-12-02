@@ -919,7 +919,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: an optional add-on that hooks Blender's glTF exporter, so a normal export holds each OpenPBR BSDF's MaterialX and its images in the one GLB. It reads the nodes itself (`InlineShaderNodes` works out groups, reroutes, and constant math) and refuses by name what `assetc` cannot read, all problems at once; Principled materials stay glTF's. Clip images, Color Attribute nodes, and UV maps but the first are refused. A dev asset of material spheres that 12.3 compares with Cycles (`assets/dev/openpbr_spheres.py`).
   - Done when: every input of an OpenPBR BSDF node, as a value and as an image, reaches the packed material.
 
-- [ ] **12.2b Blender add-on: baking** `PLAN FIRST` (plan agreed 2026-12-01)
+- [x] **12.2b Blender add-on: baking** `PLAN FIRST` (plan agreed 2026-12-01)
   - Files (Ousia): `tools/blender/ousia/`, `doc/MODELS.md`, `doc/MAPS.md`.
   - Needs: 12.2a.
   - Do: bake with Cycles, on export, only the inputs the add-on refuses, keeping results for unchanged materials. A panel sets each material's resolution and mode: Auto (a bake per object on models; on maps, stop and ask for one of the others), Tile (one repeating square, checked for seams), Unique (a bake per object), Off. What depends on the camera, time, or (for Tile) the object's position is refused, naming the node.
