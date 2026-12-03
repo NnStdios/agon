@@ -39,8 +39,37 @@ const Wanted = struct {
     wrap_v: packed_format.Wrap,
 };
 
+/// The parts of a packed material kept in sections of their own, named as
+/// their inputs start.
+const Section = enum {
+    transmission,
+    coat,
+    fuzz,
+    thin_film,
+
+    fn Packed(comptime section: Section) type {
+        return switch (section) {
+            .transmission => packed_format.Transmission,
+            .coat => packed_format.Coat,
+            .fuzz => packed_format.Fuzz,
+            .thin_film => packed_format.ThinFilm,
+        };
+    }
+
+    /// The name of the set's list of them.
+    fn listName(comptime section: Section) []const u8 {
+        return switch (section) {
+            .transmission => "transmissions",
+            .coat => "coats",
+            .fuzz => "fuzzes",
+            .thin_film => "thin_films",
+        };
+    }
+};
+
 /// The inputs of a renderer material that can have an image. Named as they
-/// are in the packed one; those of its transmission start with `transmission_`.
+/// are in the packed one; those in a section start with its name, as
+/// `transmission_` and `coat_`.
 const Input = enum {
     base_weight,
     base_color,
@@ -63,14 +92,31 @@ const Input = enum {
     transmission_scatter_anisotropy,
     transmission_dispersion_scale,
     transmission_dispersion_abbe_number,
+    coat_weight,
+    coat_color,
+    coat_roughness,
+    coat_roughness_anisotropy,
+    coat_ior,
+    coat_darkening,
+    coat_normal,
+    coat_tangent,
+    fuzz_weight,
+    fuzz_color,
+    fuzz_roughness,
+    thin_film_weight,
+    thin_film_thickness,
+    thin_film_ior,
 
-    const transmission_prefix = "transmission_";
+    const InSection = struct { section: Section, field: []const u8 };
 
-    /// The name of `input`'s field in a transmission, or null when it is not one of its.
-    fn transmissionField(comptime input: Input) ?[]const u8 {
+    /// The section `input` is in and its field's name there, or null when it is the material's own.
+    fn inSection(comptime input: Input) ?InSection {
         const name = @tagName(input);
-        if (!std.mem.startsWith(u8, name, transmission_prefix)) return null;
-        return name[transmission_prefix.len..];
+        for (std.enums.values(Section)) |section| {
+            const prefix = @tagName(section) ++ "_";
+            if (std.mem.startsWith(u8, name, prefix)) return .{ .section = section, .field = name[prefix.len..] };
+        }
+        return null;
     }
 };
 
@@ -186,8 +232,8 @@ fn textureIndex(arena: std.mem.Allocator, paths: *std.ArrayList([]const u8), fol
 /// Index in the packed file's textures, or `packed_format.none`.
 fn packedTexture(set: packed_format.Set, material: packed_format.Material, input: Input) u32 {
     return switch (input) {
-        inline else => |tag| if (comptime tag.transmissionField()) |field|
-            if (packedTransmission(set, material)) |transmission| @field(transmission, field).texture else packed_format.none
+        inline else => |tag| if (comptime tag.inSection()) |in|
+            if (packedSection(set, material, in.section)) |section| @field(section, in.field).texture else packed_format.none
         else
             @field(material, @tagName(tag)).texture,
     };
@@ -199,32 +245,29 @@ fn isDrawn(set: packed_format.Set, material: packed_format.Material, input: Inpu
         .geometry_opacity => material.alpha_mode != .@"opaque",
         .emission_color => material.emission_luminance.used(),
         .geometry_tangent => material.specular_roughness_anisotropy.used(),
-        .transmission_weight,
-        .transmission_color,
-        .transmission_depth,
-        .transmission_scatter,
-        .transmission_scatter_anisotropy,
-        .transmission_dispersion_scale,
-        .transmission_dispersion_abbe_number,
-        => if (packedTransmission(set, material)) |transmission| transmission.weight.used() else false,
-        else => true,
+        .coat_tangent => if (packedSection(set, material, .coat)) |coat| coat.weight.used() and coat.roughness_anisotropy.used() else false,
+        inline else => |tag| if (comptime tag.inSection()) |in|
+            if (packedSection(set, material, in.section)) |section| section.weight.used() else false
+        else
+            true,
     };
 }
 
-/// Only called for inputs `material` has, so a transmission input has its transmission.
+/// Only called for inputs `material` has, so an input in a section has its section.
 fn setImage(material: *Material, input: Input, image: Material.Image) void {
     switch (input) {
-        inline else => |tag| if (comptime tag.transmissionField()) |field| {
-            @field(material.transmission.?, field).image = image;
+        inline else => |tag| if (comptime tag.inSection()) |in| {
+            @field(@field(material, @tagName(in.section)).?, in.field).image = image;
         } else {
             @field(material, @tagName(tag)).image = image;
         },
     }
 }
 
-fn packedTransmission(set: packed_format.Set, material: packed_format.Material) ?packed_format.Transmission {
-    if (material.transmission == packed_format.none) return null;
-    return set.transmissions[material.transmission];
+fn packedSection(set: packed_format.Set, material: packed_format.Material, comptime section: Section) ?section.Packed() {
+    const index = @field(material, @tagName(section));
+    if (index == packed_format.none) return null;
+    return @field(set, section.listName())[index];
 }
 
 /// `material` of `set` as the renderer takes it, without its images.
@@ -246,7 +289,10 @@ fn convert(set: packed_format.Set, material: packed_format.Material) Material {
         .geometry_tangent = .{ .rotation = material.geometry_tangent.rotation },
         .alpha_cutoff = if (material.alpha_mode == .mask) material.alpha_cutoff else 0,
         .blend = material.alpha_mode == .blend,
-        .transmission = if (packedTransmission(set, material)) |transmission| convertTransmission(transmission) else null,
+        .transmission = if (packedSection(set, material, .transmission)) |transmission| convertTransmission(transmission) else null,
+        .coat = if (packedSection(set, material, .coat)) |coat| convertCoat(coat) else null,
+        .fuzz = if (packedSection(set, material, .fuzz)) |fuzz| convertFuzz(fuzz) else null,
+        .thin_film = if (packedSection(set, material, .thin_film)) |film| convertThinFilm(film) else null,
         .thin_walled = material.geometry_thin_walled != 0,
         .double_sided = material.double_sided != 0,
     };
@@ -262,6 +308,27 @@ fn convertTransmission(transmission: packed_format.Transmission) Material.Transm
         .dispersion_scale = value(transmission.dispersion_scale),
         .dispersion_abbe_number = value(transmission.dispersion_abbe_number),
     };
+}
+
+fn convertCoat(coat: packed_format.Coat) Material.Coat {
+    return .{
+        .weight = value(coat.weight),
+        .color = .{ .value = coat.color.value },
+        .roughness = value(coat.roughness),
+        .roughness_anisotropy = value(coat.roughness_anisotropy),
+        .ior = value(coat.ior),
+        .darkening = value(coat.darkening),
+        .normal = .{ .scale = coat.normal.scale },
+        .tangent = .{ .rotation = coat.tangent.rotation },
+    };
+}
+
+fn convertFuzz(fuzz: packed_format.Fuzz) Material.Fuzz {
+    return .{ .weight = value(fuzz.weight), .color = .{ .value = fuzz.color.value }, .roughness = value(fuzz.roughness) };
+}
+
+fn convertThinFilm(film: packed_format.ThinFilm) Material.ThinFilm {
+    return .{ .weight = value(film.weight), .thickness = value(film.thickness), .ior = value(film.ior) };
 }
 
 fn value(from: packed_format.Value) Material.Value {
@@ -339,6 +406,56 @@ test "transmission images are found in its section, and loaded only while it let
     const texture: renderer.Texture = .{ .handle = .nil };
     setImage(&material, .transmission_depth, .{ .texture = texture });
     try testing.expectEqual(texture, material.transmission.?.depth.image.?.texture);
+}
+
+test "coats, fuzz, and thin films carry over, and only showing ones have layers" {
+    const layered: packed_format.Set = .{
+        .materials = &.{ .{ .coat = 0, .fuzz = 0, .thin_film = 0 }, .{ .coat = 1 }, .{} },
+        .coats = &.{
+            .{ .weight = .of(1), .color = .{ .value = .{ 1, 0.5, 0 } }, .roughness = .{ .value = 0.25, .channel = .g }, .ior = .of(1.4), .darkening = .of(0.5), .normal = .{ .scale = 2 }, .tangent = .{ .rotation = 1 } },
+            .{},
+        },
+        .fuzzes = &.{.{ .weight = .of(0.5), .roughness = .of(0.25) }},
+        .thin_films = &.{.{ .weight = .of(1), .thickness = .of(0.3), .ior = .of(1.3) }},
+    };
+    const converted = convert(layered, layered.materials[0]);
+    const coat = converted.coat.?;
+    try testing.expectEqual([3]f32{ 1, 0.5, 0 }, coat.color.value);
+    try testing.expectEqual(Material.Value{ .value = 0.25, .channel = .g }, coat.roughness);
+    try testing.expectEqual(1.4, coat.ior.value);
+    try testing.expectEqual(0.5, coat.darkening.value);
+    try testing.expectEqual(2, coat.normal.scale);
+    try testing.expectEqual(1, coat.tangent.rotation);
+    try testing.expectEqual(0.5, converted.fuzz.?.weight.value);
+    try testing.expectEqual(0.25, converted.fuzz.?.roughness.value);
+    try testing.expectEqual(0.3, converted.thin_film.?.thickness.value);
+    try testing.expectEqual(1.3, converted.thin_film.?.ior.value);
+    try testing.expect(converted.hasLayers());
+    try testing.expect(!convert(layered, layered.materials[1]).hasLayers());
+    try testing.expect(convert(layered, layered.materials[2]).coat == null);
+}
+
+test "layer images are found in their sections, and loaded only while they show" {
+    const image = packed_format.Value{ .value = 1, .texture = 0 };
+    const set: packed_format.Set = .{
+        .materials = &.{ .{ .coat = 0, .thin_film = 0 }, .{ .coat = 1 } },
+        .coats = &.{ .{ .weight = .of(1), .normal = .{ .texture = 2 }, .tangent = .{ .texture = 3 } }, .{ .roughness = image } },
+        .thin_films = &.{.{ .weight = .of(1), .thickness = .{ .value = 1, .texture = 4 } }},
+    };
+    try testing.expectEqual(2, packedTexture(set, set.materials[0], .coat_normal));
+    try testing.expectEqual(4, packedTexture(set, set.materials[0], .thin_film_thickness));
+    try testing.expectEqual(packed_format.none, packedTexture(set, set.materials[0], .fuzz_color));
+    try testing.expect(isDrawn(set, set.materials[0], .coat_normal));
+    try testing.expect(!isDrawn(set, set.materials[0], .coat_tangent));
+    try testing.expect(isDrawn(set, set.materials[0], .thin_film_thickness));
+    try testing.expect(!isDrawn(set, set.materials[1], .coat_roughness));
+
+    var material = convert(set, set.materials[0]);
+    const texture: renderer.Texture = .{ .handle = .nil };
+    setImage(&material, .coat_normal, .{ .texture = texture });
+    setImage(&material, .thin_film_thickness, .{ .texture = texture });
+    try testing.expectEqual(texture, material.coat.?.normal.image.?.texture);
+    try testing.expectEqual(texture, material.thin_film.?.thickness.image.?.texture);
 }
 
 test "images nothing draws are not loaded" {

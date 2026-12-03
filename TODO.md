@@ -962,7 +962,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: captured cubemaps blurred by roughness, so metals and coats show their surroundings sharply in place of the blurred baked light. Placed automatically, with a way to place them by hand.
   - Done when: a polished metal shows the room around it.
 
-- [ ] **12.5 OpenPBR: coat, fuzz, and thin film**
+- [x] **12.5 OpenPBR: coat, fuzz, and thin film**
   - Files: `shaders/`.
   - Do: draw the coat, fuzz, and thin film sections 12.2 stores, in the detailed pipelines (`MaterialConstants.isDetailed`), with their values in the per-draw sections 12.6 added (`MaterialSections`), as push constants are full. Surface shaders can set them too.
   - Done when: each layer follows OpenPBR's spec, is compared with Cycles in the 12.3 scene with differences listed, and costs nothing for materials without it.
@@ -991,6 +991,14 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: on ray-tracing GPUs, a bent ray that 12.6 sends to the reflection probe (off screen, or behind something in front of the glass) traces 12.12's structure instead, so moving things show there too. A cvar; off, and without ray tracing, 12.6's probe is read.
   - Do: glass writes its front depth to a target of its own, so a bent ray whose hit on screen is covered by glass drawn earlier (in the screen copy but not in depth) counts as behind something in front, instead of showing that glass (`doc/MODELS.md` in Ousia, glass compared with Cycles).
   - Done when: a player off screen shows through a glass bent toward them; frame cost reported on the RTX 3060.
+
+- [ ] **12.6c Glass performance** `PLAN FIRST`
+  - Files (Ousia): `src/renderer/vulkan/`, `shaders/`, `doc/CVARS.md`.
+  - Needs: 12.6.
+  - Do: debug builds run the validation layer without sync validation unless a cvar or environment variable asks for it: the test level's four panes and torus take 45 ms a frame with it and 3 ms without, nearly all of it sync validation tracking the glass pass's copies, mip levels, and peel layers.
+  - Do: fewer commands and render pass breaks in the glass pass: one compute dispatch builds the blurred chain (single-pass downsampling, as AMD's SPD) in place of a blit and barrier per level; glass that cannot overlap itself (flat panes, convex shapes) is not peeled; groups that do not overlap on screen share one pause. Research the newest ways first.
+  - Do: `render_glass_*` options measured again; the cheapest that still bends stays the default only if it looks right.
+  - Done when: the test level's glass costs well under its 2 ms on the RTX 3060 at 1280x720 in a release build, and a debug build runs it above 200 fps with validation on; costs before and after reported.
 
 - [ ] **12.7 Live sun with shadows** `PLAN FIRST`
   - Files: `src/renderer/`, `tools/assetc/`, `doc/MAPS.md`.
