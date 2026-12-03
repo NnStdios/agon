@@ -797,6 +797,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: connect by address (using `connect` from 9.4A), start singleplayer, settings (4B.4), quit, built from the 4B.2 widgets.
   - Do: remember each server's identity key in a `known_servers` file (address to key) the first time it is joined, and pass it to `ClientConnection` on later connects. When the key changed, show a warning with both fingerprints: someone may be intercepting the connection, or the operator reinstalled the server. Offer cancel (the default) and connect anyway, which saves the new key.
   - Do: apply Clay's `letter_spacing` and `line_height` in `TextMeasure.measure` and `text.draw` if the menu sets them; both ignore them.
+  - Do: tidy the settings screen, which has grown cluttered: group each tab's rows under headings and keep expert cvars (each `render_glass_<step>_drop...`) off it behind an advanced toggle or the console; show glass level of detail as one quality slider (off, low, medium, high, ultra) setting `render_glass_detail` and `render_glass_detail_distance_multiplier`, as engines' LOD bias does. The settings-tab test then needs an exemption list for console-only cvars.
   - Do: for a remote server, run the same `net.ServerSession` over a `Socket` wrapped in the `net_fake_` `LossyTransport`, without stepping a `LocalServer`, and pass the session's `movement` as `Settings.Context.server_movement` so the Movement tab shows the server's rules read-only.
   - Done when: a match can be started without the console.
 
@@ -1003,7 +1004,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Measured: `render_glass_spectrum_samples` costs nothing visible at spawn (no dispersive glass there); `render_transparent_layers_max` 2, 4, 8 cost 2.19, 2.43, 2.68 ms, so 4 stays.
   - Done when: the test level's glass costs well under 2 ms on the RTX 3060 at 2531x1416 in a release build, and a debug build runs it above 200 fps with validation on (it does: about 340); costs before and after reported.
 
-- [ ] **12.6d Glass level of detail** `PLAN FIRST`
+- [x] **12.6d Glass level of detail** `PLAN FIRST`
   - Files (Ousia): `src/renderer/vulkan/`, `shaders/`, `doc/CVARS.md`; Agon: `src/client/menu/settings_tabs.zig`, `doc/CVARS.md`.
   - Needs: 12.6c.
   - Do: glass drops its costliest parts with distance, each at a distance of its own, defaults set where the difference cannot be seen: dispersion's spectrum samples first, then the march inside and the rough blur, then peeled layers down to one, and last tinting what is behind without a copy or a pause. Distances scale with zoom, so a scope keeps what it looks at sharp.
@@ -1013,7 +1014,6 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Defaults, picked by comparing each step given up against full at 2560x1440 with `--back` 0 to 200: dispersion fades 30 to 60, trace cuts at 80, layers fade 80 to 160, refraction fades 200 to 300 (thick clear glass loses bending's dark edges, visible down to about 8 px). With them, at most 13 of 3.7 million pixels differ from full at any distance (at the trace cut).
   - Measured, transparent pass at 2560x1440 (full / defaults / all given up): back 25 0.72 / 0.71 / 0.16 ms, back 100 0.63 / 0.52 / 0.15, back 200 0.61 / 0.15-0.50 (in refraction's fade) / 0.15. Far glass's cost is mostly fixed per piece (copy and pause), not per pixel, so defaults where nothing is visible save little until refraction goes; the multiplier trades sharpness for it.
   - Retested the two speedups 12.6c dropped, each rebuilt from its session on the Ousia it was made on and A/B'd in the glass example at 2560x1440 with the camera stopped (`--at 0` and `--at 5`), alternating builds: both are still slower. The march behind glass over a min and max depth chain (on b1b8216): 2.6 -> 3.4 ms and 2.9 -> 3.7+ ms. Skipping empty peeled layers with conditional rendering (on 64ef844): 2.4 -> 2.6-3.0 ms and 2.7 -> 4.4+ ms; groups now peel only as many layers as stack on screen, so there are fewer empty ones to skip anyway.
-  - Left: the human to confirm the `render_glass_<step>_drop` cvar names.
   - Done when: walking away from glass shows no pop; frame cost with several panes far away reported against off.
 
 - [ ] **12.7 Live sun with shadows** `PLAN FIRST`
