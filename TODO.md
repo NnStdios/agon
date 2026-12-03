@@ -995,12 +995,11 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
 - [ ] **12.6c Glass performance** `PLAN FIRST`
   - Files (Ousia): `src/renderer/vulkan/`, `shaders/`, `doc/CVARS.md`.
   - Needs: 12.6.
-  - Done so far: sync validation is opt-in (debug went from 46 ms to 3 ms a frame); glass bends less near the screen's edges instead of reading streaked probes; the blurred chain is two compute dispatches; groups peel only as many layers as their pieces stack on screen. The test level's spawn view at 2531x1416 went from 1.92 to 1.80 ms of glass with 4 layers, and from 3.2 to 2.84 ms with 16.
+  - Done so far: sync validation is opt-in (debug went from 46 ms to 3 ms a frame); glass bends less near the screen's edges instead of reading streaked probes; the blurred chain is two compute dispatches; groups peel only as many layers as their pieces stack on screen; pieces carry the most front faces a line crosses (`Mesh.indexedFrontLayers`, found at load), so the torus peels 4 instead of the most allowed. The test level's spawn view at 2531x1416 went from 1.92 to 1.80 ms of glass with 4 layers, and from 3.2 to 2.84 ms with 16; at 2560x1440 in headless gamescope, 16 layers went from 4.6 to 2.65 ms (4 layers: 2.4 ms), so a higher limit now costs only where layers really stack.
   - Where the rest goes, measured there: each peeled layer costs about 0.1 ms of fixed ordering (render pass breaks and barriers for its peel, copy, and back faces) whether it holds anything or not, so skipping empty layers on the GPU with conditional rendering made it slower (tried); the glass shader is 0.6 ms, its march behind the glass 0.27 ms of that, the march inside next to nothing; the leftover pass after the last layer 0.07 ms.
-  - Do: concave pieces (the torus) get a bound on the front faces a line of sight crosses, found when the mesh is loaded, so a group holding one stops peeling the full `render_transparent_layers_max` and running the leftover pass.
   - Do: the march behind glass over a hierarchical (min and max) depth chain of the scene's depth, so it skips empty space in big steps; and one depth read a step, the scene's and the last layer's merged.
-  - Do: groups that do not overlap on screen share their layers' pauses and copies, keeping things wholly behind a group drawn before it.
-  - Do: `render_glass_*` options measured again; the cheapest that still bends stays the default only if it looks right.
+  - Do: groups that do not overlap on screen share their layers' pauses and copies, keeping things wholly behind a group drawn before it. The spawn view holds one group, so measure it on a view with several first.
+  - Measured: `render_glass_spectrum_samples` costs nothing visible at spawn (no dispersive glass there); `render_transparent_layers_max` 2, 4, 8 cost 2.19, 2.43, 2.68 ms, so 4 stays.
   - Done when: the test level's glass costs well under 2 ms on the RTX 3060 at 2531x1416 in a release build, and a debug build runs it above 200 fps with validation on (it does: about 340); costs before and after reported.
 
 - [ ] **12.7 Live sun with shadows** `PLAN FIRST`
