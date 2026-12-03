@@ -204,7 +204,7 @@ fn buildSurfaces(gpa: std.mem.Allocator, map: format.Map, materials: []const Mat
                 .index_count = piece.index_count,
                 .bounds = piece.bounds orelse .{ .min = .zero, .max = .zero },
                 .material = material,
-                .convex = piece.convex,
+                .front_layers = piece.front_layers,
                 .oriented_bounds = piece.oriented_bounds,
             });
             try from.append(gpa, @intCast(index));
@@ -251,7 +251,9 @@ test "surfaces get their triangles' bounds and their material, and transparent o
     const surfaces = built.surfaces;
     defer testing.allocator.free(surfaces);
     try testing.expectEqualSlices(u32, &.{ 0, 1, 2, 3, 3 }, built.from);
-    try testing.expect(surfaces[1].convex and surfaces[3].convex and !surfaces[0].convex);
+    try testing.expectEqual(1, surfaces[1].front_layers);
+    try testing.expectEqual(1, surfaces[3].front_layers);
+    try testing.expectEqual(0, surfaces[0].front_layers);
     try testing.expectEqual(Aabb{ .min = .{ .x = -5, .y = 0, .z = -1 }, .max = .{ .x = -4, .y = 0, .z = 0 } }, surfaces[4].bounds);
     try testing.expectEqual(Aabb{ .min = .{ .x = 0, .y = 0, .z = 0 }, .max = .{ .x = 1, .y = 2, .z = 3 } }, surfaces[0].bounds);
     try testing.expectEqual(Aabb{ .min = .{ .x = -5, .y = 0, .z = -1 }, .max = .{ .x = -4, .y = 0, .z = 0 } }, surfaces[1].bounds);

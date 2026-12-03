@@ -117,7 +117,7 @@ fn drawParts(gpa: std.mem.Allocator, storage: std.mem.Allocator, baked: model_me
         const pieces = try part_pieces.split(gpa, baked.vertices, baked.indices, from.first_index, from.index_count, material.isTransparent());
         defer gpa.free(pieces);
         for (pieces) |piece| {
-            try parts.append(storage, .{ .first_index = piece.first_index, .index_count = piece.index_count, .bounds = piece.bounds, .material = material, .convex = piece.convex, .oriented_bounds = piece.oriented_bounds });
+            try parts.append(storage, .{ .first_index = piece.first_index, .index_count = piece.index_count, .bounds = piece.bounds, .material = material, .front_layers = piece.front_layers, .oriented_bounds = piece.oriented_bounds });
         }
     }
     return parts.items;

@@ -14,8 +14,8 @@ pub const Piece = struct {
     index_count: u32,
     /// Null when it has no triangles.
     bounds: ?Aabb,
-    /// As `renderer.DrawList.Part.convex`; always false for opaque parts, which no one orders.
-    convex: bool,
+    /// As `renderer.DrawList.Part.front_layers`; 0 for opaque parts, which no one orders.
+    front_layers: u8,
     /// As `renderer.DrawList.Part.oriented_bounds`; null for opaque parts, which no one measures.
     oriented_bounds: ?renderer.DrawList.OrientedBox,
 };
@@ -28,7 +28,7 @@ pub fn split(gpa: std.mem.Allocator, vertices: anytype, indices: []u32, first_in
     const own = indices[first_index..][0..index_count];
     if (!transparent) {
         const whole = try gpa.alloc(Piece, 1);
-        whole[0] = .{ .first_index = first_index, .index_count = index_count, .bounds = renderer.Mesh.indexedBounds(vertices, own), .convex = false, .oriented_bounds = null };
+        whole[0] = .{ .first_index = first_index, .index_count = index_count, .bounds = renderer.Mesh.indexedBounds(vertices, own), .front_layers = 0, .oriented_bounds = null };
         return whole;
     }
     const counts = try renderer.Mesh.groupPieces(gpa, vertices, own);
@@ -41,7 +41,7 @@ pub fn split(gpa: std.mem.Allocator, vertices: anytype, indices: []u32, first_in
             .first_index = start,
             .index_count = count,
             .bounds = renderer.Mesh.indexedBounds(vertices, run),
-            .convex = renderer.Mesh.indexedConvex(vertices, run),
+            .front_layers = renderer.Mesh.indexedFrontLayers(vertices, run),
             .oriented_bounds = renderer.Mesh.indexedOrientedBounds(vertices, run),
         };
         start += count;
@@ -66,12 +66,13 @@ test "a transparent part of two panes is drawn as two, and an opaque one whole" 
     try testing.expectEqual(6, glass[1].first_index);
     try testing.expectEqual(2, glass[0].bounds.?.min.z);
     try testing.expectEqual(0, glass[1].bounds.?.max.z);
-    try testing.expect(glass[0].convex and glass[1].convex);
+    try testing.expectEqual(1, glass[0].front_layers);
+    try testing.expectEqual(1, glass[1].front_layers);
     try testing.expect(glass[0].oriented_bounds != null);
 
     const opaque_part = try split(testing.allocator, &vertices, &indices, 3, 6, false);
     defer testing.allocator.free(opaque_part);
     try testing.expectEqual(1, opaque_part.len);
     try testing.expectEqual(6, opaque_part[0].index_count);
-    try testing.expect(!opaque_part[0].convex and opaque_part[0].oriented_bounds == null);
+    try testing.expect(opaque_part[0].front_layers == 0 and opaque_part[0].oriented_bounds == null);
 }
