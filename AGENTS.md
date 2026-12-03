@@ -145,7 +145,7 @@ These are cheap now and expensive later.
 1. Read the step in `TODO.md` and the relevant part of `doc/ARCHITECTURE.md`.
 2. Look up any API you are unsure of: dependency bindings' doc comments first, then the library's headers and docs, `doc/` for Zig itself. Never guess.
 3. Implement the step, and only that step.
-4. Run `zig fmt`, `zig build`, `zig build test`. Fix everything.
+4. Run `tools/trim_cache.sh` (and `tools/trim_cache.sh ../ousia` when you build there), then `zig fmt`, `zig build`, `zig build test`. Fix everything.
 5. Tick the step in `TODO.md` if it is fully done (see rule 2), then commit the finished work (see rule 1).
 6. Write a short final report:
    - what you changed (files)

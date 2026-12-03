@@ -69,6 +69,11 @@ doc/
 
 Exact names may change; the layering may not.
 
+## Building fast
+
+- `./run.sh watch` (`zig build -fincremental --watch`) keeps the compiler running and patches the binaries in place on every save: a Debug rebuild takes 0.1 to 0.6 s instead of about 3.5 s, and adds nothing to `.zig-cache`. Pass a step or flags after it (`./run.sh watch test`, `./run.sh watch --fork=../ousia`). Release builds go through LLVM and get no incremental speedup.
+- Every other build leaves a new copy of each binary it relinks in `.zig-cache` (about 125 MB per client), and Zig never removes old ones. `tools/trim_cache.sh` deletes the whole cache once it passes 10 GB (deleting only part of it breaks later builds); `run.sh` runs it first, and a full Debug rebuild then takes about 1.5 minutes.
+
 ## Working on Ousia
 
 - `zig build --fork=../ousia` builds Agon on a local checkout of Ousia, uncommitted changes included; it works with every step (`test`, `run`, `bench`) and leaves the pin as it is.

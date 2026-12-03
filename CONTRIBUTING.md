@@ -17,6 +17,10 @@ Tips for good results with weaker models:
 - If it reaches for an API it is unsure about, tell it to check `doc/` and the Zig std source.
 - Review the diff yourself. Agents commit only after you accept a step's report, and they never push.
 
+## Building
+
+`./run.sh watch` rebuilds on every save in well under a second; see "Building fast" in `doc/ARCHITECTURE.md`. `tools/trim_cache.sh` keeps `.zig-cache` from filling your disk.
+
 ## Pull request checklist
 
 - [ ] `zig fmt --check .` passes

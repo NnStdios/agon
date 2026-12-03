@@ -162,3 +162,7 @@ When unsure about any std function, grep the std source for its definition befor
 - `**` (array repetition) is gone; the compiler reads it as `*` and says "binary operator '*' has whitespace on one side". Use `@splat` with a result type: `const text: [56]u8 = @splat('m');`.
 - **Two modules with the same generated file clash in one compilation:** build steps with equal output share a cache path, so embedding one asset twice fails with "file exists in modules 'x' and 'x0'". Make the module once and import it from both layers.
 - `std.StaticBitSet` (an `Integer` bit set for small sizes) starts from `.empty`/`.full`; there is no `initEmpty` there.
+- **`-fincremental` only pays off with `--watch`:** a one-shot incremental build is slower than a normal one (about 26 s against 3.5 s here), while `zig build -fincremental --watch` patches the binary in place in well under a second and adds nothing to `.zig-cache`.
+- **An incremental link takes whole static libraries:** a C library that calls a symbol its Zig binding `export`s then fails with "undefined global symbol" in a binary that never uses the binding (zlua's `zlua_assert` in the server's tests). Reference the binding from a `comptime` block in the layer that links it.
+- **Two copies of one static library break incremental linking** with "multiple definitions" (zlib built at two optimize modes by FreeType and Steam Audio); the normal linker hides this by picking one.
+- **The self-hosted ELF linker ignores `compress_debug_sections`,** so it cannot shrink Debug binaries.
