@@ -992,7 +992,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: glass writes its front depth to a target of its own, so a bent ray whose hit on screen is covered by glass drawn earlier (in the screen copy but not in depth) counts as behind something in front, instead of showing that glass (`doc/MODELS.md` in Ousia, glass compared with Cycles).
   - Done when: a player off screen shows through a glass bent toward them; frame cost reported on the RTX 3060.
 
-- [ ] **12.6c Glass performance** `PLAN FIRST`
+- [x] **12.6c Glass performance** `PLAN FIRST`
   - Files (Ousia): `src/renderer/vulkan/`, `shaders/`, `doc/CVARS.md`.
   - Needs: 12.6.
   - Done so far: sync validation is opt-in (debug went from 46 ms to 3 ms a frame); glass bends less near the screen's edges instead of reading streaked probes; the blurred chain is two compute dispatches; groups peel only as many layers as their pieces stack on screen; pieces carry the most front faces a line crosses (`Mesh.indexedFrontLayers`, found at load), so the torus peels 4 instead of the most allowed. The test level's spawn view at 2531x1416 went from 1.92 to 1.80 ms of glass with 4 layers, and from 3.2 to 2.84 ms with 16; at 2560x1440 in headless gamescope, 16 layers went from 4.6 to 2.65 ms (4 layers: 2.4 ms), so a higher limit now costs only where layers really stack.
@@ -1008,6 +1008,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Needs: 12.6c.
   - Do: glass drops its costliest parts with distance, each at a distance of its own, defaults set where the difference cannot be seen: dispersion's spectrum samples first, then the march inside and the rough blur, then peeled layers down to one, and last tinting what is behind without a copy or a pause. Distances scale with zoom, so a scope keeps what it looks at sharp.
   - Do: each step fades over a range starting at its distance, full quality nearer, never popping. One cvar turns it all off; each distance and fade range is a cvar too.
+  - Do: each glass material can turn any of these steps off or set its own distances (from the model, like its other glass settings), so glass that is never reached up close can use the cheaper ways from the start.
   - Done when: walking away from glass shows no pop; frame cost with several panes far away reported against off.
 
 - [ ] **12.7 Live sun with shadows** `PLAN FIRST`
