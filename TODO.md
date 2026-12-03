@@ -995,10 +995,13 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
 - [ ] **12.6c Glass performance** `PLAN FIRST`
   - Files (Ousia): `src/renderer/vulkan/`, `shaders/`, `doc/CVARS.md`.
   - Needs: 12.6.
-  - Do: debug builds run the validation layer without sync validation unless a cvar or environment variable asks for it: the test level's four panes and torus take 45 ms a frame with it and 3 ms without, nearly all of it sync validation tracking the glass pass's copies, mip levels, and peel layers.
-  - Do: fewer commands and render pass breaks in the glass pass: one compute dispatch builds the blurred chain (single-pass downsampling, as AMD's SPD) in place of a blit and barrier per level; glass that cannot overlap itself (flat panes, convex shapes) is not peeled; groups that do not overlap on screen share one pause. Research the newest ways first.
+  - Done so far: sync validation is opt-in (debug went from 46 ms to 3 ms a frame); glass bends less near the screen's edges instead of reading streaked probes; the blurred chain is two compute dispatches; groups peel only as many layers as their pieces stack on screen. The test level's spawn view at 2531x1416 went from 1.92 to 1.80 ms of glass with 4 layers, and from 3.2 to 2.84 ms with 16.
+  - Where the rest goes, measured there: each peeled layer costs about 0.1 ms of fixed ordering (render pass breaks and barriers for its peel, copy, and back faces) whether it holds anything or not, so skipping empty layers on the GPU with conditional rendering made it slower (tried); the glass shader is 0.6 ms, its march behind the glass 0.27 ms of that, the march inside next to nothing; the leftover pass after the last layer 0.07 ms.
+  - Do: concave pieces (the torus) get a bound on the front faces a line of sight crosses, found when the mesh is loaded, so a group holding one stops peeling the full `render_transparent_layers_max` and running the leftover pass.
+  - Do: the march behind glass over a hierarchical (min and max) depth chain of the scene's depth, so it skips empty space in big steps; and one depth read a step, the scene's and the last layer's merged.
+  - Do: groups that do not overlap on screen share their layers' pauses and copies, keeping things wholly behind a group drawn before it.
   - Do: `render_glass_*` options measured again; the cheapest that still bends stays the default only if it looks right.
-  - Done when: the test level's glass costs well under its 2 ms on the RTX 3060 at 1280x720 in a release build, and a debug build runs it above 200 fps with validation on; costs before and after reported.
+  - Done when: the test level's glass costs well under 2 ms on the RTX 3060 at 2531x1416 in a release build, and a debug build runs it above 200 fps with validation on (it does: about 340); costs before and after reported.
 
 - [ ] **12.7 Live sun with shadows** `PLAN FIRST`
   - Files: `src/renderer/`, `tools/assetc/`, `doc/MAPS.md`.

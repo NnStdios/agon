@@ -124,6 +124,8 @@ Sections:
 - Real-time global illumination as a swappable lighting module beside the baked one, chosen for cost at 1000+ fps: DDGI (the probe grid updated live by ray tracing, so it reuses the baked grid's sampling path), radiance cascades (Split Radiance Cascades, 2026), and similar.
 - Planar reflections for flat mirrors and calm water, on GPUs without ray tracing: the camera mirrored in the plane draws only the moving things, laid over the probe where they are nearer than its static wall (the probe stores its distance). Exact and cheap for flat surfaces; waves and curved surfaces still need TODO 12.12's rays.
 - Screen-space reflections as a fallback for GPUs without ray tracing, never the main layer: they cannot show what is off screen.
+- Glass layers caught in one pass instead of peeled one at a time: a k-buffer (Salvi and Vaidyanathan, "Multi-Layer Alpha Blending", I3D 2014, with fragment shader interlock) or per-pixel lists (Yang et al., EGSR 2010) store each pixel's nearest few glass surfaces in one draw, and one pass bends light through them all. Removes the per-layer render pass breaks and copies TODO 12.6c measured at about 0.1 ms a layer, but glass behind glass then sees the copy of the scene, not the glass already drawn, so it needs its own way to show glass through glass.
+- A guard band for glass: the scene drawn a margin past the screen's edges, so glass near them can still bend toward what is just off screen instead of bending less there. Costs every frame's drawing that margin.
 - Decals
 - More tone mapping curves to choose from (ACES, AgX) beside the one of TODO 12.1b.
 - Vulkan backend refinements (async asset upload, bindless textures)
