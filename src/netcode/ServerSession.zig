@@ -55,6 +55,8 @@ interpolation: ?Interpolation = null,
 /// The server's movement rules, from the welcome and later messages; the
 /// client's own `sv_` cvars never apply to a server's game.
 movement: sim.MovementParams = .{},
+/// The server's sky, null until it is told.
+sky: ?sim.Sky = null,
 /// The server's weapons, as received.
 weapons: sim.WeaponSet = .{},
 /// The server's kinds of physics body, as received.
@@ -262,6 +264,7 @@ fn takeMessages(session: *ServerSession) std.mem.Allocator.Error!void {
         const message = server_message.decode(bytes) catch return session.dropServer();
         switch (message) {
             .movement => |params| session.movement = params,
+            .sky => |sky| session.sky = sky,
             .weapon => |weapon| {
                 session.weapons.definitions[weapon.index] = weapon.definition;
                 session.weapons.count = @max(session.weapons.count, weapon.index + 1);

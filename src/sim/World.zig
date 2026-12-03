@@ -9,6 +9,7 @@ const Event = @import("events.zig").Event;
 const EventRecord = @import("events.zig").Record;
 const CollisionWorld = @import("physics").CollisionWorld;
 const MovementParams = @import("MovementParams.zig");
+const Sky = @import("Sky.zig").Sky;
 const Map = @import("Map.zig");
 const Movers = @import("Movers.zig");
 const crouch = @import("movement/crouch.zig");
@@ -37,6 +38,8 @@ pub const Config = struct {
     max_players: u16 = 32,
     /// Movement rules for every player.
     movement: MovementParams = .{},
+    /// The sky at the start.
+    sky: Sky = .{},
     /// The map's movers, or null when it has none.
     movers: ?Movers.Source = null,
     /// Where players start and respawn; not empty, and must outlive the world.
@@ -65,6 +68,8 @@ tick_count: u32 = 0,
 tick_rate_hz: u32,
 /// Movement rules every player moves by; changes apply from the next tick.
 movement: MovementParams,
+/// The sky over the map; game modes change it, and the server sends it on.
+sky: Sky,
 /// Every weapon on this server; empty until a module brings a `weapons.zon`.
 weapons: WeaponSet = .{},
 /// Every kind of physics body on this server; empty until a module brings
@@ -116,6 +121,7 @@ fn initPlayers(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!W
         .ecs = .init(gpa),
         .tick_rate_hz = config.tick_rate_hz,
         .movement = config.movement,
+        .sky = config.sky,
         .spawns = config.spawns,
         .players = players,
     };

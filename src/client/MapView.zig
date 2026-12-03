@@ -1,9 +1,9 @@
 //! The loaded map as the renderer draws it: its render mesh, uploaded once,
 //! one world surface per map surface (per piece for transparent ones),
 //! culled by its bounds, its dynamic
-//! lights, and its light probes. Lightmaps and material textures load on a
-//! background thread; until one arrives, its surfaces show without it, or lit
-//! by the fixed light.
+//! lights, and its light probes. Lightmaps (with a live sky's images) and
+//! material textures load on a background thread; until one arrives, its
+//! surfaces show without it, or lit by the fixed light.
 
 const std = @import("std");
 const core = @import("core");
@@ -27,8 +27,8 @@ pub const MapView = @This();
 gpa: std.mem.Allocator,
 mesh: renderer.Mesh,
 surfaces: []World.Surface,
-/// Per surface, its lightmap's index in `lightmapPaths`' result, or null when it has none.
-surface_lightmaps: []?u32,
+/// Per surface, its lightmap's images' indices in `lightmapPaths`' result.
+surface_lightmaps: []LightmapPaths.Images,
 materials: MaterialTextures,
 /// The map's lights drawn live each frame.
 lights: []Light,
@@ -60,11 +60,11 @@ pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, 
     const built = try buildSurfaces(gpa, map, view.materials.materials, indices);
     defer gpa.free(built.from);
     errdefer gpa.free(built.surfaces);
-    const surface_lightmaps = try gpa.alloc(?u32, built.from.len);
+    const surface_lightmaps = try gpa.alloc(LightmapPaths.Images, built.from.len);
     errdefer gpa.free(surface_lightmaps);
     for (built.from, surface_lightmaps) |from, *lightmap| {
         const index = map.surfaces[from].lightmap;
-        lightmap.* = if (index == format.none) null else paths.lightmaps[index];
+        lightmap.* = if (index == format.none) .{} else paths.lightmaps[index];
     }
     view.mesh = try createMesh(gpa, gfx, map, indices);
     view.surfaces = built.surfaces;
@@ -86,8 +86,16 @@ pub fn deinit(view: *MapView, gfx: *renderer.Renderer) void {
 pub fn update(view: *MapView, gfx: *renderer.Renderer) void {
     if (!view.materials.update(gfx)) return;
     for (view.surfaces, view.surface_lightmaps) |*surface, wanted| {
-        if (wanted) |index| surface.lightmap = view.materials.leadingTexture(index);
+        if (wanted.light) |index| surface.lightmap = view.materials.leadingTexture(index);
+        surface.sky_lightmap = view.skyLightmap(wanted);
     }
+}
+
+/// The sky images of `wanted` once both have loaded.
+fn skyLightmap(view: *const MapView, wanted: LightmapPaths.Images) ?World.SkyLightmap {
+    const color = view.materials.leadingTexture(wanted.sky_color orelse return null) orelse return null;
+    const direction = view.materials.leadingTexture(wanted.sky_direction orelse return null) orelse return null;
+    return .{ .color = color, .direction = direction };
 }
 
 /// Whether every lightmap and texture has loaded, or failed to.
@@ -102,9 +110,9 @@ pub fn world(view: *const MapView) World {
 
 /// The baked light at `point` for a model there, or null when the map has
 /// no probes (draw it with the fixed light).
-pub fn ambientAt(view: *const MapView, point: core.math.Vec3) ?renderer.DrawList.AmbientCube {
+pub fn lightAt(view: *const MapView, point: core.math.Vec3) ?LightProbes.Light {
     const probes = if (view.probes) |*probes| probes else return null;
-    return probes.ambientAt(point);
+    return probes.lightAt(point);
 }
 
 /// Adds the map's dynamic lights to `list`.
@@ -145,8 +153,15 @@ const fade_distance_min = 1.0;
 const LightmapPaths = struct {
     /// Each allocated; free with `deinit`.
     paths: std.ArrayList([]const u8) = .empty,
-    /// Per lightmap, its index in `paths`, or null when it names none.
-    lightmaps: []?u32 = &.{},
+    /// Per lightmap, its images' indices in `paths`.
+    lightmaps: []Images = &.{},
+
+    /// A lightmap's images as indices in `paths`, each null when it names none.
+    const Images = struct {
+        light: ?u32 = null,
+        sky_color: ?u32 = null,
+        sky_direction: ?u32 = null,
+    };
 
     fn deinit(lightmap_paths: *LightmapPaths, gpa: std.mem.Allocator) void {
         for (lightmap_paths.paths.items) |path| gpa.free(path);
@@ -172,8 +187,12 @@ const LightmapPaths = struct {
 fn lightmapPaths(gpa: std.mem.Allocator, map: format.Map) error{OutOfMemory}!LightmapPaths {
     var result: LightmapPaths = .{};
     errdefer result.deinit(gpa);
-    result.lightmaps = try gpa.alloc(?u32, map.lightmaps.len);
-    for (map.lightmaps, result.lightmaps) |lightmap, *index| index.* = try result.indexOf(gpa, map.string(lightmap.texture));
+    result.lightmaps = try gpa.alloc(LightmapPaths.Images, map.lightmaps.len);
+    for (map.lightmaps, result.lightmaps) |lightmap, *images| images.* = .{
+        .light = try result.indexOf(gpa, map.string(lightmap.texture)),
+        .sky_color = try result.indexOf(gpa, map.string(lightmap.sky_color)),
+        .sky_direction = try result.indexOf(gpa, map.string(lightmap.sky_direction)),
+    };
     return result;
 }
 
@@ -277,15 +296,20 @@ test "dynamic map lights keep their cone, and get a fade distance when they have
 }
 
 test "surfaces share lightmap files, and an empty lightmap names none" {
-    const strings = "a/light.ktx2";
+    const strings = "a/light.ktx2a/sky_color.ktx2a/sky_direction.ktx2";
     const light: format.Str = .{ .offset = 0, .len = 12 };
+    const sky_color: format.Str = .{ .offset = 12, .len = 16 };
+    const sky_direction: format.Str = .{ .offset = 28, .len = 20 };
     const map: format.Map = .{
         .strings = strings,
-        .lightmaps = &.{ .{ .texture = light }, .{ .texture = .empty }, .{ .texture = light } },
+        .lightmaps = &.{ .{ .texture = light }, .{ .texture = .empty }, .{ .texture = light, .sky_color = sky_color, .sky_direction = sky_direction } },
     };
     var paths = try lightmapPaths(testing.allocator, map);
     defer paths.deinit(testing.allocator);
-    try testing.expectEqual(1, paths.paths.items.len);
+    try testing.expectEqual(3, paths.paths.items.len);
     try testing.expectEqualStrings("/maps/a/light.ktx2", paths.paths.items[0]);
-    try testing.expectEqualSlices(?u32, &.{ 0, null, 0 }, paths.lightmaps);
+    try testing.expectEqualStrings("/maps/a/sky_direction.ktx2", paths.paths.items[2]);
+    try testing.expectEqual(LightmapPaths.Images{ .light = 0 }, paths.lightmaps[0]);
+    try testing.expectEqual(LightmapPaths.Images{}, paths.lightmaps[1]);
+    try testing.expectEqual(LightmapPaths.Images{ .light = 0, .sky_color = 1, .sky_direction = 2 }, paths.lightmaps[2]);
 }

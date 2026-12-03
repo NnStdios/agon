@@ -35,7 +35,9 @@ const PauseMenu = @import("menu/PauseMenu.zig");
 const Settings = @import("menu/Settings.zig");
 const settings_tabs = @import("menu/settings_tabs.zig");
 const MapView = @import("MapView.zig");
+const LightProbes = @import("LightProbes.zig");
 const MapReflections = @import("MapReflections.zig");
+const MapSky = @import("MapSky.zig");
 const MapMovers = @import("MapMovers.zig");
 
 const App = app_layer.App;
@@ -147,6 +149,8 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer map_reflections.deinit(gfx);
+    var map_sky: MapSky = .init(gfx, map.data);
+    defer map_sky.deinit(gfx);
     map_reflections.registerCommands(&app.commands) catch |err| {
         core.log.err(.client, "command registration failed: {}", .{err});
         return 1;
@@ -298,6 +302,7 @@ pub fn main(init: std.process.Init) u8 {
         if (cvars.boolean("render_debug_light")) draw_list.addLight(debugLight(eye, camera.forward())) catch return outOfMemory();
         map_view.update(gfx);
         draw_list.world = map_view.world();
+        if (session.sky) |sky| map_sky.show(gfx, &map_reflections, sky);
         const reflection_settings: MapReflections.Settings = .{
             .enabled = cvars.boolean("render_reflection_probes"),
             .bounces = @intCast(cvars.integer("render_reflection_probe_bounces")),
@@ -336,7 +341,7 @@ pub fn main(init: std.process.Init) u8 {
         view_models.draw(draw_list, &session.weapons, own_player, .{
             .eye = eye,
             .forward = kicked_camera.forward(),
-            .ambient = map_view.ambientAt(eye),
+            .light = map_view.lightAt(eye),
             .tick_seconds = 1 / @as(f32, @floatFromInt(link.tickRate())),
             .alpha = step.alpha,
         }) catch return outOfMemory();
@@ -416,8 +421,8 @@ fn debugLight(eye: core.math.Vec3, forward: core.math.Vec3) renderer.DrawList.Li
 const debug_light_distance = 0.5;
 
 /// The map's baked light for a model standing at `position`.
-fn modelLight(map_view: *const MapView, position: core.math.Vec3) ?renderer.DrawList.AmbientCube {
-    return map_view.ambientAt(position.add(.{ .x = 0, .y = model_light_height, .z = 0 }));
+fn modelLight(map_view: *const MapView, position: core.math.Vec3) ?LightProbes.Light {
+    return map_view.lightAt(position.add(.{ .x = 0, .y = model_light_height, .z = 0 }));
 }
 
 /// How much of the run shows after `seconds`: a stretch of idle, a ramp, a
@@ -439,7 +444,7 @@ fn drawOtherPlayers(list: *renderer.DrawList, session: *const netcode.ServerSess
         if (id == own) continue;
         const state = (interpolation.sample(entry.entity) orelse continue).player_state orelse continue;
         if (state.dead) continue;
-        try list.drawMesh(.{ .mesh = mesh, .transform = player_model.transform(&session.movement, state), .ambient = modelLight(map_view, state.position) });
+        try list.drawMesh(LightProbes.Light.onto(modelLight(map_view, state.position), .{ .mesh = mesh, .transform = player_model.transform(&session.movement, state) }));
     }
 }
 
@@ -452,7 +457,7 @@ fn drawMovers(list: *renderer.DrawList, session: *const netcode.ServerSession, m
         if (state.broken) continue;
         const pose = sim.Movers.blend(movers.pose(i, tick -% 1), movers.pose(i, tick), alpha);
         const drawn = mesh orelse continue;
-        try list.drawMesh(.{ .mesh = drawn, .transform = MapMovers.transform(pose), .ambient = modelLight(map_view, pose.position), .parts = parts });
+        try list.drawMesh(LightProbes.Light.onto(modelLight(map_view, pose.position), .{ .mesh = drawn, .transform = MapMovers.transform(pose), .parts = parts }));
     }
 }
 
@@ -583,6 +588,7 @@ test {
     _ = settings_tabs;
     _ = @import("menu/cvar_row.zig");
     _ = MapView;
+    _ = MapSky;
     _ = @import("LightProbes.zig");
     _ = @import("MaterialTextures.zig");
     _ = @import("part_pieces.zig");

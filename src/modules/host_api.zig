@@ -153,6 +153,8 @@ pub const Error = error{
     /// A HUD function was called outside a `frame` handler.
     NotInFrame,
     UnknownAnchor,
+    /// A sky value that is negative, not a finite number, or past its limit.
+    InvalidSky,
 };
 
 /// A readable description of `err` for the script error a runtime raises.
@@ -178,6 +180,7 @@ pub fn errorMessage(err: Error) []const u8 {
         error.EventOnOtherSide => "that event only happens on the other side (server or client)",
         error.NotInFrame => "HUD functions only work inside a frame handler",
         error.UnknownAnchor => "an anchor is left, center, or right, then _top, _center, or _bottom",
+        error.InvalidSky => "a sky value must be a finite number from 0 to its limit, and the sun direction not zero",
     };
 }
 
@@ -412,6 +415,30 @@ pub const functions = [_]Function{
         .params = &.{ .{ .name = "kind", .type = .string }, .{ .name = "position", .type = .vec3 }, .{ .name = "velocity", .type = .vec3 } },
         .result = .entity,
         .impl = bodySpawn,
+    },
+    .{
+        .name = "sky_set_sun",
+        .doc = "Sets the sun: the direction toward it, its colour (x, y, z as linear r, g, b), and its strength in W/m^2.",
+        .sides = .server,
+        .params = &.{ .{ .name = "direction", .type = .vec3 }, .{ .name = "color", .type = .vec3 }, .{ .name = "strength", .type = .number } },
+        .result = null,
+        .impl = skySetSun,
+    },
+    .{
+        .name = "sky_set_air",
+        .doc = "Sets how the air colours the sky (x, y, z multiply its red, green, blue scattering; 1 is Earth) and its haze (1 is a clear day).",
+        .sides = .server,
+        .params = &.{ .{ .name = "color", .type = .vec3 }, .{ .name = "haze", .type = .number } },
+        .result = null,
+        .impl = skySetAir,
+    },
+    .{
+        .name = "sky_set_ground",
+        .doc = "Sets the colour of the ground below the horizon (x, y, z as linear r, g, b, 0 to 1).",
+        .sides = .server,
+        .params = &.{.{ .name = "color", .type = .vec3 }},
+        .result = null,
+        .impl = skySetGround,
     },
     .{
         .name = "event_subscribe",
@@ -740,6 +767,41 @@ fn bodySpawn(host: *Host, caller: Caller, args: []const Value) Error!?Value {
 }
 
 /// `vector`, refused when the physics or the wire could not hold it.
+fn skySetSun(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    var sky = host.world().sky;
+    sky.sun_direction = args[0].vec3;
+    sky.sun_color = rgb(args[1].vec3);
+    sky.sun_strength = @floatCast(args[2].number);
+    return setSky(host, sky);
+}
+
+fn skySetAir(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    var sky = host.world().sky;
+    sky.air_color = rgb(args[0].vec3);
+    sky.haze = @floatCast(args[1].number);
+    return setSky(host, sky);
+}
+
+fn skySetGround(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    var sky = host.world().sky;
+    sky.ground_color = rgb(args[0].vec3);
+    return setSky(host, sky);
+}
+
+fn rgb(vector: Vec3) [3]f32 {
+    return .{ vector.x, vector.y, vector.z };
+}
+
+/// Makes `sky` the world's when it is valid; the server sends it on after the tick.
+fn setSky(host: *Host, sky: sim.Sky) Error!?Value {
+    sky.validate() catch return error.InvalidSky;
+    host.world().sky = sky;
+    return null;
+}
+
 fn finite(vector: Vec3) Error!Vec3 {
     if (!std.math.isFinite(vector.x) or !std.math.isFinite(vector.y) or !std.math.isFinite(vector.z)) return error.NotFinite;
     return vector;

@@ -26,12 +26,14 @@ pub fn init(gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: format.Map, ma
     const placements = try gpa.alloc(ReflectionProbes.Placement, map.reflection_probes.len);
     errdefer gpa.free(placements);
     for (placements, map.reflection_probes) |*placement, probe| {
+        const light = map_view.lightAt(probe.position);
         placement.* = .{
             .position = probe.position,
             .box_min = probe.box_min,
             .box_max = probe.box_max,
             .blend_distance = probe.blend_distance,
-            .ambient = map_view.ambientAt(probe.position) orelse @splat(@splat(1)),
+            .ambient = if (light) |l| l.ambient else @splat(@splat(1)),
+            .sky = if (light) |l| l.sky else @splat(.{}),
         };
     }
     return .{ .probes = try .init(gpa, gfx, size), .placements = placements };
@@ -64,6 +66,13 @@ pub fn frame(reflections: *MapReflections, gfx: *renderer.Renderer, map_view: *c
     }
     if (reflections.probes.isCapturing()) try reflections.probes.captureNext(pass_frame, gfx, list);
     list.reflection_probes = reflections.probes.drawn();
+}
+
+/// Captures every probe again under the sky as it is now, still showing
+/// the last captures meanwhile, as when the sky changed. Cheap to call
+/// every frame while the sky moves: it is one capture after another.
+pub fn relight(reflections: *MapReflections) void {
+    if (reflections.started) reflections.probes.relight();
 }
 
 /// Adds `capture_reflection_probes`, which captures every probe again, as

@@ -6,6 +6,7 @@ const core = @import("core");
 const sim = @import("sim");
 const renderer = @import("renderer");
 const AnimatedModel = @import("AnimatedModel.zig");
+const LightProbes = @import("LightProbes.zig");
 const view_model = @import("view_model.zig");
 const Vec3 = core.math.Vec3;
 
@@ -62,7 +63,7 @@ pub const View = struct {
     /// Unit length; where the view faces, recoil included.
     forward: Vec3,
     /// The light at the eye.
-    ambient: ?renderer.DrawList.AmbientCube,
+    light: ?LightProbes.Light,
     /// The server's tick length, s.
     tick_seconds: f32,
     /// How far the frame is from the previous tick to the latest, 0..1.
@@ -80,5 +81,5 @@ pub fn draw(models: *ViewModels, list: *renderer.DrawList, weapons: *const sim.W
     if (index >= models.weapons_seen) return;
     const model = if (models.models[index]) |*model| model else return;
     const pose = view_model.pose(state.weapon, definition.stats, view.tick_seconds, view.alpha);
-    try model.draw(list, view_model.transform(view.eye, view.forward, pose), view.ambient, .held);
+    try model.draw(list, view_model.transform(view.eye, view.forward, pose), view.light, .held);
 }

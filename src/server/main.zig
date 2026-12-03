@@ -136,6 +136,7 @@ fn run(
         .players_max = @intCast(cvars.get("sv_players_max").?.value.integer),
         .map_name = map_name,
         .spawns = map.spawns,
+        .sky = .fromMap(map.data),
         .movement = try sim.MovementParams.fromCvars(cvars),
         .listener = try net.net_cvars.listenerParams(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),

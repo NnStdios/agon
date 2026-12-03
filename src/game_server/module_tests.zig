@@ -223,6 +223,51 @@ test "a module reacts to a player joining by spawning an entity the client recei
     try testing.expectEqual(1, scripts.host.usage("marker").?.entities);
 }
 
+const dusk_manifest =
+    \\.{ .manifest_version = 1, .id = "dusk", .version = "1.0.0", .engine_api_version = 1, .entry = "main.lua" }
+;
+
+/// Turns the sky to an orange dusk half a second in; a bad haze after it changes nothing.
+const dusk_script =
+    \\agon.timer_start(0.5, function()
+    \\  agon.sky_set_sun({ x = 0, y = 0.1, z = 1 }, { x = 1, y = 0.5, z = 0.2 }, 2)
+    \\  agon.sky_set_air({ x = 1, y = 0.8, z = 0.6 }, 3)
+    \\  pcall(agon.sky_set_air, { x = 1, y = 1, z = 1 }, -1)
+    \\end)
+;
+
+test "a module changes the sky and every client is told, before and after joining" {
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "modules/dusk");
+    try tmp.dir.writeFile(io, .{ .sub_path = "modules/dusk/module.zon", .data = dusk_manifest });
+    try tmp.dir.writeFile(io, .{ .sub_path = "modules/dusk/main.lua", .data = dusk_script });
+
+    var cvars = core.CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try modules.ServerScripts.registerCvars(&cvars);
+    try cvars.setFromString("sv_modules", "dusk");
+
+    var game: TestGame = undefined;
+    try game.init(128, 1, .{});
+    defer game.deinit();
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var scripts: modules.ServerScripts = undefined;
+    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars);
+    defer scripts.deinit();
+    try game.server.useScripts(&scripts);
+
+    try game.runTicks(32);
+    try testing.expectEqual(sim.Sky{}, game.clients[0].session.sky.?);
+    try game.runTicks(128);
+    const sky = game.clients[0].session.sky.?;
+    try testing.expectEqual(2, sky.sun_strength);
+    try testing.expectEqual(0.8, sky.air_color[1]);
+    try testing.expectEqual(3, sky.haze);
+    try testing.expectEqual(game.server.world.sky, sky);
+}
+
 /// A game running the real `modules/health` beside a test module `combat`
 /// with `combat_weapons` and the given script.
 const HealthGame = struct {

@@ -7,6 +7,9 @@ pub const Entity = @import("ecs").Entity;
 /// The simulation state, advanced one fixed tick at a time.
 pub const World = @import("World.zig").World;
 
+/// The sky over the map, as the server sets it and clients draw it.
+pub const Sky = @import("Sky.zig").Sky;
+
 /// One player's input for one tick, with its wire form.
 pub const InputCommand = @import("InputCommand.zig").InputCommand;
 
@@ -75,6 +78,7 @@ pub const TestLevel = @import("TestLevel.zig");
 
 test {
     _ = @import("World.zig");
+    _ = @import("Sky.zig");
     _ = @import("TestLevel.zig");
     _ = @import("Map.zig");
     _ = @import("Movers.zig");

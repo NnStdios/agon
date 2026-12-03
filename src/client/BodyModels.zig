@@ -65,7 +65,7 @@ pub fn draw(models: *BodyModels, list: *renderer.DrawList, interpolation: *const
         const body = (interpolation.sample(entry.entity) orelse continue).body orelse continue;
         if (body.kind >= models.kinds_seen) continue;
         const model = if (models.models[body.kind]) |*model| model else continue;
-        try model.draw(list, transform(body), map_view.ambientAt(body.position), .scene);
+        try model.draw(list, transform(body), map_view.lightAt(body.position), .scene);
     }
 }
 

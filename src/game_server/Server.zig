@@ -52,6 +52,8 @@ welcome_buffer: *[netcode.Welcome.size_max]u8,
 /// The module scripts run after each world tick, given the tick's events;
 /// borrowed, and pointing at `world`. Null runs no scripts; set by `useScripts`.
 scripts: ?*modules.Host = null,
+/// The sky clients were last sent; a change of `world.sky` is sent on.
+sent_sky: sim.Sky = .{},
 /// The modules every `netcode.Welcome` requires, in load order; owned,
 /// ids included.
 required_modules: []netcode.Welcome.Module = &.{},
@@ -65,6 +67,8 @@ pub const Config = struct {
     /// Where players start and respawn; not empty, and must outlive the server.
     spawns: []const sim.Map.Spawn = &sim.Map.origin_spawn,
     movement: sim.MovementParams = .{},
+    /// The sky at the start; see `sim.Sky.fromMap`.
+    sky: sim.Sky = .{},
     listener: net.Listener.Params = .{},
     connection: net.Connection.Params = .{},
     interpolation: netcode.Interpolation.Bounds = .{},
@@ -112,7 +116,7 @@ pub fn init(
     const map_name = try gpa.dupe(u8, config.map_name);
     errdefer gpa.free(map_name);
 
-    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .movers = config.movers, .spawns = config.spawns, .body_collision = collision };
+    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .sky = config.sky, .movers = config.movers, .spawns = config.spawns, .body_collision = collision };
     var world: sim.World = try .init(gpa, world_config);
     errdefer world.deinit();
     std.debug.assert(config.lag_compensation_max_milliseconds <= sim.HitboxHistory.rewind_max_milliseconds_limit);
@@ -142,6 +146,7 @@ pub fn init(
         .map_name = map_name,
         .interpolation = config.interpolation,
         .welcome_buffer = welcome_buffer,
+        .sent_sky = config.sky,
     };
 }
 
@@ -211,6 +216,7 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
     server.world.tick(server.inputs, server.collision);
     server.resolveShots();
     if (server.scripts) |host| host.tick();
+    try server.sendSkyIfChanged();
     server.world.clearEvents();
     try server.snapshot.capture(server.gpa, &server.world);
     server.hitboxes.record(&server.world);
@@ -283,6 +289,25 @@ fn sendBodyKinds(server: *Server, client: *Client) error{OutOfMemory}!void {
             error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
         };
     }
+}
+
+/// Sends the world's sky to every client when scripts changed it.
+fn sendSkyIfChanged(server: *Server) error{OutOfMemory}!void {
+    if (std.meta.eql(server.world.sky, server.sent_sky)) return;
+    server.sent_sky = server.world.sky;
+    for (server.clients) |*slot| {
+        const client = &(slot.* orelse continue);
+        try server.sendSky(client);
+    }
+}
+
+fn sendSky(server: *Server, client: *Client) error{OutOfMemory}!void {
+    var buffer: [netcode.server_message.size_max]u8 = undefined;
+    const message = netcode.server_message.encode(.{ .sky = server.world.sky }, &buffer);
+    client.connection().enqueue(message) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
+    };
 }
 
 /// Runs the world under `movement` from the next tick, and sends it to
@@ -375,6 +400,7 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
     server.clients[id] = .{ .server_connection = server_connection, .deltas = deltas, .inputs = inputs };
     try server.sendWeapons(&server.clients[id].?);
     try server.sendBodyKinds(&server.clients[id].?);
+    try server.sendSky(&server.clients[id].?);
     log.info(.server, "player {d} connected from {f}", .{ id, accepted.address });
     try receiveFrom(&server.clients[id].?, id, now, first_datagram);
 }

@@ -9,6 +9,7 @@ pub const Kind = enum(u8) {
     movement = 1,
     weapon = 2,
     body = 3,
+    sky = 4,
     _,
 };
 
@@ -20,6 +21,8 @@ pub const Message = union(enum) {
 
     /// One of the server's kinds of physics body, sent to each client as it joins.
     body: Body,
+    /// The sky, sent to each client as it joins and to all when it changes.
+    sky: sim.Sky,
 
     pub const Weapon = struct { index: u8, definition: sim.WeaponDefinition };
     pub const Body = struct { index: u8, definition: sim.BodyDefinition };
@@ -27,9 +30,10 @@ pub const Message = union(enum) {
 
 const weapon_size = 1 + @sizeOf(sim.WeaponDefinition);
 const body_size = 1 + @sizeOf(sim.BodyDefinition);
+const sky_size = @sizeOf(sim.Sky);
 
 /// Largest encoded message, bytes.
-pub const size_max = 1 + @max(movement_wire.size, weapon_size, body_size);
+pub const size_max = 1 + @max(movement_wire.size, weapon_size, body_size, sky_size);
 
 pub const DecodeError = error{
     /// An unknown kind, a wrong length, or a value `movement_wire` refuses; drop the server.
@@ -56,6 +60,11 @@ pub fn encode(message: Message, out: *[size_max]u8) []u8 {
             @memcpy(out[2..][0..@sizeOf(sim.BodyDefinition)], std.mem.asBytes(&body.definition));
             return out[0 .. 1 + body_size];
         },
+        .sky => |sky| {
+            out[0] = @backingInt(Kind.sky);
+            @memcpy(out[1..][0..sky_size], std.mem.asBytes(&sky));
+            return out[0 .. 1 + sky_size];
+        },
     }
 }
 
@@ -78,6 +87,12 @@ pub fn decode(bytes: []const u8) DecodeError!Message {
             const definition = std.mem.bytesToValue(sim.BodyDefinition, bytes[2..]);
             definition.validate() catch return error.Malformed;
             return .{ .body = .{ .index = bytes[1], .definition = definition } };
+        },
+        .sky => {
+            if (bytes.len != 1 + sky_size) return error.Malformed;
+            const sky = std.mem.bytesToValue(sim.Sky, bytes[1..]);
+            sky.validate() catch return error.Malformed;
+            return .{ .sky = sky };
         },
         _ => return error.Malformed,
     }
@@ -113,4 +128,11 @@ test "a body message survives encoding and decoding, and a bad kind is refused" 
     bad.stats.radius_metres = -1;
     try testing.expectError(error.Malformed, decode(encode(.{ .body = .{ .index = 5, .definition = bad } }, &buffer)));
     try testing.expectError(error.Malformed, decode(encode(.{ .body = .{ .index = sim.BodySet.count_max, .definition = definition } }, &buffer)));
+}
+
+test "a sky message survives encoding and decoding, and a bad sky is refused" {
+    var buffer: [size_max]u8 = undefined;
+    const sky: sim.Sky = .{ .sun_strength = 1.5, .air_color = .{ 1, 0.5, 0.25 }, .haze = 3 };
+    try testing.expectEqual(sky, (try decode(encode(.{ .sky = sky }, &buffer))).sky);
+    try testing.expectError(error.Malformed, decode(encode(.{ .sky = .{ .haze = -1 } }, &buffer)));
 }
