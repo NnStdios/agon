@@ -132,6 +132,8 @@ Sections:
 - Surface shaders that move vertices (flags, grass, water), after TODO 12.3b's nodes.
 - Blending tiling materials by painted vertex colours (moss on brick), so a big surface needs no unique texture.
 - Runtime virtual textures (as Unreal's): the GPU blends layered materials (vertex-colour mixes, decals) into a cached texture once, so later frames read one texture instead of blending again. Only after those blends exist, and only if measured to cost something.
+- The base (diffuse, specular, metal) brought closer to Adobe's OpenPBR reference, which Ousia's `tools/openpbr_check` now measures: near-mirror dielectrics at grazing angles reflect up to a fifth less, and metals of middling roughness lit and seen at grazing angles up to half less, likely the reference's lobe for light between microfacets; it also applies specular weight to the IOR rather than to the reflection.
+- OpenPBR 1.2's coat darkening, which counts light the coat's colour absorbs, once the spec and its reference have it.
 - More material sources beside TODO 12.2's: USD scenes, and a glTF extension for OpenPBR if Khronos makes one (`EXT_texture_procedurals_mx_1_39`, MaterialX procedural textures in glTF, is in progress).
 - Geometry Nodes, first as plain geometry applied at export; evaluating them in the game is a much bigger job.
 - Snow that piles up and keeps footprints, after TODO 13.3.
