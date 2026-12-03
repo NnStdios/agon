@@ -290,6 +290,7 @@ fn convert(set: packed_format.Set, material: packed_format.Material) Material {
         .alpha_cutoff = if (material.alpha_mode == .mask) material.alpha_cutoff else 0,
         .blend = material.alpha_mode == .blend,
         .transmission = if (packedSection(set, material, .transmission)) |transmission| convertTransmission(transmission) else null,
+        .glass_detail = if (packedSection(set, material, .transmission)) |transmission| .fromPacked(transmission.glass_detail) else .{},
         .coat = if (packedSection(set, material, .coat)) |coat| convertCoat(coat) else null,
         .fuzz = if (packedSection(set, material, .fuzz)) |fuzz| convertFuzz(fuzz) else null,
         .thin_film = if (packedSection(set, material, .thin_film)) |film| convertThinFilm(film) else null,
