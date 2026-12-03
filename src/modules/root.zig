@@ -1,6 +1,12 @@
 //! Modules: game content loaded at runtime, their manifests, the loader,
 //! and the script runtimes. Shared by the client and the dedicated server.
 
+// liblua calls zlua_assert, which zlua exports from Zig; an incremental link takes all
+// of liblua even where no Lua runs, so the export must always be compiled.
+comptime {
+    _ = @import("zlua");
+}
+
 /// A module's parsed and validated `module.zon`.
 pub const Manifest = @import("Manifest.zig");
 
