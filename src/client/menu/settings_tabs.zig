@@ -44,6 +44,8 @@ pub const Item = union(enum) {
     size: SizePresets,
     /// A toggle that flips the sign of `mouse_pitch_degrees_per_count`.
     invert_pitch,
+    /// A drop-down of the skies there are, setting `sv_sky_image`.
+    sky_image,
 };
 
 fn preset(comptime width: u32, comptime height: u32, comptime aspect: []const u8) Preset {
@@ -189,19 +191,28 @@ const network = [_]Item{
 
 const sky = [_]Item{
     .{ .cvar = "sv_sky_override" },
+    .{ .heading = "Image" },
+    .sky_image,
+    .{ .cvar = "sv_sky_image_yaw_degrees" },
+    .{ .cvar = "sv_sky_image_pitch_degrees" },
+    .{ .cvar = "sv_sky_image_roll_degrees" },
+    .{ .cvar = "sv_sky_image_brightness" },
+    .{ .cvar = "sv_sky_image_mipmaps" },
+    .{ .cvar = "sv_sky_image_remove_sun" },
     .{ .heading = "Sun" },
+    .{ .cvar = "sv_sky_sun" },
+    .{ .cvar = "sv_sky_sun_follow_image" },
     .{ .cvar = "sv_sky_sun_elevation_degrees" },
     .{ .cvar = "sv_sky_sun_azimuth_degrees" },
     .{ .cvar = "sv_sky_sun_strength" },
     .{ .cvar = "sv_sky_sun_color_red" },
     .{ .cvar = "sv_sky_sun_color_green" },
     .{ .cvar = "sv_sky_sun_color_blue" },
-    .{ .heading = "Air" },
+    .{ .heading = "Atmosphere (when there is no image)" },
     .{ .cvar = "sv_sky_air_color_red" },
     .{ .cvar = "sv_sky_air_color_green" },
     .{ .cvar = "sv_sky_air_color_blue" },
     .{ .cvar = "sv_sky_haze" },
-    .{ .heading = "Ground" },
     .{ .cvar = "sv_sky_ground_color_red" },
     .{ .cvar = "sv_sky_ground_color_green" },
     .{ .cvar = "sv_sky_ground_color_blue" },
@@ -258,6 +269,7 @@ pub fn itemCovers(item: Item, name: []const u8) bool {
         .cvar => |cvar| std.mem.eql(u8, cvar, name),
         .size => |presets| std.mem.eql(u8, presets.width_cvar, name) or std.mem.eql(u8, presets.height_cvar, name),
         .invert_pitch => std.mem.eql(u8, name, "mouse_pitch_degrees_per_count"),
+        .sky_image => std.mem.eql(u8, name, "sv_sky_image"),
     };
 }
 

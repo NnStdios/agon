@@ -236,6 +236,61 @@ const dusk_script =
     \\end)
 ;
 
+const layers_manifest =
+    \\.{ .manifest_version = 1, .id = "layers", .version = "1.0.0", .engine_api_version = 1, .entry = "main.lua" }
+;
+
+/// Builds a night sky of an image behind the atmosphere and two suns;
+/// a ninth layer, a bad image name, and a second atmosphere change nothing.
+const layers_script =
+    \\agon.sky_clear()
+    \\local image = agon.sky_add_image("night_4k", { x = 90, y = 0, z = 10 }, { x = 1, y = 1, z = 1 }, 1)
+    \\agon.sky_add_atmosphere({ x = 1, y = 1, z = 1 }, 1, { x = 0.3, y = 0.3, z = 0.3 })
+    \\local moon = agon.sky_add_sun({ x = 0, y = 1, z = 0 }, { x = 1, y = 1, z = 1 }, 0.1)
+    \\agon.sky_add_sun({ x = 1, y = 0.2, z = 0 }, { x = 1, y = 0.5, z = 0.2 }, 2)
+    \\agon.sky_set_sun_follow_image(moon, true)
+    \\agon.sky_set_image_remove_sun(image, true)
+    \\assert(not pcall(agon.sky_set_image_remove_sun, moon, true))
+    \\assert(not pcall(agon.sky_add_image, "../config", { x = 0, y = 0, z = 0 }, { x = 1, y = 1, z = 1 }, 1))
+    \\assert(not pcall(agon.sky_add_atmosphere, { x = 1, y = 1, z = 1 }, 1, { x = 0.3, y = 0.3, z = 0.3 }))
+    \\for _ = 1, 4 do agon.sky_add_sun({ x = 0, y = 1, z = 0 }, { x = 1, y = 1, z = 1 }, 1) end
+    \\assert(not pcall(agon.sky_add_sun, { x = 0, y = 1, z = 0 }, { x = 1, y = 1, z = 1 }, 1))
+;
+
+test "a module builds a sky of layers in its own order" {
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "modules/layers");
+    try tmp.dir.writeFile(io, .{ .sub_path = "modules/layers/module.zon", .data = layers_manifest });
+    try tmp.dir.writeFile(io, .{ .sub_path = "modules/layers/main.lua", .data = layers_script });
+
+    var cvars = core.CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try modules.ServerScripts.registerCvars(&cvars);
+    try cvars.setFromString("sv_modules", "layers");
+
+    var game: TestGame = undefined;
+    try game.init(128, 1, .{});
+    defer game.deinit();
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var scripts: modules.ServerScripts = undefined;
+    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars);
+    defer scripts.deinit();
+    try game.server.useScripts(&scripts);
+
+    try game.runTicks(32);
+    const sky = game.clients[0].session.sky.?;
+    try testing.expectEqual(sim.Sky.layers_max, sky.layer_count);
+    try testing.expectEqual(sim.Sky.Kind.image, sky.layers[0].kind);
+    try testing.expectEqualStrings("night_4k", sky.layers[0].image.imageName());
+    try testing.expectEqual(90, sky.layers[0].image.yaw_degrees);
+    try testing.expectEqual(1, sky.layers[0].image.remove_sun);
+    try testing.expectEqual(sim.Sky.Kind.atmosphere, sky.layers[1].kind);
+    try testing.expectEqual(1, sky.layers[2].sun.follow_image);
+    try testing.expectEqual(0, sky.layers[3].sun.follow_image);
+}
+
 test "a module changes the sky and every client is told, before and after joining" {
     var tmp = testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
@@ -262,9 +317,9 @@ test "a module changes the sky and every client is told, before and after joinin
     try testing.expectEqual(sim.Sky{}, game.clients[0].session.sky.?);
     try game.runTicks(128);
     const sky = game.clients[0].session.sky.?;
-    try testing.expectEqual(2, sky.sun_strength);
-    try testing.expectEqual(0.8, sky.air_color[1]);
-    try testing.expectEqual(3, sky.haze);
+    try testing.expectEqual(2, sky.layers[1].sun.strength);
+    try testing.expectEqual(0.8, sky.layers[0].atmosphere.air_color[1]);
+    try testing.expectEqual(3, sky.layers[0].atmosphere.haze);
     try testing.expectEqual(game.server.world.sky, sky);
 }
 
@@ -462,13 +517,13 @@ test "the sky cvars replace the map's sky until a game mode changes it, and off 
     try game.init(128, 1, .{});
     defer game.deinit();
     const map_sky = game.server.world.sky;
-    const red: sim.Sky = .{ .air_color = .{ 4, 1, 1 } };
+    const red: sim.Sky = .of(&.{ .ofAtmosphere(.{ .air_color = .{ 4, 1, 1 } }), .ofSun(.{}) });
 
     game.server.setCvarSky(red);
     try game.runTicks(32);
     try testing.expectEqual(red, game.clients[0].session.sky.?);
 
-    const dusk: sim.Sky = .{ .sun_strength = 1 };
+    const dusk: sim.Sky = .of(&.{ .ofAtmosphere(.{}), .ofSun(.{ .strength = 1 }) });
     game.server.world.sky = dusk;
     game.server.setCvarSky(red);
     try game.runTicks(8);

@@ -1,64 +1,194 @@
 //! The sky over the loaded map as the renderer draws it: the server's
-//! `sim.Sky` on the engine's Earth atmosphere, handed to the renderer when it
-//! changes, with the map's reflections captured again under it.
+//! `sim.Sky` layers on the engine's Earth atmosphere, with its images
+//! loaded (`SkyImages`), handed to the renderer when it changes, with the
+//! map's reflections captured again under it.
 
 const std = @import("std");
 const core = @import("core");
 const renderer = @import("renderer");
 const sim = @import("sim");
 const MapReflections = @import("MapReflections.zig");
+const SkyImages = @import("SkyImages.zig");
 
-/// Main thread only.
+/// Owns the images; free with `deinit`. Main thread only; must not move
+/// while an image loads.
 pub const MapSky = @This();
 
 /// Whether the map has a sky at all; without one nothing is drawn behind it.
 has_sky: bool,
+images: SkyImages,
 /// The sky last handed to the renderer.
-shown: ?sim.Sky = null,
+shown: ?renderer.Sky = null,
 
-/// The sky of `map`, shown at once as the map was lit until the server says otherwise.
-pub fn init(gfx: *renderer.Renderer, map: core.map_format.Map) MapSky {
-    var sky: MapSky = .{ .has_sky = map.skies.len > 0 };
+/// The sky of `map`, shown at once as the map was lit until the server
+/// says otherwise. `gpa` must be thread-safe and `vfs` readable from
+/// worker threads.
+pub fn init(gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, gfx: *renderer.Renderer, map: core.map_format.Map) MapSky {
+    var sky: MapSky = .{ .has_sky = map.skies.len > 0, .images = .init(gpa, io, vfs) };
     sky.show(gfx, null, .fromMap(map));
     return sky;
 }
 
-/// Draws no sky from the next frame.
+/// Draws no sky from the next frame, and frees the images.
 pub fn deinit(sky: *MapSky, gfx: *renderer.Renderer) void {
-    _ = sky;
     gfx.setSky(null);
+    sky.images.deinit(gfx);
 }
 
 /// Shows `wanted` when it differs from what is shown, and has `reflections`
-/// capture it. Call once a frame.
+/// capture it. While an image it names is loading, the sky shown before
+/// stays. Call once a frame.
 pub fn show(sky: *MapSky, gfx: *renderer.Renderer, reflections: ?*MapReflections, wanted: sim.Sky) void {
     if (!sky.has_sky) return gfx.setSky(null);
+    _ = sky.images.poll(gfx);
+    const drawn = rendererSky(wanted, &sky.images) orelse return;
     if (sky.shown) |shown| {
-        if (std.meta.eql(shown, wanted)) return;
+        if (std.meta.eql(shown, drawn)) return;
     }
-    sky.shown = wanted;
-    gfx.setSky(rendererSky(wanted));
+    sky.shown = drawn;
+    gfx.setSky(drawn);
     if (reflections) |r| r.relight();
+    var keys: [sim.Sky.layers_max]SkyImages.Key = undefined;
+    var count: usize = 0;
+    for (wanted.active()) |layer| {
+        if (layer.kind != .image) continue;
+        keys[count] = .of(layer.image);
+        count += 1;
+    }
+    sky.images.keepOnly(gfx, keys[0..count]);
 }
 
-/// `sky` on the engine's default atmosphere.
-pub fn rendererSky(sky: sim.Sky) renderer.Sky {
-    var drawn: renderer.Sky = .{};
-    drawn.sun_direction = sky.sun_direction.normalized();
-    for (&drawn.sun_illuminance, sky.sun_color) |*out, c| out.* = c * sky.sun_strength;
-    for (&drawn.rayleigh_scattering, sky.air_color) |*out, c| out.* *= c;
-    drawn.mie_scattering *= sky.haze;
-    drawn.mie_absorption *= sky.haze;
-    drawn.ground_albedo = sky.ground_color;
+/// `sky` as the renderer draws it, its images from `images` (a
+/// `*SkyImages`, or anything with its `get`), or null while one of them is
+/// still loading. Images that failed to load are left out; a sun that
+/// follows an image without a sun keeps its own.
+pub fn rendererSky(sky: sim.Sky, images: anytype) ?renderer.Sky {
+    var drawn: renderer.Sky = .{ .layers = @splat(.none), .layer_count = 0 };
+    var image_sun: ?renderer.Sky.Sun = null;
+    for (sky.active()) |layer| {
+        const out: renderer.Sky.Layer = switch (layer.kind) {
+            .atmosphere => .{ .atmosphere = rendererAtmosphere(layer.atmosphere) },
+            .image => switch (images.get(.of(layer.image))) {
+                .loading => return null,
+                .failed => continue,
+                .ready => |ready| image: {
+                    const image = rendererImage(layer.image, ready.texture);
+                    image_sun = if (ready.sun) |found| followed(image, found) else null;
+                    break :image .{ .image = image };
+                },
+            },
+            .sun => .{ .sun = if (layer.sun.follow_image != 0) image_sun orelse rendererSun(layer.sun) else rendererSun(layer.sun) },
+            .none => continue,
+            _ => continue,
+        };
+        drawn.layers[drawn.layer_count] = out;
+        drawn.layer_count += 1;
+    }
     return drawn;
 }
 
-test "the server's sky scales the engine's atmosphere" {
-    const sky: sim.Sky = .{ .sun_direction = .{ .x = 0, .y = 2, .z = 0 }, .sun_color = .{ 1, 0.5, 0 }, .sun_strength = 4, .air_color = .{ 2, 1, 1 }, .haze = 3 };
-    const drawn = rendererSky(sky);
-    const earth: renderer.Sky = .{};
-    try std.testing.expectEqual(1, drawn.sun_direction.y);
-    try std.testing.expectEqual([3]f32{ 4, 2, 0 }, drawn.sun_illuminance);
-    try std.testing.expectEqual(earth.rayleigh_scattering[0] * 2, drawn.rayleigh_scattering[0]);
-    try std.testing.expectEqual(earth.mie_scattering * 3, drawn.mie_scattering);
+fn rendererAtmosphere(atmosphere: sim.Sky.Atmosphere) renderer.Sky.Atmosphere {
+    var drawn: renderer.Sky.Atmosphere = .{};
+    for (&drawn.rayleigh_scattering, atmosphere.air_color) |*out, c| out.* *= c;
+    drawn.mie_scattering *= atmosphere.haze;
+    drawn.mie_absorption *= atmosphere.haze;
+    drawn.ground_albedo = atmosphere.ground_color;
+    return drawn;
+}
+
+fn rendererImage(image: sim.Sky.Image, texture: renderer.Texture) renderer.Sky.Image {
+    return .{
+        .texture = texture,
+        .tint = image.tint,
+        .opacity = image.opacity,
+        .yaw_degrees = image.yaw_degrees,
+        .pitch_degrees = image.pitch_degrees,
+        .roll_degrees = image.roll_degrees,
+        .mipmaps = image.mipmaps != 0,
+    };
+}
+
+fn rendererSun(sun: sim.Sky.Sun) renderer.Sky.Sun {
+    var drawn: renderer.Sky.Sun = .{
+        .direction = sun.direction.normalized(),
+        .angular_diameter_degrees = sun.angular_diameter_degrees,
+    };
+    for (&drawn.illuminance, sun.color) |*out, c| out.* = c * sun.strength;
+    return drawn;
+}
+
+/// The sun found in `image`, turned and tinted with it.
+fn followed(image: renderer.Sky.Image, found: renderer.sky_image.Sun) renderer.Sky.Sun {
+    var sun: renderer.Sky.Sun = .{
+        .direction = renderer.Sky.rotate(image.rotation(), found.direction),
+        .angular_diameter_degrees = found.angular_diameter_degrees,
+    };
+    for (&sun.illuminance, found.illuminance, image.tint) |*out, light, tint| out.* = light * tint;
+    return sun;
+}
+
+const testing = std.testing;
+
+/// Images by key, for `rendererSky` without files or a GPU; unknown keys are loading.
+const TestImages = struct {
+    keys: []const SkyImages.Key = &.{},
+    states: []const SkyImages.State = &.{},
+
+    pub fn get(images: TestImages, key: SkyImages.Key) SkyImages.State {
+        for (images.keys, images.states) |known, state| {
+            if (std.meta.eql(known, key)) return state;
+        }
+        return .loading;
+    }
+};
+
+test "the server's atmosphere scales the engine's" {
+    const sky: sim.Sky = .of(&.{
+        .ofAtmosphere(.{ .air_color = .{ 2, 1, 1 }, .haze = 3 }),
+        .ofSun(.{ .direction = .{ .x = 0, .y = 2, .z = 0 }, .color = .{ 1, 0.5, 0 }, .strength = 4 }),
+    });
+    const drawn = rendererSky(sky, TestImages{}).?;
+    const earth: renderer.Sky.Atmosphere = .{};
+    try testing.expectEqual(2, drawn.layer_count);
+    try testing.expectEqual(earth.rayleigh_scattering[0] * 2, drawn.layers[0].atmosphere.rayleigh_scattering[0]);
+    try testing.expectEqual(earth.mie_scattering * 3, drawn.layers[0].atmosphere.mie_scattering);
+    try testing.expectEqual(1, drawn.layers[1].sun.direction.y);
+    try testing.expectEqual([3]f32{ 4, 2, 0 }, drawn.layers[1].sun.illuminance);
+}
+
+const test_texture: renderer.Texture = .{ .handle = .nil };
+
+fn testSun(direction: core.math.Vec3) renderer.sky_image.Sun {
+    return .{ .direction = direction, .illuminance = .{ 10, 8, 6 }, .angular_diameter_degrees = 2, .edge = @splat(0), .threshold = 0, .reach_cos = 1 };
+}
+
+test "a sun following an image takes its sun, turned and tinted with it" {
+    const image: sim.Sky.Image = .{ .name = sim.Sky.paddedImageName("noon"), .tint = @splat(0.5), .yaw_degrees = 90 };
+    const images: TestImages = .{
+        .keys = &.{.of(image)},
+        .states = &.{.{ .ready = .{ .texture = test_texture, .sun = testSun(.{ .x = 0, .y = 0, .z = 1 }) } }},
+    };
+    const sky: sim.Sky = .of(&.{ .ofImage(image), .ofSun(.{ .follow_image = 1 }), .ofSun(.{}) });
+    const drawn = rendererSky(sky, images).?;
+    try testing.expectEqual(3, drawn.layer_count);
+    const follower = drawn.layers[1].sun;
+    try testing.expectApproxEqAbs(1, follower.direction.x, 1e-6);
+    try testing.expectEqual([3]f32{ 5, 4, 3 }, follower.illuminance);
+    try testing.expectEqual(2, follower.angular_diameter_degrees);
+    const own: sim.Sky.Sun = .{};
+    try testing.expectEqual(own.direction.normalized(), drawn.layers[2].sun.direction);
+}
+
+test "a sky waits for its images, and leaves out those that failed" {
+    const missing: sim.Sky.Image = .{ .name = sim.Sky.paddedImageName("missing") };
+    const images: TestImages = .{ .keys = &.{.of(missing)}, .states = &.{.failed} };
+    const sky: sim.Sky = .of(&.{ .ofImage(missing), .ofSun(.{ .follow_image = 1 }) });
+    const drawn = rendererSky(sky, images).?;
+    try testing.expectEqual(1, drawn.layer_count);
+    const own: sim.Sky.Sun = .{};
+    try testing.expectEqual(own.direction.normalized(), drawn.layers[0].sun.direction);
+
+    var loading = sky;
+    loading.layers[0].image.remove_sun = 1;
+    try testing.expectEqual(null, rendererSky(loading, images));
 }

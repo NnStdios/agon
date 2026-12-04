@@ -38,6 +38,7 @@ const MapView = @import("MapView.zig");
 const LightProbes = @import("LightProbes.zig");
 const MapReflections = @import("MapReflections.zig");
 const MapSky = @import("MapSky.zig");
+const SkyImages = @import("SkyImages.zig");
 const MapMovers = @import("MapMovers.zig");
 
 const App = app_layer.App;
@@ -149,7 +150,7 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer map_reflections.deinit(gfx);
-    var map_sky: MapSky = .init(gfx, map.data);
+    var map_sky: MapSky = .init(gpa, io, vfs, gfx, map.data);
     defer map_sky.deinit(gfx);
     map_reflections.registerCommands(&app.commands) catch |err| {
         core.log.err(.client, "command registration failed: {}", .{err});
@@ -236,6 +237,9 @@ pub fn main(init: std.process.Init) u8 {
     var windows_logged: u64 = 0;
     var camera: Camera = .{ .yaw = spawn.yaw };
     var desktop: ?settings_tabs.Size = null;
+    var sky_names: [][]u8 = &.{};
+    defer SkyImages.freeNames(gpa, sky_names);
+    var menu_was_open = false;
     while (app.beginFrame() catch return outOfMemory()) |frame| {
         const input_started = probe.start();
         const sensitivity: Camera.Sensitivity = .fromCvars(cvars);
@@ -355,6 +359,12 @@ pub fn main(init: std.process.Init) u8 {
         if (cvars.boolean("render_effect_lights")) effect_lights.draw(draw_list) catch return outOfMemory();
         probe.stop(.scene, scene_started);
         app.beginUi() catch return outOfMemory();
+        if (menu.isOpen() and !menu_was_open) {
+            const listed = SkyImages.listNames(gpa, vfs) catch return outOfMemory();
+            SkyImages.freeNames(gpa, sky_names);
+            sky_names = listed;
+        }
+        menu_was_open = menu.isOpen();
         const declare_started = probe.start();
         const menu_action = menu.declare(layout, .{
             .cvars = cvars,
@@ -364,6 +374,7 @@ pub fn main(init: std.process.Init) u8 {
             .default_binds = "exec " ++ default_config_path,
             .desktop = desktop,
             .server_movement = link.serverMovement(),
+            .sky_names = sky_names,
         });
         switch (menu_action) {
             .none => {},
@@ -590,6 +601,7 @@ test {
     _ = @import("menu/cvar_row.zig");
     _ = MapView;
     _ = MapSky;
+    _ = SkyImages;
     _ = @import("LightProbes.zig");
     _ = @import("MaterialTextures.zig");
     _ = @import("part_pieces.zig");
@@ -634,6 +646,7 @@ test "every cvar the client registers is on a settings tab, and every cvar a tab
             try std.testing.expect(cvars.get(presets.height_cvar) != null);
         },
         .invert_pitch => try std.testing.expect(cvars.get("mouse_pitch_degrees_per_count") != null),
+        .sky_image => try std.testing.expect(cvars.get("sv_sky_image") != null),
     };
 }
 

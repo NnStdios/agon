@@ -35,6 +35,8 @@ pub const Context = struct {
     /// the Movement tab then shows read-only; null when the `sv_` cvars
     /// set this game's own rules, as in singleplayer.
     server_movement: ?*const sim.MovementParams,
+    /// The sky images there are, for the Sky tab's drop-down (`SkyImages.listNames`).
+    sky_names: []const []const u8 = &.{},
 };
 
 const server_rule_reason = "Set by the server you are playing on";
@@ -175,7 +177,7 @@ fn declareServerRule(layout: *Ui, cvars: *const core.CvarRegistry, item: setting
             const value = movement.get(name[sim.MovementParams.cvar_prefix.len..]) orelse return;
             cvar_row.declareFixed(layout, cvar, value, server_rule_reason);
         },
-        .size, .invert_pitch => unreachable, // the Movement tab lists only headings and cvars
+        .size, .invert_pitch, .sky_image => unreachable, // the Movement tab lists only headings and cvars
     }
 }
 
@@ -195,6 +197,7 @@ fn rowName(item: settings_tabs.Item) ?[]const u8 {
         .cvar => |name| name,
         .size => |*presets| presets.width_cvar,
         .invert_pitch => invert_pitch_name,
+        .sky_image => sky_image_name,
     };
 }
 
@@ -207,6 +210,7 @@ fn declareItem(layout: *Ui, context: Context, item: settings_tabs.Item) void {
         .cvar => |name| if (context.cvars.get(name)) |cvar| cvar_row.declare(layout, context.cvars, cvar),
         .size => |*presets| declareSize(layout, context, presets),
         .invert_pitch => declareInvertPitch(layout, context.cvars),
+        .sky_image => declareSkyImage(layout, context),
     }
 }
 
@@ -241,6 +245,42 @@ fn declareSize(layout: *Ui, context: Context, presets: *const settings_tabs.Size
 fn sizeOf(width: core.Cvar.Value, height: core.Cvar.Value) ?settings_tabs.Size {
     if (width.integer <= 0 or height.integer <= 0) return null;
     return .{ .width = @intCast(width.integer), .height = @intCast(height.integer) };
+}
+
+const sky_image_name = "sv_sky_image";
+/// Most entries the sky drop-down shows: the atmosphere, then the images.
+const sky_entries_max = 64;
+
+/// A drop-down of the atmosphere and every sky image, setting `sv_sky_image`.
+fn declareSkyImage(layout: *Ui, context: Context) void {
+    const name = sky_image_name;
+    const cvar = context.cvars.get(name) orelse return;
+    const current = cvar.value.string;
+    var labels: [sky_entries_max][]const u8 = undefined;
+    labels[0] = "atmosphere";
+    var count: usize = 1;
+    var selected: ?usize = if (current.len == 0) 0 else null;
+    for (context.sky_names) |sky_name| {
+        if (count == labels.len - 1) break;
+        if (std.mem.eql(u8, sky_name, current)) selected = count;
+        labels[count] = sky_name;
+        count += 1;
+    }
+    if (selected == null) {
+        selected = count;
+        labels[count] = layout.print("{s} (not found)", .{current});
+        count += 1;
+    }
+    const modified = current.len != 0;
+    cvar_row.open(layout, name, "Sky image", layout.print("{s}\nConsole: {s}", .{ cvar.description, name }), modified)({
+        var chosen = selected.?;
+        if (w.choice(layout, cvar_row.partId(name, .control), &chosen, labels[0..count]) and chosen != selected.?) {
+            const value = if (chosen == 0) "" else labels[chosen];
+            cvar_row.apply(context.cvars.set(name, .{ .string = value }), name);
+        }
+        cvar_row.note(layout, name, "default atmosphere");
+        if (cvar_row.resetButton(layout, name, modified)) cvar_row.apply(context.cvars.reset(name), name);
+    });
 }
 
 const invert_pitch_name = "mouse_invert_pitch";
@@ -336,6 +376,7 @@ fn resetTab(settings: *Settings, context: Context, tab: Tab) void {
         },
         else => for (settings_tabs.items(tab)) |item| switch (item) {
             .heading, .invert_pitch => {},
+            .sky_image => cvar_row.apply(context.cvars.reset(sky_image_name), sky_image_name),
             .cvar => |name| cvar_row.apply(context.cvars.reset(name), name),
             .size => |presets| {
                 cvar_row.apply(context.cvars.reset(presets.width_cvar), presets.width_cvar);

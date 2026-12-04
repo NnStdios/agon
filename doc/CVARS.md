@@ -108,11 +108,20 @@ Set them in `server.cfg` (in the game folder or `server_data/`), with
 
 ## Server sky (`sv_sky_`)
 
-Registered by `game_server.sky_cvars`, on the dedicated server and the client (for singleplayer, where the settings' Sky tab shows them as sliders). They apply live. While `sv_sky_override` is on, every change sets the sky from all of them and sends it to the clients; a game mode's `sky_set_` call after that still wins until a cvar changes again.
+Registered by `game_server.sky_cvars`, on the dedicated server and the client (for singleplayer, where the settings' Sky tab shows them as sliders). They apply live. They build a sky of up to two layers: the image or, without one, the atmosphere, then the sun in front (`doc/HOST_API.md` builds others). While `sv_sky_override` is on, every change sets the sky from all of them and sends it to the clients; a game mode's `sky_set_` call after that still wins until a cvar changes again.
 
 | Cvar | Default | Meaning |
 |---|---|---|
 | `sv_sky_override` | false | Set the sky from the `sv_sky_` cvars instead of the map's own; off goes back to the map's sky |
+| `sv_sky_image` | "" | The sky image: the name of an `.hdr` file in the `skies` folder (the player's own, then the game's), without `.hdr`; empty draws the atmosphere. Clients without the file draw the sky without it |
+| `sv_sky_image_yaw_degrees` | 0 | Turns the sky image about the vertical, -180 to 180 degrees |
+| `sv_sky_image_pitch_degrees` | 0 | Tilts the sky image forward or back, -180 to 180 degrees, after the yaw |
+| `sv_sky_image_roll_degrees` | 0 | Tilts the sky image sideways, -180 to 180 degrees, after the yaw and pitch |
+| `sv_sky_image_brightness` | 1 | Multiplies the sky image's light, 0 to 10 |
+| `sv_sky_image_mipmaps` | true | Draw the sky image from smaller copies where it shows small, as in reflections; off always draws the full image |
+| `sv_sky_image_remove_sun` | false | Take the sky image's own sun out of it, so a sun that follows it is not counted twice |
+| `sv_sky_sun` | true | Draw a sun in front of the sky and light the world by it |
+| `sv_sky_sun_follow_image` | false | Put the sun where the sky image's own sun is, as bright and as large, when the image has one; the elevation, azimuth, strength, and colour below apply otherwise |
 | `sv_sky_sun_elevation_degrees` | 55 | Height of the sun above the horizon, -90 to 90 degrees; below 0 is night |
 | `sv_sky_sun_azimuth_degrees` | 128 | Compass direction of the sun, 0 to 360 degrees: 0 is toward +Z, 90 toward +X |
 | `sv_sky_sun_strength` | 3 | The sun's irradiance above the atmosphere, 0 to 20 W/m^2 as a Blender Sun's strength: 3 to 5 is daylight |

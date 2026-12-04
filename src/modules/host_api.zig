@@ -153,8 +153,13 @@ pub const Error = error{
     /// A HUD function was called outside a `frame` handler.
     NotInFrame,
     UnknownAnchor,
-    /// A sky value that is negative, not a finite number, or past its limit.
+    /// A sky value that is negative, not a finite number, or past its
+    /// limit, a bad image name, or a second atmosphere.
     InvalidSky,
+    /// The sky already holds `sim.Sky.layers_max` layers.
+    SkyFull,
+    /// The sky has no layer of the kind the function changes there.
+    UnknownSkyLayer,
 };
 
 /// A readable description of `err` for the script error a runtime raises.
@@ -180,7 +185,9 @@ pub fn errorMessage(err: Error) []const u8 {
         error.EventOnOtherSide => "that event only happens on the other side (server or client)",
         error.NotInFrame => "HUD functions only work inside a frame handler",
         error.UnknownAnchor => "an anchor is left, center, or right, then _top, _center, or _bottom",
-        error.InvalidSky => "a sky value must be a finite number from 0 to its limit, and the sun direction not zero",
+        error.InvalidSky => "a sky value must be a finite number from 0 to its limit, the sun direction not zero, an image name a file name, and the sky may hold one atmosphere",
+        error.SkyFull => "a sky holds at most 8 layers",
+        error.UnknownSkyLayer => "the sky has no layer of that kind there",
     };
 }
 
@@ -418,7 +425,7 @@ pub const functions = [_]Function{
     },
     .{
         .name = "sky_set_sun",
-        .doc = "Sets the sun: the direction toward it, its colour (x, y, z as linear r, g, b), and its strength in W/m^2.",
+        .doc = "Sets the sky's first sun: the direction toward it, its colour (x, y, z as linear r, g, b), and its strength in W/m^2.",
         .sides = .server,
         .params = &.{ .{ .name = "direction", .type = .vec3 }, .{ .name = "color", .type = .vec3 }, .{ .name = "strength", .type = .number } },
         .result = null,
@@ -426,7 +433,7 @@ pub const functions = [_]Function{
     },
     .{
         .name = "sky_set_air",
-        .doc = "Sets how the air colours the sky (x, y, z multiply its red, green, blue scattering; 1 is Earth) and its haze (1 is a clear day).",
+        .doc = "Sets how the sky's atmosphere colours it (x, y, z multiply its red, green, blue scattering; 1 is Earth) and its haze (1 is a clear day).",
         .sides = .server,
         .params = &.{ .{ .name = "color", .type = .vec3 }, .{ .name = "haze", .type = .number } },
         .result = null,
@@ -434,11 +441,75 @@ pub const functions = [_]Function{
     },
     .{
         .name = "sky_set_ground",
-        .doc = "Sets the colour of the ground below the horizon (x, y, z as linear r, g, b, 0 to 1).",
+        .doc = "Sets the colour of the atmosphere's ground below the horizon (x, y, z as linear r, g, b, 0 to 1).",
         .sides = .server,
         .params = &.{.{ .name = "color", .type = .vec3 }},
         .result = null,
         .impl = skySetGround,
+    },
+    .{
+        .name = "sky_clear",
+        .doc = "Takes every layer out of the sky, so it is black until layers are added.",
+        .sides = .server,
+        .params = &.{},
+        .result = null,
+        .impl = skyClear,
+    },
+    .{
+        .name = "sky_add_atmosphere",
+        .doc = "Adds the atmosphere in front of the sky's layers: its air colour, haze, and ground colour as `sky_set_air` and `sky_set_ground`. Returns its layer.",
+        .sides = .server,
+        .params = &.{ .{ .name = "color", .type = .vec3 }, .{ .name = "haze", .type = .number }, .{ .name = "ground", .type = .vec3 } },
+        .result = .integer,
+        .impl = skyAddAtmosphere,
+    },
+    .{
+        .name = "sky_add_image",
+        .doc = "Adds an image from the skies folder in front of the sky's layers: its name without .hdr, its turn in degrees (x yaw, y pitch, z roll), its tint, and its opacity 0 to 1. Returns its layer.",
+        .sides = .server,
+        .params = &.{ .{ .name = "name", .type = .string }, .{ .name = "rotation", .type = .vec3 }, .{ .name = "tint", .type = .vec3 }, .{ .name = "opacity", .type = .number } },
+        .result = .integer,
+        .impl = skyAddImage,
+    },
+    .{
+        .name = "sky_add_sun",
+        .doc = "Adds a sun in front of the sky's layers, as `sky_set_sun`. Returns its layer.",
+        .sides = .server,
+        .params = &.{ .{ .name = "direction", .type = .vec3 }, .{ .name = "color", .type = .vec3 }, .{ .name = "strength", .type = .number } },
+        .result = .integer,
+        .impl = skyAddSun,
+    },
+    .{
+        .name = "sky_set_image_mipmaps",
+        .doc = "Whether the image layer is drawn from smaller copies where it shows small (on by default).",
+        .sides = .server,
+        .params = &.{ .{ .name = "layer", .type = .integer }, .{ .name = "on", .type = .boolean } },
+        .result = null,
+        .impl = skySetImageMipmaps,
+    },
+    .{
+        .name = "sky_set_image_remove_sun",
+        .doc = "Whether the image layer's own sun is taken out of it (off by default).",
+        .sides = .server,
+        .params = &.{ .{ .name = "layer", .type = .integer }, .{ .name = "on", .type = .boolean } },
+        .result = null,
+        .impl = skySetImageRemoveSun,
+    },
+    .{
+        .name = "sky_set_sun_follow_image",
+        .doc = "Whether the sun layer takes its direction, light, and size from the sun found in the nearest image layer behind it.",
+        .sides = .server,
+        .params = &.{ .{ .name = "layer", .type = .integer }, .{ .name = "on", .type = .boolean } },
+        .result = null,
+        .impl = skySetSunFollowImage,
+    },
+    .{
+        .name = "sky_set_sun_size",
+        .doc = "Sets the sun layer's disc, degrees across (the real sun's is about 0.53).",
+        .sides = .server,
+        .params = &.{ .{ .name = "layer", .type = .integer }, .{ .name = "degrees", .type = .number } },
+        .result = null,
+        .impl = skySetSunSize,
     },
     .{
         .name = "event_subscribe",
@@ -770,25 +841,121 @@ fn bodySpawn(host: *Host, caller: Caller, args: []const Value) Error!?Value {
 fn skySetSun(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     var sky = host.world().sky;
-    sky.sun_direction = args[0].vec3;
-    sky.sun_color = rgb(args[1].vec3);
-    sky.sun_strength = @floatCast(args[2].number);
+    const sun = &(try firstLayer(&sky, .sun)).sun;
+    sun.direction = args[0].vec3;
+    sun.color = rgb(args[1].vec3);
+    sun.strength = @floatCast(args[2].number);
     return setSky(host, sky);
 }
 
 fn skySetAir(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     var sky = host.world().sky;
-    sky.air_color = rgb(args[0].vec3);
-    sky.haze = @floatCast(args[1].number);
+    const atmosphere = &(try firstLayer(&sky, .atmosphere)).atmosphere;
+    atmosphere.air_color = rgb(args[0].vec3);
+    atmosphere.haze = @floatCast(args[1].number);
     return setSky(host, sky);
 }
 
 fn skySetGround(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     var sky = host.world().sky;
-    sky.ground_color = rgb(args[0].vec3);
+    (try firstLayer(&sky, .atmosphere)).atmosphere.ground_color = rgb(args[0].vec3);
     return setSky(host, sky);
+}
+
+fn skyClear(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    _ = args;
+    return setSky(host, .of(&.{}));
+}
+
+fn skyAddAtmosphere(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    return addSkyLayer(host, .ofAtmosphere(.{
+        .air_color = rgb(args[0].vec3),
+        .haze = @floatCast(args[1].number),
+        .ground_color = rgb(args[2].vec3),
+    }));
+}
+
+fn skyAddImage(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const name = args[0].string;
+    if (!sim.Sky.isImageName(name)) return error.InvalidSky;
+    const rotation = args[1].vec3;
+    return addSkyLayer(host, .ofImage(.{
+        .name = sim.Sky.paddedImageName(name),
+        .yaw_degrees = rotation.x,
+        .pitch_degrees = rotation.y,
+        .roll_degrees = rotation.z,
+        .tint = rgb(args[2].vec3),
+        .opacity = @floatCast(args[3].number),
+    }));
+}
+
+fn skyAddSun(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    return addSkyLayer(host, .ofSun(.{
+        .direction = args[0].vec3,
+        .color = rgb(args[1].vec3),
+        .strength = @floatCast(args[2].number),
+    }));
+}
+
+fn skySetImageMipmaps(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    var sky = host.world().sky;
+    (try skyLayer(&sky, args[0].integer, .image)).image.mipmaps = @intFromBool(args[1].boolean);
+    return setSky(host, sky);
+}
+
+fn skySetImageRemoveSun(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    var sky = host.world().sky;
+    (try skyLayer(&sky, args[0].integer, .image)).image.remove_sun = @intFromBool(args[1].boolean);
+    return setSky(host, sky);
+}
+
+fn skySetSunFollowImage(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    var sky = host.world().sky;
+    (try skyLayer(&sky, args[0].integer, .sun)).sun.follow_image = @intFromBool(args[1].boolean);
+    return setSky(host, sky);
+}
+
+fn skySetSunSize(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    var sky = host.world().sky;
+    (try skyLayer(&sky, args[0].integer, .sun)).sun.angular_diameter_degrees = @floatCast(args[1].number);
+    return setSky(host, sky);
+}
+
+/// Adds `layer` in front of the world's sky's layers; returns its index.
+fn addSkyLayer(host: *Host, layer: sim.Sky.Layer) Error!?Value {
+    var sky = host.world().sky;
+    if (sky.layer_count >= sim.Sky.layers_max) return error.SkyFull;
+    const index = sky.layer_count;
+    sky.layers[index] = layer;
+    sky.layer_count += 1;
+    _ = try setSky(host, sky);
+    return .{ .integer = index };
+}
+
+/// `sky`'s layer `index`, which must be of `kind`.
+fn skyLayer(sky: *sim.Sky, index: i64, kind: sim.Sky.Kind) Error!*sim.Sky.Layer {
+    if (index < 0 or index >= sky.layer_count) return error.UnknownSkyLayer;
+    const layer = &sky.layers[@intCast(index)];
+    if (layer.kind != kind) return error.UnknownSkyLayer;
+    return layer;
+}
+
+/// `sky`'s first layer of `kind`.
+fn firstLayer(sky: *sim.Sky, kind: sim.Sky.Kind) Error!*sim.Sky.Layer {
+    for (sky.layers[0..@min(sky.layer_count, sim.Sky.layers_max)]) |*layer| {
+        if (layer.kind == kind) return layer;
+    }
+    return error.UnknownSkyLayer;
 }
 
 fn rgb(vector: Vec3) [3]f32 {
