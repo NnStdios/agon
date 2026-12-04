@@ -115,7 +115,7 @@ Sections:
 
 ## 9. Rendering extras
 
-- Shadow-mapped point and spot lights (the sun is TODO 12.7a) and soft shadows (e.g. cube shadow maps for the nearest few; ReSTIR-sampled shadow maps, NVIDIA 2025, pick which lights get full-quality ones). Once dynamic lights cast shadows, reconsider making map lights dynamic by default.
+- Shadow-mapped point and spot lights (the sun is TODO 12.7b) and soft shadows (e.g. cube shadow maps for the nearest few; ReSTIR-sampled shadow maps, NVIDIA 2025, pick which lights get full-quality ones). Once dynamic lights cast shadows, reconsider making map lights dynamic by default.
 - Stationary lights, as in Source 2: bounced light baked, direct light and shadows drawn live, so a light can flicker, change colour, or switch off while keeping baked bounces. Needs shadow-mapped lights.
 - Directional lightmaps (e.g. spherical harmonics), so baked light shows normal maps and gives world surfaces real specular.
 - Emissive surfaces as light sources in the lightmap and probe bakers, and alpha masks letting light through in them.
@@ -123,9 +123,11 @@ Sections:
 - Light probe placement and interpolation as selectable modules beside the regular grid of TODO 7.7: a sparse grid with probes only in bricks near geometry (as Enlighten), and adaptive placement (Vardis et al. 2021, Wang et al. 2019) with tetrahedral interpolation (Unity).
 - Real-time global illumination as a swappable lighting module beside the baked one, chosen for cost at 1000+ fps: DDGI (the probe grid updated live by ray tracing, so it reuses the baked grid's sampling path), radiance cascades (Split Radiance Cascades, 2026), and similar.
 - Lightmap-free maps, lit only by a probe volume (as Unity's Adaptive Probe Volumes): no lightmap UVs and faster bakes, at the cost of blurred corners and light leaking through thin walls, which need APV-style validity and leak reduction.
-- Bakes at several times of day blended (Assassin's Creed Unity), as a cheaper option beside TODO 12.7b's live bounces for maps whose sun follows a fixed path.
+- Bakes at several times of day blended (Assassin's Creed Unity), as a cheaper option beside TODO 12.7c's live bounces for maps whose sun follows a fixed path.
 - Reflection probes relit from stored G-buffer cubes (Far Cry 4, The Division) instead of recaptured when the sky or sun changes, if recapturing measures too slow.
-- Volumetric clouds (Nubis, Guerrilla 2023) in the live sky of TODO 12.7.
+- Volumetric clouds (Nubis, Guerrilla 2023) in the live sky of TODO 12.7, as a cloud layer in TODO 12.7a's stack.
+- Maps that define their own sky stack (layers, images, suns) in Blender, beside the map's one sun and atmosphere today.
+- Sky images sent smaller: JPEG XL (section 11) or a packed format for `.hdr` skies, so modules and servers can ship 4k skies cheaply; clients download a sky they lack with the module.
 - Haze over distance (aerial perspective, Hillaire 2020's 3D table) with TODO 12.10's fog.
 - Planar reflections for flat mirrors and calm water, on GPUs without ray tracing: the camera mirrored in the plane draws only the moving things, laid over the probe where they are nearer than its static wall (the probe stores its distance). Exact and cheap for flat surfaces; waves and curved surfaces still need TODO 12.12's rays.
 - Screen-space reflections as a fallback for GPUs without ray tracing, never the main layer: they cannot show what is off screen.

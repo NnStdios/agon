@@ -1024,21 +1024,31 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: in Agon, the server owns the sky and sends it to clients; game modes change it through the module API, players cannot.
   - Done when: changing the sky's colours at runtime relights the world, players, and reflections with no pop; frame cost reported with the sky still and while it changes.
 
-- [ ] **12.7a Live sun with shadows** `PLAN FIRST`
-  - Files (Ousia): `src/renderer/`, `src/renderer/vulkan/`, `shaders/`, `tools/assetc/`, `doc/MAPS.md`; Agon: `src/client/`.
+- [ ] **12.7a Sky layers and image skies** (plan agreed 2026-12-04)
+  - Files (Ousia): `src/renderer/Sky.zig`, `src/renderer/sky_image.zig`, `src/renderer/vulkan/SkyPass.zig`, `shaders/sky.slang`, `shaders/scene.slang`, `doc/ARCHITECTURE.md`; Agon: `src/sim/Sky.zig`, `src/game_server/sky_cvars.zig`, `src/modules/host_api.zig`, `src/netcode/server_message.zig`, `src/client/MapSky.zig`, `src/client/menu/settings_tabs.zig`, `doc/CVARS.md`, `doc/HOST_API.md`.
   - Needs: 12.7.
+  - Do: the sky is a stack of up to 8 layers the game orders freely, drawn back to front: the atmosphere, equirectangular images, and suns, any number of each but one atmosphere. Every sun lights the world, dimmed by the layers in front of it, and the atmosphere scatters all of them. Clouds and haze become layer kinds in their own steps.
+  - Do: image layers rotate on all three axes (yaw, pitch, roll), have a tint and an opacity, and are drawn with mip levels picked from the view direction, so the wrap-around has no seam; mipmaps can be turned off per layer. The sky's light is measured from a small mip level, so a bright sun in the image is counted fairly.
+  - Do: Radiance `.hdr` images are read at runtime (Ousia, no new dependency). Loading one finds its sun, if it has one; a sun layer can follow it (direction, rotated with the image, and strength), and taking the sun's bright spot out of the image is an option, off by default.
+  - Do: in Agon, the server's `sim.Sky` is the layer stack; game modes build any stack through the `sky_` host functions; the `sv_sky_` cvars set a simple stack (the atmosphere or an image, plus an optional sun). Clients read `.hdr` skies from `skies/` (the game's data and the user's data folder) on a worker thread, and the settings' Sky tab lists them in a dropdown, with rotation sliders and the sun's toggles.
+  - Done when: each test sky in the user's `skies/` folder shows and lights the test level, rotates on every axis, shows no seam where the image wraps, and a sun follows an image's sun; frame and load cost reported.
+
+- [ ] **12.7b Live sun with shadows** `PLAN FIRST`
+  - Files (Ousia): `src/renderer/`, `src/renderer/vulkan/`, `shaders/`, `tools/assetc/`, `doc/MAPS.md`; Agon: `src/client/`.
+  - Needs: 12.7a.
+  - Do: each sun layer (12.7a) has its own toggle for casting shadows, so a game or map chooses which suns pay for them; documented as the costly part.
   - Do: the sky's sun drawn live on the world and players, with cascaded shadow maps whose static casters are cached, so only players and movers are drawn each frame; soft shadows filtered over a fixed pattern, never temporal. The bake leaves out the sun's direct light and keeps its bounce for the map's sun, scaled by the live sun's colour. **Sun** lights can only be baked today; baked stays an option.
   - Done when: a map's sun casts players' shadows and moving it moves them; frame cost reported.
 
-- [ ] **12.7b Live bounced light** `PLAN FIRST`
+- [ ] **12.7c Live bounced light** `PLAN FIRST`
   - Files (Ousia): `tools/assetc/`, `src/renderer/vulkan/`, `shaders/`.
-  - Needs: 12.7a.
+  - Needs: 12.7b.
   - Do: bounced light solved live when the light changes, so moving the sun moves its bounces and dynamic lights bounce too: Enlighten-style radiosity between surface patches whose links are baked, or the bounce solved on the light probe grid (the human's idea; bounced light is blurry anyway); weigh both when planning. Deterministic: solved in full when the light changes, nothing smeared over frames.
   - Done when: a sun moving across a room's window moves the bounced light on its walls; cost while the light changes and while still reported.
 
 - [ ] **12.8 Horizon mapping** `PLAN FIRST`
   - Files: `tools/assetc/`, `shaders/`, `doc/MODELS.md`.
-  - Needs: a light with a known direction, so 12.7a for the sun; dynamic lights work without it, baked light does not.
+  - Needs: a light with a known direction, so 12.7b for the sun; dynamic lights work without it, baked light does not.
   - Do: relief in a material shadows itself (Max 1988, Sloan and Cohen 2000; https://www.youtube.com/watch?v=Ush_iMq4fC8). `assetc` marches the height map in 8 or 16 directions per texel and stores the horizon angles, four to a BC7 texture, at about a quarter of the material's resolution; the shader compares them with the light's elevation through a smoothstep, in 1 to 2 fetches. Build a height map from the normal map when there is none.
   - Done when: a brick wall's relief shadows move with a light; memory and frame cost reported. Known limits: the relief shades only itself, and very low light is less accurate.
 

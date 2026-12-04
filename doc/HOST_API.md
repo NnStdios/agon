@@ -51,9 +51,17 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `player_kill` | server | `player: integer`, `killer: integer` | - | Kills a living player and raises `player_died`; `killer` is a slot, or -1 for none. A dead player cannot move, fire, or be hit. |
 | `player_respawn` | server | `player: integer` | - | Brings a dead player back at a spawn point with 100 health and raises `player_spawned`. Players start and respawn at the map's `player_spawn` entities in turn, skipping any a living player stands on; when all are taken, the next is used anyway. |
 | `player_give_weapon` | server | `player: integer`, `weapon: string` | - | Puts a full weapon from the server's `weapons.zon` into the player's slot for it, replacing what was there. |
-| `sky_set_sun` | server | `direction: vec3`, `color: vec3`, `strength: number` | - | Sets the sun every client draws and lights the map by: the direction toward it (any length but zero; below the horizon is night), its colour as linear red, green, blue in x, y, z, and its strength in W/m^2 (3 to 5 is daylight, 0 no sun). Clients follow it from the next tick, relighting smoothly. A negative or non-finite value is an error, as for every `sky_` function. |
-| `sky_set_air` | server | `color: vec3`, `haze: number` | - | Sets how the air colours the sky: x, y, z multiply its red, green, and blue scattering (1, 1, 1 is Earth's blue; at most 100), and `haze` multiplies its haze (1 is a clear day; at most 100). |
-| `sky_set_ground` | server | `color: vec3` | - | Sets the colour of the ground below the horizon, linear red, green, blue from 0 to 1, which also lights the sky from below. |
+| `sky_set_sun` | server | `direction: vec3`, `color: vec3`, `strength: number` | - | Sets the sky's first sun, the one every client draws and lights the map by: the direction toward it (any length but zero; below the horizon is night), its colour as linear red, green, blue in x, y, z, and its strength in W/m^2 (3 to 5 is daylight, 0 no sun). Clients follow it from the next tick, relighting smoothly. A sky without a sun is an error, and a negative or non-finite value is one too, as for every `sky_` function. |
+| `sky_set_air` | server | `color: vec3`, `haze: number` | - | Sets how the sky's atmosphere colours it: x, y, z multiply its red, green, and blue scattering (1, 1, 1 is Earth's blue; at most 100), and `haze` multiplies its haze (1 is a clear day; at most 100). A sky without an atmosphere is an error. |
+| `sky_set_ground` | server | `color: vec3` | - | Sets the colour of the atmosphere's ground below the horizon, linear red, green, blue from 0 to 1, which also lights the sky from below. A sky without an atmosphere is an error. |
+| `sky_clear` | server | - | - | Takes every layer out of the sky, so it is black until layers are added. See "Sky layers". |
+| `sky_add_atmosphere` | server | `color: vec3`, `haze: number`, `ground: vec3` | `integer` | Adds the atmosphere in front of the sky's layers, its air, haze, and ground as for `sky_set_air` and `sky_set_ground`; returns its layer. A sky holds one atmosphere: adding a second is an error. |
+| `sky_add_image` | server | `name: string`, `rotation: vec3`, `tint: vec3`, `opacity: number` | `integer` | Adds an image from the `skies` folder in front of the sky's layers; returns its layer. `name` is the `.hdr` file's name without `.hdr` (letters, digits, `_`, `-`, `.`, at most 63 bytes); `rotation` turns it, degrees: x is the yaw about the vertical, then y the pitch, then z the roll; `tint` multiplies its light; `opacity` (0 to 1) is how much it covers the layers behind. A client without the file leaves it out. |
+| `sky_add_sun` | server | `direction: vec3`, `color: vec3`, `strength: number` | `integer` | Adds a sun in front of the sky's layers, as for `sky_set_sun`; returns its layer. |
+| `sky_set_image_mipmaps` | server | `layer: integer`, `on: boolean` | - | Whether the image layer is drawn from smaller copies where it shows small, as in reflections (on by default): off always reads the full image, which can shimmer. A layer that is not an image is an error, as for every `sky_set_image_` and `sky_set_sun_` function with a `layer`. |
+| `sky_set_image_remove_sun` | server | `layer: integer`, `on: boolean` | - | Whether the image layer's own sun is taken out of it (off by default), for a sun layer that follows it. |
+| `sky_set_sun_follow_image` | server | `layer: integer`, `on: boolean` | - | Whether the sun layer takes its direction, light, and size from the sun found in the nearest image layer behind it, turned and tinted with the image. While the image has no sun, the layer is its own. |
+| `sky_set_sun_size` | server | `layer: integer`, `degrees: number` | - | Sets the sun layer's disc, degrees across (the real sun's is about 0.53, the default). |
 | `event_subscribe` | both | `event: string`, `handler: callback` | - | Calls the handler every time the named event happens, from the next one on. A name with a `.` is a module event and may be raised by a module loaded later; any other name must be in the table below, and an unknown one, or one of the other side, is an error. |
 | `event_raise` | both | `event: string`, then up to 8 `any` | `any` or nil | Runs the handlers of the module event `<this module's id>.<name>` now, before it returns. See "Module events". Any other name is an error. |
 | `timer_start` | both | `delay_seconds: number`, `handler: callback` | `integer` | Calls the handler once, on the first tick at least `delay_seconds` from now (and never on the current tick); returns the timer's id. The delay must be from 0 to 86400 (a day). Timers on a client are dropped when it leaves the server. |
@@ -65,6 +73,20 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `view_direction` | client | - | `vec3` | The unit direction the local player looked in the last frame drawn. |
 
 Positions and velocities are those of an entity's physics body when it is one, and otherwise of its `player_state` component. Players' entities have one; an entity a script creates without `body_spawn` gets one the first time it is given a position or velocity.
+
+### Sky layers
+
+The sky is a stack of up to 8 layers, drawn back to front: the first layer added is the farthest. An atmosphere scatters light over what is behind it and hides it below the horizon, an image covers it by its opacity, and a sun adds its disc. Each sun also lights the world, dimmed by the layers in front of it. Layers are numbered from 0 in that order. A map's sky starts as an atmosphere with one sun; `sky_clear` and the `sky_add_` functions build any other, for example a starfield image with two suns and haze in front:
+
+```lua
+local white = { x = 1, y = 1, z = 1 }
+agon.sky_clear()
+agon.sky_add_image("night_stars", { x = 0, y = 0, z = 0 }, white, 1)
+agon.sky_add_sun({ x = 1, y = 0.3, z = 0 }, { x = 1, y = 0.6, z = 0.4 }, 2)
+local second = agon.sky_add_sun({ x = -1, y = 0.5, z = 0.2 }, { x = 0.6, y = 0.8, z = 1 }, 1)
+agon.sky_set_sun_size(second, 2)
+agon.sky_add_atmosphere(white, 4, { x = 0.2, y = 0.2, z = 0.2 })
+```
 
 ## Events
 
