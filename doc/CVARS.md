@@ -106,6 +106,21 @@ Set them in `server.cfg` (in the game folder or `server_data/`), with
 | `sv_interest_margin` | 0.25 | Slack around what a client could see before other players are sent to it, m: covers blending between ticks, extrapolation, and starting to move from rest. Higher stops pop-in on worse networks but tells cheaters more; read at start-up |
 | `sv_interest_hidden_recheck_milliseconds` | 50 | How long a player judged out of a client's sight stays unsent before it is judged again, ms. Every judgement allows for both players moving that much longer, so higher saves server time (hidden pairs cost up to 47 rays each) but sends players earlier; read at start-up |
 
+## Server sky (`sv_sky_`)
+
+Registered by `game_server.sky_cvars`, on the dedicated server and the client (for singleplayer, where the settings' Sky tab shows them as sliders). They apply live. While `sv_sky_override` is on, every change sets the sky from all of them and sends it to the clients; a game mode's `sky_set_` call after that still wins until a cvar changes again.
+
+| Cvar | Default | Meaning |
+|---|---|---|
+| `sv_sky_override` | false | Set the sky from the `sv_sky_` cvars instead of the map's own; off goes back to the map's sky |
+| `sv_sky_sun_elevation_degrees` | 55 | Height of the sun above the horizon, -90 to 90 degrees; below 0 is night |
+| `sv_sky_sun_azimuth_degrees` | 128 | Compass direction of the sun, 0 to 360 degrees: 0 is toward +Z, 90 toward +X |
+| `sv_sky_sun_strength` | 3 | The sun's irradiance above the atmosphere, 0 to 20 W/m^2 as a Blender Sun's strength: 3 to 5 is daylight |
+| `sv_sky_sun_color_red`, `_green`, `_blue` | 1 | The sun's linear colour above the atmosphere, 0 to 1 |
+| `sv_sky_air_color_red`, `_green`, `_blue` | 1 | Multiply how much the air scatters each colour, 0 to 10; all at 1 is Earth's blue sky |
+| `sv_sky_haze` | 1 | Multiplies the atmosphere's haze, 0 to 50: 1 is a clear day, more is hazier |
+| `sv_sky_ground_color_red`, `_green`, `_blue` | 0.3 | Linear colour of the ground below the horizon, 0 to 1 |
+
 ## Network
 
 Defined in `src/netcode/netcode_cvars.zig`, beside those of Ousia's `net`.
