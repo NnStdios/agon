@@ -6,10 +6,10 @@ const std = @import("std");
 const sim = @import("sim");
 
 /// The settings screen's tabs, in the order they are shown.
-pub const Tab = enum { video, mouse, controls, movement, network, other, all };
+pub const Tab = enum { video, mouse, controls, movement, network, sky, other, all };
 
 /// Each tab's title, indexed by `Tab`.
-pub const tab_labels: []const []const u8 = &.{ "Video", "Mouse", "Controls", "Movement", "Network", "Other", "All cvars" };
+pub const tab_labels: []const []const u8 = &.{ "Video", "Mouse", "Controls", "Movement", "Network", "Sky", "Other", "All cvars" };
 
 /// A width and height, in the units of the cvars they set.
 pub const Size = struct {
@@ -187,6 +187,26 @@ const network = [_]Item{
     .{ .cvar = "net_fake_jitter_milliseconds" },
 };
 
+const sky = [_]Item{
+    .{ .cvar = "sv_sky_override" },
+    .{ .heading = "Sun" },
+    .{ .cvar = "sv_sky_sun_elevation_degrees" },
+    .{ .cvar = "sv_sky_sun_azimuth_degrees" },
+    .{ .cvar = "sv_sky_sun_strength" },
+    .{ .cvar = "sv_sky_sun_color_red" },
+    .{ .cvar = "sv_sky_sun_color_green" },
+    .{ .cvar = "sv_sky_sun_color_blue" },
+    .{ .heading = "Air" },
+    .{ .cvar = "sv_sky_air_color_red" },
+    .{ .cvar = "sv_sky_air_color_green" },
+    .{ .cvar = "sv_sky_air_color_blue" },
+    .{ .cvar = "sv_sky_haze" },
+    .{ .heading = "Ground" },
+    .{ .cvar = "sv_sky_ground_color_red" },
+    .{ .cvar = "sv_sky_ground_color_green" },
+    .{ .cvar = "sv_sky_ground_color_blue" },
+};
+
 const other = [_]Item{
     .{ .cvar = "sv_tick_rate" },
     .{ .cvar = "sv_cheats" },
@@ -225,6 +245,7 @@ pub fn items(tab: Tab) []const Item {
         .mouse => &mouse,
         .movement => &movement,
         .network => &network,
+        .sky => &sky,
         .other => &other,
         .controls, .all => &.{},
     };

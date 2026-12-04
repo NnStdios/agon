@@ -484,6 +484,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try Camera.registerCvars(cvars);
     try StatsOverlay.registerCvars(cvars);
     try modules.ServerScripts.registerCvars(cvars);
+    try @import("game_server").sky_cvars.register(cvars);
     _ = try cvars.register(.{
         .name = "mouse_capture",
         .description = "Hide the cursor and turn the view with raw mouse motion while the console is closed",

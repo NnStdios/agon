@@ -54,6 +54,10 @@ welcome_buffer: *[netcode.Welcome.size_max]u8,
 scripts: ?*modules.Host = null,
 /// The sky clients were last sent; a change of `world.sky` is sent on.
 sent_sky: sim.Sky = .{},
+/// The sky the map started with, gone back to when `setCvarSky` stops overriding it.
+map_sky: sim.Sky = .{},
+/// The sky last set by `setCvarSky`, or null while the map's is kept.
+cvar_sky: ?sim.Sky = null,
 /// The modules every `netcode.Welcome` requires, in load order; owned,
 /// ids included.
 required_modules: []netcode.Welcome.Module = &.{},
@@ -147,6 +151,7 @@ pub fn init(
         .interpolation = config.interpolation,
         .welcome_buffer = welcome_buffer,
         .sent_sky = config.sky,
+        .map_sky = config.sky,
     };
 }
 
@@ -308,6 +313,15 @@ fn sendSky(server: *Server, client: *Client) error{OutOfMemory}!void {
         error.OutOfMemory => return error.OutOfMemory,
         error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
     };
+}
+
+/// Sets the sky to `sky` (from `sky_cvars.read`), or back to the map's when
+/// it turns null; clients are sent it after the next tick. Does nothing
+/// while it is unchanged, so a game mode's sky stays until the cvars change.
+pub fn setCvarSky(server: *Server, sky: ?sim.Sky) void {
+    if (std.meta.eql(server.cvar_sky, sky)) return;
+    server.cvar_sky = sky;
+    server.world.sky = sky orelse server.map_sky;
 }
 
 /// Runs the world under `movement` from the next tick, and sends it to

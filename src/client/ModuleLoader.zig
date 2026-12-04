@@ -110,6 +110,7 @@ fn joinWith(tmp: std.Io.Dir, client_folder: []const u8, vfs: *core.Vfs, close_me
     try net.net_cvars.registerClient(&cvars);
     try netcode.netcode_cvars.registerClient(&cvars);
     try modules.ServerScripts.registerCvars(&cvars);
+    try @import("game_server").sky_cvars.register(&cvars);
     try cvars.setFromString("sv_modules", "maps");
     var test_map = try sim.Map.flatFloor(testing.allocator, 16);
     defer test_map.deinit();

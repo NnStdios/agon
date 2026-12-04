@@ -456,3 +456,25 @@ test "a grenade thrown with the real modules flies, bounces on the map, reaches 
     try game.runTicks(16);
     for (game.clients[1].interpolation().entities()) |entry| try testing.expect(entry.components.body == null);
 }
+
+test "the sky cvars replace the map's sky until a game mode changes it, and off brings the map's back" {
+    var game: TestGame = undefined;
+    try game.init(128, 1, .{});
+    defer game.deinit();
+    const map_sky = game.server.world.sky;
+    const red: sim.Sky = .{ .air_color = .{ 4, 1, 1 } };
+
+    game.server.setCvarSky(red);
+    try game.runTicks(32);
+    try testing.expectEqual(red, game.clients[0].session.sky.?);
+
+    const dusk: sim.Sky = .{ .sun_strength = 1 };
+    game.server.world.sky = dusk;
+    game.server.setCvarSky(red);
+    try game.runTicks(8);
+    try testing.expectEqual(dusk, game.clients[0].session.sky.?);
+
+    game.server.setCvarSky(null);
+    try game.runTicks(8);
+    try testing.expectEqual(map_sky, game.clients[0].session.sky.?);
+}
