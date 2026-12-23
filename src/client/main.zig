@@ -540,7 +540,8 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .integer = 4096 },
         .min = 0,
         .max = Particles.alive_max,
-        .step = 1024,
+        .step = 64,
+        .logarithmic = true,
     });
     _ = try cvars.register(.{
         .name = "render_effect_lights",
@@ -579,7 +580,8 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .integer = 0 },
         .min = 0,
         .max = Particles.alive_max,
-        .step = 1024,
+        .step = 64,
+        .logarithmic = true,
     });
 }
 

@@ -122,7 +122,7 @@ fn numeric(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar, id: Ui.Id) void
     var value = toNumber(cvar.value);
     var changed = false;
     if (cvar.min != null and cvar.max != null) {
-        changed = w.slider(layout, id, &value, .{ .min = cvar.min.?, .max = cvar.max.?, .step = cvar.step });
+        changed = w.slider(layout, id, &value, .{ .min = cvar.min.?, .max = cvar.max.?, .step = cvar.step, .logarithmic = cvar.logarithmic });
     }
     const limits: w.NumberLimits = .{ .min = cvar.min, .max = cvar.max, .integer = cvar.type == .integer };
     if (w.numberField(layout, partId(cvar.name, .extra), &value, limits)) changed = true;
