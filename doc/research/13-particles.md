@@ -1,6 +1,6 @@
 # Plan: GPU particles (13.1) and particle collision (13.2)
 
-Written 2026-12-23 against Agon `8f8a2f7` and Ousia `84d5eed`. Paths starting `ousia/` are in `../ousia`; line numbers are from those commits. Pieces 1 to 3 of 13.1 are built (section 3.13); the rest is a plan. What was checked and what is only estimated is said where it matters, and collected in section 9.
+Written 2026-12-23 against Agon `8f8a2f7` and Ousia `84d5eed`. Paths starting `ousia/` are in `../ousia`; line numbers are from those commits. Pieces 1 to 4 of 13.1 are built (sections 3.13 and 3.14); the rest is a plan. What was checked and what is only estimated is said where it matters, and collected in section 9.
 
 **Verdicts**
 - 13.1 can be built now, in six pieces, without waiting for the user. It adds no GPU requirement and no file format.
@@ -208,11 +208,11 @@ Particles are not in `transparent_order`'s list, as the CPU does not know where 
 - **Clouds.** For each live burst the CPU knows a box: centre at the origin, half size `max|start_radius| + max|speed| * t + max size * 0.71`, plus how far gravity pulled it down (or up when negative), with `t = min(age, longest lifetime)`. Not `0.5 * |gravity| * t^2`: stepping falls further, by up to twice that in one long step, so the fall is added up in the steps really taken (`ParticleBursts.Played.fallen`). Drag only shrinks it. More than 64 are merged into the nearest ones.
 - **Boundaries.** Walking the scene layer's items in draw order: every ungrouped transparent surface, and every batch of groups at its leader, whose reach overlaps a cloud's on screen. At most 500 (keep the nearest); each has a depth.
 - **Slots**, at most 1024. One for each gap before a boundary, one for what is nearer than all of them, and one for **each group** of a batch. Not one per batch: each group is drawn with its own `Between`, so particles sharing a slot would be drawn twice.
-- **On the GPU**, `view` gives a particle the slot of its gap by binary search of its depth in the boundaries. If there are groups, it first tests its sphere (radius `0.5 * sqrt(2) * size`, as `spriteBox`) against each group's screen box and depth range and takes the slot of the nearest group it overlaps.
+- **On the GPU**, `view` gives a particle the slot of its gap by binary search of its depth in the boundaries. If there are groups, it first tests itself against each group's screen box, and its depth against the group's depths. A billboard faces the camera, so all of it is at one depth and only its width and height need a radius (`0.5 * sqrt(2) * size`). Of several groups it takes the one it covers most of the screen with: the nearest, as first planned, put a wide puff wholly in front of panes it was half behind.
 - **In `TransparentPass.record`**, draw a gap's slot when its boundary is reached, and inside `batchLayer` and `batch` draw a group's slot wherever `groupSprites` is called for that group, with the same `Between`. After each, `glass.drew` with the union of the clouds' pixel rects.
-- **Groups** must know particles may cross them: in `group`, a surface whose reach overlaps a cloud counts a sprite (`counts.sprites += 1`), so it is peeled. Clouds must **not** join surfaces to each other the way `joinSprites` does, or a room full of snow would put every pane in one group. `fitsBatch` must refuse a batch when a cloud lies between its groups on screen, since particles there would be drawn on the wrong side.
+- **Groups** must know particles may cross them: in `group`, a surface whose reach overlaps a cloud counts a sprite (`counts.sprites += 1`), so it is peeled. Clouds must **not** always join surfaces to each other the way `joinSprites` does, or a room full of snow would put every pane in one group. They do when all the layers of what they cross can be peeled (`layers_max`), as an explosion's sprites did: nothing is lost then, and puffs across two panes are right on both. `fitsBatch` must refuse a batch when a cloud lies between its groups on screen, since particles there would be drawn on the wrong side.
 
-Two differences from today, both small: a particle crossing two separate groups is peeled against the nearer only; and a pane near an explosion may be peeled although no particle touches it, which costs time and changes nothing visible.
+Two differences from today, both small: a particle crossing two separate groups is peeled against one of them only; and a pane near an explosion may be peeled although no particle touches it, which costs time and changes nothing visible.
 
 CPU sprites (`DrawList.drawSprite`) stay for other games and draw just before the particles of the same gap. Agon will have none.
 
@@ -266,7 +266,7 @@ Each builds, passes `zig build test` in both repos, and is committed alone. Reme
 
 **Piece 4 (Ousia): crossing glass**
 - Groups, batches, and peeling as in 3.6, in `transparent_order.zig` and `TransparentPass.zig`.
-- Tests: a cloud over one convex pane makes it a group; over two apart panes it makes two groups, not one; `fitsBatch` refuses with a cloud between. Existing tests in `transparent_order.zig` pass unchanged.
+- Tests: a cloud over one convex pane makes it a group; over more panes than are peeled it makes a group of each, not one; `fitsBatch` refuses with a cloud between. Existing tests in `transparent_order.zig` pass unchanged.
 - Check by running: `examples/glass` already puts sprites through glass (`Scene.zig:167-184`); show the same with particles and compare screenshots. This is the riskiest piece (section 8).
 
 **Piece 5 (Agon): the switch**
@@ -298,7 +298,6 @@ Files are where the pieces say, and also `ParticleBursts.zig` (pending and livin
 
 **What differs from the text above**
 - A scene no cloud can be seen in sorts and draws nothing. Slots are called gaps in the code.
-- Until piece 4, **every batch of groups is a boundary at its leader**, whether a cloud is near or not. `transparent_order` does not know of clouds, so a pane is not peeled because particles cross it.
 - `misordered` is not in `ParticleCounts`; a debug build logs an error once. Release builds have no `check` pass.
 - Slots are counted into draws by `ranges`, which also zeroes the counts for the next scene, so there is no `cmdFillBuffer` but for new buffers.
 - No example shows particles yet. They were compared with sprites in temporary programs instead.
@@ -323,19 +322,26 @@ Files are where the pieces say, and also `ParticleBursts.zig` (pending and livin
 Compiling everything with an empty driver cache takes as long with particles (2.8 to 2.9 s, 43 pipelines) as without (2.8 to 3.0 s, 30).
 
 **Known flaws**
-- Over 1024 at most alive, particles with equal depth keys (0.13 mm apart at 10 m) may swap from frame to frame, as the lists they come from are filled in no fixed order.
+- Over 1024 at most alive, particles with equal depth keys (0.13 mm apart at 10 m) may swap from frame to frame, as the lists they come from are filled in no fixed order. 3.14 says why that stays.
 - Which sort is used follows what the living bursts asked for, not what is alive or in view.
-- With several panes in one batch, a particle between them is drawn before or after all of them.
-
-**For piece 4**
-- `particle_order.appendBoundaries` decides the gaps, `ParticleView.prepare` calls it after `TransparentPass.prepare`, and grouping happens inside the latter, so clouds must reach `TransparentPass.prepare` first. `ParticleView.begin` has them ready (`all_clouds`) before any scene is prepared.
-- A gap for each group also needs its screen box and depth range in `Viewpoint`, and more than `gaps_max` (501) of `Order`'s draws; keys have room for 4096.
-- `particle_sprite.slang` has no `Peel`; its push constants have 88 bytes free. `TransparentPass.Drawing.particleGap` is where a gap is drawn, and assumes each is drawn once.
 
 **For pieces 5 and 6**
 - Call `stepParticles` once a frame and set `DrawList.particles` before `endFrame`, also while nothing is alive. A lifetime of 0 or less trips an assert in `playParticles`.
 - `setParticlesMax` starts at 16384, not at Agon's 4096.
 - `App.warmUpStandard` uses an empty list, so particle pipelines come with the first real frame.
+
+### 3.14 As built: piece 4
+
+- `ScenePasses.prepare` hands `ParticleView.cloudsNow` to `transparent_order.group`, which marks the groups a cloud crosses (`Group.particles`) and keeps where each group is (`Group.reach`). `particle_order.appendCrossed` lists them, `particleCrossing` in `particle_model.slang` picks a particle's, and its gap comes after those of the boundaries: at most 500 of each.
+- `fitsBatch` counts the clouds crossing a group as part of it on screen, and refuses a batch where a cloud reaches behind the nearer group but in front of where the batch is drawn.
+- Where nothing is peeled (masks), the particles of a group are drawn before its surfaces.
+
+**Checked**
+- `examples/glass` without particles, before and after: the same picture at five moments, and the same cost (alternating runs, 0.88 to 1.25 ms against 0.97 to 1.15 ms, on a GPU that was busy).
+- The same quads as sprites and as particles, in a temporary program with its glass: a puff and fire in the crossing panes, between the two panes, and in the hollow box; 2000 particles across everything; a 1.8 m quad through the crossing panes; five 1.6 m quads. The particles look the same. Where pictures differ it is glass near them, whose own look changes a little with what it is peeled together with, as it did with sprites.
+- Quiet with validation and sync validation.
+
+**Equal depths above 1024 particles** were looked at with nothing moving, comparing six frames: 100000 of one kind, 2000 of two kinds, and twenty explosions' worth of smoke and fire on one spot change at most 95 pixels of 1280x720 by 1 of 255, which nobody can see. Only an effect of more than 1024 particles that all stay on one exact point flickers (600 smoke and 600 fire at speed 0: up to 143 of 255). Left as it is: sorting by slot too would take 3 or 4 more radix passes, and settling ties after the sort only helps short runs of them. If it ever matters, keep the alive list in order: survivors stay where they are in it, and the last ones fill the holes of the dead.
 
 ## 4. What later steps need from this
 
