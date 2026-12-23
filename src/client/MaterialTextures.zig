@@ -88,6 +88,8 @@ const Input = enum {
     geometry_opacity,
     geometry_normal,
     geometry_tangent,
+    horizons_even,
+    horizons_odd,
     transmission_weight,
     transmission_color,
     transmission_depth,
@@ -119,6 +121,8 @@ const Input = enum {
 
     /// The section `input` is in and its field's name there, or null when it is the material's own.
     fn inSection(comptime input: Input) ?InSection {
+        // Counted over every input together where a switch asks for each.
+        @setEvalBranchQuota(4000);
         const name = @tagName(input);
         for (std.enums.values(Section)) |section| {
             const prefix = @tagName(section) ++ "_";
@@ -515,6 +519,25 @@ test "images nothing draws are not loaded" {
     try testing.expect(isDrawn(.{}, .{ .geometry_opacity = image, .alpha_mode = .blend }, .geometry_opacity));
     try testing.expect(!isDrawn(.{}, .{}, .emission_color));
     try testing.expect(isDrawn(.{}, .{ .emission_luminance = .of(1) }, .emission_color));
+}
+
+test "the horizons of relief are loaded for materials packed with them, wrapped as they were" {
+    const set: packed_format.Set = .{
+        .materials = &.{ .{ .horizons_even = .{ .texture = 1 }, .horizons_odd = .{ .texture = 2 } }, .{} },
+    };
+    for ([_]Input{ .horizons_even, .horizons_odd }, 1..) |input, texture| {
+        try testing.expectEqual(texture, packedTexture(set, set.materials[0], input));
+        try testing.expect(isDrawn(set, set.materials[0], input));
+        try testing.expectEqual(packed_format.none, packedTexture(set, set.materials[1], input));
+    }
+
+    var material = convert(set, set.materials[0]);
+    try testing.expect(!material.hasRelief());
+    const image: Material.Image = .{ .texture = .{ .handle = .nil }, .wrap_u = .clamp };
+    setImage(&material, .horizons_even, image);
+    setImage(&material, .horizons_odd, image);
+    try testing.expect(material.hasRelief());
+    try testing.expectEqual(image, material.horizons_odd.image.?);
 }
 
 test "materials sharing an image load it once, after the leading paths" {
