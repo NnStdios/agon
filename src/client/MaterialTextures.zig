@@ -43,6 +43,7 @@ const Wanted = struct {
 /// their inputs start.
 const Section = enum {
     transmission,
+    subsurface,
     coat,
     fuzz,
     thin_film,
@@ -50,6 +51,7 @@ const Section = enum {
     fn Packed(comptime section: Section) type {
         return switch (section) {
             .transmission => packed_format.Transmission,
+            .subsurface => packed_format.Subsurface,
             .coat => packed_format.Coat,
             .fuzz => packed_format.Fuzz,
             .thin_film => packed_format.ThinFilm,
@@ -60,6 +62,7 @@ const Section = enum {
     fn listName(comptime section: Section) []const u8 {
         return switch (section) {
             .transmission => "transmissions",
+            .subsurface => "subsurfaces",
             .coat => "coats",
             .fuzz => "fuzzes",
             .thin_film => "thin_films",
@@ -92,6 +95,11 @@ const Input = enum {
     transmission_scatter_anisotropy,
     transmission_dispersion_scale,
     transmission_dispersion_abbe_number,
+    subsurface_weight,
+    subsurface_color,
+    subsurface_radius,
+    subsurface_radius_scale,
+    subsurface_scatter_anisotropy,
     coat_weight,
     coat_color,
     coat_roughness,
@@ -291,6 +299,7 @@ fn convert(set: packed_format.Set, material: packed_format.Material) Material {
         .blend = material.alpha_mode == .blend,
         .transmission = if (packedSection(set, material, .transmission)) |transmission| convertTransmission(transmission) else null,
         .glass_detail = if (packedSection(set, material, .transmission)) |transmission| .fromPacked(transmission.glass_detail) else .{},
+        .subsurface = if (packedSection(set, material, .subsurface)) |subsurface| convertSubsurface(subsurface) else null,
         .coat = if (packedSection(set, material, .coat)) |coat| convertCoat(coat) else null,
         .fuzz = if (packedSection(set, material, .fuzz)) |fuzz| convertFuzz(fuzz) else null,
         .thin_film = if (packedSection(set, material, .thin_film)) |film| convertThinFilm(film) else null,
@@ -308,6 +317,16 @@ fn convertTransmission(transmission: packed_format.Transmission) Material.Transm
         .scatter_anisotropy = value(transmission.scatter_anisotropy),
         .dispersion_scale = value(transmission.dispersion_scale),
         .dispersion_abbe_number = value(transmission.dispersion_abbe_number),
+    };
+}
+
+fn convertSubsurface(subsurface: packed_format.Subsurface) Material.Subsurface {
+    return .{
+        .weight = value(subsurface.weight),
+        .color = .{ .value = subsurface.color.value },
+        .radius = value(subsurface.radius),
+        .radius_scale = .{ .value = subsurface.radius_scale.value },
+        .scatter_anisotropy = value(subsurface.scatter_anisotropy),
     };
 }
 
@@ -407,6 +426,36 @@ test "transmission images are found in its section, and loaded only while it let
     const texture: renderer.Texture = .{ .handle = .nil };
     setImage(&material, .transmission_depth, .{ .texture = texture });
     try testing.expectEqual(texture, material.transmission.?.depth.image.?.texture);
+}
+
+test "a subsurface and its images carry over, and a material without one has none" {
+    const set: packed_format.Set = .{
+        .materials = &.{ .{ .subsurface = 0 }, .{ .subsurface = 1 }, .{} },
+        .subsurfaces = &.{
+            .{
+                .weight = .of(0.75),
+                .color = .{ .value = .{ 0.8, 0.5, 0.4 }, .texture = 2 },
+                .radius = .{ .value = 0.02, .channel = .g, .texture = 3 },
+                .radius_scale = .{ .value = .{ 1, 0.4, 0.2 } },
+                .scatter_anisotropy = .of(0.3),
+            },
+            .{ .color = .{ .value = .{ 1, 1, 1 }, .texture = 2 } },
+        },
+    };
+    var material = convert(set, set.materials[0]);
+    try testing.expectEqual(0.75, material.subsurface.?.weight.value);
+    try testing.expectEqual([3]f32{ 0.8, 0.5, 0.4 }, material.subsurface.?.color.value);
+    try testing.expectEqual(Material.Value{ .value = 0.02, .channel = .g }, material.subsurface.?.radius);
+    try testing.expectEqual([3]f32{ 1, 0.4, 0.2 }, material.subsurface.?.radius_scale.value);
+    try testing.expectEqual(0.3, material.subsurface.?.scatter_anisotropy.value);
+    try testing.expect(convert(set, set.materials[2]).subsurface == null);
+
+    try testing.expectEqual(3, packedTexture(set, set.materials[0], .subsurface_radius));
+    try testing.expect(isDrawn(set, set.materials[0], .subsurface_color));
+    try testing.expect(!isDrawn(set, set.materials[1], .subsurface_color));
+    const texture: renderer.Texture = .{ .handle = .nil };
+    setImage(&material, .subsurface_color, .{ .texture = texture });
+    try testing.expectEqual(texture, material.subsurface.?.color.image.?.texture);
 }
 
 test "coats, fuzz, and thin films carry over, and only showing ones have layers" {
