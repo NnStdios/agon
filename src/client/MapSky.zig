@@ -40,14 +40,16 @@ pub fn deinit(sky: *MapSky, gfx: *renderer.Renderer) void {
 /// stays. Call once a frame.
 pub fn show(sky: *MapSky, gfx: *renderer.Renderer, reflections: ?*MapReflections, wanted: sim.Sky) void {
     if (!sky.has_sky) return gfx.setSky(null);
-    _ = sky.images.poll(gfx);
+    const loaded = sky.images.poll(gfx);
     const drawn = rendererSky(wanted, &sky.images) orelse return;
-    if (sky.shown) |shown| {
-        if (std.meta.eql(shown, drawn)) return;
+    const changed = if (sky.shown) |shown| !std.meta.eql(shown, drawn) else true;
+    // An image no longer wanted may finish loading after the sky went back, so it is dropped then too.
+    if (!changed and !loaded) return;
+    if (changed) {
+        sky.shown = drawn;
+        gfx.setSky(drawn);
+        if (reflections) |r| r.relight();
     }
-    sky.shown = drawn;
-    gfx.setSky(drawn);
-    if (reflections) |r| r.relight();
     var keys: [sim.Sky.layers_max]SkyImages.Key = undefined;
     var count: usize = 0;
     for (wanted.active()) |layer| {
