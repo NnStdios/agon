@@ -2,6 +2,8 @@
 
 For your review; delete it afterwards. Open decisions are in `README.md` beside this file, and the details, measurements, and flaws of each step are in its plan. Costs are on the RTX 3060.
 
+With everything below in, a first launch without a cache shows its first frame after 0.17 s and has every shader ready after 3.6 s (three runs, no driver cache).
+
 Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `git log --reverse 84d5eed..` in Ousia. Agon needs the local Ousia until the pin moves: `zig build --fork=../ousia`.
 
 ## Built
@@ -61,7 +63,6 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 - Any GPU but the RTX 3060.
 - The game on Windows. It builds, but under Wine it stops at startup: "cannot open the game folder: Unexpected".
 - Sun shadows on large maps.
-- The first launch without a cache after the very last engine fix (Ousia 368d19b). Just before it, it took 3.4 to 3.6 s.
 - Placing fog from Blender itself: the test edits the exported GLB the same way.
 - Traced reflections with glass built into a map: `test_level` has none, so only the example showed it.
 
