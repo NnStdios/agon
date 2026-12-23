@@ -1,6 +1,6 @@
 # Research and plans, December 2026
 
-Written while the human was away. Each file opens with its answer. Delete a file once its step is done and its decisions are made.
+Written while the human was away; `REVIEW.md` lists what was built and what to look at. Each file opens with its answer. Delete a file once its step is done and its decisions are made.
 
 | File | Step | State |
 |---|---|---|
