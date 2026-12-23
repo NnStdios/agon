@@ -540,7 +540,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     });
     _ = try cvars.register(.{
         .name = "render_debug_particles_collide",
-        .description = "Let the small particles of render_debug_particles rain on the test map and collide with it, movers, players, and bodies",
+        .description = "Let the small particles of render_debug_particles rain on the test map and collide with it, movers, other players, and bodies",
         .flags = .initOne(.client),
         .default = .{ .boolean = false },
     });

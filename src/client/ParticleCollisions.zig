@@ -1,5 +1,5 @@
 //! What particles that collide meet: the map's collision triangles, sorted
-//! once on a worker thread, and the movers, players, and physics bodies
+//! once on a worker thread, and the movers, other players, and physics bodies
 //! where each frame draws them. Particles are only for show, so nothing here
 //! reaches the simulation.
 
@@ -80,7 +80,6 @@ pub fn update(collisions: *ParticleCollisions, gfx: *renderer.Renderer, session:
     if (collisions.worker != null and collisions.done.load(.acquire)) collisions.takeSorted(gfx);
     collisions.shapes.clearRetainingCapacity();
     try collisions.addMovers(session, alpha);
-    try collisions.addOwnPlayer(session, alpha);
     try collisions.addInterpolated(session);
     gfx.setParticleShapes(collisions.shapes.items);
 }
@@ -109,19 +108,9 @@ fn addMovers(collisions: *ParticleCollisions, session: *const netcode.ServerSess
     }
 }
 
-/// The client's own player, whose feet are under the drawn eye.
-fn addOwnPlayer(collisions: *ParticleCollisions, session: *const netcode.ServerSession, alpha: f32) std.mem.Allocator.Error!void {
-    const prediction = if (session.prediction) |*prediction| prediction else return;
-    const id = session.playerId() orelse return;
-    var state = prediction.current;
-    if (state.dead) return;
-    state.crouch_amount = std.math.lerp(prediction.previous.crouch_amount, state.crouch_amount, alpha);
-    const eye_height = sim.crouch.eyeHeight(&session.movement, state.crouch_amount);
-    state.position = prediction.eye(&session.movement, alpha).sub(.{ .x = 0, .y = eye_height, .z = 0 });
-    try collisions.shapes.append(collisions.gpa, playerShape(&session.movement, id, state));
-}
-
-/// The other players and the bodies, where interpolation shows them.
+/// The other players and the bodies, where interpolation shows them. Not the
+/// client's own player, who is not drawn: what landed on them would hang in
+/// the air before their eyes.
 fn addInterpolated(collisions: *ParticleCollisions, session: *const netcode.ServerSession) std.mem.Allocator.Error!void {
     const interpolation = if (session.interpolation) |*interpolation| interpolation else return;
     for (interpolation.entities()) |entry| {
