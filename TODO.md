@@ -1100,12 +1100,13 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
 
 ## Phase 13: Particles and snow
 
-Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles are CPU sprites today (`src/client/Particles.zig`, 16384 at most) with no collision. Effects are graphs of nodes, not a stack of modules.
+Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live on the GPU (Ousia's `doc/ARCHITECTURE.md`, "Particles"), up to a million, with no collision. Effects are graphs of nodes, not a stack of modules.
 
-- [ ] **13.1 GPU particles** `PLAN FIRST`
+- [x] **13.1 GPU particles** `PLAN FIRST`
   - Files: `src/renderer/`, `shaders/`, `src/client/Particles.zig`.
   - Do: spawn, simulate, and draw on the GPU with compute and indirect draws. Existing effect files keep working.
   - Done when: a million particles run with the frame cost reported; today's effects look the same.
+  - Done: as built and what it costs in `doc/research/13-particles.md`, 3.13 to 3.15. Needs the next Ousia pin; until then build with `--fork=../ousia`.
 
 - [ ] **13.2 Particle collision** `PLAN FIRST`
   - Files: `tools/assetc/`, `src/renderer/`, `src/client/`.

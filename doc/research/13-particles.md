@@ -1,14 +1,14 @@
 # Plan: GPU particles (13.1) and particle collision (13.2)
 
-Written 2026-12-23 against Agon `8f8a2f7` and Ousia `84d5eed`. Paths starting `ousia/` are in `../ousia`; line numbers are from those commits. Pieces 1 to 4 of 13.1 are built (sections 3.13 and 3.14); the rest is a plan. What was checked and what is only estimated is said where it matters, and collected in section 9.
+Written 2026-12-23 against Agon `8f8a2f7` and Ousia `84d5eed`. Paths starting `ousia/` are in `../ousia`; line numbers are from those commits. 13.1 is built: sections 3.13 to 3.15 say how, what differs from the plan above them, and what it costs; 13.2 is a plan. What was checked and what is only estimated is said where it matters, and collected in section 9.
 
 **Verdicts**
-- 13.1 can be built now, in six pieces, without waiting for the user. It adds no GPU requirement and no file format.
+- 13.1 is built, in six pieces. It added no GPU requirement and no file format. A million particles take a frame of the test map from 0.9 to 3.6 ms on an RTX 3060.
 - 13.2 can be built up to the point where effect *files* ask for collision. The names of those fields are public to mods, so they wait (section 7, D2).
 - 13.2 needs no baked format. The recommendation is the map's own collision triangles in a grid built at load.
 - 13.4 must not start before the user answers D4 (how mods' graphs run).
 
-## 1. How it works today
+## 1. How it worked before 13.1
 
 **Agon, CPU side**
 - `src/client/Particles.zig`: a pool of plain structs, 16384 at most (`capacity_max`). `play` spawns each emitter's `count` at an origin and drops what is over `limit`; `update` steps every particle and removes the dead; `draw` appends one `DrawList.Sprite` each.
@@ -325,16 +325,11 @@ Compiling everything with an empty driver cache takes as long with particles (2.
 - Over 1024 at most alive, particles with equal depth keys (0.13 mm apart at 10 m) may swap from frame to frame, as the lists they come from are filled in no fixed order. 3.14 says why that stays.
 - Which sort is used follows what the living bursts asked for, not what is alive or in view.
 
-**For pieces 5 and 6**
-- Call `stepParticles` once a frame and set `DrawList.particles` before `endFrame`, also while nothing is alive. A lifetime of 0 or less trips an assert in `playParticles`.
-- `setParticlesMax` starts at 16384, not at Agon's 4096.
-- `App.warmUpStandard` uses an empty list, so particle pipelines come with the first real frame.
-
 ### 3.14 As built: piece 4
 
 - `ScenePasses.prepare` hands `ParticleView.cloudsNow` to `transparent_order.group`, which marks the groups a cloud crosses (`Group.particles`) and keeps where each group is (`Group.reach`). `particle_order.appendCrossed` lists them, `particleCrossing` in `particle_model.slang` picks a particle's, and its gap comes after those of the boundaries: at most 500 of each.
 - `fitsBatch` counts the clouds crossing a group as part of it on screen, and refuses a batch where a cloud reaches behind the nearer group but in front of where the batch is drawn.
-- Where nothing is peeled (masks), the particles of a group are drawn before its surfaces.
+- Where nothing is peeled (a scene drawn straight into the window, with tone mapping and bloom off), no group is crossed: every surface is a boundary, and particles go by their depth, as sprites do.
 
 **Checked**
 - `examples/glass` without particles, before and after: the same picture at five moments, and the same cost (alternating runs, 0.88 to 1.25 ms against 0.97 to 1.15 ms, on a GPU that was busy).
@@ -342,6 +337,38 @@ Compiling everything with an empty driver cache takes as long with particles (2.
 - Quiet with validation and sync validation.
 
 **Equal depths above 1024 particles** were looked at with nothing moving, comparing six frames: 100000 of one kind, 2000 of two kinds, and twenty explosions' worth of smoke and fire on one spot change at most 95 pixels of 1280x720 by 1 of 255, which nobody can see. Only an effect of more than 1024 particles that all stay on one exact point flickers (600 smoke and 600 fire at speed 0: up to 143 of 255). Left as it is: sorting by slot too would take 3 or 4 more radix passes, and settling ties after the sort only helps short runs of them. If it ever matters, keep the alive list in order: survivors stay where they are in it, and the last ones fill the holes of the dead.
+
+### 3.15 As built: pieces 5 and 6
+
+`Particles.zig` is the thin front of 3.10. `render_debug_particles` plays its load in 16 bursts of 4 s, small particles all over the test map, or the explosion's smoke with `render_debug_effects` on. Smoke stops at 16384, as a million of it could hang the GPU.
+
+**Found on the way**
+- With tone mapping and bloom off, particles crossing glass were all drawn behind it. Fixed as 3.14 now says.
+- Every gap was drawn, and noted as covering glass, wherever a cloud was. A muzzle flash made the glass far behind it copy its background again. Now a gap no cloud is deep enough for is skipped.
+
+**Today's effects look the same.** In a temporary build the game drew each effect twice at a fixed age and place: as particles, and as sprites moved by a CPU copy of the shader's random numbers and step.
+- The muzzle flash, its file, and `example_puff.zon`: no channel differs by more than 1 of 255 beyond what else moves in the map (behind the windows, in one, in front, seen from the side, in the crossing panes, against the sky, with bloom).
+- The explosion, at 0.05 to 1.8 s: the same against the sky and with tone mapping and bloom off (at most 7 of 255 anywhere). Where it crosses glass the panes' edges and a few smoke puffs at the panes differ, seen through the windows on up to 1.5 percent of the picture, as particles go by their own depth between the layers.
+- A particle exactly as deep as a pane's middle is drawn behind it, a sprite was drawn before it, when nothing is peeled.
+
+**Cost** in the game, release build, 1920x1080, RTX 3060, from the player's first view of the test map, ms:
+
+| Alive | In view | Frame | simulate | order | transparent, with glass |
+|---|---|---|---|---|---|
+| 0 | 0 | 0.89 | absent | absent | 0.67 |
+| 4096 small | 2700 | 1.40 | 0.013 | 0.110 | 1.06 |
+| 100000 small | 66000 | 1.51 | 0.089 | 0.148 | 1.06 |
+| 2^20 small | 693000 | 3.58 | 0.73 | 0.79 | 1.84 |
+| 4096 smoke | 2800 | 1.59 | 0.014 | 0.111 | 1.24 |
+| 16384 smoke | 11700 | 1.99 | 0.030 | 0.111 | 1.64 |
+
+- Particles spread all over the map cross every piece of glass, so its pieces are no longer peeled together. That is most of what the first 4096 cost.
+- Firing the rifle without pause costs 0.015 ms in simulate and order, and nothing that can be told from noise in drawing.
+- `render_debug_effects` (the explosion in the two windows) adds about 0.35 ms to a frame; as sprites it added 0.2.
+- Six vertices a particle in one instance, as built, against one instance of six vertices: 1.84 to 1.94 against 1.96 ms at 2^20, 1.06 against 1.16 at 100000. Kept; the other would also need `drawIndirectFirstInstance`.
+- A first launch without any cache is as long as before: pipelines are ready after 3.29 and 3.45 s, against 3.29 and 3.48.
+
+**Checked** with validation and sync validation in a debug build: the effects, loads up to 2^20, and changing the game while a flash and an explosion were alive.
 
 ## 4. What later steps need from this
 

@@ -7,7 +7,7 @@ Written while the human was away. Each file opens with its answer. Delete a file
 | `sky-brightness.md` | 12.7a | Research; nothing changed |
 | `12.7b-live-sun-shadows.md` | 12.7b | Built, except the baked bounce (pieces 5 to 7) |
 | `12.7c-live-bounced-light.md` | 12.7c | Research; the approach is the human's choice |
-| `13-particles.md` | 13.1, 13.2 | 13.1 being built |
+| `13-particles.md` | 13.1, 13.2 | 13.1 built, needs the next pin; 13.2 is a plan, its file fields wait on a decision |
 | `12.12-ray-traced-reflections.md` | 12.12 | Plan; can be built with defaults |
 | `12.10-ground-fog.md` | 12.10 | Plan; can be built with defaults |
 | `12.8-surface-relief.md` | 12.8, 12.9 | 12.8 can be built; 12.9 is advised against |
