@@ -16,6 +16,7 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 | 12.12 | Shiny surfaces mirror moving things by ray tracing, off by default | Yes | Agon df9ee7d to 0d8ba16; Ousia 0605360 to d1715a3 |
 | 12.6a | Light spreads under skin and wax, and glows through thin parts such as ears | No: you judge if it is close enough to Cycles | Agon 195a72f to 6d2d461, 3fbc8c3, 87d2d30, and after; Ousia d65be41 to 73ab2ff, and after |
 | 12.8 | Grooves and bumps of a material shade themselves as lights and the sun move, for materials that ask for it | Yes | Agon 1a7f4af to 454a80c, and after; Ousia c7a7a8f to 68bd9c5, b080f40 |
+| 12.10 | Fog on the ground that players and grenades stir, off by default | No: look at it first, and it needs the new pin | Agon 30bcc1f to a384d3f, and after; Ousia 2ef0203 to 368d19b |
 
 ## The bugs you reported
 
@@ -37,12 +38,28 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 4. `render_ray_traced_reflections 1`, near something polished. It takes about 3 s to start the first time.
 5. In Ousia: `examples/reflections`, `examples/glass`, and `examples/subsurface` (a lamp circles a head; watch the ears as it passes behind).
 6. Two brick walls behind the spawn of `test_level`, the left one with relief shadows: turn around, type `render_debug_light 1`, and walk along them close up. `render_relief_shadows 0` turns them off.
+7. Ground fog. No map has any, so this puts some round the spawn in the built copy of the test map; your map files are not touched:
+
+   ```sh
+   zig build --fork=../ousia -Doptimize=ReleaseFast
+   python3 doc/research/12.10-try-fog.py
+   zig-out/bin/client
+   ```
+
+   Open the console and type `render_ground_fog true` (it is also in the settings, Video). Run through it and turn round, throw a grenade low (key 4; your saved settings already load the `grenades` module), and try `sv_ground_fog false`. `python3 doc/research/12.10-try-fog.py none` takes the fog out again.
+
+   To place it in Blender instead: add an Empty on the floor (Add, Empty, Plain Axes), and in its Object Properties, Custom Properties, add `class` (String) `ground_fog` and `size` (Float Array of 3) such as `16, 16, 0.6`: width, depth, and height in metres. Export the GLB as usual and build. `doc/MAPS.md` has the rest.
+
+   The engine's own example: `cd ../ousia/examples/ground_fog && zig build run -- --among`.
+
+   Questions for you are in section 8 of `12.10-ground-fog.md`. The ones that matter before a map ships with fog: is it decoration or part of the game, as those who turn it off see players hiding in it; and are the names `ground_fog`, `size`, `density`, and `color` right.
 
 ## Not checked
 
 - Any GPU but the RTX 3060.
 - The game on Windows. It builds, but under Wine it stops at startup: "cannot open the game folder: Unexpected".
 - Sun shadows on large maps.
+- Placing fog from Blender itself: the test edits the exported GLB the same way.
 - Traced reflections with glass built into a map: `test_level` has none, so only the example showed it.
 
 ## Noticed, not fixed yet
@@ -59,4 +76,4 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 
 ## Still to come
 
-12.10 (ground fog: the engine draws it on solid things, see `examples/ground_fog` in Ousia; transparent things and the game are left), 13.3 (snow), then the two small fixes above.
+13.3 (snow), then the two small fixes above.

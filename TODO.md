@@ -1066,6 +1066,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Files: `src/renderer/vulkan/`, `shaders/`, `src/client/`.
   - Do: volumetric fog that players and bodies push aside (https://www.youtube.com/watch?v=Sm8x4lOGOYE), placed per map. Client only, so it never affects the simulation. Server operators can turn it off.
   - Done when: walking and throwing through fog stirs it; frame cost reported.
+  - Built and measured (`doc/research/12.10-ground-fog.md`, section 10), off by default, and no map has fog. Waiting: the human looks at it (`doc/research/12.10-try-fog.py`) and answers section 8 of that file; the Ousia pin.
 
 - [x] **12.11 Reflection bounces and flash lights**
   - Files: `src/renderer/`, `src/client/`, `doc/CVARS.md`.
