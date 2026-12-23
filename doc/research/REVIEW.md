@@ -29,6 +29,8 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 - The live sky lit nothing at all (Ousia 52fa190). Levels under one look brighter now, so judge sky brightness after this.
 - A sky image that finished loading after the sky had changed back was leaked (a24df70).
 - Drawing that paused for glass threw away the depth it still needed (Ousia 5ebefff).
+- Opening or closing the console over the menu typed a backtick into it, or into the field being edited.
+- The slider of `render_particles_max` went from 0 to a million evenly, so small numbers could not be set with it.
 
 ## Worth looking at yourself
 
@@ -63,11 +65,6 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 - Placing fog from Blender itself: the test edits the exported GLB the same way.
 - Traced reflections with glass built into a map: `test_level` has none, so only the example showed it.
 
-## Noticed, not fixed yet
-
-- Opening the console over the menu types a backtick into it.
-- The slider of `render_particles_max` is too coarse.
-
 ## On your PC
 
 - At 08:03 on the 23rd this run used up the memory and your terminal was killed. gamescope crashed on exit about 130 times, and each time left a copy of the game running with about 400 MB; large files in `/tmp`, which is in memory, added to it. Test runs are now capped and cleaned up, and a watchdog stops them if memory runs low.
@@ -77,4 +74,4 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 
 ## Still to come
 
-13.3 (snow), then the two small fixes above. Neither is started.
+13.3 (snow), not started.
