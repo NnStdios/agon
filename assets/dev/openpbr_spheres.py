@@ -36,6 +36,7 @@ GOLD = (0.94, 0.65, 0.26, 1)
 WHITE = (0.9, 0.9, 0.9, 1)
 BLUE = (0.2, 0.5, 1, 1)
 AMBER = (0.6, 0.45, 0.3, 1)
+SKIN = (0.8, 0.5, 0.4, 1)
 BACKDROP_DISTANCE = 2.5
 BACKDROP_TILES = 14
 
@@ -77,6 +78,15 @@ VALUE_ROWS = {
     "thin_walled": row("Transmission Weight", sweep(0, 1), {"Geometry Thin Walled": True, "Transmission Color": BLUE, "Specular Roughness": 0, "double_sided": True}),
     "subsurface_weight": row("Subsurface Weight", sweep(0, 1), {"Subsurface Color": (0.9, 0.5, 0.35, 1), "Subsurface Radius": 0.2}),
     "emission": row("Emission Luminance", [0, 0.5, 1, 2, 4], {"Emission Color": (0.2, 0.7, 1, 1), "Base Color": (0, 0, 0, 1)}),
+}
+
+# Above the row of images, so the rows below keep their places.
+SUBSURFACE = {"Subsurface Weight": 1, "Subsurface Color": SKIN, "Subsurface Radius": 0.02, "Specular Roughness": 0.4}
+SUBSURFACE_ROWS = {
+    "subsurface_radius": row("Subsurface Radius", [0.005, 0.01, 0.02, 0.05, 0.1], SUBSURFACE),
+    "subsurface_color": row("Subsurface Color", [gray(0.2), gray(0.5), gray(0.8), (0.9, 0.8, 0.6, 1), (0.2, 0.6, 0.3, 1)], SUBSURFACE),
+    "subsurface_anisotropy": row("Subsurface Scatter Anisotropy", sweep(-0.8, 0.8), {**SUBSURFACE, "Subsurface Radius": 0.05}),
+    "skin": row("Subsurface Weight", sweep(0, 1), {**SUBSURFACE, "Base Color": SKIN}),
 }
 
 
@@ -220,6 +230,12 @@ def make_sphere_mesh():
     return mesh
 
 
+def add_rows(rows, first_index, sphere_mesh):
+    for row_index, (row_name, spheres) in enumerate(rows.items(), first_index):
+        for column, inputs in enumerate(spheres):
+            Sphere(sphere_mesh, f"{row_name}_{column}", row_index, column).set(inputs)
+
+
 def add_lighting(row_count):
     """For Cycles only; nothing of it is exported."""
     scene = bpy.context.scene
@@ -254,15 +270,15 @@ def render(path, row_count):
 bpy.ops.wm.read_factory_settings(use_empty=True)
 addon_utils.enable("ousia", default_set=True)
 sphere_mesh = make_sphere_mesh()
-for row_index, (row_name, spheres) in enumerate(VALUE_ROWS.items()):
-    for column, inputs in enumerate(spheres):
-        Sphere(sphere_mesh, f"{row_name}_{column}", row_index, column).set(inputs)
+add_rows(VALUE_ROWS, 0, sphere_mesh)
 glass_rows = [index for index, name in enumerate(VALUE_ROWS) if name.startswith(("transmission", "thin_walled"))]
 add_backdrop(glass_rows[0], glass_rows[-1])
 made_images = Images()
 for column, build in enumerate(IMAGE_ROW):
     build(Sphere(sphere_mesh, build.__name__, len(VALUE_ROWS), column), made_images)
-add_lighting(len(VALUE_ROWS) + 1)
+add_rows(SUBSURFACE_ROWS, len(VALUE_ROWS) + 1, sphere_mesh)
+row_count = len(VALUE_ROWS) + 1 + len(SUBSURFACE_ROWS)
+add_lighting(row_count)
 bpy.ops.export_scene.gltf(filepath=str(OUTPUT), export_tangents=True)
 if options.render:
-    render(options.render, len(VALUE_ROWS) + 1)
+    render(options.render, row_count)
