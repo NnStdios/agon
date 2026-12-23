@@ -1032,6 +1032,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: Radiance `.hdr` images are read at runtime (Ousia, no new dependency). Loading one finds its sun, if it has one; a sun layer can follow it (direction, rotated with the image, and strength), and taking the sun's bright spot out of the image is an option, off by default.
   - Do: in Agon, the server's `sim.Sky` is the layer stack; game modes build any stack through the `sky_` host functions; the `sv_sky_` cvars set a simple stack (the atmosphere or an image, plus an optional sun). Clients read `.hdr` skies from `skies/` (the game's data and the user's data folder) on a worker thread, and the settings' Sky tab lists them in a dropdown, with rotation sliders and the sun's toggles.
   - Done when: each test sky in the user's `skies/` folder shows and lights the test level, rotates on every axis, shows no seam where the image wraps, and a sun follows an image's sun; frame and load cost reported.
+  - Done: every check above passes with Ousia at `6167bd2`. Do: push Ousia, move the pin to it, and tick this step; the pinned Ousia lights nothing by the live sky.
 
 - [ ] **12.7b Live sun with shadows** `PLAN FIRST`
   - Files (Ousia): `src/renderer/`, `src/renderer/vulkan/`, `shaders/`, `tools/assetc/`, `doc/MAPS.md`; Agon: `src/client/`.

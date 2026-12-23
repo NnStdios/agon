@@ -4,6 +4,8 @@ Research, 2026-12-23. Nothing was changed. Numbers come from a script that ports
 
 ## Answer
 
+**Added later the same day, from checking 12.7a in the running game:** a bug did affect the lighting, though not how the sky itself is drawn. The live sky's light on the world was always zero, for images and the atmosphere alike, because of a descriptor visibility mistake in Ousia (fixed in `52fa190`, which Agon's pin does not have yet). So "about right at 1" below is what the light should be, not what the game showed until then, and any brightness judged before the fix, 0.25 included, was judged without skylight. Judge it again before choosing an option.
+
 - **No bug found between the `.hdr` file and the screen.** Decoding, light measurement, and sRGB encoding are right, and each happens once.
 - **The cause is scale.** An `.hdr` file's 1.0 is whatever its photographer's exposure made it, and we draw it as 1.0 on screen. Most of these files put much of their sky near or over 1: a night sky is as bright as a noon one. Our own atmosphere draws its noon sky at about 0.09 on average; the images average 0.5 to 2.0, 5 to 20 times brighter.
 - **The tone curve makes it worse, but is not the cause.** It is made for scenes that are already well exposed, with only small highlights over 1. It leaves everything under 0.8 alone and squeezes everything above into the last 24 of 255 steps, so clouds and glows over 1 lose their shape.
