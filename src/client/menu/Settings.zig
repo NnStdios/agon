@@ -344,9 +344,12 @@ fn declareSearch(settings: *Settings, layout: *Ui) void {
     });
 }
 
+/// Keeps as much of `text` as fits, in whole characters.
 fn setSearch(settings: *Settings, text: []const u8) void {
-    settings.search_len = @min(text.len, settings.search.len);
-    @memcpy(settings.search[0..settings.search_len], text[0..settings.search_len]);
+    var len = @min(text.len, settings.search.len);
+    while (len > 0 and len < text.len and text[len] & 0b1100_0000 == 0b1000_0000) len -= 1;
+    @memcpy(settings.search[0..len], text[0..len]);
+    settings.search_len = len;
 }
 
 /// Whether the search text appears in the cvar's name, label, or
@@ -399,6 +402,13 @@ test "a bind takes presses and wheel notches, never releases or repeats" {
     try testing.expectEqual(Key.mwheeldown, pressedKey(.{ .time_ns = 0, .kind = .{ .wheel = .{ .x = 0, .y = -1 } } }));
     try testing.expectEqual(Key.mwheelup, pressedKey(.{ .time_ns = 0, .kind = .{ .wheel = .{ .x = 0, .y = 2 } } }));
     try testing.expectEqual(null, pressedKey(.{ .time_ns = 0, .kind = .{ .wheel = .{ .x = 3, .y = 0 } } }));
+}
+
+test "a search too long to keep is cut on a character boundary" {
+    var settings: Settings = .{};
+    const filler: [search_len_max - 2]u8 = @splat('a');
+    settings.setSearch(filler ++ "\u{20ac}b");
+    try testing.expectEqualStrings(&filler, settings.search[0..settings.search_len]);
 }
 
 test "a captured key is bound to the waiting action alongside its other keys, and Escape cancels" {
