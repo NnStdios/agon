@@ -135,7 +135,7 @@ test "a sky message survives encoding and decoding, and a bad sky is refused" {
     const sky: sim.Sky = .of(&.{
         .ofImage(.{ .name = sim.Sky.paddedImageName("snow_field_4k"), .yaw_degrees = 30 }),
         .ofAtmosphere(.{ .air_color = .{ 1, 0.5, 0.25 }, .haze = 3 }),
-        .ofSun(.{ .strength = 1.5, .follow_image = 1 }),
+        .ofSun(.{ .strength = 1.5, .follow_image = 1, .casts_shadows = 1 }),
     });
     try testing.expectEqual(sky, (try decode(encode(.{ .sky = sky }, &buffer))).sky);
     try testing.expectError(error.Malformed, decode(encode(.{ .sky = .of(&.{.ofAtmosphere(.{ .haze = -1 })}) }, &buffer)));

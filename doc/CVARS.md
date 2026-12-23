@@ -121,6 +121,7 @@ Registered by `game_server.sky_cvars`, on the dedicated server and the client (f
 | `sv_sky_image_mipmaps` | true | Draw the sky image from smaller copies where it shows small, as in reflections; off always draws the full image |
 | `sv_sky_image_remove_sun` | false | Take the sky image's own sun out of it, so a sun that follows it is not counted twice |
 | `sv_sky_sun` | true | Draw a sun in front of the sky and light the world by it |
+| `sv_sky_sun_shadows` | true | Light and shadow the whole map by the sun live, the costly part of a sun. Does nothing on a map with a sun baked into its lightmap, which it would light twice. Players can turn all suns' shadows off for themselves with `render_sun_shadows` |
 | `sv_sky_sun_follow_image` | false | Put the sun where the sky image's own sun is, as bright and as large, when the image has one; the elevation, azimuth, strength, and colour below apply otherwise |
 | `sv_sky_sun_elevation_degrees` | 55 | Height of the sun above the horizon, -90 to 90 degrees; below 0 is night |
 | `sv_sky_sun_azimuth_degrees` | 128 | Compass direction of the sun, 0 to 360 degrees: 0 is toward +Z, 90 toward +X |

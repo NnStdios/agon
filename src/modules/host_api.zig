@@ -512,6 +512,14 @@ pub const functions = [_]Function{
         .impl = skySetSunSize,
     },
     .{
+        .name = "sky_set_sun_shadows",
+        .doc = "Whether the sun layer lights and shadows the whole map live, the costly part of a sun; only on maps without a sun baked into them.",
+        .sides = .server,
+        .params = &.{ .{ .name = "layer", .type = .integer }, .{ .name = "on", .type = .boolean } },
+        .result = null,
+        .impl = skySetSunShadows,
+    },
+    .{
         .name = "event_subscribe",
         .doc = "Calls the handler every time the named event happens, from the next one on.",
         .sides = .both,
@@ -928,6 +936,13 @@ fn skySetSunSize(host: *Host, caller: Caller, args: []const Value) Error!?Value 
     _ = caller;
     var sky = host.world().sky;
     (try skyLayer(&sky, args[0].integer, .sun)).sun.angular_diameter_degrees = @floatCast(args[1].number);
+    return setSky(host, sky);
+}
+
+fn skySetSunShadows(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    var sky = host.world().sky;
+    (try skyLayer(&sky, args[0].integer, .sun)).sun.casts_shadows = @intFromBool(args[1].boolean);
     return setSky(host, sky);
 }
 

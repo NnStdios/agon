@@ -249,6 +249,8 @@ const layers_script =
     \\local moon = agon.sky_add_sun({ x = 0, y = 1, z = 0 }, { x = 1, y = 1, z = 1 }, 0.1)
     \\agon.sky_add_sun({ x = 1, y = 0.2, z = 0 }, { x = 1, y = 0.5, z = 0.2 }, 2)
     \\agon.sky_set_sun_follow_image(moon, true)
+    \\agon.sky_set_sun_shadows(moon, true)
+    \\assert(not pcall(agon.sky_set_sun_shadows, image, true))
     \\agon.sky_set_image_remove_sun(image, true)
     \\assert(not pcall(agon.sky_set_image_remove_sun, moon, true))
     \\assert(not pcall(agon.sky_add_image, "../config", { x = 0, y = 0, z = 0 }, { x = 1, y = 1, z = 1 }, 1))
@@ -289,6 +291,8 @@ test "a module builds a sky of layers in its own order" {
     try testing.expectEqual(sim.Sky.Kind.atmosphere, sky.layers[1].kind);
     try testing.expectEqual(1, sky.layers[2].sun.follow_image);
     try testing.expectEqual(0, sky.layers[3].sun.follow_image);
+    try testing.expectEqual(1, sky.layers[2].sun.casts_shadows);
+    try testing.expectEqual(0, sky.layers[3].sun.casts_shadows);
 }
 
 test "a module changes the sky and every client is told, before and after joining" {

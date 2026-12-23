@@ -204,6 +204,7 @@ const sky = [_]Item{
     .{ .cvar = "sv_sky_image_remove_sun" },
     .{ .heading = "Sun" },
     .{ .cvar = "sv_sky_sun" },
+    .{ .cvar = "sv_sky_sun_shadows" },
     .{ .cvar = "sv_sky_sun_follow_image" },
     .{ .cvar = "sv_sky_sun_elevation_degrees" },
     .{ .cvar = "sv_sky_sun_azimuth_degrees" },

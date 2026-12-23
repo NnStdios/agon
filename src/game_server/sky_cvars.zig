@@ -36,6 +36,7 @@ const Switch = struct {
 pub const switches = [_]Switch{
     .{ .name = "sv_sky_sun", .description = "Draw a sun in front of the sky and light the world by it", .default = true },
     .{ .name = "sv_sky_sun_follow_image", .description = "Put the sun where the sky image's own sun is, as bright and as large, when the image has one", .default = false },
+    .{ .name = "sv_sky_sun_shadows", .description = "Light and shadow the whole map by the sun live, the costly part of a sun; only on maps without a sun baked into them", .default = true },
     .{ .name = "sv_sky_image_mipmaps", .description = "Draw the sky image from smaller copies where it shows small, as in reflections; off always draws the full image", .default = true },
     .{ .name = "sv_sky_image_remove_sun", .description = "Take the sky image's own sun out of it, so a sun that follows it is not counted twice", .default = false },
 };
@@ -145,6 +146,7 @@ fn sun(cvars: *const CvarRegistry) error{UnknownName}!sim.Sky.Sun {
         .color = try color(cvars, "sv_sky_sun_color_"),
         .strength = try float(cvars, "sv_sky_sun_strength"),
         .follow_image = @intFromBool((try value(cvars, "sv_sky_sun_follow_image")).boolean),
+        .casts_shadows = @intFromBool((try value(cvars, "sv_sky_sun_shadows")).boolean),
     };
 }
 
@@ -192,6 +194,16 @@ test "the sun's elevation and azimuth turn into a direction toward it" {
     try testing.expectApproxEqAbs(0, sideways.y, 1e-6);
     try cvars.setFromString("sv_sky_sun_elevation_degrees", "-90");
     try testing.expectApproxEqAbs(-1, (try read(&cvars)).?.layers[1].sun.direction.y, 1e-6);
+}
+
+test "the sun casts shadows unless they are turned off" {
+    var cvars = CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try register(&cvars);
+    try cvars.setFromString(override_name, "1");
+    try testing.expectEqual(1, (try read(&cvars)).?.layers[1].sun.casts_shadows);
+    try cvars.setFromString("sv_sky_sun_shadows", "0");
+    try testing.expectEqual(0, (try read(&cvars)).?.layers[1].sun.casts_shadows);
 }
 
 test "every sky the cvars can set is one a client accepts" {

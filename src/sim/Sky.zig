@@ -106,6 +106,10 @@ pub const Sky = extern struct {
         /// nearest image layer behind it (turned with it), when that image
         /// has one; 0 uses its own.
         follow_image: u32 = 0,
+        /// 1 to have it light and shadow the whole map live, the costly part
+        /// of a sun; 0 for no shadows. Does nothing on a map with a sun in
+        /// its lightmap, which would light it twice.
+        casts_shadows: u32 = 0,
     };
 
     /// The longest image name, bytes.
@@ -114,7 +118,7 @@ pub const Sky = extern struct {
     comptime {
         // Every field is 32 bits or bytes in whole words, so the type has no
         // padding and travels as its bytes.
-        std.debug.assert(@sizeOf(Layer) == 4 + 7 * 4 + (image_name_size_max + 9 * 4) + 9 * 4);
+        std.debug.assert(@sizeOf(Layer) == 4 + 7 * 4 + (image_name_size_max + 9 * 4) + 10 * 4);
         std.debug.assert(@sizeOf(Sky) == layers_max * @sizeOf(Layer) + 4);
     }
 
@@ -139,8 +143,9 @@ pub const Sky = extern struct {
     }
 
     /// The sky `map` was lit for: the atmosphere, with the map's haze and
-    /// ground, under its sun from its first directional light (the default
-    /// sun when it has none).
+    /// ground, under its sun from its dynamic directional light, casting
+    /// shadows, or else its first directional light (the default sun when it
+    /// has none).
     pub fn fromMap(map: format.Map) Sky {
         var atmosphere: Atmosphere = .{};
         if (map.skies.len > 0) {
@@ -148,14 +153,25 @@ pub const Sky = extern struct {
             atmosphere.ground_color = map.skies[0].ground_albedo;
         }
         var sun: Sun = .{};
-        for (map.lights) |light| {
-            if (light.kind != .directional) continue;
+        if (sunOf(map)) |light| {
             sun.direction = light.direction.scale(-1);
             sun.color = light.color;
             sun.strength = light.intensity;
-            break;
+            sun.casts_shadows = @intFromBool(light.mode == .dynamic);
         }
         return .of(&.{ .ofAtmosphere(atmosphere), .ofSun(sun) });
+    }
+
+    /// The directional light of `map` its sky's sun is: the first dynamic
+    /// one, or else the first; null without any.
+    pub fn sunOf(map: format.Map) ?format.Light {
+        var first: ?format.Light = null;
+        for (map.lights) |light| {
+            if (light.kind != .directional) continue;
+            if (light.mode == .dynamic) return light;
+            if (first == null) first = light;
+        }
+        return first;
     }
 
     /// Whether `name` can name an image: 1 to `image_name_size_max` letters,
@@ -219,7 +235,7 @@ pub const Sky = extern struct {
         for (sun.color) |c| try inRange(c, scale_max);
         if (!(sun.angular_diameter_degrees > 0)) return error.InvalidSky;
         try inRange(sun.angular_diameter_degrees, sun_angular_diameter_max);
-        if (sun.follow_image > 1) return error.InvalidSky;
+        if (sun.follow_image > 1 or sun.casts_shadows > 1) return error.InvalidSky;
     }
 
     fn inRange(value: f32, max: f32) Error!void {
@@ -248,6 +264,24 @@ test "a map's sky is the atmosphere under the sun of its first directional light
     try testing.expectEqual([3]f32{ 1, 0.5, 0.25 }, sun.color);
     try testing.expectEqual(2, atmosphere.haze);
     try testing.expectEqual(0.2, atmosphere.ground_color[1]);
+}
+
+test "a map's sun casts shadows when it is dynamic, which goes before a baked one" {
+    const baked: format.Light = .{ .kind = .directional, .direction = .{ .x = 0, .y = -1, .z = 0 }, .intensity = 4 };
+    const dynamic: format.Light = .{ .kind = .directional, .mode = .dynamic, .direction = .{ .x = -1, .y = 0, .z = 0 }, .intensity = 2 };
+    const lamp: format.Light = .{ .kind = .point, .mode = .dynamic, .intensity = 9 };
+    for ([_][]const format.Light{ &.{ lamp, baked }, &.{ lamp, dynamic }, &.{ baked, dynamic }, &.{lamp} }, [_]u32{ 0, 1, 1, 0 }, [_]f32{ 4, 2, 2, 3 }) |lights, casts_shadows, strength| {
+        const sky: Sky = .fromMap(.{ .lights = lights });
+        const sun = sky.layers[1].sun;
+        try testing.expectEqual(casts_shadows, sun.casts_shadows);
+        try testing.expectEqual(strength, sun.strength);
+    }
+}
+
+test "a sun's flags past 1 are refused" {
+    try (Sky.of(&.{.ofSun(.{ .casts_shadows = 1, .follow_image = 1 })})).validate();
+    try testing.expectError(error.InvalidSky, Sky.of(&.{.ofSun(.{ .casts_shadows = 2 })}).validate());
+    try testing.expectError(error.InvalidSky, Sky.of(&.{.ofSun(.{ .follow_image = 2 })}).validate());
 }
 
 test "a sky with no sun direction, a NaN, or a negative colour is refused" {
