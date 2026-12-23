@@ -1,6 +1,8 @@
 //! The `render_debug_effects` test stand: loops a muzzle flash and an
 //! explosion beside the test models, so sprites, particles, and their lights
-//! can be seen without any weapon. Loads its textures once, on a worker thread.
+//! can be seen without any weapon. Also keeps the particles of
+//! `render_debug_particles` alive, to measure what many cost. Loads its
+//! textures once, on a worker thread.
 
 const std = @import("std");
 const core = @import("core");
@@ -22,6 +24,17 @@ const explosion_position: Vec3 = .{ .x = 0, .y = 1, .z = -9 };
 const flash_interval_seconds = 0.5;
 const explosion_interval_seconds = 3.0;
 
+/// The load is played in this many equal bursts, one after another, each
+/// living until just before its turn comes again.
+const load_bursts = 16;
+const load_interval_seconds = 0.25;
+const load_lifetime_seconds = load_bursts * load_interval_seconds - 0.03;
+/// Over the middle of the test map.
+const load_position: Vec3 = .{ .x = 0, .y = 2, .z = 0 };
+const load_radius = 20;
+/// More smoke than this covers the screen so often that the GPU may give up on the frame.
+const smoke_load_max = 16384;
+
 const muzzle_flash_light: EffectLights.Flash = .{ .color = .{ 1, 0.75, 0.45 }, .intensity = 60, .range = 6, .lifetime_seconds = 0.08 };
 const explosion_light: EffectLights.Flash = .{ .color = .{ 1, 0.55, 0.25 }, .intensity = 120, .range = 10, .lifetime_seconds = 0.5 };
 
@@ -30,6 +43,7 @@ flash: ?renderer.Texture = null,
 soft: ?renderer.Texture = null,
 seconds_to_flash: f32 = 0,
 seconds_to_explosion: f32 = 0,
+seconds_to_load: f32 = 0,
 
 /// Starts loading the textures; `vfs` is read until they are in.
 pub fn init(effects: *DebugEffects, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs) !void {
@@ -45,13 +59,15 @@ pub fn deinit(effects: *DebugEffects, gfx: *renderer.Renderer) void {
     if (effects.soft) |texture| gfx.destroyTexture(texture);
 }
 
-/// Takes finished textures and, when `enabled`, plays what is due after
-/// `seconds` more.
-pub fn update(effects: *DebugEffects, gfx: *renderer.Renderer, particles: *Particles, lights: *EffectLights, seconds: f32, enabled: bool) void {
+/// Takes finished textures and plays what is due after `seconds` more: the
+/// effects when `enabled`, and what keeps `load` particles alive, small ones,
+/// or smoke when `enabled`.
+pub fn update(effects: *DebugEffects, gfx: *renderer.Renderer, particles: *Particles, lights: *EffectLights, seconds: f32, enabled: bool, load: u32) void {
     effects.takeTextures(gfx);
-    if (!enabled) return;
     const flash = effects.flash orelse return;
     const soft = effects.soft orelse return;
+    if (load > 0) effects.playLoad(particles, seconds, if (enabled) smokeLoad(soft, load) else smallLoad(soft, load));
+    if (!enabled) return;
     effects.seconds_to_flash -= seconds;
     if (effects.seconds_to_flash <= 0) {
         effects.seconds_to_flash = flash_interval_seconds;
@@ -64,6 +80,14 @@ pub fn update(effects: *DebugEffects, gfx: *renderer.Renderer, particles: *Parti
         particles.play(&explosion(soft), explosion_position);
         lights.add(explosion_light, explosion_position);
     }
+}
+
+/// Plays `burst`, one of `load_bursts`, when its turn has come after `seconds` more.
+fn playLoad(effects: *DebugEffects, particles: *Particles, seconds: f32, burst: Particles.Emitter) void {
+    effects.seconds_to_load -= seconds;
+    if (effects.seconds_to_load > 0) return;
+    effects.seconds_to_load = @max(effects.seconds_to_load + load_interval_seconds, 0);
+    particles.play(&.{burst}, load_position);
 }
 
 fn takeTextures(effects: *DebugEffects, gfx: *renderer.Renderer) void {
@@ -94,6 +118,31 @@ fn muzzleFlash(texture: renderer.Texture) Particles.Emitter {
         .color_start = .{ 3, 2.2, 1.2, 1 },
         .color_end = .{ 1.5, 0.8, 0.3, 0 },
     };
+}
+
+/// One burst of `load` small, nearly solid particles all over the test map.
+fn smallLoad(soft: renderer.Texture, load: u32) Particles.Emitter {
+    return .{
+        .count = std.math.divCeil(u32, load, load_bursts) catch unreachable, // not by zero
+        .texture = soft,
+        .blend = .alpha,
+        .lifetime_seconds = .exactly(load_lifetime_seconds),
+        .speed = .{ .min = 0.2, .max = 1 },
+        .start_radius = .{ .min = 0, .max = load_radius },
+        .size_start = .{ .min = 0.03, .max = 0.06 },
+        .size_end = .{ .min = 0.03, .max = 0.06 },
+        .color_start = .{ 0.8, 0.9, 1, 0.9 },
+        .color_end = .{ 0.8, 0.9, 1, 0.9 },
+    };
+}
+
+/// One burst of `load` of the explosion's smoke, all over the test map.
+fn smokeLoad(soft: renderer.Texture, load: u32) Particles.Emitter {
+    var smoke = explosion(soft)[0];
+    smoke.count = smallLoad(soft, @min(load, smoke_load_max)).count;
+    smoke.lifetime_seconds = .exactly(load_lifetime_seconds);
+    smoke.start_radius = .{ .min = 0, .max = load_radius };
+    return smoke;
 }
 
 fn explosion(soft: renderer.Texture) [3]Particles.Emitter {

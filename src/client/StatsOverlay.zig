@@ -6,6 +6,7 @@
 const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
+const renderer = @import("renderer");
 const ui = @import("ui");
 
 const FrameProfile = core.FrameProfile;
@@ -111,8 +112,9 @@ pub fn declareProfile(layout: *Ui, profile: *const FrameProfile) void {
     });
 }
 
-/// Writes `profile`'s averages to the log as one line, so runs can be compared.
-pub fn logProfile(profile: *const FrameProfile) void {
+/// Writes `profile`'s averages and how many `particles` there were at its end
+/// to the log as one line, so runs can be compared.
+pub fn logProfile(profile: *const FrameProfile, particles: renderer.ParticleCounts) void {
     var line_buffer: [4096]u8 = undefined;
     var line: std.Io.Writer = .fixed(&line_buffer);
     for (std.enums.values(FrameProfile.Zone)) |zone| {
@@ -122,7 +124,9 @@ pub fn logProfile(profile: *const FrameProfile) void {
         const separator = if (pass.part.len == 0) "" else "_";
         line.print(" gpu_{s}{s}{s}={d:.3}", .{ pass.label, separator, pass.part, pass.ms }) catch break;
     }
-    core.log.info(.client, "frame profile, ms: frame={d:.3} other={d:.3}{s}", .{ profile.frame_ms, profile.other_ms, line.buffered() });
+    core.log.info(.client, "frame profile, ms: frame={d:.3} other={d:.3}{s}; particles: alive={d} visible={d} dropped={d}", .{
+        profile.frame_ms, profile.other_ms, line.buffered(), particles.alive, particles.visible, particles.dropped,
+    });
 }
 
 fn zoneName(zone: FrameProfile.Zone) []const u8 {

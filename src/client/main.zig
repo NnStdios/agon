@@ -349,7 +349,7 @@ pub fn main(init: std.process.Init) u8 {
             .alpha = step.alpha,
         }) catch return outOfMemory();
         particles.setMax(@intCast(cvars.integer("render_particles_max")));
-        debug_effects.update(gfx, &particles, &effect_lights, frame.dt, cvars.boolean("render_debug_effects"));
+        debug_effects.update(gfx, &particles, &effect_lights, frame.dt, cvars.boolean("render_debug_effects"), @intCast(cvars.integer("render_debug_particles")));
         particle_effects.update(gfx);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, eye, kicked_camera.forward());
         particles.update(frame.dt);
@@ -397,7 +397,7 @@ pub fn main(init: std.process.Init) u8 {
         };
         if (app.profile.windows_finished != windows_logged) {
             windows_logged = app.profile.windows_finished;
-            StatsOverlay.logProfile(&app.profile);
+            StatsOverlay.logProfile(&app.profile, gfx.particleCounts());
         }
         app.profile.setEnabled(cvars.boolean("hud_frame_profile"));
     }
@@ -526,6 +526,15 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .description = "Loop a muzzle flash and an explosion beside the test models, for testing sprites and particles",
         .flags = .initOne(.client),
         .default = .{ .boolean = false },
+    });
+    _ = try cvars.register(.{
+        .name = "render_debug_particles",
+        .description = "Keep this many small particles alive all over the test map, or up to 16384 of smoke with render_debug_effects, for measuring their cost; render_particles_max must allow them",
+        .flags = .initOne(.client),
+        .default = .{ .integer = 0 },
+        .min = 0,
+        .max = Particles.alive_max,
+        .step = 1024,
     });
 }
 

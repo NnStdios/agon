@@ -158,6 +158,7 @@ read the same ones, so they apply both ways.
 | `render_effect_lights` | off | Let muzzle flashes, explosions, and other effects light what is near them for a moment (an effect file's `light`); off by default as the light shines through walls, which could show where a player is |
 | `render_debug_light` | off | Hang a light just ahead of the camera, for testing dynamic lights |
 | `render_debug_effects` | off | Loop a muzzle flash and an explosion beside the test models, for testing sprites and particles |
+| `render_debug_particles` | 0 | Keep this many small particles alive all over the test map (0 to 1048576), or up to 16384 of smoke with `render_debug_effects`, for measuring their cost; `render_particles_max` must allow them |
 | `hud_stats` | off | Show frame rate, frame time, tick rate, and the player's speed, position, and ground contact in a corner |
 | `hud_frame_profile` | off | Show where each frame's time goes on the CPU and GPU in a corner, and write it to the log twice a second |
 

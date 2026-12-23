@@ -250,6 +250,7 @@ const other = [_]Item{
     .{ .cvar = "hud_frame_profile" },
     .{ .cvar = "render_debug_light" },
     .{ .cvar = "render_debug_effects" },
+    .{ .cvar = "render_debug_particles" },
 };
 
 /// The lines a tab shows; empty for the tabs `Settings` builds itself
