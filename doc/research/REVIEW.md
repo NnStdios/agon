@@ -59,6 +59,7 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 - Any GPU but the RTX 3060.
 - The game on Windows. It builds, but under Wine it stops at startup: "cannot open the game folder: Unexpected".
 - Sun shadows on large maps.
+- The first launch without a cache after the very last engine fix (Ousia 368d19b). Just before it, it took 3.4 to 3.6 s.
 - Placing fog from Blender itself: the test edits the exported GLB the same way.
 - Traced reflections with glass built into a map: `test_level` has none, so only the example showed it.
 
@@ -71,9 +72,9 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 
 - At 08:03 on the 23rd this run used up the memory and your terminal was killed. gamescope crashed on exit about 130 times, and each time left a copy of the game running with about 400 MB; large files in `/tmp`, which is in memory, added to it. Test runs are now capped and cleaned up, and a watchdog stops them if memory runs low.
 - Build caches (`.zig-cache`) in both repos and Ousia's examples were deleted to free disk space. They come back when you build, so the first build is slow.
-- Scratch files are in `~/.cache/agon-agents`; they get deleted at the end of the run.
+- Scratch files are in `~/.cache/agon-agents` (about 230 MB), kept for the steps still to come; delete the folder whenever you like.
 - `/var/lib/systemd/coredump` holds about 1.8 GB of crash dumps. It belongs to root and was left alone.
 
 ## Still to come
 
-13.3 (snow), then the two small fixes above.
+13.3 (snow), then the two small fixes above. Neither is started.

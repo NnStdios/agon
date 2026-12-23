@@ -29,6 +29,7 @@ These hold work up:
 - **The test map's Sun**: tick `dynamic` on it in `maps/test_level.blend`, or not. 12.7b stays unticked until then.
 - **Effect graphs** (`13-particles.md`, section 7): how mods' graphs run without a shader compiler. 13.4 waits on it.
 - **Screen-space displacement** (`12.8`): prototype it or drop it.
+- **Ground fog** (`12.10`, section 8): decoration or part of the game, and are its names right? No map that ships should get fog before that. Now: off for each player until turned on, and servers can forbid it.
 
 These have a default in place that is easy to change:
 
