@@ -15,6 +15,7 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 | 13.2 | Particles collide with the map, movers, players, and bodies | Yes | Agon 06eab5b to bf7c1a4; Ousia c7f083a to fbdb37b |
 | 12.12 | Shiny surfaces mirror moving things by ray tracing, off by default | Yes | Agon df9ee7d to 0d8ba16; Ousia 0605360 to d1715a3 |
 | 12.6a | Light spreads under skin and wax, and glows through thin parts such as ears | No: you judge if it is close enough to Cycles | Agon 195a72f to 6d2d461, 3fbc8c3, 87d2d30, and after; Ousia d65be41 to 73ab2ff, and after |
+| 12.8 | Grooves and bumps of a material shade themselves as lights and the sun move, for materials that ask for it | Yes | Agon 1a7f4af to 454a80c, and after; Ousia c7a7a8f to 68bd9c5, b080f40 |
 
 ## The bugs you reported
 
@@ -35,6 +36,7 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 3. `render_debug_particles 100000`, then `render_debug_particles_collide 1`. Raise `render_particles_max` first.
 4. `render_ray_traced_reflections 1`, near something polished. It takes about 3 s to start the first time.
 5. In Ousia: `examples/reflections`, `examples/glass`, and `examples/subsurface` (a lamp circles a head; watch the ears as it passes behind).
+6. Two brick walls behind the spawn of `test_level`, the left one with relief shadows: turn around, type `render_debug_light 1`, and walk along them close up. `render_relief_shadows 0` turns them off.
 
 ## Not checked
 
@@ -57,4 +59,4 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 
 ## Still to come
 
-12.8 (relief shadows: the engine's part is built, Agon's loading, a test wall, and the sun are left), 12.10 (ground fog), 13.3 (snow), then the two small fixes above.
+12.10 (ground fog), 13.3 (snow), then the two small fixes above.

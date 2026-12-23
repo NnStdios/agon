@@ -10,7 +10,7 @@ Written while the human was away; `REVIEW.md` lists what was built and what to l
 | `13-particles.md` | 13.1, 13.2 | Both built, need the next pin; collision in effect files waits on a decision |
 | `12.12-ray-traced-reflections.md` | 12.12 | Built, needs the next pin; off by default |
 | `12.10-ground-fog.md` | 12.10 | Plan; can be built with defaults |
-| `12.8-surface-relief.md` | 12.8, 12.9 | 12.8: the engine's part is built (pieces 1 to 3, section 13), needs the next pin; Agon does not load the images yet (pieces 4 to 6). 12.9 is advised against |
+| `12.8-surface-relief.md` | 12.8, 12.9 | 12.8: built (section 13), needs the next pin. 12.9 is advised against |
 | `12.6a-subsurface.md` | 12.6a | Built (sections 11 and 12), needs the next pin; not ticked, as beside hard edges of light it is up to 6% off Cycles where 3% was the aim: is that close enough? |
 
 ## First, when back
@@ -43,4 +43,5 @@ These have a default in place that is easy to change:
 - Ray-traced reflections (`12.12`): on by default? Now: off; on costs 0.5 to 0.6 ms on the test level, most of it on glass.
 - What hides players from mirrors (`12.12`)? Now: the collision mesh, as `TODO.md` says. With the drawn world, invisible clips would not hide them, and details without collision would.
 - How shiny is shiny, how far, and how many bounces (`12.12`)? Now: roughness under 0.3, 30 m, one.
+- Relief shadows (`12.8`, section 11): should every material with a normal map have them, and are they soft and strong enough? Now: only materials that ask, softness 0.1, as strong as the normal map.
 - Each plan lists its own smaller ones.

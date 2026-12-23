@@ -952,7 +952,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Files (Ousia): `tools/assetc/`, `tools/blender/ousia/`, `src/renderer/`, `src/core/material_format.zig`, `doc/MODELS.md`.
   - Needs: 12.2b.
   - Do: a size per map as a factor of a base size (x2, x1, 1/2, 1/4), with defaults per kind (normal, colour, roughness, ...) and per-material overrides, set in the add-on and saved as Blender presets of factors; `assetc` scales down images, baked or painted, to their kind's size.
-  - Do: formats by kind: BC7 for colour, BC5 for normal maps (the shader rebuilds Z) and tangent direction images (`Tangent.texture`), BC4 for single values; pack values into one texture only when they share a size. Find out whether Basis Universal can make BC4 and BC5, or store them as KTX2 with zstd.
+  - Do: formats by kind: BC7 for colour, BC5 for normal maps (the shader rebuilds Z) and tangent direction images (`Tangent.texture`), BC4 for single values; pack values into one texture only when they share a size. Find out whether Basis Universal can make BC4 and BC5, or store them as KTX2 with zstd. Relief horizons (`core.material_format.Horizons`) are a kind of their own at 1/4 and stay BC7, as BC4 and BC5 hold too few channels; the hash of how a texture was made includes them.
   - Do: when mips are built, fold the normal map's lost detail into roughness (Toksvig), so distant bumps do not shimmer or turn shiny.
   - Do: textures are named by a hash of their decoded pixels and how they were made (channels, size, format), written once to a shared folder that every model and map points at, and loaded once by the game, counted by use. Five guns sharing a metal image then ship and load it once with no setup, across modules too; an encode already done is skipped.
   - Do: an add-on preference, off by default and kept between sessions, to reference image files by relative path instead of embedding them, so a repo holds a shared image once and it stays editable; bakes are then written as PNGs in a folder beside the export, named by a hash of their pixels.
@@ -1050,11 +1050,12 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: bounced light solved live when the light changes, so moving the sun moves its bounces and dynamic lights bounce too: Enlighten-style radiosity between surface patches whose links are baked, or the bounce solved on the light probe grid (the human's idea; bounced light is blurry anyway); weigh both when planning. Deterministic: solved in full when the light changes, nothing smeared over frames.
   - Done when: a sun moving across a room's window moves the bounced light on its walls; cost while the light changes and while still reported.
 
-- [ ] **12.8 Horizon mapping** `PLAN FIRST`
+- [x] **12.8 Horizon mapping** `PLAN FIRST`
   - Files: `tools/assetc/`, `shaders/`, `doc/MODELS.md`.
   - Needs: a light with a known direction, so 12.7b for the sun; dynamic lights work without it, baked light does not.
   - Do: relief in a material shadows itself (Max 1988, Sloan and Cohen 2000; https://www.youtube.com/watch?v=Ush_iMq4fC8). `assetc` marches the height map in 8 or 16 directions per texel and stores the horizon angles, four to a BC7 texture, at about a quarter of the material's resolution; the shader compares them with the light's elevation through a smoothstep, in 1 to 2 fetches. Build a height map from the normal map when there is none.
   - Done when: a brick wall's relief shadows move with a light; memory and frame cost reported. Known limits: the relief shades only itself, and very low light is less accurate.
+  - Done: as built, memory, and costs in `doc/research/12.8-surface-relief.md`, section 13; how to use it in Ousia's `doc/MODELS.md`. Needs the next Ousia pin; until then build with `--fork=../ousia`.
 
 - [ ] **12.9 Screen-space displacement (SSDM+)** `PLAN FIRST`
   - Files: `src/renderer/vulkan/`, `shaders/`.
