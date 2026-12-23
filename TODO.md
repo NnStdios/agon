@@ -1070,11 +1070,12 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: capture reflection probes more than once as a map loads, each capture seeing the last one's reflections, so shiny things show in each other; the count is a cvar, 1 (today) by default. Explosions, muzzle flashes, and similar effects add short-lived dynamic lights, so nearby metal and walls catch their glint.
   - Done when: two polished spheres show each other with bounces at 2 and not at 1; a flash lights up a nearby gun; load and frame cost reported.
 
-- [ ] **12.12 Ray-traced reflections of moving things** `PLAN FIRST`
+- [x] **12.12 Ray-traced reflections of moving things** `PLAN FIRST`
   - Files: `src/renderer/vulkan/`, `shaders/`, `src/client/`, `doc/CVARS.md`.
   - Needs: 12.6 for tinted glass.
   - Do: on ray-tracing GPUs (Vulkan ray queries), surfaces smoother than a roughness cvar trace a reflected ray against a small structure of the moving things (players, weapons, doors) and the map's collision mesh, which only blocks; a miss reads the probe as today. Probes list the moving things near their box, so pixels in a probe with none skip tracing. Glass panes in the structure tint the ray by their colour where it crosses and let it go on. A hit may reflect again up to a bounce cvar, separate from 12.11's. Off, and on GPUs without ray tracing, it costs nothing.
   - Done when: a polished gun shows a player standing behind the camera, a wall between them hides the player, red glass tints them red; frame cost reported on the RTX 3060.
+  - Done: as built and what it costs in `doc/research/12.12-ray-traced-reflections.md`. Off by default. Needs the next Ousia pin; until then build with `--fork=../ousia`.
 
 - [ ] **12.13 Particles and smoke in traced reflections** `PLAN FIRST`
   - Files: `src/renderer/vulkan/`, `shaders/`, `src/client/`.
