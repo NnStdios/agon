@@ -1,6 +1,6 @@
 # Making models
 
-Ousia's `doc/MODELS.md` is the guide: export settings, materials, and what survives the export. This file is what Agon adds. Add each source to `model_sources` in `build.zig`. `assets/dev/test_crate.py` builds a model using every material input.
+Ousia's `doc/MODELS.md` is the guide: export settings, materials, and what survives the export. This file is what Agon adds. Add each source to `model_sources` in `build.zig`. `assets/dev/test_crate.py` builds a model using every material input. `assets/dev/test_relief.py` builds the two brick walls behind the test level's spawn, one with `relief_shadows` and one without: turn around, type `render_debug_light 1`, and walk along them.
 
 ## First-person weapon models
 
