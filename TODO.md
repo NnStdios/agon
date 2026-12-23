@@ -986,6 +986,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: scene passes draw into more than one target at once, so subsurface materials keep their diffuse light apart from their reflections. A deterministic blur in two passes fitted to Burley's profile spreads it by `subsurface_radius` and `subsurface_color`; light passes through thin parts (ears) by the thickness 12.6 finds. A cheaper option without the blur.
   - Do: subsurface follows OpenPBR's spec, as murky glass (`transmission_scatter`) does, where Cycles differs (`doc/MODELS.md` in Ousia).
   - Done when: a skin-like material matches Cycles' closely; ears glow against a light; frame cost reported, and nothing for scenes without it.
+  - Done so far: all of it is built, with `examples/subsurface`, and measured (`doc/research/12.6a-subsurface.md`, section 12). Ears glow, and scenes without it pay nothing. Next to Cycles, skin-like balls are within about 2%; beside a hard edge of light it is up to 6% off (1% on average) where the plan aimed for 3%, so the human judges whether that is close enough.
 
 - [ ] **12.6b Ray-traced glass** `PLAN FIRST`
   - Files (Ousia): `src/renderer/vulkan/`, `shaders/`.

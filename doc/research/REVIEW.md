@@ -14,7 +14,7 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 | 13.1 | Particles run on the GPU, up to a million | Yes | Agon 75c4255 to 8aaed78; Ousia 6233cfa to b1b38a5 |
 | 13.2 | Particles collide with the map, movers, players, and bodies | Yes | Agon 06eab5b to bf7c1a4; Ousia c7f083a to fbdb37b |
 | 12.12 | Shiny surfaces mirror moving things by ray tracing, off by default | Yes | Agon df9ee7d to 0d8ba16; Ousia 0605360 to d1715a3 |
-| 12.6a | Light spreads under skin and wax; the second half (thin parts, example, Cycles) is in progress | No | Agon from 195a72f; Ousia from d65be41 |
+| 12.6a | Light spreads under skin and wax, and glows through thin parts such as ears | No: you judge if it is close enough to Cycles | Agon 195a72f to 6d2d461, 3fbc8c3, 87d2d30, and after; Ousia d65be41 to 73ab2ff, and after |
 
 ## The bugs you reported
 
@@ -34,7 +34,7 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 2. A map without a baked Sun, with a sky that has one: `sv_sky_sun_shadows` is on by default, `render_sun_shadows` is each player's switch. `test_level` has a baked Sun, so there it does nothing.
 3. `render_debug_particles 100000`, then `render_debug_particles_collide 1`. Raise `render_particles_max` first.
 4. `render_ray_traced_reflections 1`, near something polished. It takes about 3 s to start the first time.
-5. In Ousia: `examples/reflections`, `examples/glass`, and `examples/subsurface`.
+5. In Ousia: `examples/reflections`, `examples/glass`, and `examples/subsurface` (a lamp circles a head; watch the ears as it passes behind).
 
 ## Not checked
 

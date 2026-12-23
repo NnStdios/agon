@@ -11,7 +11,7 @@ Written while the human was away; `REVIEW.md` lists what was built and what to l
 | `12.12-ray-traced-reflections.md` | 12.12 | Built, needs the next pin; off by default |
 | `12.10-ground-fog.md` | 12.10 | Plan; can be built with defaults |
 | `12.8-surface-relief.md` | 12.8, 12.9 | 12.8 can be built; 12.9 is advised against |
-| `12.6a-subsurface.md` | 12.6a | Pieces 1 to 4 built (section 11); light through thin parts, the example, and the Cycles comparison remain |
+| `12.6a-subsurface.md` | 12.6a | Built (sections 11 and 12), needs the next pin; not ticked, as beside hard edges of light it is up to 6% off Cycles where 3% was the aim: is that close enough? |
 
 ## First, when back
 
@@ -35,6 +35,7 @@ These have a default in place that is easy to change:
 - Should players see their own shadow? Now: no.
 - May players turn sun shadows off, though a shadow can give a player away? Now: yes.
 - A player the server judges out of sight is not sent, so their shadow around a corner is missing and may pop in. Sending them would help cheats. Now: not sent.
+- Subsurface (`12.6a`, section 9): may players turn the glow of ears off (now: yes), and should the test character get such skin (now: no)?
 - Is one row at a time enough when selecting menu text? Should long console log lines wrap instead of being cut off?
 - Should a sky image's upload, a 9 to 12 ms hitch when switching, be spread over frames?
 - Which effects collide, and what effect files call it (`13-particles.md`, D2)? Now: none do, only `render_debug_particles_collide`. Advised: `collide`, `bounce`, and `friction`, on for the explosion's sparks.
