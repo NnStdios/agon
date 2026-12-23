@@ -1,11 +1,11 @@
 # Plan: GPU particles (13.1) and particle collision (13.2)
 
-Written 2026-12-23 against Agon `8f8a2f7` and Ousia `84d5eed`. Paths starting `ousia/` are in `../ousia`; line numbers are from those commits. 13.1 is built: sections 3.13 to 3.15 say how, what differs from the plan above them, and what it costs; 13.2 is a plan. What was checked and what is only estimated is said where it matters, and collected in section 9.
+Written 2026-12-23 against Agon `8f8a2f7` and Ousia `84d5eed`. Paths starting `ousia/` are in `../ousia`; line numbers are from those commits. Both are built: sections 3.13 to 3.15 (13.1) and 5.5 (13.2) say how, what differs from the plan above them, and what it costs. What was checked and what is only estimated is said where it matters, and collected in section 9.
 
 **Verdicts**
 - 13.1 is built, in six pieces. It added no GPU requirement and no file format. A million particles take a frame of the test map from 0.9 to 3.6 ms on an RTX 3060.
-- 13.2 can be built up to the point where effect *files* ask for collision. The names of those fields are public to mods, so they wait (section 7, D2).
-- 13.2 needs no baked format. The recommendation is the map's own collision triangles in a grid built at load.
+- 13.2 is built up to the point where effect *files* ask for collision. The names of those fields are public to mods, so they wait (section 7, D2). A million colliding particles cost under 0.1 ms more than a million others on the test map, about 0.6 ms on a map of 100k triangles.
+- 13.2 needs no baked format: it uses the map's own collision triangles, in a grid built at load.
 - 13.4 must not start before the user answers D4 (how mods' graphs run).
 
 ## 1. How it worked before 13.1
@@ -437,6 +437,46 @@ It can sit behind `setParticleWorld` later. What is hard to walk back:
 - Once other tools may write it, its voxel size, sign, units, and brick layout are a promise.
 - Softer: a file of its own beside the map, as `acoustics.ouac` is, with its own version and a hash of the geometry, optional, falling back to the grid.
 
+### 5.5 As built
+
+Pieces 1 to 4 as planned, except:
+- **Movers have grids of their own**, made by the same code and searched by the same shader function, instead of ranges of triangles tested one by one.
+- **The caller makes the world** (`ParticleWorld`) on any thread and hands it over. Agon sorts on a worker thread, started at launch; particles collide from the frame it is done.
+- **The renderer remembers where shapes were**, by an `id` the caller gives each, so callers pass one pose. A shape faster than 100 m/s counts as teleported.
+- **Friction is Coulomb's**: a hit takes `friction` times what it changed along the normal off the speed along the surface. Keeping `1 - friction` of the speed at each hit stopped a sliding particle sooner the higher the frame rate.
+- A particle rests below 5 cm/s plus what gravity adds in a frame, or long frames never let it rest.
+- 4 hits and 32 cells a frame, not 3 and 16. The last hit moves along with its surface: at 10 fps a turning door used up its hits and let particles through.
+- **Colliding particles have shader entries of their own**, `simulateColliding` and `spawnColliding`, run only while a burst that collides may live.
+- Bodies are spheres that do not turn. The client's own player is left out: what landed on them hung in the air before their eyes.
+
+**Seen in the game**, debug build with validation and sync validation, no errors: scratch copies of `test_level` with sheds of 3 cm walls, open on one side, and a lift. After 7 s with the view turned away the roofs were covered and the floors under them clean; from inside a shed the rain stopped at the opening. The lift carried what landed on it up and down.
+
+**Cost**, release build, 1920x1080, RTX 3060, a fresh start for each row, ms. Frames were slower than on the day of 3.15 (1.23 against 0.89 with no particles, also in a build of 13.1), so compare only within this table:
+
+| Alive | Collide | Frame | simulate |
+|---|---|---|---|
+| 0 | | 1.23 | absent |
+| 4096 | no | 1.75 | 0.018 |
+| 4096 | yes | 1.80 | 0.021 |
+| 100000 | no | 2.02 | 0.093 |
+| 100000 | yes | 2.03 | 0.089 |
+| 2^20 | no | 4.15 | 0.35 |
+| 2^20 | yes | 4.23 | 0.40 to 0.42 |
+| 4096, large map | yes | 1.77 | 0.035 |
+| 100000, large map | yes | 2.10 | 0.19 |
+| 2^20, large map | yes | 4.76 | 0.85 |
+
+- **Without collision** a build of 13.1 and this one take the same at 2^20: 4.14 to 4.19 against 4.15 ms a frame, 0.344 to 0.348 against 0.345 to 0.348 in simulate, three runs each in turn.
+- At 2^20 simulate takes about twice as long when the count was raised step by step in one session: 0.78 to 0.80 in 13.1's build, 0.79 to 0.94 in this one, 0.97 colliding. Why was not looked into.
+- **Sorting**, release: `test_level` 1 ms, 117 KiB, at most 32 triangles in a cell. The large map is synthetic, 100812 triangles over 120 x 28 x 120 m: 73 to 90 ms on the worker, 9.2 MiB, at most 45 in a cell. A debug build takes 7 to 9 ms for `test_level`.
+
+**Known limits**
+- Particles are points, so half of a flake's sprite is in the floor it lies on.
+- Squeezed between a shape and the map, a particle may end inside the shape. The map always wins.
+- Particles at rest keep turning, if their emitter turns them.
+- A cell with thousands of triangles would be slow. The fullest cell is logged at launch.
+- Not measured: how long the new pipelines take to compile on a first launch, and any GPU but the RTX 3060.
+
 ## 6. 13.4: what must stay open
 
 | | How a graph runs | Needs a shader compiler | Mods |
@@ -460,7 +500,7 @@ Do not add a program field, attributes, or events now.
 | | Question | Why it is theirs | Meanwhile |
 |---|---|---|---|
 | D1 | Default of `render_particles_max` (4096 today) | Speed against looks | Keep 4096; only the maximum rises |
-| D2 | Names and defaults of collision fields in effect files, and whether existing effects start to collide | Mods will write them; it changes how explosions look. Suggested: `collide = false`, `bounce = 0.3`, `friction = 0.5` | Not in files. Only the debug emitter collides |
+| D2 | Names and defaults of collision fields in effect files, and whether existing effects start to collide | Mods will write them; it changes how explosions look. Suggested: `collide = false`, `bounce = 0.3`, `friction = 0.5`, and turning it on for the explosion's sparks, not for smoke or flashes | Not in files. Only the debug emitter collides |
 | D3 | Collision from triangles at load (recommended) or a baked field | A format is hard to take back | Triangles, no format |
 | D4 | How mods' graphs run: checked bytecode (recommended) or shaders they ship | Security, and public for good | **Do not build 13.4** |
 | D5 | A roof and an open side in `maps/test_level.blend`, or wait for the 12.15 playground | It is the user's map | A scratch copy, not committed |

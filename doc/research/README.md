@@ -7,7 +7,7 @@ Written while the human was away. Each file opens with its answer. Delete a file
 | `sky-brightness.md` | 12.7a | Research; nothing changed |
 | `12.7b-live-sun-shadows.md` | 12.7b | Built, except the baked bounce (pieces 5 to 7) |
 | `12.7c-live-bounced-light.md` | 12.7c | Research; the approach is the human's choice |
-| `13-particles.md` | 13.1, 13.2 | 13.1 built, needs the next pin; 13.2 is a plan, its file fields wait on a decision |
+| `13-particles.md` | 13.1, 13.2 | Both built, need the next pin; collision in effect files waits on a decision |
 | `12.12-ray-traced-reflections.md` | 12.12 | Plan; can be built with defaults |
 | `12.10-ground-fog.md` | 12.10 | Plan; can be built with defaults |
 | `12.8-surface-relief.md` | 12.8, 12.9 | 12.8 can be built; 12.9 is advised against |
@@ -37,4 +37,6 @@ These have a default in place that is easy to change:
 - A player the server judges out of sight is not sent, so their shadow around a corner is missing and may pop in. Sending them would help cheats. Now: not sent.
 - Is one row at a time enough when selecting menu text? Should long console log lines wrap instead of being cut off?
 - Should a sky image's upload, a 9 to 12 ms hitch when switching, be spread over frames?
+- Which effects collide, and what effect files call it (`13-particles.md`, D2)? Now: none do, only `render_debug_particles_collide`. Advised: `collide`, `bounce`, and `friction`, on for the explosion's sparks.
+- A roof in `maps/test_level.blend`, to see particles stay out (`13-particles.md`, D5)? Now: none; it was checked on copies.
 - Each plan lists its own smaller ones.

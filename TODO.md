@@ -1100,7 +1100,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
 
 ## Phase 13: Particles and snow
 
-Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live on the GPU (Ousia's `doc/ARCHITECTURE.md`, "Particles"), up to a million, with no collision. Effects are graphs of nodes, not a stack of modules.
+Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live on the GPU (Ousia's `doc/ARCHITECTURE.md`, "Particles"), up to a million, and collide where their emitter asks. Effects are graphs of nodes, not a stack of modules.
 
 - [x] **13.1 GPU particles** `PLAN FIRST`
   - Files: `src/renderer/`, `shaders/`, `src/client/Particles.zig`.
@@ -1108,14 +1108,15 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - Done when: a million particles run with the frame cost reported; today's effects look the same.
   - Done: as built and what it costs in `doc/research/13-particles.md`, 3.13 to 3.15. Needs the next Ousia pin; until then build with `--fork=../ousia`.
 
-- [ ] **13.2 Particle collision** `PLAN FIRST`
+- [x] **13.2 Particle collision** `PLAN FIRST`
   - Files: `tools/assetc/`, `src/renderer/`, `src/client/`.
   - Do: particles collide with the map, movers, players, and bodies with no setup by the author, and off screen too, so snow never falls through a roof. Compare a baked distance field, depth from above, and the scene's depth buffer, plus simple shapes for what moves.
   - Done when: particles land on the map and on a moving platform, and stay out from under a roof.
+  - Done: as built and what it costs in `doc/research/13-particles.md`, 5.5. Effect files cannot ask for it yet (D2 there). Needs the next Ousia pin; until then build with `--fork=../ousia`.
 
 - [ ] **13.3 Snow**
   - Files: `modules/snow/`, `doc/MAPS.md`.
-  - Do: snowfall that follows the view, blows in the wind, and lands. A map or module turns it on with a line or two. Snow that piles up and keeps footprints is ROADMAP.
+  - Do: snowfall that follows the view, blows in the wind, and lands. A map or module turns it on with a line or two. Flakes stop turning once they lie still. Snow that piles up and keeps footprints is ROADMAP.
   - Done when: it snows outdoors and not indoors; the human likes it.
 
 - [ ] **13.4 Effect graphs** `PLAN FIRST`
