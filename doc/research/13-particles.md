@@ -1,6 +1,6 @@
 # Plan: GPU particles (13.1) and particle collision (13.2)
 
-Written 2026-12-23 against Agon `8f8a2f7` and Ousia `84d5eed`. Paths starting `ousia/` are in `../ousia`; line numbers are from those commits. It is a plan: nothing here is built. What was checked and what is only estimated is said where it matters, and collected in section 9.
+Written 2026-12-23 against Agon `8f8a2f7` and Ousia `84d5eed`. Paths starting `ousia/` are in `../ousia`; line numbers are from those commits. Pieces 1 to 3 of 13.1 are built (section 3.13); the rest is a plan. What was checked and what is only estimated is said where it matters, and collected in section 9.
 
 **Verdicts**
 - 13.1 can be built now, in six pieces, without waiting for the user. It adds no GPU requirement and no file format.
@@ -87,7 +87,7 @@ pub fn playParticles(renderer, burst: ParticleBurst) std.mem.Allocator.Error!voi
 pub fn stepParticles(renderer, seconds: f32) void   // moves everything played so far
 pub fn clearParticles(renderer) void                // before destroying their textures
 pub fn setParticlesMax(renderer, max: u32) void     // 0 plays nothing; those alive finish
-pub fn particleCounts(renderer) ParticleCounts      // alive, visible, dropped, misordered; a few frames old
+pub fn particleCounts(renderer) ParticleCounts      // alive, visible, dropped; a few frames old
 pub const particles_limit = 1 << 20;                // in root.zig
 ```
 
@@ -117,7 +117,7 @@ One device-local buffer per row, capacity N: the maximum rounded up to a power o
 | draw args per scene, 1024 slots * 16, `indirect_buffer` | 16 KiB | 16 KiB | 16 KiB |
 | **Total, one scene** | | **about 1.3 MiB** | **about 76 MiB** |
 
-Nothing is allocated while the maximum is 0 or no list has `particles`. Build the pipelines and buffers with the first list that has it, not with the first burst, or the first shot of a match waits for them (`SkyPass` builds its compute pipelines synchronously in `init`; do the same).
+Nothing is allocated while the maximum is 0 or no list has `particles`. The pipelines and buffers are made with the first list that has it, not with the first burst, so the first shot of a match does not wait for them. The pipelines are compiled in the background then (`FrameRecorder.readyParticles`), each from its own entry point, and bursts played meanwhile grow older unseen.
 
 Growing N makes new buffers, retires the old ones after `FrameSync.isRetired`, and clears the particles. Today growing keeps them; losing them once when a setting changes is acceptable. Lowering the maximum keeps the buffers and lets live particles finish, as today.
 
@@ -149,9 +149,9 @@ struct ParticleCounters {
 
 Sizes as halves lose at most 0.05 percent. Use `packHalf2x16` and `unpackHalf2x16ToFloat`. **Do not use `f16tof32` or `f32tof16`:** they declare the `Float16` and `Int16` capabilities, which the device does not enable (checked with the repo's `shaderc`).
 
-**Kinds.** `vulkan/ParticleKinds.zig`, CPU only and testable: 1024 records keyed by the emitter's living part (colours, gravity, drag, blend, texture *handle*). A burst reuses an equal record or takes a free one; a record is free once the pool's clock passed its last burst's longest lifetime plus one second. With none free the burst is dropped and logged once. Changed records go up with `cmdUpdateBuffer`, as `SkyPass.update` does.
+**Kinds.** `vulkan/ParticleKinds.zig`, CPU only and testable: 1024 records keyed by the emitter's living part (colours, gravity, drag, blend, texture *handle*). A burst reuses an equal record or takes a free one; a record is free once the pool's clock passed its last burst's longest lifetime plus one second. With none free the burst is dropped and logged once. Records are written to the frame arena every frame anything is alive, at most 48 KiB, which needs no upload or barrier of its own.
 
-Each frame, resolve the descriptor index of every record in use again, and rewrite it if it changed. A destroyed texture then becomes white, logged once, as `SpritePass.textureSlot` does. Without this a live particle would sample a freed or reused descriptor slot.
+That resolves the descriptor index of every record again each frame. A destroyed texture then becomes white, logged once, as `SpritePass.textureSlot` does. Without this a live particle would sample a freed or reused descriptor slot.
 
 ### 3.4 Compute passes
 
@@ -195,7 +195,7 @@ Pass `kind_count`, `burst_count`, `max`, and `requested` as push constants. Keep
 Two paths, chosen on the CPU from an upper bound of what is alive (the counts of bursts that may still live):
 
 - **At most 1024: `sortSmall`**, one dispatch, one group, a bitonic sort in shared memory (8 KiB) comparing `(key, particle index)`. Ties are always broken alike, so puffs born at one point do not flicker. Every effect that exists today takes this path. With a bound of 1, skip it.
-- **More: a radix sort**, 5 bits a pass: 4 passes for depth, plus `ceil(log2(slots) / 5)` for the slots (none for one slot). Each pass is count, sum, scan sums, scan, scatter, all indirect. It needs **no subgroup operations**: ranks come from one bit mask per digit in shared memory. The full shader is in appendix A; it compiles and validates for Vulkan 1.3 with only the `Shader` and `PhysicalStorageBufferAddresses` capabilities, and its arithmetic was checked in a Python model against a stable sort for 1 to 70000 keys. It has not run on a GPU. At 2^20 particles it makes exactly the 128 offset sums it can scan, so **N may not go over 2^20** without another scan level.
+- **More: a radix sort**, 5 bits a pass: 4 passes for depth, plus `ceil(log2(slots) / 5)` for the slots (none for one slot). Each pass is count, sum, scan sums, scan, scatter, all indirect. It needs **no subgroup operations**: ranks come from one bit mask per digit in shared memory. The full shader is in appendix A; it compiles and validates for Vulkan 1.3 with only the `Shader` and `PhysicalStorageBufferAddresses` capabilities, and its arithmetic was checked in a Python model against a stable sort for 1 to 70000 keys. It has since run on one (3.13). At 2^20 particles it makes exactly the 128 offset sums it can scan, so **N may not go over 2^20** without another scan level.
 
 The CPU knows how many passes run, so it knows which buffer the result ends in: arrange the ping-pong so the last pass writes the scene's visible indices.
 
@@ -205,7 +205,7 @@ In debug builds a small extra entry after the sort counts neighbours out of orde
 
 Particles are not in `transparent_order`'s list, as the CPU does not know where they are. Instead the CPU says **where in the order particles may go**, and each particle finds its place. New `vulkan/particle_order.zig`, pure and testable:
 
-- **Clouds.** For each live burst the CPU knows a box: centre at the origin, half size `max|start_radius| + max|speed| * t + max size * 0.71`, plus `0.5 * |gravity| * t^2` down (or up when negative), with `t = min(age, longest lifetime)`. Drag only shrinks it. More than 256 are merged into the nearest ones.
+- **Clouds.** For each live burst the CPU knows a box: centre at the origin, half size `max|start_radius| + max|speed| * t + max size * 0.71`, plus how far gravity pulled it down (or up when negative), with `t = min(age, longest lifetime)`. Not `0.5 * |gravity| * t^2`: stepping falls further, by up to twice that in one long step, so the fall is added up in the steps really taken (`ParticleBursts.Played.fallen`). Drag only shrinks it. More than 64 are merged into the nearest ones.
 - **Boundaries.** Walking the scene layer's items in draw order: every ungrouped transparent surface, and every batch of groups at its leader, whose reach overlaps a cloud's on screen. At most 500 (keep the nearest); each has a depth.
 - **Slots**, at most 1024. One for each gap before a boundary, one for what is nearer than all of them, and one for **each group** of a batch. Not one per batch: each group is drawn with its own `Between`, so particles sharing a slot would be drawn twice.
 - **On the GPU**, `view` gives a particle the slot of its gap by binary search of its depth in the boundaries. If there are groups, it first tests its sphere (radius `0.5 * sqrt(2) * size`, as `spriteBox`) against each group's screen box and depth range and takes the slot of the nearest group it overlaps.
@@ -291,6 +291,51 @@ Run it nested (`gamescope` and `Xvfb` are installed; `weston`, `sway`, and `cage
 ### 3.12 Expected cost
 
 Estimates for the RTX 3060, not measurements. At 1M: simulate 0.3 to 0.6 ms (about 100 MB of memory traffic); sort 1 to 2 ms (4 or 5 passes, about 20 MB each, scattered writes); vertices 1 to 3 ms; pixels depend wholly on overdraw. **A million is a load test; it will not run at 1000 fps.** Snow should need tens of thousands. If the sort is what hurts, 8-bit digits with subgroups can replace `ParticleSort.zig` alone, behind a feature check.
+
+### 3.13 As built: pieces 1 to 3
+
+Files are where the pieces say, and also `ParticleBursts.zig` (pending and living bursts, clouds; no Vulkan), `vulkan/ParticlePass.zig` (the draw), `ComputePrograms.zig` (the passes of one shader), `GpuBuffer.zig`, and `RetiredBuffers.zig`. `PipelineWarmUp` now builds compute pipelines too.
+
+**What differs from the text above**
+- A scene no cloud can be seen in sorts and draws nothing. Slots are called gaps in the code.
+- Until piece 4, **every batch of groups is a boundary at its leader**, whether a cloud is near or not. `transparent_order` does not know of clouds, so a pane is not peeled because particles cross it.
+- `misordered` is not in `ParticleCounts`; a debug build logs an error once. Release builds have no `check` pass.
+- Slots are counted into draws by `ranges`, which also zeroes the counts for the next scene, so there is no `cmdFillBuffer` but for new buffers.
+- No example shows particles yet. They were compared with sprites in temporary programs instead.
+
+**Checked on the RTX 3060**
+- The sorted keys and values were read back and compared with a stable CPU sort, all equal, and so were the draws: 0, 1, 2, 3, 511, 512, 513, 1000, 1023, 1024 in one dispatch; 0, 1, 2, 31, 511, 512, 513, 1024 forced through the radix sort; 1025, 16383, 70000, 2^20 - 1, and 2^20 through it as usual; with 1, 3, and 43 gaps.
+- The same quads drawn as sprites and as particles, 40 to 5000 of them, both blends, between two panes: the same picture but for about 0.1 percent of the pixels, on edges. With three scenes in a frame, one of them a mask and one into a fixed-point target: no channel differs by more than 3.
+- Quiet with validation and with `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=1`. Whether that sees accesses through buffer addresses was not checked, so it says little about the barriers between passes.
+
+**Cost**, release build, 1920x1080, ms on the GPU, a still cloud 4 m wide around two panes:
+
+| Particles | Size, m | simulate | order | drawing them |
+|---|---|---|---|---|
+| none alive | | absent | absent | 0 |
+| 24 | 0.1 | 0.009 | 0.017 | under 0.001 |
+| 1000 | 0.05 | 0.010 | 0.029 | 0.001 |
+| 4096 | 0.05 | 0.011 | 0.105 | 0.015 |
+| 100000 | 0.02 | 0.046 | 0.183 | 0.14 |
+| 2^20 | 0.01 | 0.33 | 1.30 | 1.34 |
+| 2^20, all out of view | 0.01 | 0.34 | absent | 0 |
+
+Compiling everything with an empty driver cache takes as long with particles (2.8 to 2.9 s, 43 pipelines) as without (2.8 to 3.0 s, 30).
+
+**Known flaws**
+- Over 1024 at most alive, particles with equal depth keys (0.13 mm apart at 10 m) may swap from frame to frame, as the lists they come from are filled in no fixed order.
+- Which sort is used follows what the living bursts asked for, not what is alive or in view.
+- With several panes in one batch, a particle between them is drawn before or after all of them.
+
+**For piece 4**
+- `particle_order.appendBoundaries` decides the gaps, `ParticleView.prepare` calls it after `TransparentPass.prepare`, and grouping happens inside the latter, so clouds must reach `TransparentPass.prepare` first. `ParticleView.begin` has them ready (`all_clouds`) before any scene is prepared.
+- A gap for each group also needs its screen box and depth range in `Viewpoint`, and more than `gaps_max` (501) of `Order`'s draws; keys have room for 4096.
+- `particle_sprite.slang` has no `Peel`; its push constants have 88 bytes free. `TransparentPass.Drawing.particleGap` is where a gap is drawn, and assumes each is drawn once.
+
+**For pieces 5 and 6**
+- Call `stepParticles` once a frame and set `DrawList.particles` before `endFrame`, also while nothing is alive. A lifetime of 0 or less trips an assert in `playParticles`.
+- `setParticlesMax` starts at 16384, not at Agon's 4096.
+- `App.warmUpStandard` uses an empty list, so particle pipelines come with the first real frame.
 
 ## 4. What later steps need from this
 
@@ -393,7 +438,7 @@ Nothing in 13.1 waits for an answer.
 
 1. **Order against peeled glass (piece 4).** It touches the most intricate code in the renderer, and mistakes show only from some angles. That is why it is a piece of its own, after everything else already works. If it goes wrong, stop after piece 3: particles then sort by their centre against glass, and piece 5 waits, because an explosion crossing a pane would look worse than today.
 2. **A fixed cost per frame while anything is alive.** At 1000 fps, ten barriers matter. Hence the skip when idle and the small sort. Measure in piece 6, but glance at it in piece 3.
-3. **The radix sort on a real GPU.** Never run yet. `misordered` is the check; test sizes around 512, 1024, and 2^20.
+3. **The radix sort on a real GPU.** Settled on NVIDIA (3.13); never run on another vendor's.
 4. **Overdraw.** A million large sprites will be slow whatever the simulation costs. Report both looks, not the kind one.
 5. **Descriptor slots of destroyed textures.** See kinds in 3.3; test by leaving a server in the middle of an explosion.
 
@@ -402,7 +447,7 @@ Nothing in 13.1 waits for an answer.
 - Compiled with the repo's existing `shaderc` binary in a scratch folder, validated with `spirv-val --target-env vulkan1.3`, capabilities read with `spirv-dis`: `InterlockedAdd` through a Slang pointer (no `Int64` needed); the half packing functions; appendix A. Also: `f16tof32` and `f32tof16` declare `Float16` and `Int16`; atomics and barriers fail for C++; a pure module compiles to C++ and passes `g++ -fsyntax-only`.
 - `test_level`'s sizes, grid, and field memory: computed from `maps/test_level.glb` by a script.
 - This machine: RTX 3060, driver 620.85.02, 12 GiB. One queue family has graphics and compute, and there is a compute one without graphics that async work could use one day.
-- **Not checked:** anything on a GPU, every cost marked as an estimate, large map figures, and non-NVIDIA GPUs.
+- **Not checked** when written: anything on a GPU (see 3.13), every cost marked as an estimate, large map figures, and non-NVIDIA GPUs.
 - Gemini (`agy`) could search but not open pages, so nothing here rests on it alone.
 
 **Read**
