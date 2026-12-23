@@ -12,6 +12,7 @@ const netcode = @import("netcode");
 const modules = @import("modules");
 const Server = @import("game_server").Server;
 const sky_cvars = @import("game_server").sky_cvars;
+const ground_fog_cvar = @import("game_server").ground_fog_cvar;
 const Timestamp = std.Io.Timestamp;
 
 /// Owns the network, the server, its world, and the modules it runs.
@@ -66,6 +67,7 @@ pub fn init(
     });
     errdefer local.server.deinit();
     local.server.setCvarSky(try sky_cvars.read(cvars));
+    try local.server.setGroundFog(ground_fog_cvar.read(cvars));
     local.vfs = .init(gpa);
     errdefer local.vfs.deinit();
     try local.scripts.init(gpa, io, module_folders, &local.vfs, &local.server.world, cvars);
@@ -91,14 +93,15 @@ pub fn step(local: *LocalServer, now: Timestamp) Server.StepError!void {
     local.fake_network.update(now);
 }
 
-/// Puts changed cvars into effect: the movement rules and the sky (sent on to the
-/// client), the fake network, and connection params for the next connection.
+/// Puts changed cvars into effect: the movement rules, the sky, and whether ground
+/// fog is allowed (sent on to the client), the fake network, and connection params for the next connection.
 /// The tick rate applies when the next local server starts.
 pub fn applyCvars(local: *LocalServer, cvars: *const core.CvarRegistry) !void {
     try local.server.setMovement(try sim.MovementParams.fromCvars(cvars));
     try net.net_cvars.readFakeNetwork(cvars, &local.fake_network.options);
     local.server.connection_params = try net.net_cvars.connectionParams(cvars);
     local.server.setCvarSky(try sky_cvars.read(cvars));
+    try local.server.setGroundFog(ground_fog_cvar.read(cvars));
 }
 
 /// A seed for the fake networks' randomness.
@@ -120,6 +123,7 @@ test "singleplayer connects over the loopback network, walks, and follows a chan
     try netcode.netcode_cvars.registerClient(&cvars);
     try modules.ServerScripts.registerCvars(&cvars);
     try sky_cvars.register(&cvars);
+    try ground_fog_cvar.register(&cvars);
     var map = try sim.Map.flatFloor(testing.allocator, 16);
     defer map.deinit();
     var local: LocalServer = undefined;
@@ -147,7 +151,10 @@ test "singleplayer connects over the loopback network, walks, and follows a chan
     try testing.expectApproxEqAbs(predicted.z, on_server.z, 0.5);
     try testing.expectEqual(0, session.prediction.?.corrections);
 
+    try testing.expect(session.ground_fog);
+
     try cvars.setFromString("sv_gravity", "12");
+    try cvars.setFromString("sv_ground_fog", "false");
     try local.applyCvars(&cvars);
     for (0..16) |_| {
         const now: Timestamp = .{ .nanoseconds = now_ns };
@@ -157,4 +164,5 @@ test "singleplayer connects over the loopback network, walks, and follows a chan
         now_ns += tick_ns;
     }
     try testing.expectEqual(12, session.movement.gravity);
+    try testing.expect(!session.ground_fog);
 }

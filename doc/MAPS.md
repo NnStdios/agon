@@ -21,7 +21,7 @@ An Empty with these custom properties, standing on the floor in the middle of th
 | `color` | Float Array of 3 | 0.9 each | Its linear colour, each 0 to 1 |
 
 - Turning or scaling the Empty does nothing. The fog's sides follow the map's axes, and it fades out over the last metre inside them.
-- Its top is level, so it lies thinner uphill, and steps and crates rise out of it. Keep it at most 0.6 m high, under a crouched player's 0.9 m: players draw it only if they turned `render_ground_fog` on, so whoever hides in it is in plain sight of the others.
+- Its top is level, so it lies thinner uphill, and steps and crates rise out of it. Keep it at most 0.6 m high, under a crouched player's 0.9 m: players draw it only if they turned `render_ground_fog` on, so whoever hides in it is in plain sight of the others. A server can remove it for everyone with `sv_ground_fog`.
 - It goes round walls: whatever the map collides with at half the fog's height. Doors and other movers do not hold it back.
 - Players and bodies push it aside, and it closes behind them within a few seconds.
 - It is lit by the baked light probes, dynamic lights, and the sky.

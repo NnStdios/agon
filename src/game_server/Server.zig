@@ -58,6 +58,8 @@ sent_sky: sim.Sky = .{},
 map_sky: sim.Sky = .{},
 /// The sky last set by `setCvarSky`, or null while the map's is kept.
 cvar_sky: ?sim.Sky = null,
+/// Whether clients may draw the map's ground fog, as they were last told; see `setGroundFog`.
+ground_fog: bool = true,
 /// The modules every `netcode.Welcome` requires, in load order; owned,
 /// ids included.
 required_modules: []netcode.Welcome.Module = &.{},
@@ -324,6 +326,26 @@ pub fn setCvarSky(server: *Server, sky: ?sim.Sky) void {
     server.world.sky = sky orelse server.map_sky;
 }
 
+/// Sets whether clients may draw the map's ground fog, and tells every
+/// client. Does nothing when unchanged.
+pub fn setGroundFog(server: *Server, allowed: bool) error{OutOfMemory}!void {
+    if (server.ground_fog == allowed) return;
+    server.ground_fog = allowed;
+    for (server.clients) |*slot| {
+        const client = &(slot.* orelse continue);
+        try server.sendGroundFog(client);
+    }
+}
+
+fn sendGroundFog(server: *Server, client: *Client) error{OutOfMemory}!void {
+    var buffer: [netcode.server_message.size_max]u8 = undefined;
+    const message = netcode.server_message.encode(.{ .ground_fog = server.ground_fog }, &buffer);
+    client.connection().enqueue(message) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
+    };
+}
+
 /// Runs the world under `movement` from the next tick, and sends it to
 /// every client so their prediction follows. Does nothing when unchanged.
 pub fn setMovement(server: *Server, movement: sim.MovementParams) error{OutOfMemory}!void {
@@ -415,6 +437,7 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
     try server.sendWeapons(&server.clients[id].?);
     try server.sendBodyKinds(&server.clients[id].?);
     try server.sendSky(&server.clients[id].?);
+    try server.sendGroundFog(&server.clients[id].?);
     log.info(.server, "player {d} connected from {f}", .{ id, accepted.address });
     try receiveFrom(&server.clients[id].?, id, now, first_datagram);
 }
@@ -594,6 +617,16 @@ const TestGame = struct {
         return welcome.player_id;
     }
 
+    /// What the messages waiting for client `index` last say of ground fog; null when nothing.
+    fn toldOfGroundFog(game: *TestGame, index: usize) !?bool {
+        var told: ?bool = null;
+        while (game.clients[index].?.nextMessage()) |bytes| switch (try netcode.server_message.decode(bytes)) {
+            .ground_fog => |allowed| told = allowed,
+            else => {},
+        };
+        return told;
+    }
+
     fn countInputs(game: *TestGame) void {
         const count = game.server.inputs.len;
         for (game.server.inputs, game.inputs_taken[0..count], game.inputs_missing[0..count]) |input, *taken, *missing| {
@@ -631,6 +664,25 @@ test "two clients connect, receive the welcome, and decode snapshots holding bot
     for (ids, game.ends[0..2]) |id, end_point| {
         try testing.expect(game.server.clients[id].?.server_connection.connection.remote.eql(&end_point.address));
     }
+}
+
+test "a joining client is told whether ground fog is allowed, and everyone when it changes" {
+    var game: TestGame = undefined;
+    try game.init(4);
+    defer game.deinit();
+    game.connect(0);
+    try game.run(100);
+    try testing.expectEqual(true, try game.toldOfGroundFog(0));
+
+    try game.server.setGroundFog(false);
+    game.connect(1);
+    try game.run(100);
+    try testing.expectEqual(false, try game.toldOfGroundFog(0));
+    try testing.expectEqual(false, try game.toldOfGroundFog(1));
+
+    try game.server.setGroundFog(false);
+    try game.run(100);
+    try testing.expectEqual(null, try game.toldOfGroundFog(0));
 }
 
 test "a client past the last slot is refused as full, and gets in once a slot frees up" {

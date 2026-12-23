@@ -7,6 +7,7 @@ const netcode = @import("netcode");
 const modules = @import("modules");
 const Server = @import("game_server").Server;
 const sky_cvars = @import("game_server").sky_cvars;
+const ground_fog_cvar = @import("game_server").ground_fog_cvar;
 const ConsoleInput = @import("ConsoleInput.zig");
 const TickClock = @import("TickClock.zig");
 const identity_file = @import("identity_file.zig");
@@ -148,6 +149,7 @@ fn run(
     });
     defer server.deinit();
     server.setCvarSky(try sky_cvars.read(cvars));
+    try server.setGroundFog(ground_fog_cvar.read(cvars));
     var scripts: modules.ServerScripts = undefined;
     scripts.init(gpa, io, module_folders, vfs, &server.world, cvars) catch |err| {
         core.log.err(.server, "cannot start the modules sv_modules names: {t}", .{err});
@@ -199,7 +201,7 @@ fn runLine(commands: *core.CommandRegistry, stdout: *std.Io.File.Writer, line: [
     stdout.interface.flush() catch {};
 }
 
-/// Puts cvar changes that apply while running into effect, the sky among them. The tick rate,
+/// Puts cvar changes that apply while running into effect, the sky and ground fog among them. The tick rate,
 /// port, player count, and interpolation bounds apply on the next start; connection params on
 /// the next connection.
 fn applyCvars(cvars: *const core.CvarRegistry, server: *Server, fake_network: *net.LossyTransport) !void {
@@ -208,6 +210,7 @@ fn applyCvars(cvars: *const core.CvarRegistry, server: *Server, fake_network: *n
     server.connection_params = try net.net_cvars.connectionParams(cvars);
     try net.net_cvars.readFakeNetwork(cvars, &fake_network.options);
     server.setCvarSky(try sky_cvars.read(cvars));
+    try server.setGroundFog(ground_fog_cvar.read(cvars));
 }
 
 fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
@@ -218,6 +221,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try netcode.netcode_cvars.registerServer(cvars);
     try modules.ServerScripts.registerCvars(cvars);
     try sky_cvars.register(cvars);
+    try ground_fog_cvar.register(cvars);
     _ = try cvars.register(.{
         .name = "sv_port",
         .description = "UDP port the server listens on, over IPv4 and IPv6; read at start-up",

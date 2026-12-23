@@ -373,7 +373,7 @@ pub fn main(init: std.process.Init) u8 {
             .tick_seconds = 1 / @as(f32, @floatFromInt(link.tickRate())),
             .alpha = step.alpha,
         }) catch return outOfMemory();
-        if (cvars.boolean("render_ground_fog")) {
+        if (session.ground_fog and cvars.boolean("render_ground_fog")) {
             map_fog.draw(gfx, draw_list, &map_view, &map.collision, session, own_player, frame.dt) catch return outOfMemory();
         }
         particles.setMax(@intCast(cvars.integer("render_particles_max")));
@@ -527,6 +527,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try StatsOverlay.registerCvars(cvars);
     try modules.ServerScripts.registerCvars(cvars);
     try @import("game_server").sky_cvars.register(cvars);
+    try @import("game_server").ground_fog_cvar.register(cvars);
     _ = try cvars.register(.{
         .name = "mouse_capture",
         .description = "Hide the cursor and turn the view with raw mouse motion while the console is closed",

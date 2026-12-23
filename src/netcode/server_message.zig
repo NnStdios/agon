@@ -10,6 +10,7 @@ pub const Kind = enum(u8) {
     weapon = 2,
     body = 3,
     sky = 4,
+    ground_fog = 5,
     _,
 };
 
@@ -23,6 +24,9 @@ pub const Message = union(enum) {
     body: Body,
     /// The sky, sent to each client as it joins and to all when it changes.
     sky: sim.Sky,
+    /// Whether the client may draw the map's ground fog, sent to each client
+    /// as it joins and to all when it changes.
+    ground_fog: bool,
 
     pub const Weapon = struct { index: u8, definition: sim.WeaponDefinition };
     pub const Body = struct { index: u8, definition: sim.BodyDefinition };
@@ -65,6 +69,11 @@ pub fn encode(message: Message, out: *[size_max]u8) []u8 {
             @memcpy(out[1..][0..sky_size], std.mem.asBytes(&sky));
             return out[0 .. 1 + sky_size];
         },
+        .ground_fog => |allowed| {
+            out[0] = @backingInt(Kind.ground_fog);
+            out[1] = @intFromBool(allowed);
+            return out[0..2];
+        },
     }
 }
 
@@ -93,6 +102,10 @@ pub fn decode(bytes: []const u8) DecodeError!Message {
             const sky = std.mem.bytesToValue(sim.Sky, bytes[1..]);
             sky.validate() catch return error.Malformed;
             return .{ .sky = sky };
+        },
+        .ground_fog => {
+            if (bytes.len != 2 or bytes[1] > 1) return error.Malformed;
+            return .{ .ground_fog = bytes[1] == 1 };
         },
         _ => return error.Malformed,
     }
@@ -142,4 +155,15 @@ test "a sky message survives encoding and decoding, and a bad sky is refused" {
     var unknown_kind = sky;
     unknown_kind.layers[1].kind = @fromBackingInt(@intCast(7));
     try testing.expectError(error.Malformed, decode(encode(.{ .sky = unknown_kind }, &buffer)));
+}
+
+test "a ground fog message survives encoding and decoding, and anything but a yes or no is refused" {
+    var buffer: [size_max]u8 = undefined;
+    for ([_]bool{ true, false }) |allowed| {
+        try testing.expectEqual(allowed, (try decode(encode(.{ .ground_fog = allowed }, &buffer))).ground_fog);
+    }
+    const bytes = encode(.{ .ground_fog = true }, &buffer);
+    bytes[1] = 2;
+    try testing.expectError(error.Malformed, decode(bytes));
+    try testing.expectError(error.Malformed, decode(bytes[0..1]));
 }
