@@ -148,6 +148,7 @@ const video = [_]Item{
     .{ .cvar = "render_glass_refraction_drop_fade_distance" },
     .{ .cvar = "render_subsurface_blur" },
     .{ .cvar = "render_subsurface_blur_samples" },
+    .{ .cvar = "render_subsurface_transmission" },
     .{ .cvar = "render_transparent_layers_max" },
     .{ .cvar = "render_effect_lights" },
     .{ .cvar = "render_warm_up" },
