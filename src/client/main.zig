@@ -30,6 +30,7 @@ const ScriptPresentation = @import("ScriptPresentation.zig");
 const ShotEffects = @import("ShotEffects.zig");
 const ViewModels = @import("ViewModels.zig");
 const BodyModels = @import("BodyModels.zig");
+const ParticleCollisions = @import("ParticleCollisions.zig");
 const Particles = @import("Particles.zig");
 const PauseMenu = @import("menu/PauseMenu.zig");
 const Settings = @import("menu/Settings.zig");
@@ -186,6 +187,12 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer debug_effects.deinit(gfx);
+    var particle_collisions: ParticleCollisions = undefined;
+    particle_collisions.init(gpa, io, map.data) catch |err| {
+        core.log.err(.client, "starting to sort the map for particles failed: {t}", .{err});
+        return 1;
+    };
+    defer particle_collisions.deinit();
     app.start() catch return 1;
     const loaded = LoadingScreen.run(&app) catch |err| {
         core.log.err(.client, "showing the loading screen failed: {t}", .{err});
@@ -349,9 +356,13 @@ pub fn main(init: std.process.Init) u8 {
             .alpha = step.alpha,
         }) catch return outOfMemory();
         particles.setMax(@intCast(cvars.integer("render_particles_max")));
-        debug_effects.update(gfx, &particles, &effect_lights, frame.dt, cvars.boolean("render_debug_effects"), @intCast(cvars.integer("render_debug_particles")));
+        debug_effects.update(gfx, &particles, &effect_lights, frame.dt, cvars.boolean("render_debug_effects"), .{
+            .count = @intCast(cvars.integer("render_debug_particles")),
+            .collides = cvars.boolean("render_debug_particles_collide"),
+        });
         particle_effects.update(gfx);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, eye, kicked_camera.forward());
+        particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
         particles.update(frame.dt);
         particles.draw(draw_list);
         effect_lights.update(frame.dt);
@@ -528,6 +539,12 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .boolean = false },
     });
     _ = try cvars.register(.{
+        .name = "render_debug_particles_collide",
+        .description = "Let the small particles of render_debug_particles rain on the test map and collide with it, movers, players, and bodies",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = false },
+    });
+    _ = try cvars.register(.{
         .name = "render_debug_particles",
         .description = "Keep this many small particles alive all over the test map, or up to 16384 of smoke with render_debug_effects, for measuring their cost; render_particles_max must allow them",
         .flags = .initOne(.client),
@@ -612,6 +629,7 @@ test {
     _ = MapSky;
     _ = SkyImages;
     _ = @import("LightProbes.zig");
+    _ = @import("ParticleCollisions.zig");
     _ = @import("MaterialTextures.zig");
     _ = @import("part_pieces.zig");
     _ = @import("TextureLoader.zig");

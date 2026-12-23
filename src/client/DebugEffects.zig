@@ -32,6 +32,10 @@ const load_lifetime_seconds = load_bursts * load_interval_seconds - 0.03;
 /// Over the middle of the test map.
 const load_position: Vec3 = .{ .x = 0, .y = 2, .z = 0 };
 const load_radius = 20;
+/// The colliding load rains from this many places each way over the map.
+const rain_places = 4;
+const rain_spacing: f32 = 8;
+const rain_height = 5;
 /// More smoke than this covers the screen so often that the GPU may give up on the frame.
 const smoke_load_max = 16384;
 
@@ -44,6 +48,16 @@ soft: ?renderer.Texture = null,
 seconds_to_flash: f32 = 0,
 seconds_to_explosion: f32 = 0,
 seconds_to_load: f32 = 0,
+/// Which of `load_bursts` is next.
+load_turn: u32 = 0,
+
+/// The particles of `render_debug_particles`.
+pub const Load = struct {
+    /// How many to keep alive.
+    count: u32,
+    /// Whether the small ones fall and collide.
+    collides: bool,
+};
 
 /// Starts loading the textures; `vfs` is read until they are in.
 pub fn init(effects: *DebugEffects, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs) !void {
@@ -60,13 +74,22 @@ pub fn deinit(effects: *DebugEffects, gfx: *renderer.Renderer) void {
 }
 
 /// Takes finished textures and plays what is due after `seconds` more: the
-/// effects when `enabled`, and what keeps `load` particles alive, small ones,
-/// or smoke when `enabled`.
-pub fn update(effects: *DebugEffects, gfx: *renderer.Renderer, particles: *Particles, lights: *EffectLights, seconds: f32, enabled: bool, load: u32) void {
+/// effects when `enabled`, and what keeps `load` alive, small ones, or smoke
+/// when `enabled`.
+pub fn update(effects: *DebugEffects, gfx: *renderer.Renderer, particles: *Particles, lights: *EffectLights, seconds: f32, enabled: bool, load: Load) void {
     effects.takeTextures(gfx);
     const flash = effects.flash orelse return;
     const soft = effects.soft orelse return;
-    if (load > 0) effects.playLoad(particles, seconds, if (enabled) smokeLoad(soft, load) else smallLoad(soft, load));
+    if (load.count > 0 and effects.isLoadDue(seconds)) {
+        if (enabled) {
+            particles.play(&.{smokeLoad(soft, load.count)}, load_position);
+        } else if (load.collides) {
+            particles.play(&.{rainLoad(soft, load.count)}, rainPosition(effects.load_turn));
+        } else {
+            particles.play(&.{smallLoad(soft, load.count)}, load_position);
+        }
+        effects.load_turn = (effects.load_turn + 1) % load_bursts;
+    }
     if (!enabled) return;
     effects.seconds_to_flash -= seconds;
     if (effects.seconds_to_flash <= 0) {
@@ -82,12 +105,12 @@ pub fn update(effects: *DebugEffects, gfx: *renderer.Renderer, particles: *Parti
     }
 }
 
-/// Plays `burst`, one of `load_bursts`, when its turn has come after `seconds` more.
-fn playLoad(effects: *DebugEffects, particles: *Particles, seconds: f32, burst: Particles.Emitter) void {
+/// Whether another of `load_bursts` is to be played after `seconds` more.
+fn isLoadDue(effects: *DebugEffects, seconds: f32) bool {
     effects.seconds_to_load -= seconds;
-    if (effects.seconds_to_load > 0) return;
+    if (effects.seconds_to_load > 0) return false;
     effects.seconds_to_load = @max(effects.seconds_to_load + load_interval_seconds, 0);
-    particles.play(&.{burst}, load_position);
+    return true;
 }
 
 fn takeTextures(effects: *DebugEffects, gfx: *renderer.Renderer) void {
@@ -134,6 +157,25 @@ fn smallLoad(soft: renderer.Texture, load: u32) Particles.Emitter {
         .color_start = .{ 0.8, 0.9, 1, 0.9 },
         .color_end = .{ 0.8, 0.9, 1, 0.9 },
     };
+}
+
+/// One burst of `load` like `smallLoad`'s that falls and collides, a cloud wide enough to meet the next.
+fn rainLoad(soft: renderer.Texture, load: u32) Particles.Emitter {
+    var rain = smallLoad(soft, load);
+    rain.start_radius.max = rain_spacing / 3;
+    rain.speed = .{ .min = 0, .max = 3 };
+    rain.gravity = 6;
+    rain.drag = 0.5;
+    rain.collision = .{};
+    return rain;
+}
+
+/// Where burst `turn` of the colliding load starts: over each part of the test map in turn.
+fn rainPosition(turn: u32) Vec3 {
+    const first = -rain_spacing * (rain_places - 1) / 2.0;
+    const x: f32 = @floatFromInt(turn % rain_places);
+    const z: f32 = @floatFromInt(turn / rain_places % rain_places);
+    return .{ .x = first + rain_spacing * x, .y = rain_height, .z = first + rain_spacing * z };
 }
 
 /// One burst of `load` of the explosion's smoke, all over the test map.

@@ -251,6 +251,7 @@ const other = [_]Item{
     .{ .cvar = "render_debug_light" },
     .{ .cvar = "render_debug_effects" },
     .{ .cvar = "render_debug_particles" },
+    .{ .cvar = "render_debug_particles_collide" },
 };
 
 /// The lines a tab shows; empty for the tabs `Settings` builds itself
