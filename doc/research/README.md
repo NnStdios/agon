@@ -10,7 +10,7 @@ Written while the human was away; `REVIEW.md` lists what was built and what to l
 | `13-particles.md` | 13.1, 13.2 | Both built, need the next pin; collision in effect files waits on a decision |
 | `12.12-ray-traced-reflections.md` | 12.12 | Built, needs the next pin; off by default |
 | `12.10-ground-fog.md` | 12.10 | Plan; can be built with defaults |
-| `12.8-surface-relief.md` | 12.8, 12.9 | 12.8 can be built; 12.9 is advised against |
+| `12.8-surface-relief.md` | 12.8, 12.9 | 12.8: the engine's part is built (pieces 1 to 3, section 13), needs the next pin; Agon does not load the images yet (pieces 4 to 6). 12.9 is advised against |
 | `12.6a-subsurface.md` | 12.6a | Built (sections 11 and 12), needs the next pin; not ticked, as beside hard edges of light it is up to 6% off Cycles where 3% was the aim: is that close enough? |
 
 ## First, when back

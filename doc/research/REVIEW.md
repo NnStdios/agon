@@ -57,4 +57,4 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 
 ## Still to come
 
-12.8 (relief shadows), 12.10 (ground fog), 13.3 (snow), then the two small fixes above.
+12.8 (relief shadows: the engine's part is built, Agon's loading, a test wall, and the sun are left), 12.10 (ground fog), 13.3 (snow), then the two small fixes above.
