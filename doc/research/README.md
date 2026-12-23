@@ -8,7 +8,7 @@ Written while the human was away. Each file opens with its answer. Delete a file
 | `12.7b-live-sun-shadows.md` | 12.7b | Built, except the baked bounce (pieces 5 to 7) |
 | `12.7c-live-bounced-light.md` | 12.7c | Research; the approach is the human's choice |
 | `13-particles.md` | 13.1, 13.2 | Both built, need the next pin; collision in effect files waits on a decision |
-| `12.12-ray-traced-reflections.md` | 12.12 | Plan; pieces 1 to 4 built, the rest can be built with defaults |
+| `12.12-ray-traced-reflections.md` | 12.12 | Pieces 1 to 4 built, off by default; the rest being built |
 | `12.10-ground-fog.md` | 12.10 | Plan; can be built with defaults |
 | `12.8-surface-relief.md` | 12.8, 12.9 | 12.8 can be built; 12.9 is advised against |
 | `12.6a-subsurface.md` | 12.6a | Plan; can be built with defaults |
