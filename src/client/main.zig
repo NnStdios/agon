@@ -36,6 +36,7 @@ const PauseMenu = @import("menu/PauseMenu.zig");
 const Settings = @import("menu/Settings.zig");
 const settings_tabs = @import("menu/settings_tabs.zig");
 const MapView = @import("MapView.zig");
+const MirrorWalls = @import("MirrorWalls.zig");
 const LightProbes = @import("LightProbes.zig");
 const MapReflections = @import("MapReflections.zig");
 const MapSky = @import("MapSky.zig");
@@ -146,6 +147,8 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer map_view.deinit(gfx);
+    var mirror_walls: MirrorWalls = .{};
+    defer mirror_walls.deinit(gfx);
     var map_reflections = MapReflections.init(gpa, gfx, map.data, &map_view, @intCast(cvars.integer("render_reflection_probe_size"))) catch |err| {
         core.log.err(.client, "making the map's reflection probes failed: {t}", .{err});
         return 1;
@@ -311,7 +314,9 @@ pub fn main(init: std.process.Init) u8 {
         script_presentation.view = .{ .position = eye, .direction = camera.forward() };
         if (cvars.boolean("render_debug_light")) draw_list.addLight(debugLight(eye, camera.forward())) catch return outOfMemory();
         map_view.update(gfx);
-        draw_list.world = map_view.world();
+        var world = map_view.world();
+        world.blocker = mirror_walls.forFrame(gpa, gfx, map.data, map_view.materials.materials) catch return outOfMemory();
+        draw_list.world = world;
         if (session.sky) |sky| map_sky.show(gfx, &map_reflections, sky);
         const reflection_settings: MapReflections.Settings = .{
             .enabled = cvars.boolean("render_reflection_probes"),
@@ -626,6 +631,7 @@ test {
     _ = settings_tabs;
     _ = @import("menu/cvar_row.zig");
     _ = MapView;
+    _ = MirrorWalls;
     _ = MapSky;
     _ = SkyImages;
     _ = @import("LightProbes.zig");
