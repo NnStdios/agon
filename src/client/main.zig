@@ -178,8 +178,7 @@ pub fn main(init: std.process.Init) u8 {
     defer if (test_character) |*character| character.deinit(gfx);
     if (test_character) |*character| character.playBlended("idle", "run");
     var test_character_seconds: f32 = 0;
-    var particles = Particles.init(gpa, Particles.capacity_max, particles_seed) catch return outOfMemory();
-    defer particles.deinit();
+    var particles: Particles = .init(gfx, particles_seed);
     var effect_lights: EffectLights = .{};
     var debug_effects: DebugEffects = undefined;
     debug_effects.init(gpa, io, vfs) catch |err| {
@@ -349,12 +348,12 @@ pub fn main(init: std.process.Init) u8 {
             .tick_seconds = 1 / @as(f32, @floatFromInt(link.tickRate())),
             .alpha = step.alpha,
         }) catch return outOfMemory();
-        particles.limit = @intCast(cvars.integer("render_particles_max"));
+        particles.setMax(@intCast(cvars.integer("render_particles_max")));
         debug_effects.update(gfx, &particles, &effect_lights, frame.dt, cvars.boolean("render_debug_effects"));
         particle_effects.update(gfx);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, eye, kicked_camera.forward());
         particles.update(frame.dt);
-        particles.draw(draw_list) catch return outOfMemory();
+        particles.draw(draw_list);
         effect_lights.update(frame.dt);
         if (cvars.boolean("render_effect_lights")) effect_lights.draw(draw_list) catch return outOfMemory();
         probe.stop(.scene, scene_started);
@@ -507,7 +506,8 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .flags = .initOne(.client),
         .default = .{ .integer = 4096 },
         .min = 0,
-        .max = Particles.capacity_max,
+        .max = Particles.alive_max,
+        .step = 1024,
     });
     _ = try cvars.register(.{
         .name = "render_effect_lights",

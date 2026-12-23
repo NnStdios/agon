@@ -154,7 +154,7 @@ read the same ones, so they apply both ways.
 | `mouse_yaw_degrees_per_count` | 0.022 | Degrees turned per mouse count, before sensitivity |
 | `mouse_pitch_degrees_per_count` | 0.022 | Degrees looked up or down per mouse count, before sensitivity; negative inverts |
 | `mouse_capture` | on | Hide the cursor and turn with raw mouse motion while the console is closed |
-| `render_particles_max` | 4096 | Most particles alive at once (0 to 16384); new ones are dropped past it |
+| `render_particles_max` | 4096 | Most particles alive at once (0 to 1048576); new ones are dropped past it |
 | `render_effect_lights` | off | Let muzzle flashes, explosions, and other effects light what is near them for a moment (an effect file's `light`); off by default as the light shines through walls, which could show where a player is |
 | `render_debug_light` | off | Hang a light just ahead of the camera, for testing dynamic lights |
 | `render_debug_effects` | off | Loop a muzzle flash and an explosion beside the test models, for testing sprites and particles |

@@ -23,6 +23,8 @@ pub const ParticleEffects = @This();
 pub const file_version = 1;
 /// Most emitters in one effect.
 const emitters_max = 16;
+/// Most particles of one emitter.
+const count_max = 16384;
 
 /// The fields of `Particles.Emitter`, documented there, with `texture` a VFS
 /// path; empty draws solid colour.
@@ -42,7 +44,7 @@ const FileEmitter = struct {
     spin: Range = .exactly(0),
 
     fn valid(emitter: FileEmitter) bool {
-        if (emitter.count == 0 or emitter.count > Particles.capacity_max) return false;
+        if (emitter.count == 0 or emitter.count > count_max) return false;
         if (!(emitter.lifetime_seconds.min > 0)) return false;
         for ([_]Range{ emitter.lifetime_seconds, emitter.speed, emitter.start_radius, emitter.size_start, emitter.size_end, emitter.spin }) |range| {
             if (!std.math.isFinite(range.min) or !std.math.isFinite(range.max) or range.min > range.max) return false;
