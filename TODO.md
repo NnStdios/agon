@@ -839,8 +839,8 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: a suggestion box floating just below the console's bottom edge that updates as you type: commands and cvars matching the first word, each with its description or current cvar value, a few rows plus a "+N more" line. Hidden while the line is empty, nothing matches, or the first word is finished (a space follows it).
   - Do: Tab puts the next suggestion in the input line and Shift+Tab the previous, wrapping around; typing or editing ends the cycle and refilters. This replaces today's Tab (fill in the shared start and list matches in the scrollback).
   - Do: Up/Down stay on history and already return the line being typed after the newest entry; keep that.
-  - Do: key events carry no modifier state, so `console_keys.route` tracks Shift from shift/rshift presses and releases (releases still reach binds).
-  - Done when: tests for cycling forward, backward, wrapping, and resetting on typing, and for Shift tracking; in the client the box follows typing and Tab/Shift+Tab cycle.
+  - Do: tell Shift+Tab from Tab by the key event's `modifiers`.
+  - Done when: tests for cycling forward, backward, wrapping, and resetting on typing; in the client the box follows typing and Tab/Shift+Tab cycle.
 
 - [ ] **10.10 Settings: display modes from the system**
   - Files: `src/platform/Window.zig`, `src/client/menu/settings_tabs.zig`.
@@ -851,6 +851,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Files: `src/ui/`, `src/client/`, `src/platform/`.
   - Do: UI text can be selected with the mouse and keyboard, and copy and paste work natively through the system clipboard everywhere text appears or is typed: the console and its log, text fields, and menus. Keep the clipboard behind `platform`.
   - Done when: a console line can be selected, copied, and pasted into another program, and text copied elsewhere pastes into the console and text fields, on Linux and Windows.
+  - Left: the human checks it in the game on Windows; only the clipboard and key events were checked there, in a small program under Wine.
 
 ---
 
