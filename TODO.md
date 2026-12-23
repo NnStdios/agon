@@ -1041,6 +1041,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: each sun layer (12.7a) has its own toggle for casting shadows, so a game or map chooses which suns pay for them; documented as the costly part.
   - Do: the sky's sun drawn live on the world and players, with cascaded shadow maps whose static casters are cached, so only players and movers are drawn each frame; soft shadows filtered over a fixed pattern, never temporal. The bake leaves out the sun's direct light and keeps its bounce for the map's sun, scaled by the live sun's colour. **Sun** lights can only be baked today; baked stays an option.
   - Done when: a map's sun casts players' shadows and moving it moves them; frame cost reported.
+  - Done: shadows, the per-sun toggle, start-up, and costs (`doc/research/12.7b-live-sun-shadows.md`, section 13), on maps without a baked Sun. Waits on the human: the plan's section 9 and the question ending section 13, then the baked bounce with its map format change (pieces 5 to 7) and a `dynamic` Sun in `maps/test_level.blend`.
 
 - [ ] **12.7c Live bounced light** `PLAN FIRST`
   - Files (Ousia): `tools/assetc/`, `src/renderer/vulkan/`, `shaders/`.

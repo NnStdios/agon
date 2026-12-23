@@ -116,6 +116,7 @@ Sections:
 ## 9. Rendering extras
 
 - Shadow-mapped point and spot lights (the sun is TODO 12.7b) and soft shadows (e.g. cube shadow maps for the nearest few; ReSTIR-sampled shadow maps, NVIDIA 2025, pick which lights get full-quality ones). Once dynamic lights cast shadows, reconsider making map lights dynamic by default.
+- Ray-traced sun shadows as a choice beside the shadow maps of TODO 12.7b, for GPUs with ray tracing, once 12.12's acceleration structure exists.
 - Stationary lights, as in Source 2: bounced light baked, direct light and shadows drawn live, so a light can flicker, change colour, or switch off while keeping baked bounces. Needs shadow-mapped lights.
 - Directional lightmaps (e.g. spherical harmonics), so baked light shows normal maps and gives world surfaces real specular.
 - Emissive surfaces as light sources in the lightmap and probe bakers, and alpha masks letting light through in them.
