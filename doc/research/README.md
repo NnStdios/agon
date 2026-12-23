@@ -11,7 +11,7 @@ Written while the human was away. Each file opens with its answer. Delete a file
 | `12.12-ray-traced-reflections.md` | 12.12 | Built, needs the next pin; off by default |
 | `12.10-ground-fog.md` | 12.10 | Plan; can be built with defaults |
 | `12.8-surface-relief.md` | 12.8, 12.9 | 12.8 can be built; 12.9 is advised against |
-| `12.6a-subsurface.md` | 12.6a | Plan; can be built with defaults |
+| `12.6a-subsurface.md` | 12.6a | Pieces 1 to 4 built (section 11); light through thin parts, the example, and the Cycles comparison remain |
 
 ## First, when back
 
