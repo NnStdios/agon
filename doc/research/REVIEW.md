@@ -59,4 +59,4 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 
 ## Still to come
 
-12.10 (ground fog), 13.3 (snow), then the two small fixes above.
+12.10 (ground fog: the engine draws it on solid things, see `examples/ground_fog` in Ousia; transparent things and the game are left), 13.3 (snow), then the two small fixes above.

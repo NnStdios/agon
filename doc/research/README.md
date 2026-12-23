@@ -9,7 +9,7 @@ Written while the human was away; `REVIEW.md` lists what was built and what to l
 | `12.7c-live-bounced-light.md` | 12.7c | Research; the approach is the human's choice |
 | `13-particles.md` | 13.1, 13.2 | Both built, need the next pin; collision in effect files waits on a decision |
 | `12.12-ray-traced-reflections.md` | 12.12 | Built, needs the next pin; off by default |
-| `12.10-ground-fog.md` | 12.10 | Plan; can be built with defaults |
+| `12.10-ground-fog.md` | 12.10 | Pieces 1 to 4 built (section 10): the engine has fog on solids, which needs the next pin. Left: transparent things, the game, the server's switch |
 | `12.8-surface-relief.md` | 12.8, 12.9 | 12.8: built (section 13), needs the next pin. 12.9 is advised against |
 | `12.6a-subsurface.md` | 12.6a | Built (sections 11 and 12), needs the next pin; not ticked, as beside hard edges of light it is up to 6% off Cycles where 3% was the aim: is that close enough? |
 
