@@ -39,6 +39,7 @@ const MapView = @import("MapView.zig");
 const MirrorWalls = @import("MirrorWalls.zig");
 const LightProbes = @import("LightProbes.zig");
 const MapReflections = @import("MapReflections.zig");
+const MapFog = @import("MapFog.zig");
 const MapSky = @import("MapSky.zig");
 const SkyImages = @import("SkyImages.zig");
 const MapMovers = @import("MapMovers.zig");
@@ -169,6 +170,8 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer map_movers.deinit(gfx);
+    var map_fog = MapFog.init(gpa, map.data) catch return outOfMemory();
+    defer map_fog.deinit();
     const player_mesh = player_model.createMesh(gfx) catch return 1;
     defer gfx.destroyMesh(player_mesh);
     var test_model = AnimatedModel.load(gpa, io, gfx, vfs, test_model_path) catch null;
@@ -370,6 +373,9 @@ pub fn main(init: std.process.Init) u8 {
             .tick_seconds = 1 / @as(f32, @floatFromInt(link.tickRate())),
             .alpha = step.alpha,
         }) catch return outOfMemory();
+        if (cvars.boolean("render_ground_fog")) {
+            map_fog.draw(gfx, draw_list, &map_view, &map.collision, session, own_player, frame.dt) catch return outOfMemory();
+        }
         particles.setMax(@intCast(cvars.integer("render_particles_max")));
         debug_effects.update(gfx, &particles, &effect_lights, frame.dt, cvars.boolean("render_debug_effects"), .{
             .count = @intCast(cvars.integer("render_debug_particles")),
@@ -542,6 +548,12 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .boolean = false },
     });
     _ = try cvars.register(.{
+        .name = "render_ground_fog",
+        .description = "Draw the map's ground fog, which players and bodies stir; a server can turn it off for everyone",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = false },
+    });
+    _ = try cvars.register(.{
         .name = "render_debug_light",
         .description = "Hang a light just ahead of the camera, for testing dynamic lights",
         .flags = .initOne(.client),
@@ -643,6 +655,7 @@ test {
     _ = MapView;
     _ = MirrorWalls;
     _ = MapSky;
+    _ = MapFog;
     _ = SkyImages;
     _ = @import("LightProbes.zig");
     _ = @import("ParticleCollisions.zig");

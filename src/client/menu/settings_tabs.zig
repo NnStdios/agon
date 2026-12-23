@@ -150,6 +150,7 @@ const video = [_]Item{
     .{ .cvar = "render_subsurface_blur" },
     .{ .cvar = "render_subsurface_blur_samples" },
     .{ .cvar = "render_subsurface_transmission" },
+    .{ .cvar = "render_ground_fog" },
     .{ .cvar = "render_ground_fog_steps" },
     .{ .cvar = "render_ground_fog_half_resolution" },
     .{ .cvar = "render_transparent_layers_max" },

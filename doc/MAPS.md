@@ -7,6 +7,26 @@ Ousia's `doc/MAPS.md` is the guide: Blender, export settings, geometry, material
 | Class | Meaning |
 |---|---|
 | `player_spawn` | Where players spawn. Players take them in turn, skipping any a living player stands on. A map with none spawns players at the origin. |
+| `ground_fog` | Fog lying on the ground; see below |
+
+### Ground fog
+
+An Empty with these custom properties, standing on the floor in the middle of the fog:
+
+| Property | Type | Default | Meaning |
+|---|---|---|---|
+| `class` | String | | `ground_fog` |
+| `size` | Float Array of 3 | needed | Width along X, depth along Y, and height, m, in Blender's axes |
+| `density` | Float | 3 | How fast light is lost at the floor, where the fog is thickest, per metre; higher is thicker, 0 is none |
+| `color` | Float Array of 3 | 0.9 each | Its linear colour, each 0 to 1 |
+
+- Turning or scaling the Empty does nothing. The fog's sides follow the map's axes, and it fades out over the last metre inside them.
+- Its top is level, so it lies thinner uphill, and steps and crates rise out of it. Keep it at most 0.6 m high, under a crouched player's 0.9 m: players draw it only if they turned `render_ground_fog` on, so whoever hides in it is in plain sight of the others.
+- It goes round walls: whatever the map collides with at half the fog's height. Doors and other movers do not hold it back.
+- Players and bodies push it aside, and it closes behind them within a few seconds.
+- It is lit by the baked light probes, dynamic lights, and the sky.
+- At most 4 fogs on a map. Two that overlap show as one behind the other, a little wrong. Up to 64 m a side a fog is worked out in cells of 12.5 cm, and in coarser ones beyond.
+- One with a bad value is left out, with a line in the console saying where it stands.
 
 ## Movers
 

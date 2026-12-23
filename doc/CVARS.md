@@ -156,6 +156,7 @@ read the same ones, so they apply both ways.
 | `mouse_capture` | on | Hide the cursor and turn with raw mouse motion while the console is closed |
 | `render_particles_max` | 4096 | Most particles alive at once (0 to 1048576); new ones are dropped past it |
 | `render_effect_lights` | off | Let muzzle flashes, explosions, and other effects light what is near them for a moment (an effect file's `light`); off by default as the light shines through walls, which could show where a player is |
+| `render_ground_fog` | off | Draw the map's ground fog, which players and bodies stir (`doc/MAPS.md`). Off by default as it costs up to a few tenths of a millisecond a frame, only on maps that have fog. `render_ground_fog_steps` and `render_ground_fog_half_resolution` are Ousia's |
 | `render_debug_light` | off | Hang a light just ahead of the camera, for testing dynamic lights |
 | `render_debug_effects` | off | Loop a muzzle flash and an explosion beside the test models, for testing sprites and particles |
 | `render_debug_particles` | 0 | Keep this many small particles alive all over the test map (0 to 1048576), or up to 16384 of smoke with `render_debug_effects`, for measuring their cost; `render_particles_max` must allow them |
