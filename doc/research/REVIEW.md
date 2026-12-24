@@ -34,6 +34,20 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 - Drawing that paused for glass threw away the depth it still needed (Ousia 5ebefff).
 - Opening or closing the console over the menu typed a backtick into it, or into the field being edited.
 - The slider of `render_particles_max` went from 0 to a million evenly, so small numbers could not be set with it.
+- Typing in a line or field while the mouse button was still down could close the game (Ousia a9d2273).
+- Dragging the window's edge with glass in view closed the game within a second (Ousia 76bc0d1). Glass images of old window sizes also stayed in graphics memory; they now go after some seconds.
+- In a game that stops showing particles, the graphics card kept sorting the last ones from memory used for other things since (Ousia 3faa2a6). Agon never did that.
+- Pasting from a program that hangs could freeze the game for 25 s, long enough for the server to drop you; now 5 s at most (Ousia 8163b1d). Worked out from SDL's code, not tried with a hung program.
+- Cutting text that did not reach the clipboard deleted it (Ousia 6ef41bd).
+- If the walls that hide players from traced reflections cannot be made, for lack of graphics memory, those reflections now turn off instead of showing players through walls (0b04f43).
+
+## Known, not fixed
+
+- Pasting from a program that sends its text slowly, rather than not at all, still freezes the game for as long as that takes. Only a change in SDL, or reading the clipboard on another thread, would end that.
+- In a ground fog over 128 m wide, a player running along a thin wall moves the fog on its other side, up to 0.9 m from them, which can tell of a player the server did send. Fixing it means checking for walls between player and fog, which costs time on the graphics card; `doc/MAPS.md` says to keep such fogs smaller.
+- Four fogs of 64 m a side take 5 to 9 s to appear the first time a player turns fog on, as their walls are looked for a little each frame. All their light is then read in one frame, which may be a hitch of 5 to 10 ms, once; that is a guess, not measured.
+- Particles collide with 128 moving things at most. On a map with more doors and lifts than that, some let particles through; players and bodies now come first.
+- A single frame showing glass in more than 8 different sizes of picture, or skin and wax in more than 4, still closes the game; half as many while all of them are being resized. Agon shows one or two.
 
 ## Worth looking at yourself
 
