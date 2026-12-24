@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import bpy
+import numpy
 from mathutils import Matrix, Vector
 
 HERE = Path(__file__).parent
@@ -22,7 +23,7 @@ sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 import playground_models as models
 import test_relief
-from dev_materials import make_image, make_material
+from dev_materials import array_image, make_image, make_material, noise, normals_of
 
 STREET_HALF_WIDTH = 6
 # Booths stand this far apart, walls included.
@@ -48,6 +49,8 @@ class Materials:
 
     def __init__(self):
         tile = make_image("tile", 256, _tile)
+        plaster, plaster_bumps = _plaster()
+        blocks, block_bumps = _blocks()
         checks = make_image("checks", 64, lambda u, v: (0.9, 0.9, 0.86, 1) if (int(u * 2) + int(v * 2)) % 2 else (0.12, 0.13, 0.16, 1))
         stripes = make_image("stripes", 64, lambda u, v: (0.95, 0.75, 0.1, 1) if int((u + v) * 4) % 2 else (0.08, 0.08, 0.08, 1))
         planks = make_image("planks", 256, _planks)
@@ -57,9 +60,9 @@ class Materials:
         self.dark_floor = self.make("DarkFloor", "concrete", base=tile, color=(0.14, 0.15, 0.18, 1), roughness=0.8)
         self.concrete = self.make("Concrete", "concrete", base=tile, color=(0.5, 0.5, 0.5, 1), roughness=0.9)
         self.grass = self.make("Grass", "gravel", color=(0.16, 0.24, 0.1, 1), roughness=0.95)
-        self.wall = self.make("Wall", "plaster", color=(0.7, 0.68, 0.64, 1), roughness=0.9)
-        self.dark_wall = self.make("DarkWall", "plaster", color=(0.06, 0.065, 0.08, 1), roughness=0.9)
-        self.edge = self.make("Edge", "brick", color=(0.35, 0.36, 0.38, 1), roughness=0.9)
+        self.wall = self.make("Wall", "plaster", base=plaster, normal=plaster_bumps, color=(0.7, 0.68, 0.64, 1), roughness=0.9)
+        self.dark_wall = self.make("DarkWall", "plaster", base=plaster, normal=plaster_bumps, color=(0.06, 0.065, 0.08, 1), roughness=0.9)
+        self.edge = self.make("Edge", "brick", base=blocks, normal=block_bumps, color=(0.35, 0.36, 0.38, 1), roughness=0.9)
         self.carpet = self.make("Carpet", "carpet", color=(0.35, 0.07, 0.08, 1), roughness=0.95)
         self.wood = self.make("Wood", "wood", base=planks, roughness=0.7)
         self.metal = self.make("Metal", "metal", color=(0.6, 0.62, 0.65, 1), metallic=1, roughness=0.35)
@@ -71,6 +74,7 @@ class Materials:
         self.fence = self.make("Fence", "none", base=fence, mask=True, roughness=0.6)
         self.board = self.make("Board", "wood", color=(0.03, 0.032, 0.04, 1), roughness=0.6)
         self.ink = self.make("Ink", "none", color=(0.03, 0.03, 0.04, 1), roughness=0.95)
+        self.on_walls = {self.wall, self.dark_wall, self.edge}
         self.made = {}
         # Shines a little, to be read in the shade too.
         self.sign = self.glow((0.9, 0.9, 0.9), 0.8)
@@ -119,6 +123,46 @@ def _tile(u, v):
     grain = math.sin(turn * (6 * u + 0.5 * math.sin(turn * 3 * v))) * math.sin(turn * (5 * v + 0.4 * math.sin(turn * 2 * u)))
     shade = 0.96 + 0.04 * grain
     return (shade, shade, shade, 1)
+
+
+# A texture of a wall is this wide, m.
+WALL_TEXTURE = 2.0
+WALL_TEXTURE_SIZE = 1024
+
+
+def _plaster():
+    """Colour and normals of rough plaster."""
+    size = WALL_TEXTURE_SIZE
+    grain = noise(size, 1, 0.6, low=60)
+    trowel = noise(size, 2, 1.6, low=3, high=80)
+    stains = noise(size, 3, 1.8, low=1, high=24)
+    pits = numpy.clip(noise(size, 4, 0.8, low=24, high=200) - 2.2, 0, 1)
+    shade = 0.93 + 0.018 * grain + 0.012 * trowel + 0.018 * stains - 0.25 * pits
+    height = 0.00012 * grain + 0.0007 * trowel - 0.0015 * pits
+    return _wall_images("plaster", shade, height)
+
+
+def _blocks():
+    """Colour and normals of blocks, 0.5 by 0.25 m, laid in courses."""
+    size = WALL_TEXTURE_SIZE
+    along, up = numpy.meshgrid((numpy.arange(size) + 0.5) / size * WALL_TEXTURE, (numpy.arange(size) + 0.5) / size * WALL_TEXTURE)
+    course = (up / 0.25).astype(int)
+    shifted = along / 0.5 + 0.5 * (course % 2)
+    block = shifted.astype(int) % 4
+    to_side = numpy.minimum(shifted % 1, 1 - shifted % 1) * 0.5
+    to_edge = numpy.minimum(up % 0.25, 0.25 - up % 0.25)
+    face = numpy.clip((numpy.minimum(to_side, to_edge) - 0.004) / 0.005, 0, 1)
+    tone = numpy.random.default_rng(5).uniform(-0.06, 0.06, (8, 4))[course % 8, block]
+    grain = noise(size, 6, 0.5, low=50)
+    pits = numpy.clip(noise(size, 7, 0.7, low=40, high=300) - 1.8, 0, 1)
+    shade = (0.9 + tone + 0.025 * grain - 0.3 * pits) * (0.62 + 0.38 * face)
+    height = 0.004 * face + 0.00018 * grain - 0.002 * pits
+    return _wall_images("blocks", shade, height)
+
+
+def _wall_images(name, shade, height):
+    color = array_image(name, numpy.repeat(shade[:, :, None], 3, axis=2))
+    return color, array_image(f"{name}_normal", normals_of(height, WALL_TEXTURE), data=True)
 
 
 def _planks(u, v):
@@ -186,12 +230,13 @@ class Place:
         data.update()
         uv = data.uv_layers.new(name="UVMap")
         offset = Vector(location)
+        metres = WALL_TEXTURE if material in self.materials.on_walls else 1
         for polygon in data.polygons:
             axis = max(range(3), key=lambda i: abs(polygon.normal[i]))
             right, up = ((1, 2), (0, 2), (0, 1))[axis]
             for loop in polygon.loop_indices:
                 point = data.vertices[data.loops[loop].vertex_index].co + offset
-                uv.data[loop].uv = (point[right], point[up])
+                uv.data[loop].uv = (point[right] / metres, point[up] / metres)
         data.materials.append(material)
         return self.add(name, data, location, turn, **properties)
 
@@ -424,12 +469,12 @@ def materials(booth):
     booth.model("Spheres", "playground_materials", (0, y, 0))
     for bank, center in enumerate(models.BANK_CENTERS):
         left, right = center - half_bank, center + half_bank
-        booth.box("Shelf", (left, y + 0.28, 0), (right, y + 0.36, 3.3), paint.wall)
+        booth.box("Shelf", (left, y + 0.28, 0), (right, y + 0.36, 2.8), paint.wall)
         for index, (label, _) in enumerate(models.MATERIAL_BANKS[bank]):
             top = models.row_height(index) - models.SPHERE_RADIUS
             booth.box("Board", (left, y - 0.24, top - 0.1), (right, y + 0.28, top), paint.board)
             booth.text(label, (center, y - 0.246, top - 0.05), 0.075, paint.sign)
-        booth.keep_out((left, y - 0.24, 0), (right, y + 0.28, 3.3))
+        booth.keep_out((left, y - 0.24, 0), (right, y + 0.28, 2.8))
     booth.ceiling_lamp("Lamp0", -3, 2, 3.4, 130)
     booth.ceiling_lamp("Lamp1", 1.5, 2, 3.4, 130)
     booth.ceiling_lamp("Lamp2", 3.4, 6, 3.4, 60)
@@ -507,7 +552,7 @@ def glass(booth):
     booth.reflected_room((-4.8, -0.4, 0), (4.8, 8, 3.4))
     booth.controls(
         "Glass",
-        "Walk round it: glass bends, tints, and blurs what is behind it, other glass too.\nThe prism splits light into colours.",
+        "Walk round it: glass bends, tints, and blurs what is behind it, other glass too.\nThe prism splits light into colours.\nGlass detail saves time on glass too far off to tell. Lower its distance multiplier to see what goes.",
         [
             "render_glass_refraction",
             "render_glass_spectrum_samples",
@@ -582,13 +627,14 @@ def lights(booth):
         booth.box("Block", (middle - 1.2, 6.6, 0), (middle - 0.4, 7.4, 1.5), paint.wall, turn=0.35)
         booth.box("LowBlock", (middle + 0.6, 6, 0), (middle + 1.3, 6.7, 0.7), paint.wall, turn=-0.3)
         booth.lamp(label.split()[0], (middle, 3.9, 2.9), 90, dynamic=dynamic, reach=9 if dynamic else None)
-        booth.ball("Bulb", (middle, 3.9, 3.12), 0.09, paint.glow(LAMP_WHITE, 4), no_collision=True)
+        booth.box("Plate", (middle - 0.5, 3.78, 3.34), (middle + 0.5, 4.02, 3.4), paint.glow(LAMP_WHITE, 2), no_collision=True)
         booth.model("Figure", "test_character", (middle + 0.1, 5.4, 0), clips="idle")
         booth.box("Lintel", (left, 2.3, 2.85), (right, 2.5, 3.4), paint.board)
         booth.text(label, (middle, 2.288, 3.1), 0.3, paint.sign)
-    for i, color in enumerate(((1, 0.15, 0.1), (0.1, 1, 0.3), (0.2, 0.35, 1))):
-        booth.lamp(f"Spot{i}", (2.95 + i * 0.65, 5.8, 3), 160, color=color, aim=(3.35 + i * 0.25, 8, 1.2), cone=45)
-    booth.plaque("Baked spots", (3.6, 8, 3), 0.2)
+    # Red by itself, green and blue half over each other.
+    for name, x, color in (("Red", 3.0, (1, 0.15, 0.1)), ("Green", 3.8, (0.1, 1, 0.3)), ("Blue", 4.25, (0.2, 0.35, 1))):
+        booth.lamp(f"Spot{name}", (x, 5.6, 2.6), 110, color=color, aim=(x, 8, 1.3), cone=17)
+    booth.plaque("Baked spots", (3.65, 8, 2.6), 0.2)
     booth.controls(
         "Lights",
         "Baked lamps are free, with soft shadows and light that bounces off the coloured walls.\nLive ones can change, but cast no shadows yet.",
@@ -714,7 +760,7 @@ def fog(booth):
     booth.lamp("Orange", (-4.3, 5.4, 0.9), 25, color=(1, 0.5, 0.15), dynamic=True, reach=5)
     booth.controls(
         "Ground fog",
-        "Turn it on, step over the kerb and run through it, or throw a grenade in (key 4). Balls roll through by themselves.\nIt is off for players until they turn it on.",
+        "Step over the kerb and run through it, or throw a grenade in (key 4). Balls roll through by themselves.",
         ["render_ground_fog", "render_ground_fog_steps", "render_ground_fog_half_resolution"],
         [("Fog on", "render_ground_fog true; sv_ground_fog true"), ("Fog off", "render_ground_fog false")],
         y=0.5,
@@ -738,13 +784,13 @@ def movers(booth):
     booth.plaque("Lift", (-3.75, 8, 1.6), 0.22)
     booth.box("Platform", (-4.6, 1.4, 0.35), (-3, 2.6, 0.55), paint.paint((0.85, 0.35, 0.05)), **{"class": "platform", "move": booth.direction(3.6, 0, 0), "travel_seconds": 3.0, "wait_seconds": 1.0})
     for x, z in ((1.6, 0.0), (2.6, 0.0), (3.6, 0.0), (2.1, 0.81), (3.1, 0.81)):
-        booth.box("Crate", (x, 6.6, z), (x + 0.8, 7.4, z + 0.8), paint.wood, **{"class": "breakable", "health": 60.0})
+        booth.box("Crate", (x, 6.6, z), (x + 0.8, 7.4, z + 0.8), paint.wood, **{"class": "breakable", "health": 60.0, "restore_seconds": 5.0})
     booth.plaque("Shoot these", (3, 8, 2.2), 0.22)
     for i in range(4):
         booth.box("BallStep", (3.4, 4.7 - 0.45 * i, 0), (4.6, 5.15 - 0.45 * i, 1.4 - 0.35 * i), paint.concrete)
     booth.controls(
         "Doors, lifts and balls",
-        "Press E at the door, and standing on the striped lift. Ride the orange platform.\nBalls drop down the steps by themselves; shoot the crates to break them.",
+        "Press E at the door, and standing on the striped lift. Ride the orange platform.\nBalls drop down the steps by themselves; shoot the crates to break them; they come back.",
         ["sv_mover_use_distance_max", "sv_mover_velocity_kept_multiplier", "sv_gravity"],
     )
 
@@ -841,6 +887,8 @@ def build_street(street):
     for x in (-1.8, -0.6, 0.6, 1.8):
         street.entity("Spawn", "player_spawn", (x, STREET_START + 4, 0.01), turn=math.pi)
     street.entity("Modules", "map_modules", (0, STREET_START + 2, 1), modules="playground")
+    # Off in the game, but this map is here to show them.
+    street.entity("Settings", "map_settings", (0, STREET_START + 2, 1.5), defaults="render_bloom true; render_effect_lights true; render_ground_fog true")
     street.panel(
         "Welcome to the playground",
         "Every booth shows one thing the engine does, with a panel like this one to change it.\nAim at a control and click with the fire button. A dot marks what you changed, and Reset puts it back. Changes stay until you reset them.",
@@ -951,7 +999,7 @@ def main():
     build_booths(paint)
     build_yard(Place("Yard", street.matrix @ Matrix.Translation((0, STREET_END, 0)), paint))
     scene = bpy.context.scene
-    scene["lightmap_texel_size"] = 0.15
+    scene["lightmap_texel_size"] = 0.08
     scene["light_probe_spacing"] = 2.0
     scene["sound_probe_spacing"] = 4.0
     bpy.context.preferences.filepaths.save_version = 0

@@ -4,6 +4,7 @@
 import math
 
 import bpy
+import numpy
 
 
 def make_image(name, size, pixel, data=False, alpha=False):
@@ -19,6 +20,40 @@ def make_image(name, size, pixel, data=False, alpha=False):
     image.file_format = "PNG"
     image.pack()
     return image
+
+
+def array_image(name, rows, data=False):
+    """`rows`: an array of shape (size, size, 3), the bottom row first, 0..1."""
+    size = rows.shape[0]
+    image = bpy.data.images.new(name, size, size)
+    if data:
+        image.colorspace_settings.name = "Non-Color"
+    pixels = numpy.ones((size, size, 4), dtype=numpy.float32)
+    pixels[:, :, :3] = numpy.clip(rows, 0, 1)
+    image.pixels.foreach_set(pixels.ravel())
+    image.file_format = "PNG"
+    image.pack()
+    return image
+
+
+def noise(size, seed, falloff, low=1, high=None):
+    """An array of tiling noise, of mean 0 and deviation 1. Its waves, `low` to `high` across it, fade by `falloff`."""
+    waves = numpy.fft.fft2(numpy.random.default_rng(seed).standard_normal((size, size)))
+    each = numpy.fft.fftfreq(size, 1 / size)
+    across = numpy.hypot(each[:, None], each[None, :])
+    keep = (across >= low) & (across <= (high or size / 2))
+    waves *= numpy.where(keep, 1 / numpy.maximum(across, 1) ** falloff, 0)
+    result = numpy.fft.ifft2(waves).real
+    return result / result.std()
+
+
+def normals_of(height, metres):
+    """Normal map values of `height`, an array in metres that tiles every `metres`."""
+    step = metres / height.shape[0]
+    slope_u = (numpy.roll(height, -1, 1) - numpy.roll(height, 1, 1)) / (2 * step)
+    slope_v = (numpy.roll(height, -1, 0) - numpy.roll(height, 1, 0)) / (2 * step)
+    normal = numpy.stack((-slope_u, -slope_v, numpy.ones_like(height)), axis=2)
+    return normal / numpy.linalg.norm(normal, axis=2, keepdims=True) * 0.5 + 0.5
 
 
 def height_to_normal(height, size, strength):

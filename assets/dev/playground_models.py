@@ -14,10 +14,11 @@ from pathlib import Path
 
 import addon_utils
 import bpy
+import numpy
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
-from dev_materials import height_to_normal, make_image, make_material
+from dev_materials import array_image, height_to_normal, make_image, make_material, noise, normals_of
 
 RED = (0.6, 0.06, 0.04, 1)
 GOLD = (0.94, 0.65, 0.26, 1)
@@ -55,10 +56,11 @@ MATERIAL_BANKS = [
         ("Images: colour, metal, bumps, holes, varnish", None),
     ],
 ]
-SPHERE_RADIUS = 0.2
-SPHERE_SPACING = 0.52
-ROW_SPACING = 0.52
-LOWEST_ROW = 0.55
+# The top row has to clear the beam over the booth's front, 2.8 m up.
+SPHERE_RADIUS = 0.155
+SPHERE_SPACING = 0.46
+ROW_SPACING = 0.435
+LOWEST_ROW = 0.3
 # Middle of each bank, X.
 BANK_CENTERS = (-3.05, -0.1)
 
@@ -292,6 +294,38 @@ def monkey(name, material, location):
     return made
 
 
+def leaf_material():
+    """Light comes through the blade, less through its veins."""
+    size = 512
+    t, s = numpy.meshgrid((numpy.arange(size) + 0.5) / size, (numpy.arange(size) + 0.5) / size * 2 - 1, indexing="ij")
+    side = numpy.abs(s)
+    rib = numpy.clip(1 - side / (0.05 * (1.15 - t)), 0, 1)
+    # Side veins climb as they leave the rib.
+    along = (t - 0.28 * side) * 11
+    from_vein = numpy.abs(along - numpy.round(along))
+    veins = numpy.clip(1 - from_vein / (0.09 * (1.2 - side)), 0, 1) * numpy.clip(1.1 - side, 0, 1)
+    fine = numpy.clip(1 - numpy.abs(noise(size, 11, 1.1, low=12, high=90)) / 0.18, 0, 1)
+    vein = numpy.clip(numpy.maximum(rib, 0.75 * veins) + 0.2 * fine, 0, 1)[:, :, None]
+    blotches = (1 + 0.1 * noise(size, 12, 1.4, low=2, high=40))[:, :, None]
+    lit = numpy.array((0.33, 0.52, 0.07)) * blotches * (1 - vein) + numpy.array((0.5, 0.6, 0.22)) * vein
+    through = numpy.array((0.55, 0.78, 0.08)) * blotches * (1 - 0.65 * vein)
+    height = 0.0012 * vein[:, :, 0]
+    # Subsurface light turns forward in a leaf: most of it leaves by the other side.
+    material = openpbr("leaf", {"Geometry Thin Walled": True, "Subsurface Weight": 0.9, "Subsurface Scatter Anisotropy": 0.35, "Specular Roughness": 0.65, "Specular Weight": 0.5}, double_sided=True)
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    shader = next(node for node in nodes if node.bl_idname == "ShaderNodeBsdfOpenPBR")
+    for key, image in (("Base Color", array_image("leaf_color", lit)), ("Subsurface Color", array_image("leaf_through", through))):
+        node = nodes.new("ShaderNodeTexImage")
+        node.image = image
+        links.new(node.outputs["Color"], shader.inputs[key])
+    bumps = nodes.new("ShaderNodeTexImage")
+    bumps.image = array_image("leaf_normal", normals_of(height, 0.4), data=True)
+    turned = nodes.new("ShaderNodeNormalMap")
+    links.new(bumps.outputs["Color"], turned.inputs["Color"])
+    links.new(turned.outputs["Normal"], next(socket for socket in shader.inputs if socket.name in ("Normal", "Geometry Normal")))
+    return material
+
+
 def leaf(name, material, location):
     """A curved leaf standing up, with no thickness."""
     columns, rows = 8, 24
@@ -309,8 +343,12 @@ def leaf(name, material, location):
             faces.append((first, first + 1, first + columns + 2, first + columns + 1))
     data = bpy.data.meshes.new(name)
     data.from_pydata(vertices, [], faces)
+    uv = data.uv_layers.new(name="UVMap")
     for polygon in data.polygons:
         polygon.use_smooth = True
+        for loop in polygon.loop_indices:
+            row, column = divmod(data.loops[loop].vertex_index, columns + 1)
+            uv.data[loop].uv = (column / columns, row / rows)
     data.materials.append(material)
     made = bpy.data.objects.new(name, data)
     made.location = location
@@ -329,9 +367,7 @@ def build_skin():
         plain = {"Base Color": color, "Specular Roughness": roughness}
         shape(f"{name}_inside", openpbr(f"{name}_inside", {**plain, **inside}), (left, 0, SKIN_STAND_HEIGHT))
         shape(f"{name}_plain", openpbr(f"{name}_plain", plain), (right, 0, SKIN_STAND_HEIGHT))
-    green = (0.25, 0.6, 0.12, 1)
-    thin = {"Geometry Thin Walled": True, "Subsurface Weight": 0.8, "Subsurface Color": green, "Base Color": green, "Specular Roughness": 0.4}
-    leaf("leaf", openpbr("leaf", thin, double_sided=True), (LEAF_X, 0, SKIN_STAND_HEIGHT))
+    leaf("leaf", leaf_material(), (LEAF_X, 0, SKIN_STAND_HEIGHT))
 
 
 def build_ball():
