@@ -17,6 +17,9 @@ pub const folder = "/maps";
 /// Class of the entities players spawn at.
 pub const player_spawn_class = "player_spawn";
 
+/// Class of the entity whose `modules` property names the modules the map comes with.
+pub const modules_class = "map_modules";
+
 /// Where and which way a player spawns.
 pub const Spawn = struct {
     /// The feet, m.
@@ -36,6 +39,9 @@ collision: physics.CollisionWorld,
 /// Every `player_spawn` entity in map order, or `origin_spawn` when there
 /// are none; never empty. Owned.
 spawns: []const Spawn = &.{},
+/// Ids of the modules the map comes with, separated by spaces: what its
+/// `map_modules` entity names. Owned.
+modules: []const u8 = "",
 
 /// Reads and checks `<folder>/<name><extension>` and builds its collision
 /// world. Failures are logged naming the map.
@@ -63,6 +69,7 @@ pub fn fromData(gpa: std.mem.Allocator, data: format.Map) error{ OutOfMemory, Ba
     var map: Map = .{ .gpa = gpa, .data = data, .collision = .init(gpa) };
     errdefer map.deinit();
     map.spawns = try findSpawns(gpa, data);
+    map.modules = try findModules(gpa, data);
     // One mesh: `CollisionWorld.castBox` checks each mesh shape in turn, with no bounds tree across them.
     map.collision.addMesh(data.collision_vertices, data.collision_triangles) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -91,6 +98,23 @@ fn findSpawns(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}![]con
     return found.toOwnedSlice(gpa);
 }
 
+fn findModules(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}![]const u8 {
+    for (data.entities) |entity| {
+        if (!std.mem.eql(u8, data.string(entity.class), modules_class)) continue;
+        const Properties = struct { modules: []const u8 };
+        const parsed = std.json.parseFromSlice(Properties, gpa, data.string(entity.properties), .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {
+                core.log.warn(.sim, "the map's {s} entity has no modules property with text in it", .{modules_class});
+                continue;
+            },
+        };
+        defer parsed.deinit();
+        return gpa.dupe(u8, parsed.value.modules);
+    }
+    return "";
+}
+
 /// What a `Movers` needs of this map; valid while the map is.
 pub fn moverSource(map: *Map) Movers.Source {
     return .{ .collision = &map.collision, .definitions = map.data.movers, .strings = map.data.strings, .collision_vertices = map.data.mover_collision_vertices };
@@ -117,6 +141,7 @@ pub fn deinit(map: *Map) void {
     map.collision.deinit();
     map.data.deinit(map.gpa);
     map.gpa.free(map.spawns);
+    map.gpa.free(map.modules);
     map.* = undefined;
 }
 

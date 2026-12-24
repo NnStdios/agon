@@ -35,10 +35,10 @@ vfs: core.Vfs,
 scripts: modules.ServerScripts,
 
 /// The map singleplayer runs until there is a way to pick one.
-pub const map_name = "test_level";
+pub const map_name = "playground";
 
 /// Starts a one-player server on `map`, which must outlive it, with the tick rate and rules from `cvars` and the
-/// modules `sv_modules` names, found in `module_folders`.
+/// modules `sv_modules` and the map name, found in `module_folders`.
 pub fn init(
     local: *LocalServer,
     gpa: std.mem.Allocator,
@@ -70,7 +70,7 @@ pub fn init(
     try local.server.setGroundFog(ground_fog_cvar.read(cvars));
     local.vfs = .init(gpa);
     errdefer local.vfs.deinit();
-    try local.scripts.init(gpa, io, module_folders, &local.vfs, &local.server.world, cvars);
+    try local.scripts.init(gpa, io, module_folders, &local.vfs, &local.server.world, cvars, map.modules);
     try local.server.useScripts(&local.scripts);
 }
 

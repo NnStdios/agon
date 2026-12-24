@@ -8,6 +8,9 @@ Ousia's `doc/MAPS.md` is the guide: Blender, export settings, geometry, material
 |---|---|
 | `player_spawn` | Where players spawn. Players take them in turn, skipping any a living player stands on. A map with none spawns players at the origin. |
 | `ground_fog` | Fog lying on the ground; see below |
+| `panel` | A sign with controls, standing in the world; see below |
+| `model` | A model drawn there, solid to nothing; see below |
+| `map_modules` | Its String property `modules` names the modules the map comes with, separated by spaces: a server playing the map loads them on top of its `sv_modules`, and does not start without them. One per map. |
 
 ### Ground fog
 
@@ -28,14 +31,51 @@ An Empty with these custom properties, standing on the floor in the middle of th
 - At most 4 fogs on a map. Two that overlap show as one behind the other, a little wrong. Up to 64 m a side a fog is worked out in cells of 12.5 cm, and in coarser ones beyond. Keep one near thin walls under 128 m: in a wider one, players stir the fog up to 0.9 m beside them, also behind a wall. The first time a player turns fog on, big ones take a moment to appear: one or two seconds for one of 64 m a side, four times that for four.
 - One with a bad value is left out, with a line in the console saying where it stands.
 
+### Panels
+
+A `panel` tells players what is beside it and lets them change it: aim at it from up to 6 m away and press fire, which then does not fire. The Empty is the middle of the panel's face, and the panel faces where the Empty does. Only the face is drawn, so put a board 2 cm behind it.
+
+| Property | Type | Default | Meaning |
+|---|---|---|---|
+| `title` | String | | Its heading |
+| `text` | String | | What it says, over as many lines as it needs; `\n` starts a new one |
+| `cvars` | String | | Cvars to show, each on a row with its control and a reset button; names separated by spaces |
+| `presets` | String | | Buttons that each set several cvars: `Day: sv_sky_sun true; sv_sky_sun_elevation_degrees 60 \| Night: sv_sky_sun_elevation_degrees -10` |
+| `size` | Float Array of 2 | 2.2, 1.5 | Width and height, m, at most 3.2 each. A row takes about 13 cm |
+
+- A preset can also run `audio_play_here`, `audio_play_orbit`, `audio_stop`, or `capture_reflection_probes`, and no other command, as maps come from anyone.
+- What a player changes is theirs, and is saved with their settings like any other change. On someone else's server, its `sv_` cvars only show their value.
+- The 8 nearest in view show, up to 24 m away. Glass, fog, and smoke in front of a panel do not cover it.
+
+### Models
+
+A `model` draws a packed model at the Empty, turned as it is, lit by the light probes like a player.
+
+| Property | Type | Default | Meaning |
+|---|---|---|---|
+| `model` | String | needed | Its path, such as `/assets/dev/test_character.oum`; list the model's source in `model_sources` in `build.zig` |
+| `clips` | String | the first | The clip it plays, or two it goes between and back every 6 s, separated by a space |
+
 ### Snow
 
-Snow is not part of a map: the `snow` module makes it, on whatever map is played. Add `snow` to the server's `sv_modules`, or to the `dependencies` of the module your map comes with ("Weather" in `HOST_API.md`). It snows wherever nothing with collision is above, so a roof, an awning, or a lift keeps it out with nothing to place, and it blows in at open doors with the wind. An invisible collision lid over a map keeps all of it out, and a roof without collision lets it through.
+Snow is not part of a map: the `snow` module makes it, on whatever map is played. Add `snow` to the server's `sv_modules`, to the map's `map_modules`, or to the `dependencies` of a module your map comes with ("Weather" in `HOST_API.md`). It snows wherever nothing with collision is above, so a roof, an awning, or a lift keeps it out with nothing to place, and it blows in at open doors with the wind. An invisible collision lid over a map keeps all of it out, and a roof without collision lets it through.
 
 ## Movers
 
 A mover keeps every custom property it has, for scripts to read with `mover_property`, so a module can add its own and the importer does not warn about unknown ones. `modules/health` reads `health`, the damage that breaks a `breakable`, 100 if it has none, and `blocked_damage`, what a mover does to a player who stops it, rounded down and at most once a second, 10 if it has none. Scripts break a `breakable` with `mover_break` and find a mover by its object's name with `mover_find`.
 
+## The playground
+
+The game starts on `maps/playground.blend`: a street of booths, each showing one feature beside a panel that changes it, and a yard at its end for movement. `assets/dev/playground.py` builds the map and `assets/dev/playground_models.py` the models in its booths; both write their files over, so change the scripts, not the maps:
+
+```sh
+blender --background --factory-startup --python assets/dev/playground.py
+```
+
+**Every feature that can be seen, heard, or felt gets a booth or a place in one, as part of building it**: things to compare side by side, and a panel with its cvars and presets. A booth is one function in `playground.py` and one line in `BOOTHS`. What has to move or loop is in `modules/playground`, which only this map loads.
+
+The map has no baked Sun, so the one its module adds lights it live; while `sv_sky_override` is on, the `sv_sky_` cvars' sky is there instead.
+
 ## The test map
 
-`maps/test_level.blend` is `sim.TestLevel` made in Blender: the same walls, boxes, stairs, ramp, and surf ridge, with a `player_spawn`, lit by a sun, two coloured lamps, a teal `dynamic` lamp, and a `sky_color`. A wall across one corner tries out sound, going from the open end: concrete, 3 cm of `wood`, 30 cm of `wood`, a 1 m gap, then a wooden door that swings by itself as a `platform` (a mover, so `TestLevel` leaves it out). Headless tests use `TestLevel`; the game runs the Blender map.
+`maps/test_level.blend` is `sim.TestLevel` made in Blender: the same walls, boxes, stairs, ramp, and surf ridge, with a `player_spawn`, lit by a sun, two coloured lamps, a teal `dynamic` lamp, and a `sky_color`. A wall across one corner tries out sound, going from the open end: concrete, 3 cm of `wood`, 30 cm of `wood`, a 1 m gap, then a wooden door that swings by itself as a `platform` (a mover, so `TestLevel` leaves it out). Headless tests use `TestLevel`; `zig build bench` and tests of real maps use the Blender map, and the game starts on the playground.

@@ -1,0 +1,18 @@
+// The ball that rolls through the playground's fog and down its steps. The
+// model is made by assets/dev/playground_models.py, at the same radius.
+.{
+    .version = 1,
+    .bodies = .{
+        .{
+            .name = "playground_ball",
+            .model = "/assets/dev/playground_ball.oum",
+            .stats = .{
+                .radius_metres = 0.18,
+                .mass_kilograms = 2,
+                .bounce = 0.55,
+                .friction = 0.6,
+                .rolling_resistance = 0.02,
+            },
+        },
+    },
+}

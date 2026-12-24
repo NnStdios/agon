@@ -53,7 +53,7 @@ pub fn registerCvars(cvars: *CvarRegistry) CvarRegistry.Error!void {
 }
 
 /// Scans `folders` in order (on a duplicate id the first folder wins),
-/// hashes the modules `sv_modules` names and their dependencies, mounts them
+/// hashes the modules `sv_modules` and `map_modules` name and their dependencies, mounts them
 /// into `vfs`, and runs each one's entry script. Fails, having logged why,
 /// when a named module is missing or unusable or a script fails to load.
 pub fn init(
@@ -64,6 +64,8 @@ pub fn init(
     vfs: *core.Vfs,
     world: *sim.World,
     cvars: *const CvarRegistry,
+    /// Those the map asks for (`sim.Map.modules`), separated by spaces.
+    map_modules: []const u8,
 ) InitError!void {
     scripts.* = .{
         .gpa = gpa,
@@ -74,7 +76,7 @@ pub fn init(
     errdefer scripts.deinit();
     for (folders) |folder| try scripts.manager.scanDirectory(io, folder.parent, folder.sub_path);
 
-    var requested = try requestedIds(gpa, cvars);
+    var requested = try requestedIds(gpa, cvars, map_modules);
     defer requested.deinit(gpa);
     const order = try scripts.manager.resolve(gpa, requested.items);
     defer gpa.free(order);
@@ -136,13 +138,30 @@ pub fn deinit(scripts: *ServerScripts) void {
     scripts.manager.deinit();
 }
 
-/// The ids in `sv_modules`, borrowed from the cvar's value; the caller
-/// frees the list.
-fn requestedIds(gpa: std.mem.Allocator, cvars: *const CvarRegistry) error{ UnknownName, OutOfMemory }!std.ArrayList([]const u8) {
+/// The ids in `sv_modules` and then those in `map_modules`, borrowed from
+/// both; the caller frees the list.
+fn requestedIds(gpa: std.mem.Allocator, cvars: *const CvarRegistry, map_modules: []const u8) error{ UnknownName, OutOfMemory }!std.ArrayList([]const u8) {
     const cvar = cvars.get("sv_modules") orelse return error.UnknownName;
     var ids: std.ArrayList([]const u8) = .empty;
     errdefer ids.deinit(gpa);
-    var it = std.mem.tokenizeAny(u8, cvar.value.string, " \t");
-    while (it.next()) |id| try ids.append(gpa, id);
+    for ([_][]const u8{ cvar.value.string, map_modules }) |names| {
+        var it = std.mem.tokenizeAny(u8, names, " \t");
+        while (it.next()) |id| try ids.append(gpa, id);
+    }
     return ids;
+}
+
+test "the map's modules load with the server's, and both may be empty" {
+    const testing = std.testing;
+    var cvars: CvarRegistry = .init(testing.allocator);
+    defer cvars.deinit();
+    try registerCvars(&cvars);
+    for ([_][3][]const u8{ .{ "weapons health", "playground", "weapons health playground" }, .{ "", " snow ", "snow" }, .{ "health", "", "health" }, .{ "", "", "" } }) |case| {
+        try cvars.setFromString("sv_modules", case[0]);
+        var ids = try requestedIds(testing.allocator, &cvars, case[1]);
+        defer ids.deinit(testing.allocator);
+        const joined = try std.mem.join(testing.allocator, " ", ids.items);
+        defer testing.allocator.free(joined);
+        try testing.expectEqualStrings(case[2], joined);
+    }
 }

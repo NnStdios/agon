@@ -176,7 +176,7 @@ The `snow` module is an effect file and that one line. To have it snow on a serv
 
 ## Loading
 
-The server loads the modules its `sv_modules` cvar names (space-separated ids) plus their dependencies, dependencies first. It looks in the game's `modules/` folder, then in its own data folder's `modules/` (`server_data/modules/` for the dedicated server, the user data folder's `modules/` in singleplayer); when both have a module with the same id, the game's wins. A module that is named but missing, needs the wrong engine API, or whose entry script fails stops the server from starting, with the reason in the log.
+The server loads the modules its `sv_modules` cvar names (space-separated ids), then those its map comes with (`map_modules` in `doc/MAPS.md`), plus the dependencies of both, dependencies first. It looks in the game's `modules/` folder, then in its own data folder's `modules/` (`server_data/modules/` for the dedicated server, the user data folder's `modules/` in singleplayer); when both have a module with the same id, the game's wins. A module that is named but missing, needs the wrong engine API, or whose entry script fails stops the server from starting, with the reason in the log.
 
 Clients load no modules of their own choosing: a client mounts exactly the modules the server it joins requires, from the same two kinds of folder (the game's `modules/`, then the user data folder's), and must have each with the same content hash.
 

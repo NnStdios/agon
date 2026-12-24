@@ -101,7 +101,7 @@ Set them in `server.cfg` (in the game folder or `server_data/`), with
 | `sv_lag_compensation_max_milliseconds` | 500 | Furthest back in time a shot is judged, up to 1000 (CS's `sv_maxunlag`); players with a higher ping are compensated only this far. Read at start-up |
 | `sv_interest_distance_max` | 200 | Players further away than this are not sent to a client, m; read at start-up |
 | `sv_ground_fog` | on | Let clients draw the map's ground fog, for those who turned `render_ground_fog` on; off removes it for everyone, live. A rule for honest clients, as a changed one can ignore it. The client registers it too, for singleplayer |
-| `sv_modules` | (empty) | Ids of the modules the server runs, separated by spaces (`sv_modules "weapons health"`); their dependencies load too. `default.cfg` sets exactly that for singleplayer; a dedicated server sets it in `server.cfg` or `AGON_SV_MODULES`. A missing or broken module stops the server from starting. Read at start-up |
+| `sv_modules` | (empty) | Ids of the modules the server runs, separated by spaces (`sv_modules "weapons health"`); their dependencies load too. `default.cfg` sets exactly that for singleplayer; a dedicated server sets it in `server.cfg` or `AGON_SV_MODULES`. The modules a map comes with (`doc/MAPS.md`) load too. A missing or broken module stops the server from starting. Read at start-up |
 | `sv_script_instructions_per_tick_max` | 1000000 | Script instructions one module may run per tick before it is stopped with an error; read at start-up |
 | `sv_script_memory_max_megabytes` | 16 | Memory one module's scripts may hold, MiB; read at start-up |
 | `sv_interest_margin` | 0.25 | Slack around what a client could see before other players are sent to it, m: covers blending between ticks, extrapolation, and starting to move from rest. Higher stops pop-in on worse networks but tells cheaters more; read at start-up |
@@ -160,9 +160,9 @@ read the same ones, so they apply both ways.
 | `render_weather` | on | Draw weather that the server's modules put in the air, such as the `snow` module's ("Weather" in `doc/HOST_API.md`). It takes up to half of `render_particles_max` and about 0.3 ms a frame |
 | `render_ground_fog` | off | Draw the map's ground fog, which players and bodies stir (`doc/MAPS.md`). Off by default as it costs up to a few tenths of a millisecond a frame, only on maps that have fog. `render_ground_fog_steps` and `render_ground_fog_half_resolution` are Ousia's |
 | `render_debug_light` | off | Hang a light just ahead of the camera, for testing dynamic lights |
-| `render_debug_effects` | off | Loop a muzzle flash and an explosion beside the test models, for testing sprites and particles |
-| `render_debug_particles` | 0 | Keep this many small particles alive all over the test map (0 to 1048576), or up to 16384 of smoke with `render_debug_effects`, for measuring their cost; `render_particles_max` must allow them |
-| `render_debug_particles_collide` | off | Let the small particles of `render_debug_particles` rain on the test map and collide with it, movers, other players, and bodies |
+| `render_debug_effects` | off | Loop a muzzle flash and an explosion near the middle of the map, for testing sprites and particles |
+| `render_debug_particles` | 0 | Keep this many small particles alive in the middle of the map (0 to 1048576), or up to 16384 of smoke with `render_debug_effects`, for measuring their cost; `render_particles_max` must allow them |
+| `render_debug_particles_collide` | off | Let the small particles of `render_debug_particles` rain on the map and collide with it, movers, other players, and bodies |
 | `hud_stats` | off | Show frame rate, frame time, tick rate, and the player's speed, position, and ground contact in a corner |
 | `hud_frame_profile` | off | Show where each frame's time goes on the CPU and GPU in a corner, and write it to the log twice a second |
 

@@ -1,0 +1,19 @@
+// A twentieth of a second of a fountain's drops; played over and over. Field
+// meanings are on `ParticleEmitter`.
+.{
+    .version = 1,
+    .emitters = .{
+        .{
+            .count = 14,
+            .texture = "/assets/dev/particle_soft.ktx2",
+            .blend = .alpha,
+            .lifetime_seconds = .{ .min = 0.45, .max = 0.62 },
+            .speed = .{ .min = 1.1, .max = 1.9 },
+            .size_start = .{ .min = 0.03, .max = 0.05 },
+            .size_end = .{ .min = 0.03, .max = 0.06 },
+            .color_start = .{ 0.75, 0.88, 1, 0.9 },
+            .color_end = .{ 0.6, 0.8, 1, 0.3 },
+            .gravity = 5,
+        },
+    },
+}

@@ -70,7 +70,7 @@ pub fn declare(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar) void {
     const hint = layout.print("{s}\nConsole: {s}", .{ cvar.description, cvar.name });
     const modified = !Cvar.valuesEqual(cvar.value, cvar.default);
     open(layout, cvar.name, text, hint, modified)({
-        control(layout, cvars, cvar);
+        control(layout, cvars, cvar, partId(cvar.name, .control));
         note(layout, cvar.name, info(layout, cvar));
         if (resetButton(layout, cvar.name, modified)) apply(cvars.reset(cvar.name), cvar.name);
     });
@@ -89,6 +89,35 @@ pub fn declareFixed(layout: *Ui, cvar: *const Cvar, value: Cvar.Value, reason: [
     });
 }
 
+/// Declares `cvar`'s row without its default, range, or a field to type in,
+/// for where there is no keyboard. `name` must be unique on screen and stay
+/// valid until `end`, so that a cvar can have several such rows. With
+/// `fixed`, only its value shows.
+pub fn declareCompact(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar, name: []const u8, fixed: bool) void {
+    var buffer: [label_len_max]u8 = undefined;
+    const theme = &layout.theme;
+    const label = partId(name, .label).element();
+    const bare = std.mem.cutPrefix(u8, cvar.name, "render_") orelse cvar.name;
+    const modified = !Cvar.valuesEqual(cvar.value, cvar.default);
+    w.box(.{ .direction = .row, .width = .grow, .gap = theme.gap, .align_y = .center })({
+        w.scrollingText(layout, label, layout.print("{s}", .{settings_tabs.label(bare, &buffer)}), theme.font_size, theme.text, layout.hovered(label));
+        const id = partId(name, .control);
+        const is_slider = cvar.type != .boolean and cvar.type != .string and cvar.choices.len == 0;
+        if (fixed or cvar.type == .string or cvar.flags.contains(.readonly)) {
+            w.label(layout, valueText(layout, cvar, cvar.value), .body);
+        } else if (is_slider) {
+            _ = slide(layout, cvars, cvar, id);
+            w.box(.{ .width = .{ .fixed = compact_value_width } })({
+                w.label(layout, valueText(layout, cvar, cvar.value), .body);
+            });
+        } else control(layout, cvars, cvar, id);
+        if (resetButton(layout, name, modified and !fixed)) apply(cvars.reset(cvar.name), cvar.name);
+    });
+}
+
+/// Room for the number after a compact row's slider, in pixels.
+const compact_value_width = 150;
+
 /// Logs a failed set; the menu only offers values the cvar accepts, so a
 /// failure is a bug worth seeing, not a user error.
 pub fn apply(result: CvarRegistry.Error!void, name: []const u8) void {
@@ -99,8 +128,7 @@ fn set(cvars: *CvarRegistry, cvar: *const Cvar, value: Cvar.Value) void {
     apply(cvars.set(cvar.name, value), cvar.name);
 }
 
-fn control(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar) void {
-    const id = partId(cvar.name, .control);
+fn control(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar, id: Ui.Id) void {
     if (cvar.flags.contains(.readonly)) return w.label(layout, valueText(layout, cvar, cvar.value), .body);
     switch (cvar.value) {
         .boolean => |on| {
@@ -119,14 +147,18 @@ fn control(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar) void {
 /// A number field for exact values, with a slider before it when the cvar
 /// has a full range.
 fn numeric(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar, id: Ui.Id) void {
-    var value = toNumber(cvar.value);
-    var changed = false;
-    if (cvar.min != null and cvar.max != null) {
-        changed = w.slider(layout, id, &value, .{ .min = cvar.min.?, .max = cvar.max.?, .step = cvar.step, .logarithmic = cvar.logarithmic });
-    }
+    var value = slide(layout, cvars, cvar, id);
     const limits: w.NumberLimits = .{ .min = cvar.min, .max = cvar.max, .integer = cvar.type == .integer };
-    if (w.numberField(layout, partId(cvar.name, .extra), &value, limits)) changed = true;
-    if (changed) set(cvars, cvar, fromNumber(cvar.type, value));
+    if (w.numberField(layout, partId(cvar.name, .extra), &value, limits)) set(cvars, cvar, fromNumber(cvar.type, value));
+}
+
+/// A slider when the cvar has a full range. Returns the value it is at.
+fn slide(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar, id: Ui.Id) f64 {
+    var value = toNumber(cvar.value);
+    if (cvar.min == null or cvar.max == null) return value;
+    const range: w.SliderRange = .{ .min = cvar.min.?, .max = cvar.max.?, .step = cvar.step, .logarithmic = cvar.logarithmic };
+    if (w.slider(layout, id, &value, range)) set(cvars, cvar, fromNumber(cvar.type, value));
+    return value;
 }
 
 fn toNumber(value: Cvar.Value) f64 {
@@ -162,7 +194,8 @@ fn valueText(layout: *Ui, cvar: *const Cvar, value: Cvar.Value) []const u8 {
     return switch (value) {
         .boolean => |on| if (on) "on" else "off",
         .integer => |n| if (cvar.choices.len > 0 and n >= 0 and n < cvar.choices.len) cvar.choices[@intCast(n)] else layout.print("{d}", .{n}),
-        .floating => |f| layout.print("{d}", .{f}),
+        // Defaults are often 32-bit, with digits past what they hold.
+        .floating => |f| layout.print("{d}", .{@as(f32, @floatCast(f))}),
         .string => |text| layout.print("\"{s}\"", .{text}),
     };
 }

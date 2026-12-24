@@ -296,7 +296,7 @@ const TestServer = struct {
         errdefer test_server.server.deinit();
         test_server.vfs = .init(testing.allocator);
         errdefer test_server.vfs.deinit();
-        try test_server.scripts.init(testing.allocator, test_io, &module_folders, &test_server.vfs, &test_server.server.world, cvars);
+        try test_server.scripts.init(testing.allocator, test_io, &module_folders, &test_server.vfs, &test_server.server.world, cvars, "");
         errdefer test_server.scripts.deinit();
         try test_server.server.useScripts(&test_server.scripts);
     }

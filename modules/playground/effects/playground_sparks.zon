@@ -1,0 +1,20 @@
+// Sparks off an anvil. Field meanings are on `ParticleEmitter`.
+.{
+    .version = 1,
+    .emitters = .{
+        .{
+            .count = 24,
+            .texture = "/assets/dev/particle_soft.ktx2",
+            .blend = .additive,
+            .lifetime_seconds = .{ .min = 0.25, .max = 0.7 },
+            .speed = .{ .min = 1, .max = 4.5 },
+            .size_start = .{ .min = 0.02, .max = 0.045 },
+            .size_end = .{ .min = 0.005, .max = 0.01 },
+            .color_start = .{ 5, 2.6, 0.8, 1 },
+            .color_end = .{ 2, 0.4, 0.05, 0 },
+            .gravity = 9.8,
+            .drag = 0.8,
+        },
+    },
+    .light = .{ .color = .{ 1, 0.65, 0.3 }, .intensity = 12, .range = 4, .lifetime_seconds = 0.25 },
+}

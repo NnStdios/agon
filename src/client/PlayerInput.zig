@@ -93,7 +93,8 @@ fn axis(input: *const PlayerInput, positive: Action, negative: Action) f32 {
     return plus - minus;
 }
 
-fn isHeld(input: *const PlayerInput, action: Action) bool {
+/// Whether a key bound to `action` is down.
+pub fn isHeld(input: *const PlayerInput, action: Action) bool {
     return input.buttons.get(action).isHeld();
 }
 

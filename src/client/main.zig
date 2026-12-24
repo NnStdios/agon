@@ -43,6 +43,8 @@ const MapFog = @import("MapFog.zig");
 const MapSky = @import("MapSky.zig");
 const SkyImages = @import("SkyImages.zig");
 const MapMovers = @import("MapMovers.zig");
+const MapModels = @import("MapModels.zig");
+const WorldPanels = @import("WorldPanels.zig");
 
 const App = app_layer.App;
 const Bindings = app_layer.Bindings;
@@ -72,27 +74,6 @@ const catch_up_ns_max = std.time.ns_per_s / 16;
 
 /// The colour the window clears to: the sky behind the 3D scene.
 const clear_color: renderer.DrawList.Color = .{ 0.18, 0.26, 0.4, 1.0 };
-
-/// A model converted by `assetc` at build time, shown in the test level.
-const test_model_path = "/assets/dev/test_model.oum";
-/// Where it stands: 3 m ahead of the spawn, which faces +Z.
-const test_model_position: core.math.Vec3 = .{ .x = 3, .y = 0, .z = -9 };
-
-/// A character with `idle` and `run` clips, shown beside the test model.
-const test_crate_path = "/assets/dev/test_crate.oum";
-const test_crate_position: core.math.Vec3 = .{ .x = 4.5, .y = 0, .z = -9 };
-const test_character_path = "/assets/dev/test_character.oum";
-const test_character_position: core.math.Vec3 = .{ .x = 1.5, .y = 0, .z = -9 };
-/// Two windows between the spawn and the test character and debug
-/// explosion, with a torus and two crossing panes past the test crate.
-const test_glass_path = "/assets/dev/test_glass.oum";
-const test_glass_position: core.math.Vec3 = .{ .x = 0.75, .y = 0, .z = -9 };
-/// Two brick walls, the left one with relief that shades itself, flat against
-/// the level's wall behind the spawn, so nobody walks into them.
-const test_relief_path = "/assets/dev/test_relief.oum";
-const test_relief_position: core.math.Vec3 = .{ .x = 1.5, .y = 0, .z = -15.98 };
-/// Seconds for it to go from idle to run and back.
-const test_character_cycle_seconds = 6.0;
 
 /// Particles only look random, so a fixed seed costs nothing.
 const particles_seed = 0;
@@ -174,23 +155,16 @@ pub fn main(init: std.process.Init) u8 {
     defer map_fog.deinit();
     const player_mesh = player_model.createMesh(gfx) catch return 1;
     defer gfx.destroyMesh(player_mesh);
-    var test_model = AnimatedModel.load(gpa, io, gfx, vfs, test_model_path) catch null;
-    defer if (test_model) |*model| model.deinit(gfx);
-    var test_crate = AnimatedModel.load(gpa, io, gfx, vfs, test_crate_path) catch null;
-    defer if (test_crate) |*model| model.deinit(gfx);
-    var test_glass = AnimatedModel.load(gpa, io, gfx, vfs, test_glass_path) catch null;
-    defer if (test_glass) |*model| model.deinit(gfx);
-    var test_relief = AnimatedModel.load(gpa, io, gfx, vfs, test_relief_path) catch null;
-    defer if (test_relief) |*model| model.deinit(gfx);
+    var map_models = MapModels.init(gpa, io, vfs, gfx, map.data) catch return outOfMemory();
+    defer map_models.deinit(gfx);
+    var world_panels: WorldPanels = undefined;
+    world_panels.init(&app, map.data) catch return outOfMemory();
+    defer world_panels.deinit();
     var view_models: ViewModels = .init(gpa, io);
     defer view_models.deinit(gfx);
     var body_models: BodyModels = .init(gpa, io);
     defer body_models.deinit(gfx);
     var shot_effects: ShotEffects = .{};
-    var test_character = AnimatedModel.load(gpa, io, gfx, vfs, test_character_path) catch null;
-    defer if (test_character) |*character| character.deinit(gfx);
-    if (test_character) |*character| character.playBlended("idle", "run");
-    var test_character_seconds: f32 = 0;
     var particles: Particles = .init(gfx, particles_seed);
     var effect_lights: EffectLights = .{};
     var debug_effects: DebugEffects = undefined;
@@ -299,8 +273,11 @@ pub fn main(init: std.process.Init) u8 {
         const step = accumulator.advance(frame.elapsed_ns);
         if (step.dropped > 0) core.log.warn(.client, "fell behind, dropped {d} ticks", .{step.dropped});
         const ticks_started = probe.start();
+        const panel_takes_fire = world_panels.takesFire(player_input.isHeld(.attack) and !menu.isOpen() and !app.console.is_open);
         for (0..step.ticks) |_| {
-            link.step(std.Io.Timestamp.now(io, .awake), player_input.takeCommand(camera.yaw, camera.pitch)) catch |err| {
+            var command = player_input.takeCommand(camera.yaw, camera.pitch);
+            if (panel_takes_fire) command.buttons.attack = false;
+            link.step(std.Io.Timestamp.now(io, .awake), command) catch |err| {
                 core.log.err(.client, "the local server stopped: {t}", .{err});
                 return 1;
             };
@@ -341,30 +318,7 @@ pub fn main(init: std.process.Init) u8 {
         map_view.addLights(draw_list) catch return outOfMemory();
         drawMovers(draw_list, session, &map_movers, &map_view, step.alpha) catch return outOfMemory();
         moveSoundBodies(sound, session, step.alpha);
-        if (test_model) |*model| {
-            model.pollTextures(gfx);
-            model.update(frame.dt);
-            model.draw(draw_list, .fromTranslation(test_model_position), modelLight(&map_view, test_model_position), .scene) catch return outOfMemory();
-        }
-        if (test_crate) |*model| {
-            model.pollTextures(gfx);
-            model.draw(draw_list, .fromTranslation(test_crate_position), modelLight(&map_view, test_crate_position), .scene) catch return outOfMemory();
-        }
-        if (test_glass) |*model| {
-            model.pollTextures(gfx);
-            model.draw(draw_list, .fromTranslation(test_glass_position), modelLight(&map_view, test_glass_position), .scene) catch return outOfMemory();
-        }
-        if (test_relief) |*model| {
-            model.pollTextures(gfx);
-            model.draw(draw_list, .fromTranslation(test_relief_position), modelLight(&map_view, test_relief_position), .scene) catch return outOfMemory();
-        }
-        if (test_character) |*character| {
-            character.pollTextures(gfx);
-            test_character_seconds += frame.dt;
-            character.animation.blend = testCharacterBlend(test_character_seconds);
-            character.update(frame.dt);
-            character.draw(draw_list, .fromTranslation(test_character_position), modelLight(&map_view, test_character_position), .scene) catch return outOfMemory();
-        }
+        map_models.draw(gfx, draw_list, &map_view, frame.dt) catch return outOfMemory();
         drawOtherPlayers(draw_list, session, player_mesh, &map_view) catch return outOfMemory();
         body_models.update(gfx, vfs, &session.body_kinds);
         if (session.interpolation) |*interpolation| body_models.draw(draw_list, interpolation, &map_view) catch return outOfMemory();
@@ -401,6 +355,15 @@ pub fn main(init: std.process.Init) u8 {
         }
         menu_was_open = menu.isOpen();
         const declare_started = probe.start();
+        world_panels.draw(&app, .{
+            .eye = eye,
+            .forward = camera.forward(),
+            .collision = &map.collision,
+            .remote = link.serverMovement() != null,
+        }) catch |err| {
+            core.log.err(.client, "drawing the map's panels failed: {t}", .{err});
+            return 1;
+        };
         const menu_action = menu.declare(layout, .{
             .cvars = cvars,
             .bindings = &app.bindings,
@@ -469,13 +432,6 @@ const debug_light_distance = 0.5;
 /// The map's baked light for a model standing at `position`.
 fn modelLight(map_view: *const MapView, position: core.math.Vec3) ?LightProbes.Light {
     return map_view.lightAt(position.add(.{ .x = 0, .y = model_light_height, .z = 0 }));
-}
-
-/// How much of the run shows after `seconds`: a stretch of idle, a ramp, a
-/// stretch of run, and back.
-fn testCharacterBlend(seconds: f32) f32 {
-    const wave = @sin(seconds * std.math.tau / test_character_cycle_seconds);
-    return std.math.clamp(0.5 + wave * 1.5, 0, 1);
 }
 
 /// Height above a model's feet where its light is sampled, m: about a player's chest.
@@ -580,19 +536,19 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     });
     _ = try cvars.register(.{
         .name = "render_debug_effects",
-        .description = "Loop a muzzle flash and an explosion beside the test models, for testing sprites and particles",
+        .description = "Loop a muzzle flash and an explosion near the middle of the map, for testing sprites and particles",
         .flags = .initOne(.client),
         .default = .{ .boolean = false },
     });
     _ = try cvars.register(.{
         .name = "render_debug_particles_collide",
-        .description = "Let the small particles of render_debug_particles rain on the test map and collide with it, movers, other players, and bodies",
+        .description = "Let the small particles of render_debug_particles rain on the map and collide with it, movers, other players, and bodies",
         .flags = .initOne(.client),
         .default = .{ .boolean = false },
     });
     _ = try cvars.register(.{
         .name = "render_debug_particles",
-        .description = "Keep this many small particles alive all over the test map, or up to 16384 of smoke with render_debug_effects, for measuring their cost; render_particles_max must allow them",
+        .description = "Keep this many small particles alive in the middle of the map, or up to 16384 of smoke with render_debug_effects, for measuring their cost; render_particles_max must allow them",
         .flags = .initOne(.client),
         .default = .{ .integer = 0 },
         .min = 0,
@@ -676,6 +632,9 @@ test {
     _ = MirrorWalls;
     _ = MapSky;
     _ = MapFog;
+    _ = MapModels;
+    _ = WorldPanels;
+    _ = @import("panel_presets.zig");
     _ = SkyImages;
     _ = @import("LightProbes.zig");
     _ = @import("ParticleCollisions.zig");

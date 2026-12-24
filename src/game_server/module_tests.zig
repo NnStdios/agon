@@ -112,7 +112,7 @@ test "a shot on a client hurts another player through scripts, then kills, and t
     var vfs = core.Vfs.init(testing.allocator);
     defer vfs.deinit();
     var scripts: modules.ServerScripts = undefined;
-    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars);
+    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars, "");
     defer scripts.deinit();
     try game.server.useScripts(&scripts);
     try testing.expectEqual(1, game.server.world.weapons.count);
@@ -157,7 +157,7 @@ test "a module finds a mover by name and sets it going" {
     var vfs = core.Vfs.init(testing.allocator);
     defer vfs.deinit();
     var scripts: modules.ServerScripts = undefined;
-    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars);
+    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars, "");
     defer scripts.deinit();
     try game.server.useScripts(&scripts);
 
@@ -183,7 +183,7 @@ test "a module reads a mover's custom properties from the map" {
     var vfs = core.Vfs.init(testing.allocator);
     defer vfs.deinit();
     var scripts: modules.ServerScripts = undefined;
-    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars);
+    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars, "");
     defer scripts.deinit();
     try game.server.useScripts(&scripts);
 
@@ -209,7 +209,7 @@ test "a module reacts to a player joining by spawning an entity the client recei
     var vfs = core.Vfs.init(testing.allocator);
     defer vfs.deinit();
     var scripts: modules.ServerScripts = undefined;
-    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars);
+    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars, "");
     defer scripts.deinit();
     try game.server.useScripts(&scripts);
 
@@ -277,7 +277,7 @@ test "a module builds a sky of layers in its own order" {
     var vfs = core.Vfs.init(testing.allocator);
     defer vfs.deinit();
     var scripts: modules.ServerScripts = undefined;
-    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars);
+    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars, "");
     defer scripts.deinit();
     try game.server.useScripts(&scripts);
 
@@ -313,7 +313,7 @@ test "a module changes the sky and every client is told, before and after joinin
     var vfs = core.Vfs.init(testing.allocator);
     defer vfs.deinit();
     var scripts: modules.ServerScripts = undefined;
-    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars);
+    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars, "");
     defer scripts.deinit();
     try game.server.useScripts(&scripts);
 
@@ -357,7 +357,7 @@ const HealthGame = struct {
         try health.scripts.init(testing.allocator, io, &.{
             .{ .parent = health.tmp.dir, .sub_path = "modules" },
             .{ .parent = std.Io.Dir.cwd(), .sub_path = "modules" },
-        }, &health.vfs, &health.game.server.world, &health.cvars);
+        }, &health.vfs, &health.game.server.world, &health.cvars, "");
         errdefer health.scripts.deinit();
         try health.game.server.useScripts(&health.scripts);
     }
@@ -465,7 +465,7 @@ test "a grenade thrown with the real modules flies, bounces on the map, reaches 
     var vfs = core.Vfs.init(testing.allocator);
     defer vfs.deinit();
     var scripts: modules.ServerScripts = undefined;
-    try scripts.init(testing.allocator, io, &.{.{ .parent = std.Io.Dir.cwd(), .sub_path = "modules" }}, &vfs, &game.server.world, &cvars);
+    try scripts.init(testing.allocator, io, &.{.{ .parent = std.Io.Dir.cwd(), .sub_path = "modules" }}, &vfs, &game.server.world, &cvars, "");
     defer scripts.deinit();
     try game.server.useScripts(&scripts);
     const world = &game.server.world;

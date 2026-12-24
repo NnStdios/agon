@@ -34,7 +34,7 @@ const config_paths = [_][]const u8{ "server.cfg", "server/server.cfg" };
 /// Where modules are installed, in the game tree and in `data_folder`.
 const modules_folder = "modules";
 /// The map every server runs until there is a way to pick one.
-const map_name = "test_level";
+const map_name = "playground";
 
 /// Starts the environment variables that set cvars.
 const env_prefix = "AGON_";
@@ -151,7 +151,7 @@ fn run(
     server.setCvarSky(try sky_cvars.read(cvars));
     try server.setGroundFog(ground_fog_cvar.read(cvars));
     var scripts: modules.ServerScripts = undefined;
-    scripts.init(gpa, io, module_folders, vfs, &server.world, cvars) catch |err| {
+    scripts.init(gpa, io, module_folders, vfs, &server.world, cvars, map.modules) catch |err| {
         core.log.err(.server, "cannot start the modules sv_modules names: {t}", .{err});
         return 1;
     };

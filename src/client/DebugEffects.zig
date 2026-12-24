@@ -143,7 +143,7 @@ fn muzzleFlash(texture: renderer.Texture) Particles.Emitter {
     };
 }
 
-/// One burst of `load` small, nearly solid particles all over the test map.
+/// One burst of `load` small, nearly solid particles in the middle of the map.
 fn smallLoad(soft: renderer.Texture, load: u32) Particles.Emitter {
     return .{
         .count = std.math.divCeil(u32, load, load_bursts) catch unreachable, // not by zero
@@ -178,7 +178,7 @@ fn rainPosition(turn: u32) Vec3 {
     return .{ .x = first + rain_spacing * x, .y = rain_height, .z = first + rain_spacing * z };
 }
 
-/// One burst of `load` of the explosion's smoke, all over the test map.
+/// One burst of `load` of the explosion's smoke, in the middle of the map.
 fn smokeLoad(soft: renderer.Texture, load: u32) Particles.Emitter {
     var smoke = explosion(soft)[0];
     smoke.count = smallLoad(soft, @min(load, smoke_load_max)).count;
