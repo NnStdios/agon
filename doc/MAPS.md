@@ -28,6 +28,10 @@ An Empty with these custom properties, standing on the floor in the middle of th
 - At most 4 fogs on a map. Two that overlap show as one behind the other, a little wrong. Up to 64 m a side a fog is worked out in cells of 12.5 cm, and in coarser ones beyond.
 - One with a bad value is left out, with a line in the console saying where it stands.
 
+### Snow
+
+Snow is not part of a map: the `snow` module makes it, on whatever map is played. Add `snow` to the server's `sv_modules`, or to the `dependencies` of the module your map comes with ("Weather" in `HOST_API.md`). It snows wherever nothing with collision is above, so a roof, an awning, or a lift keeps it out with nothing to place, and it blows in at open doors with the wind. An invisible collision lid over a map keeps all of it out, and a roof without collision lets it through.
+
 ## Movers
 
 A mover keeps every custom property it has, for scripts to read with `mover_property`, so a module can add its own and the importer does not warn about unknown ones. `modules/health` reads `health`, the damage that breaks a `breakable`, 100 if it has none, and `blocked_damage`, what a mover does to a player who stops it, rounded down and at most once a second, 10 if it has none. Scripts break a `breakable` with `mover_break` and find a mover by its object's name with `mover_find`.
