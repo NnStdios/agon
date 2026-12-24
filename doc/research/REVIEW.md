@@ -19,6 +19,7 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 | 12.6a | Light spreads under skin and wax, and glows through thin parts such as ears | No: you judge if it is close enough to Cycles | Agon 195a72f to 6d2d461, 3fbc8c3, 87d2d30, and after; Ousia d65be41 to 73ab2ff, and after |
 | 12.8 | Grooves and bumps of a material shade themselves as lights and the sun move, for materials that ask for it | Yes | Agon 1a7f4af to 454a80c, and after; Ousia c7a7a8f to 68bd9c5, b080f40 |
 | 12.10 | Fog on the ground that players and grenades stir, off by default | No: look at it first, and it needs the new pin | Agon 30bcc1f to a384d3f, and after; Ousia 2ef0203 to 368d19b |
+| 12.15 | The playground, and panels to change things in the world | Yes | After the rest |
 | 13.3 | Snow that falls round the view, stays out from under roofs, and lies where it lands; a module, on no server by default | No: look at it first, and it needs the new pin | Agon 4774b00, b1f3ece, and after; Ousia 9933976, c386a93 |
 
 Fixes that came after these are in Agon 8a8720a and 0b04f43, and in Ousia a9d2273 to 4a4a9ab.
@@ -49,6 +50,7 @@ Fixes that came after these are in Agon 8a8720a and 0b04f43, and in Ousia a9d227
 - Ground fog over 256 m wide never came to rest near walls, whether anyone was there or not (Ousia 13aaf8e). Worked out on a copy of its maths, not seen in the game.
 - In traced reflections, what stands inside a thick block of glass was not coloured by it (Ousia 3277b8a), and models drawn at another scale had images too sharp or too blurry (Ousia b942230).
 - Three guards against what some graphics cards or a broken value could do, none of it seen happening: relief under a light straight above (Ousia 9cbd9d9), reflections in a worn coat of varnish (Ousia 131c506), and fog stirred by something at no real place (Ousia f8cae0b).
+- Glass and other see-through models behind the camera were drawn as if they filled the screen, at 1.5 ms a frame on the playground.
 
 ## Known, not fixed
 
@@ -61,40 +63,35 @@ Fixes that came after these are in Agon 8a8720a and 0b04f43, and in Ousia a9d227
 - Particles collide with 128 moving things at most. On a map with more doors and lifts than that, some let particles through; players and bodies now come first.
 - A single frame showing glass in more than 8 different sizes of picture, or skin and wax in more than 4, still closes the game; half as many while all of them are being resized. Agon shows one or two.
 
-## Worth looking at yourself
+## Looking at it yourself
 
-1. The console and a settings field: select, copy, paste, and type a very long line.
-2. A map without a baked Sun, with a sky that has one: `sv_sky_sun_shadows` is on by default, `render_sun_shadows` is each player's switch. `test_level` has a baked Sun, so there it does nothing.
-3. `render_debug_particles 100000`, then `render_debug_particles_collide 1`. Raise `render_particles_max` first.
-4. `render_ray_traced_reflections 1`, near something polished. It takes about 3 s to start the first time.
-5. In Ousia: `examples/reflections`, `examples/glass`, and `examples/subsurface` (a lamp circles a head; watch the ears as it passes behind).
-6. Two brick walls behind the spawn of `test_level`, the left one with relief shadows: turn around, type `render_debug_light 1`, and walk along them close up. `render_relief_shadows 0` turns them off.
-7. Ground fog. No map has any, so this puts some round the spawn in the built copy of the test map; your map files are not touched:
+```sh
+zig build --fork=../ousia -Doptimize=ReleaseFast
+zig-out/bin/client
+```
 
-   ```sh
-   zig build --fork=../ousia -Doptimize=ReleaseFast
-   python3 doc/research/12.10-try-fog.py
-   zig-out/bin/client
-   ```
+The game starts on the playground: a street of booths, one for each feature, each with a panel. Aim at a control on it and press fire. Changes are saved with your settings; Reset beside a control, or the panel's last button, puts them back. Your settings have an image sky without a sun turned on, so start at the first booth on the left: "The map's own" there gives the map its own sky and sun.
 
-   Open the console and type `render_ground_fog true` (it is also in the settings, Video). Run through it and turn round, throw a grenade low (key 4; your saved settings already load the `grenades` module), and try `sv_ground_fog false`. `python3 doc/research/12.10-try-fog.py none` takes the fog out again.
+| Booth | What to judge |
+|---|---|
+| Sky and sun | Live sun shadows: soft and hard ones, through a mesh fence and slats. Low sun, night |
+| Materials | 12 rows of balls, each row changing one thing |
+| Reflections | "Trace rays": the runner and the moving box appear in the mirror and the floor, after some seconds the first time |
+| Glass | Panes, prism, ball, ring, and block from all sides, with refraction on and off |
+| Particles | "Dust" and "Rain" put 100000 in the street; `hud_frame_profile` on the welcome panel shows the cost |
+| Skin and wax | Each beside a plain twin; look at the ears from the front, with the lamp behind. Is it close enough? |
+| Bright light | "Bloom on" |
+| Relief | "Carry a lamp", then walk close along both walls. Only the left one's bricks shade the joints |
+| Lights | The same room under a baked lamp and a live one: the difference is what bounced and shadowed live light would add |
+| Ground fog | "Fog on", run through it, throw a grenade in (key 4). Is it decoration or part of the game? Those who turn it off see players hiding in it |
+| Snow | In the open, in the house, and under the shelter. "Thick" |
+| Doors and lifts, Sound, the yard | Movers and bodies; walls of different materials; movement |
 
-   To place it in Blender instead: add an Empty on the floor (Add, Empty, Plain Axes), and in its Object Properties, Custom Properties, add `class` (String) `ground_fog` and `size` (Float Array of 3) such as `16, 16, 0.6`: width, depth, and height in metres. Export the GLB as usual and build. `doc/MAPS.md` has the rest.
+Beside the playground:
 
-   The engine's own example: `cd ../ousia/examples/ground_fog && zig build run -- --among`.
-
-   Questions for you are in section 8 of `12.10-ground-fog.md`. The ones that matter before a map ships with fog: is it decoration or part of the game, as those who turn it off see players hiding in it; and are the names `ground_fog`, `size`, `density`, and `color` right.
-8. Snow. The second line puts a shed over the spawn in the built copy of the test map, as it has no roof; your map files are not touched:
-
-   ```sh
-   zig build --fork=../ousia -Doptimize=ReleaseFast
-   python3 doc/research/13.3-try-roof.py
-   zig-out/bin/client
-   ```
-
-   Press Escape, Settings, Other, click the field of Modules, press End, type ` snow` after what is there, and Enter. Then Back, Quit, and start the client again: modules are read at start-up. It is dry in the shed; walk out of it and turn round. In the console, `render_particles_max 16384` makes the snow thick and `render_weather false` turns it off within two seconds. The wind is in `modules/snow/scripts/client.lua`, the flakes in `modules/snow/effects/snow.zon`. `python3 doc/research/13.3-try-roof.py none` takes the shed away; take `snow` out of the field to stop it.
-
-   Questions for you are in section 5 of `13.3-snow.md`. The names there matter before other modules use them.
+- The console and a settings field: select, copy, paste, and type a very long line.
+- `examples/subsurface` in Ousia: a lamp circles a head.
+- The questions in section 8 of `12.10-ground-fog.md` and section 5 of `13.3-snow.md`, the names before a map or module uses them.
 
 ## Not checked
 
@@ -103,13 +100,13 @@ Fixes that came after these are in Agon 8a8720a and 0b04f43, and in Ousia a9d227
 - Sun shadows on large maps.
 - Placing fog from Blender itself: the test edits the exported GLB the same way.
 - Snow lying on a real lift or player in the game: only the shader's own code was tested, on the processor.
-- Traced reflections with glass built into a map: `test_level` has none, so only the example showed it.
+- Traced reflections with glass built into a map: the playground's glass is a model, so only the example showed it.
 
 ## On your PC
 
 - At 08:03 on the 23rd this run used up the memory and your terminal was killed. gamescope crashed on exit about 130 times, and each time left a copy of the game running with about 400 MB; large files in `/tmp`, which is in memory, added to it. Test runs are now capped and cleaned up, and a watchdog stops them if memory runs low.
 - Build caches (`.zig-cache`) in both repos and Ousia's examples were deleted a few times to free disk space. Those of the two repos are back, 1.6 GB each; the examples' come back when you build them, slowly the first time.
-- Scratch files are deleted. `~/.cache/agon-agents` (under 1 MB) keeps the scripts that run the game safely without a window, for the next time; delete it whenever you like.
+- Scratch files are deleted.
 - `/var/lib/systemd/coredump` holds about 1.8 GB of crash dumps. It belongs to root and was left alone.
 
 ## Still to come
