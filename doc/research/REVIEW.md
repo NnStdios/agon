@@ -109,7 +109,7 @@ Fixes that came after these are in Agon 8a8720a and 0b04f43, and in Ousia a9d227
 
 - At 08:03 on the 23rd this run used up the memory and your terminal was killed. gamescope crashed on exit about 130 times, and each time left a copy of the game running with about 400 MB; large files in `/tmp`, which is in memory, added to it. Test runs are now capped and cleaned up, and a watchdog stops them if memory runs low.
 - Build caches (`.zig-cache`) in both repos and Ousia's examples were deleted a few times to free disk space. Those of the two repos are back, 1.6 GB each; the examples' come back when you build them, slowly the first time.
-- Scratch files are in `~/.cache/agon-agents` (about 230 MB), kept in case more is built this way; delete the folder whenever you like.
+- Scratch files are deleted. `~/.cache/agon-agents` (under 1 MB) keeps the scripts that run the game safely without a window, for the next time; delete it whenever you like.
 - `/var/lib/systemd/coredump` holds about 1.8 GB of crash dumps. It belongs to root and was left alone.
 
 ## Still to come
