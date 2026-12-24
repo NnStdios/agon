@@ -160,7 +160,12 @@ read the same ones, so they apply both ways.
 | `render_effect_lights` | off | Let muzzle flashes, explosions, and other effects light what is near them for a moment (an effect file's `light`); off by default as the light shines through walls, which could show where a player is |
 | `render_weather` | on | Draw weather that the server's modules put in the air, such as the `snow` module's ("Weather" in `doc/HOST_API.md`). It takes up to half of `render_particles_max` and about 0.3 ms a frame |
 | `render_ground_fog` | off | Draw the map's ground fog, which players and bodies stir (`doc/MAPS.md`). Off by default as it costs up to a few tenths of a millisecond a frame, only on maps that have fog. `render_ground_fog_steps` and `render_ground_fog_half_resolution` are Ousia's |
-| `render_debug_light` | off | Hang a light just ahead of the camera, for testing dynamic lights |
+| `render_debug_light` | off | Carry a light, for testing how things look lit |
+| `render_debug_light_shape` | 1 | 0 a lamp just ahead that shines all round, 1 a torch held beside the view that points at what is under the crosshair |
+| `render_debug_light_strength` | 20 | How strong it is, in watts per steradian (0.1 to 1000), as a map's lights |
+| `render_debug_light_reach` | 20 | How far it shines, m (0.5 to 100) |
+| `render_debug_light_cone_degrees` | 30 | How wide the torch shines, from edge to edge (1 to 150) |
+| `render_debug_light_color_red`, `_green`, `_blue` | 1, 0.85, 0.6 | Its colour, linear, 0 to 1 each |
 | `render_debug_effects` | off | Loop a muzzle flash and an explosion near the middle of the map, for testing sprites and particles |
 | `render_debug_particles` | 0 | Keep this many small particles alive in the middle of the map (0 to 1048576), or up to 16384 of smoke with `render_debug_effects`, for measuring their cost; `render_particles_max` must allow them |
 | `render_debug_particles_collide` | off | Let the small particles of `render_debug_particles` rain on the map and collide with it, movers, other players, and bodies |

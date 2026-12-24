@@ -362,7 +362,8 @@ class Place:
         `presets` are (label, "cvar value; cvar value") pairs, a button each."""
         width = 2.4
         lines = sum(1 + len(line) // 60 for line in text.split("\n"))
-        rows = len(cvars) + math.ceil(sum(len(label) + 4 for label, _ in presets) / 46)
+        # As many buttons to a row as `presets_per_row` in src/client/WorldPanels.zig.
+        rows = len(cvars) + math.ceil(len(presets) / 3)
         height = 0.3 + 0.07 * lines + 0.127 * rows
         low = 1.0 if height < 1.1 else 0.55
         board = Place(f"{self.name}Panel", self.matrix @ Matrix.Translation(location) @ _turned((0, 0, turn)), self.materials)
@@ -376,6 +377,16 @@ class Place:
         if presets:
             properties["presets"] = " | ".join(f"{label}: {settings}" for label, settings in presets)
         board.entity("Sign", "panel", (0, -0.02, low + height / 2), **properties)
+
+
+# What a panel offers for the light the player carries, and buttons for it.
+CARRIED_LIGHT = ["render_debug_light", "render_debug_light_shape", "render_debug_light_strength", "render_debug_light_cone_degrees"]
+CARRIED_LIGHT_PRESETS = [
+    ("Torch", "render_debug_light true; render_debug_light_shape 1; render_debug_light_strength 20; render_debug_light_cone_degrees 30"),
+    ("Pinpoint", "render_debug_light true; render_debug_light_shape 1; render_debug_light_strength 5; render_debug_light_cone_degrees 6"),
+    ("Lamp", "render_debug_light true; render_debug_light_shape 0; render_debug_light_strength 5"),
+    ("Off", "render_debug_light false"),
+]
 
 
 class Booth(Place):
@@ -483,8 +494,9 @@ def materials(booth):
     booth.reflected_room((-4.8, -0.4, 0), (4.8, 8, 3.4))
     booth.controls(
         "Materials",
-        "Every ball in a row differs in one thing, named under it.\nThe carried lamp hangs a light ahead of you, so the shine moves as you walk.",
-        ["render_debug_light", "render_reflection_probes", "render_tone_mapping"],
+        "Every ball in a row differs in one thing, named under it.\nCarry a light, and the shine moves as you do.",
+        ["render_reflection_probes", "render_tone_mapping", *CARRIED_LIGHT],
+        CARRIED_LIGHT_PRESETS,
     )
 
 
@@ -582,7 +594,8 @@ def skin(booth):
     booth.controls(
         "Skin, wax and jade",
         "Light goes into these and comes out beside where it went in. Each has a plain twin on its right.\nLook at the ears: the lamps behind shine through them.",
-        ["render_subsurface_blur", "render_subsurface_blur_samples", "render_subsurface_transmission", "render_debug_light"],
+        ["render_subsurface_blur", "render_subsurface_blur_samples", "render_subsurface_transmission", *CARRIED_LIGHT],
+        CARRIED_LIGHT_PRESETS,
     )
 
 
@@ -608,9 +621,9 @@ def relief(booth):
     booth.ceiling_lamp("Lamp", -1, 2, 3.4, 25)
     booth.controls(
         "Relief",
-        "Two flat walls with the same bumps. Only the left one lets its bricks shade the joints.\nCarry the lamp close along both.",
-        ["render_relief_shadows", "render_debug_light"],
-        [("Carry a lamp", "render_debug_light true"), ("Put it away", "render_debug_light false")],
+        "Two flat walls with the same bumps. Only the left one lets its bricks shade the joints.\nCarry a light close along both.",
+        ["render_relief_shadows", *CARRIED_LIGHT],
+        CARRIED_LIGHT_PRESETS,
     )
 
 
@@ -638,7 +651,8 @@ def lights(booth):
     booth.controls(
         "Lights",
         "Baked lamps are free, with soft shadows and light that bounces off the coloured walls.\nLive ones can change, but cast no shadows yet.",
-        ["render_dynamic_lights_max", "render_debug_light", "render_effect_lights"],
+        ["render_dynamic_lights_max", "render_effect_lights", *CARRIED_LIGHT],
+        CARRIED_LIGHT_PRESETS,
     )
 
 

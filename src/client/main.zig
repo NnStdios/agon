@@ -45,6 +45,7 @@ const SkyImages = @import("SkyImages.zig");
 const MapMovers = @import("MapMovers.zig");
 const MapModels = @import("MapModels.zig");
 const WorldPanels = @import("WorldPanels.zig");
+const debug_light = @import("debug_light.zig");
 const map_settings = @import("map_settings.zig");
 
 const App = app_layer.App;
@@ -301,7 +302,7 @@ pub fn main(init: std.process.Init) u8 {
         sound.setListener(.{ .position = eye, .forward = camera.forward() });
         script_presentation.view = .{ .position = eye, .direction = camera.forward() };
         script_presentation.usable = usableText(session, &map, own_player, eye, camera.forward());
-        if (cvars.boolean("render_debug_light")) draw_list.addLight(debugLight(eye, camera.forward())) catch return outOfMemory();
+        if (debug_light.carried(cvars, &map, eye, camera.forward())) |light| draw_list.addLight(light) catch return outOfMemory();
         map_view.update(gfx);
         var world = map_view.world();
         world.blocker = mirror_walls.forFrame(gpa, gfx, map.data, map_view.materials.materials) catch |err| switch (err) {
@@ -419,19 +420,6 @@ fn eyePosition(session: *const netcode.ServerSession, spawn_position: core.math.
     return spawn_position.add(.{ .x = 0, .y = session.movement.eye_height_standing, .z = 0 });
 }
 
-/// The `render_debug_light` lantern, held just ahead of the eye.
-fn debugLight(eye: core.math.Vec3, forward: core.math.Vec3) renderer.DrawList.Light {
-    return .{
-        .position = eye.add(forward.scale(debug_light_distance)),
-        .color = .{ 1, 0.85, 0.6 },
-        .intensity = 100,
-        .range = 20,
-    };
-}
-
-/// How far ahead of the eye the debug light hangs, m.
-const debug_light_distance = 0.5;
-
 /// The map's baked light for a model standing at `position`.
 fn modelLight(map_view: *const MapView, position: core.math.Vec3) ?LightProbes.Light {
     return map_view.lightAt(position.add(.{ .x = 0, .y = model_light_height, .z = 0 }));
@@ -505,6 +493,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try net.net_cvars.registerClient(cvars);
     try netcode.netcode_cvars.registerClient(cvars);
     try Camera.registerCvars(cvars);
+    try debug_light.registerCvars(cvars);
     try StatsOverlay.registerCvars(cvars);
     try modules.ServerScripts.registerCvars(cvars);
     try @import("game_server").sky_cvars.register(cvars);
@@ -539,12 +528,6 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     _ = try cvars.register(.{
         .name = "render_ground_fog",
         .description = "Draw the map's ground fog, which players and bodies stir; a server can turn it off for everyone",
-        .flags = .initOne(.client),
-        .default = .{ .boolean = false },
-    });
-    _ = try cvars.register(.{
-        .name = "render_debug_light",
-        .description = "Hang a light just ahead of the camera, for testing dynamic lights",
         .flags = .initOne(.client),
         .default = .{ .boolean = false },
     });
@@ -648,6 +631,7 @@ test {
     _ = MapFog;
     _ = MapModels;
     _ = WorldPanels;
+    _ = debug_light;
     _ = map_settings;
     _ = @import("panel_presets.zig");
     _ = SkyImages;
