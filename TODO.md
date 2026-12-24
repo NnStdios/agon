@@ -1067,6 +1067,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: volumetric fog that players and bodies push aside (https://www.youtube.com/watch?v=Sm8x4lOGOYE), placed per map. Client only, so it never affects the simulation. Server operators can turn it off.
   - Done when: walking and throwing through fog stirs it; frame cost reported.
   - Built and measured (`doc/research/12.10-ground-fog.md`, section 10), off by default; the playground has a booth of it. Waiting: the human looks at it and answers section 8 of that file; the Ousia pin.
+  - More work on the fog is coming: the human will say what.
 
 - [x] **12.11 Reflection bounces and flash lights**
   - Files: `src/renderer/`, `src/client/`, `doc/CVARS.md`.
@@ -1100,6 +1101,59 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: keep what other steps measure on working (`zig build bench`, the audio sweep tests on `test_level`, `TestLevel` for headless tests): move them to the new map or keep the old one for them, and update `map_sources`, `LocalServer.map_name`, the server's default map, and the docs.
   - Done when: the client starts on the playground; every area shows its feature, checked by screenshot; the human can walk through it, and the movement section's jumps are makeable at default movement settings.
   - Done: `doc/MAPS.md`, "The playground", with panels to change each feature in place. `test_level` stays for the benchmark and the tests. The last gap, 5.4 m, is marked as needing air strafing.
+
+The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs first, then the rest in any order.
+
+- [ ] **12.16 Playground: fixes from the first look**
+  - Files: `assets/dev/playground.py`, `assets/dev/playground_models.py`, `modules/playground/`, `src/client/WorldPanels.zig`.
+  - Do: materials booth: the top row (velvet, purple) is cut off by the beam or ceiling; make it fit.
+  - Do: features show themselves on this map without a click: bloom in the bright light booth, ground fog, effect lights. They stay off by default in the engine and game. Find a way for a map to start a cvar at another value for the session, without saving it to the player's settings, with the player's own change winning and Reset going back to the map's value; only for the cvars panels may set.
+  - Do: wall and ceiling textures are far too low in quality (256 px made in the script, smooth noise); the floor is fine. Make sharp ones of at least 1024 px with normal maps.
+  - Do: lightmap: `lightmap_texel_size` is 0.15 m, which looks pixelated. Try 0.05 and less, and report the bake time, file size, and memory.
+  - Do: baked lamp room: dark smears where the red wall meets the ceiling and a dark bar on the ceiling beside the lamp, seen from (-8.95, 0, 7.59) looking up. Likely texels under the wall's top edge and under the lamp's plate bleeding out, worse for the coarse texels; if finer texels do not end it, fix it in `tools/assetc/lightmap_bake.zig`. Coloured blotches on the ceiling and red wall: too few bounce samples or probes, find out which.
+  - Do: baked spots: their colours overlap. Mixing where the cones cross is right; say so on the sign, and set one apart so that both cases show.
+  - Do: leaf: too shiny, lets far too little light through, and plain green. Give it veins and colour from a texture, higher roughness, and strong transmission, with the lamp behind it. Check it against Cycles: if the thin-walled subsurface is too dark there too, that is a shader bug for 12.6a.
+  - Do: crates to shoot come back some seconds after breaking.
+  - Done when: each is checked by screenshot, and starting with fresh settings shows bloom, fog, and effect lights in their booths.
+
+- [ ] **12.17 Glass flickers where it touches the ground**
+  - Files: Ousia's `src/renderer/vulkan/`, `shaders/`.
+  - Do: in the glass booth, glass standing on something shows bad, flickering artifacts at the contact, gone with `render_glass_refraction false`. Find the cause first: the refracted ray reading the copy in front of or beside the contact, z-fighting of the glass's bottom face with the stand or floor (raise one by a millimetre to tell), or the layer peel.
+  - Do: blurred glass looks pixelated. Find out if it is the copy's mips or only the wall's low textures behind it.
+  - Do: `render_glass_detail` shows no difference in the booth. That is its aim, as it only drops what cannot be seen far away; say so on the panel, or show it with a distance multiplier low enough to see.
+  - Done when: no flicker walking round every piece, in still pictures and moving ones; frame cost reported.
+
+- [ ] **12.18 Lights shine through walls** `PLAN FIRST`
+  - Files: Ousia's `src/renderer/`, `shaders/`, `src/client/`.
+  - Do: with `render_effect_lights` on, the particle booth's explosion lights the reflection booth's floor through the wall between them. Live lamps and effect lights have no shadows; that is also why effect lights are off by default, as they could give players away. Confirm the cause, then compare shadow maps for the nearest few lights, tracing against the map's distance field that particles already collide with, and ray tracing where there is hardware for it.
+  - Done when: a light is stopped by a wall; effect lights can be on by default; frame cost reported.
+
+- [ ] **12.19 How much a mover carries its rider**
+  - Files: `src/sim/movement/riding.zig`, `src/sim/MovementParams.zig`, `doc/MAPS.md`, `doc/CVARS.md`, `modules/playground/`.
+  - Do: a share of a mover's sideways motion given to who stands on it, 1 by default: at 0.5 a platform slides under the player at half its speed. As a property of each mover, and a parameter for all. `sv_mover_velocity_kept_multiplier` only counts when leaving or landing. Up and down always carry fully. It is predicted, so the map's movers must have it on both sides.
+  - Do: three platforms side by side in the movers booth: 100%, 50%, and 25%.
+  - Done when: tests cover standing, walking, and jumping off at each share; no prediction errors riding them.
+
+- [ ] **12.20 Say what E does**
+  - Files: `src/client/`, a HUD module.
+  - Do: a hint at the crosshair while something usable is in reach, with the key bound to `+use`, such as "E  Open". A mover can name its own text. Drawn by a module through the host API, as all of the HUD.
+  - Done when: it shows at the door and on the lift of the playground, and follows a rebind.
+
+- [ ] **12.21 A debug light worth using**
+  - Files: `src/client/`, `doc/CVARS.md`, `assets/dev/playground.py`.
+  - Do: `render_debug_light` is one very bright ball of light. Add its kind (point or spot, a torch that follows the view), strength, radius, cone, and colour as cvars, with sliders in the settings and on the panels that offer it.
+  - Done when: a narrow, dim spot can be aimed at the skin, relief, and material booths.
+
+- [ ] **12.22 Krystallos colours for the UI**
+  - Files: Ousia's `src/ui/Theme.zig`, `src/client/`.
+  - Do: replace the grey and orange with the human's own theme, Krystallos. Its palettes and look are in `~/.config/kosm/kosmoi/krystallos.lua` on their machine: dark black #041c26, white #a3c5cc, red #993d48, orange #995b2e, yellow #7a993d, green #3d9960, cyan #2e9990, blue #2e8799, purple #4d7399, magenta #845c99; 2 px borders, 10 px rounding, half see-through backgrounds. Read how it assigns roles (accent, secondary) there. Copy the values, do not read the file at run time. The theme's colours are linear and hex is sRGB: convert.
+  - Do: menu, console, HUD, and world panels all follow it; panels stay opaque so they can be read.
+  - Done when: screenshots of each, and text contrast is at least 4.5 to 1.
+
+- [ ] **12.23 Larger booths**
+  - Files: `assets/dev/playground.py`, `modules/playground/scripts/booths.lua`.
+  - Do: more room in every booth for tests and features to come. Not urgent, but wanted. After 12.16, so that the bake is only tuned once.
+  - Done when: every booth is larger, panels are still in reach of what they change, and frame rates are reported.
 
 ---
 

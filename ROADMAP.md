@@ -146,7 +146,7 @@ Sections:
 - OpenPBR 1.2's coat darkening, which counts light the coat's colour absorbs, once the spec and its reference have it.
 - More material sources beside TODO 12.2's: USD scenes, and a glTF extension for OpenPBR if Khronos makes one (`EXT_texture_procedurals_mx_1_39`, MaterialX procedural textures in glTF, is in progress).
 - Geometry Nodes, first as plain geometry applied at export; evaluating them in the game is a much bigger job.
-- Snow that piles up and keeps footprints, after TODO 13.3.
+- Snow that builds up where flakes really land, after TODO 13.3 (the human's idea). Any object can opt in, whatever its material: each landing flake adds a little "snowiness" at that spot, which the surface shader draws over the material, thicker with time. So how a map looks depends on the match: how long it ran, the wind, and what stood where. It melts with a temperature setting, and heat and cold sources placed in the map speed or stop that. Keeps footprints. To work out: where the amount is stored (the lightmap's layout for the map, a texture or per vertex for models and movers), writing to it from the particle pass on the GPU, whether all players must see the same snow (then the server decides it, or it follows from the match time and a seed), and cost.
 - A node editor for effect graphs (TODO 13.4).
 - Runtime mod-supplied JPEG XL (would put a decoder into the client; decide deliberately)
 
