@@ -25,7 +25,7 @@ An Empty with these custom properties, standing on the floor in the middle of th
 - It goes round walls: whatever the map collides with at half the fog's height. Doors and other movers do not hold it back.
 - Players and bodies push it aside, and it closes behind them within a few seconds.
 - It is lit by the baked light probes, dynamic lights, and the sky.
-- At most 4 fogs on a map. Two that overlap show as one behind the other, a little wrong. Up to 64 m a side a fog is worked out in cells of 12.5 cm, and in coarser ones beyond.
+- At most 4 fogs on a map. Two that overlap show as one behind the other, a little wrong. Up to 64 m a side a fog is worked out in cells of 12.5 cm, and in coarser ones beyond. Keep one near thin walls under 128 m: in a wider one, players stir the fog up to 0.9 m beside them, also behind a wall. The first time a player turns fog on, big ones take a moment to appear: one or two seconds for one of 64 m a side, four times that for four.
 - One with a bad value is left out, with a line in the console saying where it stands.
 
 ### Snow
