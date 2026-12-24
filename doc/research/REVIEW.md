@@ -2,7 +2,7 @@
 
 For your review; delete it afterwards. Open decisions are in `README.md` beside this file, and the details, measurements, and flaws of each step are in its plan. Costs are on the RTX 3060.
 
-With everything below in, a first launch without a cache shows its first frame after 0.17 s and has every shader ready after 3.6 s (three runs, no driver cache).
+With everything below in, a first launch without a cache shows its first frame after 0.17 s and has every shader ready after about 4 s (eight runs, no driver cache; the last fixes made no difference beyond a few hundredths).
 
 Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `git log --reverse 84d5eed..` in Ousia. Agon needs the local Ousia until the pin moves: `zig build --fork=../ousia`.
 
@@ -20,6 +20,8 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 | 12.8 | Grooves and bumps of a material shade themselves as lights and the sun move, for materials that ask for it | Yes | Agon 1a7f4af to 454a80c, and after; Ousia c7a7a8f to 68bd9c5, b080f40 |
 | 12.10 | Fog on the ground that players and grenades stir, off by default | No: look at it first, and it needs the new pin | Agon 30bcc1f to a384d3f, and after; Ousia 2ef0203 to 368d19b |
 | 13.3 | Snow that falls round the view, stays out from under roofs, and lies where it lands; a module, on no server by default | No: look at it first, and it needs the new pin | Agon 4774b00, b1f3ece, and after; Ousia 9933976, c386a93 |
+
+Fixes that came after these are in Agon 8a8720a and 0b04f43, and in Ousia a9d2273 to 4a4a9ab.
 
 ## The bugs you reported
 
@@ -40,9 +42,19 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 - Pasting from a program that hangs could freeze the game for 25 s, long enough for the server to drop you; now 5 s at most (Ousia 8163b1d). Worked out from SDL's code, not tried with a hung program.
 - Cutting text that did not reach the clipboard deleted it (Ousia 6ef41bd).
 - If the walls that hide players from traced reflections cannot be made, for lack of graphics memory, those reflections now turn off instead of showing players through walls (0b04f43).
+- Snow that is turned off is gone after 1.5 s; it took up to 14 (Ousia 4a4a9ab). Flakes lying on lifts and players no longer turn.
+- With traced reflections just turned on, a smooth surface lost its relief shadows until a shader was ready (Ousia 884bcda).
+- Snow, and other particles slowed by the air, fell slower at low frame rates: 3% at 60 a second, 19% at 10 (Ousia a44f8be).
+- A very fast particle in a very long frame could pass a wall and land on the floor behind it (Ousia 5fefe13).
+- Ground fog over 256 m wide never came to rest near walls, whether anyone was there or not (Ousia 13aaf8e). Worked out on a copy of its maths, not seen in the game.
+- In traced reflections, what stands inside a thick block of glass was not coloured by it (Ousia 3277b8a), and models drawn at another scale had images too sharp or too blurry (Ousia b942230).
+- Three guards against what some graphics cards or a broken value could do, none of it seen happening: relief under a light straight above (Ousia 9cbd9d9), reflections in a worn coat of varnish (Ousia 131c506), and fog stirred by something at no real place (Ousia f8cae0b).
 
 ## Known, not fixed
 
+- Particles slower than about 5 cm/s stand still or go at a wrong speed when more than about 250 m from the middle of the map, at around 1000 frames a second. Nothing shows at 60, or near the middle. The way out is to move particles at most 250 times a second, which could make fast ones look less smooth, so it was left.
+- For a moment after ground fog first comes into view, glass has no fog in front of it, until its shaders are ready. Getting them ready sooner would cost maps without fog in view.
+- Snow lying on lifts, players, and bodies is half sunk into them.
 - Pasting from a program that sends its text slowly, rather than not at all, still freezes the game for as long as that takes. Only a change in SDL, or reading the clipboard on another thread, would end that.
 - In a ground fog over 128 m wide, a player running along a thin wall moves the fog on its other side, up to 0.9 m from them, which can tell of a player the server did send. Fixing it means checking for walls between player and fog, which costs time on the graphics card; `doc/MAPS.md` says to keep such fogs smaller.
 - Four fogs of 64 m a side take 5 to 9 s to appear the first time a player turns fog on, as their walls are looked for a little each frame. All their light is then read in one frame, which may be a hitch of 5 to 10 ms, once; that is a guess, not measured.
@@ -80,7 +92,7 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
    zig-out/bin/client
    ```
 
-   Press Escape, Settings, Other, click the field of Modules, press End, type ` snow` after what is there, and Enter. Then Back, Quit, and start the client again: modules are read at start-up. It is dry in the shed; walk out of it and turn round. In the console, `render_particles_max 16384` makes the snow thick and `render_weather false` turns it off, over some seconds. The wind is in `modules/snow/scripts/client.lua`, the flakes in `modules/snow/effects/snow.zon`. `python3 doc/research/13.3-try-roof.py none` takes the shed away; take `snow` out of the field to stop it.
+   Press Escape, Settings, Other, click the field of Modules, press End, type ` snow` after what is there, and Enter. Then Back, Quit, and start the client again: modules are read at start-up. It is dry in the shed; walk out of it and turn round. In the console, `render_particles_max 16384` makes the snow thick and `render_weather false` turns it off within two seconds. The wind is in `modules/snow/scripts/client.lua`, the flakes in `modules/snow/effects/snow.zon`. `python3 doc/research/13.3-try-roof.py none` takes the shed away; take `snow` out of the field to stop it.
 
    Questions for you are in section 5 of `13.3-snow.md`. The names there matter before other modules use them.
 
@@ -90,13 +102,14 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 - The game on Windows. It builds, but under Wine it stops at startup: "cannot open the game folder: Unexpected".
 - Sun shadows on large maps.
 - Placing fog from Blender itself: the test edits the exported GLB the same way.
+- Snow lying on a real lift or player in the game: only the shader's own code was tested, on the processor.
 - Traced reflections with glass built into a map: `test_level` has none, so only the example showed it.
 
 ## On your PC
 
 - At 08:03 on the 23rd this run used up the memory and your terminal was killed. gamescope crashed on exit about 130 times, and each time left a copy of the game running with about 400 MB; large files in `/tmp`, which is in memory, added to it. Test runs are now capped and cleaned up, and a watchdog stops them if memory runs low.
-- Build caches (`.zig-cache`) in both repos and Ousia's examples were deleted to free disk space. They come back when you build, so the first build is slow.
-- Scratch files are in `~/.cache/agon-agents` (about 230 MB), kept for the steps still to come; delete the folder whenever you like.
+- Build caches (`.zig-cache`) in both repos and Ousia's examples were deleted a few times to free disk space. Those of the two repos are back, 1.6 GB each; the examples' come back when you build them, slowly the first time.
+- Scratch files are in `~/.cache/agon-agents` (about 230 MB), kept in case more is built this way; delete the folder whenever you like.
 - `/var/lib/systemd/coredump` holds about 1.8 GB of crash dumps. It belongs to root and was left alone.
 
 ## Still to come

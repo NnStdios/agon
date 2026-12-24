@@ -12,7 +12,7 @@ Written 2026-12-23 against Agon `8f8a2f7` and Ousia `84d5eed`. Paths starting `o
 
 **Agon, CPU side**
 - `src/client/Particles.zig`: a pool of plain structs, 16384 at most (`capacity_max`). `play` spawns each emitter's `count` at an origin and drops what is over `limit`; `update` steps every particle and removes the dead; `draw` appends one `DrawList.Sprite` each.
-- `Particle.step`, in this order: age, `v.y -= gravity * dt`, `v *= exp(-drag * dt)`, `x += v * dt`, `rotation += spin * dt`. A particle dies when `age >= lifetime`, checked after the step. Size and colour (alpha too) go linearly from start to end over `age / lifetime`.
+- `Particle.step`, in this order: age, `v.y -= gravity * dt`, `v *= exp(-drag * dt)`, `x += v * dt`, `rotation += spin * dt`. A particle dies when `age >= lifetime`, checked after the step. Size and colour (alpha too) go linearly from start to end over `age / lifetime`. (Since Ousia `a44f8be` gravity and drag act together over the step, so what is slowed by the air falls as fast at any frame rate.)
 - `spawn` draws random numbers in this order: direction (y, angle), start radius, spin, speed, lifetime, start size, end size, rotation, spin's sign. The start offset and the velocity share one direction, so a **negative `speed` with a `start_radius` flies inward**. Keep that: it is the only way today's files can show things being pulled in, which 11.4 wants.
 - The pool is seeded once with a fixed seed (`src/client/main.zig:90`, `:181`). Nothing in the simulation reads particles.
 - `src/client/ParticleEffects.zig`: effect files are `.zon`, version 1, 1 to 16 emitters, `count` at most `Particles.capacity_max` (line 46), an optional `light`. Textures load on a worker; an effect plays as nothing until they are in.
@@ -324,6 +324,7 @@ Compiling everything with an empty driver cache takes as long with particles (2.
 **Known flaws**
 - Over 1024 at most alive, particles with equal depth keys (0.13 mm apart at 10 m) may swap from frame to frame, as the lists they come from are filled in no fixed order. 3.14 says why that stays.
 - Which sort is used follows what the living bursts asked for, not what is alive or in view.
+- Positions are 32-bit floats, moved every frame: past 256 m from the origin, at about 1000 frames a second, 0.01 m/s does not move a particle at all, and 0.02 m/s moves it half as fast again. Moving the pool at most 250 times a second would end that, but fast particles might then look less smooth.
 
 ### 3.14 As built: piece 4
 
