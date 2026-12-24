@@ -182,12 +182,14 @@ const SoundCounter = struct {
     sounds: usize = 0,
 
     fn presentation(counter: *SoundCounter) modules.Presentation {
-        return .{ .ptr = counter, .vtable = &.{ .hudText = hudText, .effectPlay = effectPlay, .soundPlay = soundPlay, .view = view } };
+        return .{ .ptr = counter, .vtable = &.{ .hudText = hudText, .effectPlay = effectPlay, .weatherSet = weatherSet, .soundPlay = soundPlay, .view = view } };
     }
 
     fn hudText(_: *anyopaque, _: modules.Presentation.HudText) void {}
 
     fn effectPlay(_: *anyopaque, _: []const u8, _: core.math.Vec3) void {}
+
+    fn weatherSet(_: *anyopaque, _: ?modules.Presentation.Weather) void {}
 
     fn soundPlay(ptr: *anyopaque, _: []const u8) void {
         const counter: *SoundCounter = @ptrCast(@alignCast(ptr));

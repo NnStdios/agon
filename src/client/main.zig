@@ -384,6 +384,7 @@ pub fn main(init: std.process.Init) u8 {
         particle_effects.update(gfx);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, eye, kicked_camera.forward());
         particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
+        script_presentation.weather.update(&particles, &particle_effects, &particle_collisions, &map_view, eye, cvars.boolean("render_weather"), frame.dt);
         particles.update(frame.dt);
         particles.draw(draw_list);
         effect_lights.update(frame.dt);
@@ -548,6 +549,12 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .description = "Let muzzle flashes, explosions, and other effects light what is near them for a moment; the light shines through walls",
         .flags = .initOne(.client),
         .default = .{ .boolean = false },
+    });
+    _ = try cvars.register(.{
+        .name = "render_weather",
+        .description = "Draw weather that a server's modules put in the air, such as snow; it takes up to half of render_particles_max",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = true },
     });
     _ = try cvars.register(.{
         .name = "render_ground_fog",

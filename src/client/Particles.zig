@@ -49,6 +49,11 @@ pub fn play(particles: *Particles, effect: []const Emitter, origin: Vec3) void {
     }
 }
 
+/// Has `weather` be in the air; see `renderer.Renderer.setWeather`. Call every frame before `update`.
+pub fn setWeather(particles: *Particles, weather: renderer.Weather) void {
+    particles.gfx.setWeather(weather) catch |err| core.log.warn(.client, "showing the weather: {t}", .{err});
+}
+
 /// Moves every particle `seconds` forward. Call once a frame, also while none live.
 pub fn update(particles: *Particles, seconds: f32) void {
     particles.gfx.stepParticles(seconds);

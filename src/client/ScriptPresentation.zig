@@ -1,5 +1,5 @@
 //! What client scripts show and play, on this client: HUD text into the UI
-//! frame, particle effects, and sounds. The `modules.Presentation` scripts
+//! frame, particle effects, weather, and sounds. The `modules.Presentation` scripts
 //! reach through the host API.
 
 const audio = @import("audio");
@@ -9,6 +9,7 @@ const ui = @import("ui");
 const EffectLights = @import("EffectLights.zig");
 const ParticleEffects = @import("ParticleEffects.zig");
 const Particles = @import("Particles.zig");
+const Weather = @import("Weather.zig");
 const Presentation = modules.Presentation;
 const Ui = ui.Ui;
 const Vec3 = core.math.Vec3;
@@ -22,6 +23,7 @@ sound: *audio.Audio,
 particles: *Particles,
 lights: *EffectLights,
 effects: *ParticleEffects,
+weather: Weather = .{},
 /// The local player's view; set it each frame before scripts run.
 view: Presentation.View = .{ .position = .zero, .direction = .{ .x = 0, .y = 0, .z = -1 } },
 /// The UI frame HUD text goes into; set only while `frame` runs.
@@ -37,6 +39,7 @@ pub fn presentation(target: *ScriptPresentation) Presentation {
     return .{ .ptr = target, .vtable = &.{
         .hudText = hudText,
         .effectPlay = effectPlay,
+        .weatherSet = weatherSet,
         .soundPlay = soundPlay,
         .view = currentView,
     } };
@@ -69,6 +72,11 @@ fn effectPlay(ptr: *anyopaque, path: []const u8, position: Vec3) void {
     const target: *ScriptPresentation = @ptrCast(@alignCast(ptr));
     target.effects.preload(path);
     target.effects.play(path, target.particles, target.lights, position);
+}
+
+fn weatherSet(ptr: *anyopaque, weather: ?Presentation.Weather) void {
+    const target: *ScriptPresentation = @ptrCast(@alignCast(ptr));
+    target.weather.set(weather);
 }
 
 fn soundPlay(ptr: *anyopaque, path: []const u8) void {

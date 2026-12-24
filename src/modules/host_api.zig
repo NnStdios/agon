@@ -569,6 +569,22 @@ pub const functions = [_]Function{
         .impl = effectPlay,
     },
     .{
+        .name = "weather_set",
+        .doc = "Fills the open air round the view with a particle effect file's particles, blown by a wind in m/s, in place of the weather before.",
+        .sides = .client,
+        .params = &.{ .{ .name = "path", .type = .string }, .{ .name = "wind", .type = .vec3 } },
+        .result = null,
+        .impl = weatherSet,
+    },
+    .{
+        .name = "weather_clear",
+        .doc = "Ends the weather: what is in the air fades out.",
+        .sides = .client,
+        .params = &.{},
+        .result = null,
+        .impl = weatherClear,
+    },
+    .{
         .name = "sound_play",
         .doc = "Plays a sound, named without its extension, in the center of the stereo field.",
         .sides = .client,
@@ -1046,6 +1062,21 @@ fn hudText(host: *Host, caller: Caller, args: []const Value) Error!?Value {
 fn effectPlay(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     host.side.client.presentation.effectPlay(args[0].string, args[1].vec3);
+    return null;
+}
+
+fn weatherSet(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const wind = args[1].vec3;
+    if (!std.math.isFinite(wind.x) or !std.math.isFinite(wind.y) or !std.math.isFinite(wind.z)) return error.NotFinite;
+    host.side.client.presentation.weatherSet(.{ .path = args[0].string, .wind = wind });
+    return null;
+}
+
+fn weatherClear(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    _ = args;
+    host.side.client.presentation.weatherSet(null);
     return null;
 }
 

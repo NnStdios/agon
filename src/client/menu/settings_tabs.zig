@@ -120,6 +120,7 @@ const video = [_]Item{
     .{ .cvar = "render_sun_shadow_size" },
     .{ .cvar = "render_sun_shadow_filter" },
     .{ .cvar = "render_particles_max" },
+    .{ .cvar = "render_weather" },
     .{ .cvar = "render_tone_mapping" },
     .{ .cvar = "render_bloom" },
     .{ .cvar = "render_bloom_strength" },

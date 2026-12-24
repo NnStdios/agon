@@ -69,6 +69,8 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `timer_cancel` | both | `timer: integer` | - | Stops one of this module's timers before it fires. A fired or cancelled timer, or another module's, is left alone. |
 | `hud_text` | client | `anchor: string`, `x: number`, `y: number`, `text: string` | - | Draws one line of text on the HUD for this frame. `anchor` is the screen point it is pinned to, by the same point of its own: `left`, `center`, or `right`, then `_top`, `_center`, or `_bottom` (`right_top` sits in the top right corner). `x`, `y` move it from there in UI pixels, right and down. Only inside a `frame` handler; anywhere else is an error. |
 | `effect_play` | client | `path: string`, `position: vec3` | - | Starts a particle effect file (see "Particle effects") at a point in the world. The first call for a path loads the file and shows nothing; a bad file is logged and never shows. |
+| `weather_set` | client | `path: string`, `wind: vec3` | - | Fills the open air round the view with a particle effect file's particles, blown by `wind` in m/s, in place of the weather before; see "Weather". A wind that is not a finite number is an error. |
+| `weather_clear` | client | - | - | Ends the weather: what is in the air fades out. |
 | `sound_play` | client | `path: string` | - | Plays a sound, named by its path without the extension (`/assets/dev/shot_rifle`), in the center of the stereo field. A missing sound is logged. |
 | `view_position` | client | - | `vec3` | Where the local player's eye was in the last frame drawn. |
 | `view_direction` | client | - | `vec3` | The unit direction the local player looked in the last frame drawn. |
@@ -110,7 +112,7 @@ Each server tick runs scripts after the world has moved: first the events since 
 
 A module's `client_entry` names a script every client runs while it plays on a server that requires the module, singleplayer included. It starts when the client has checked and mounted the server's modules, in the server's load order, and it is dropped, with its handlers and timers, when the client leaves. It runs in the same sandbox and under the same rules as a server script, with its own state: nothing is shared with the module's server script, and each side has only the functions and events marked for it in the tables above.
 
-Client scripts present: they draw HUD text, start particle effects, and play sounds. They cannot read or change the game: no function or event on the client reaches players, entities, or movers, so a client script cannot cheat or drift from the server. What a HUD needs to know (health, ammo) will come as read-only functions.
+Client scripts present: they draw HUD text, start particle effects, set the weather, and play sounds. They cannot read or change the game: no function or event on the client reaches players, entities, or movers, so a client script cannot cheat or drift from the server. What a HUD needs to know (health, ammo) will come as read-only functions.
 
 A client runs `tick` handlers and timers once per client tick, at the server's tick rate, and `frame` handlers once per frame drawn. Draw the HUD in `frame`, every frame: nothing drawn stays for the next one.
 
@@ -153,6 +155,24 @@ A module adds kinds of physics body with a `bodies.zon` at its root, version 1: 
 ## Particle effects
 
 A particle effect is a file in a module, version 1: `.{ .version = 1, .emitters = .{ .{ .texture = "/assets/dev/muzzle_flash.ktx2", .blend = .additive, .lifetime_seconds = .{ .min = 0.06, .max = 0.06 }, .size_start = .{ .min = 0.5, .max = 0.7 }, .size_end = .{ .min = 0.7, .max = 0.9 }, .color_start = .{ 3, 2.2, 1.2, 1 }, .color_end = .{ 1.5, 0.8, 0.3, 0 } } } }`. Each emitter is a burst of alike particles; its fields are those of `ParticleEmitter` in Ousia's `src/renderer/ParticleEmitter.zig`, where `lifetime_seconds`, `size_start`, `size_end`, `color_start`, and `color_end` are required. A `.min`/`.max` pair is picked between for each particle. `count` defaults to 1, `blend` to `.alpha`, a missing `texture` draws solid colour, and the rest default to 0. An effect has 1 to 16 emitters. An optional `.light = .{ .color = .{ 1, 0.75, 0.45 }, .intensity = 60, .range = 6, .lifetime_seconds = 0.08 }` lights what is near for a moment, fading out over its lifetime; its fields are those of `EffectLights.Flash` in `src/client/EffectLights.zig`, `color` defaults to white, and players see it only with `render_effect_lights` on. Clients read the file through the VFS, so a later module can replace it, and a bad file or texture is logged and the effect shows nothing.
+
+## Weather
+
+`weather_set` keeps a particle effect file's particles in the air all round the view, as snow, rain, dust, or ash:
+
+```lua
+agon.weather_set("/effects/snow.zon", { x = 0.8, y = 0, z = 0.3 })
+```
+
+They stay where they are in the world while players move and turn, are as thick wherever a player goes, do not come under roofs, not even blown at an angle, and lie still where they land, then fade. There is one weather at a time: a later call, from any module, replaces it, and it ends when the server's modules are unloaded. Setting it is for the client that runs the script only, and the server knows nothing of it.
+
+The file is an ordinary one, read a little differently:
+
+- `count` is how many are in the air at once, and `start_radius.max`, which must be over 0, how far round the view they go, in metres. All of an effect's emitters together get at most half of the player's `render_particles_max`, so 2048 at its default; if they ask for more they are all thinned alike.
+- They fall at `gravity / drag` m/s, and the larger `drag` is, the sooner they follow the wind. Those with `spin` sway sideways as they fall, as flakes do; those without fall straight, as rain does. `speed` and the file's `light` are not used.
+- Those blending with `.alpha` are lit by the sky and the lamps baked round the view, so white is as bright as white things there. `.additive` ones glow.
+
+The `snow` module is an effect file and that one line. To have it snow on a server, add `snow` to `sv_modules`; to have it snow with your own module, list `snow` in its `dependencies`, or call `weather_set("/effects/snow.zon", ...)` with your own wind. Players can turn all weather off with `render_weather`.
 
 ## Loading
 

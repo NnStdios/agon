@@ -62,11 +62,12 @@ pub fn load(scripts: *ClientScripts, manifest: *const Manifest) void {
     };
 }
 
-/// Drops every script with its handlers and timers. Call before the modules
+/// Drops every script with its handlers and timers, and ends their weather. Call before the modules
 /// they came from are unmounted.
 pub fn unload(scripts: *ClientScripts) void {
     const side = scripts.host.side;
     const cvars = scripts.host.cvars;
+    side.client.presentation.weatherSet(null);
     scripts.deinit();
     scripts.lua_runtime = .init(scripts.gpa, scripts.vfs, limits);
     scripts.host = .init(scripts.gpa, side, cvars);
@@ -86,9 +87,13 @@ const FakePresentation = struct {
     effect_position: Vec3 = .zero,
     sound: [64]u8 = undefined,
     sound_len: usize = 0,
+    weather: [64]u8 = undefined,
+    /// Null for none.
+    weather_len: ?usize = null,
+    wind: Vec3 = .zero,
 
     fn presentation(fake: *FakePresentation) Presentation {
-        return .{ .ptr = fake, .vtable = &.{ .hudText = hudText, .effectPlay = effectPlay, .soundPlay = soundPlay, .view = view } };
+        return .{ .ptr = fake, .vtable = &.{ .hudText = hudText, .effectPlay = effectPlay, .weatherSet = weatherSet, .soundPlay = soundPlay, .view = view } };
     }
 
     fn hudText(ptr: *anyopaque, item: Presentation.HudText) void {
@@ -104,6 +109,17 @@ const FakePresentation = struct {
         @memcpy(fake.effect[0..path.len], path);
         fake.effect_len = path.len;
         fake.effect_position = position;
+    }
+
+    fn weatherSet(ptr: *anyopaque, weather: ?Presentation.Weather) void {
+        const fake: *FakePresentation = @ptrCast(@alignCast(ptr));
+        const new = weather orelse {
+            fake.weather_len = null;
+            return;
+        };
+        @memcpy(fake.weather[0..new.path.len], new.path);
+        fake.weather_len = new.path.len;
+        fake.wind = new.wind;
     }
 
     fn soundPlay(ptr: *anyopaque, path: []const u8) void {
@@ -197,6 +213,30 @@ test "a client script draws HUD text in frames and plays an effect and a sound" 
     try testing.expectEqual(.right_top, setup.fake.hud_anchor.?);
     try testing.expectEqual([2]f32{ -8, 16.5 }, setup.fake.hud_offset);
     try testing.expectEqual(0, ErrorCount.errors);
+}
+
+test "a client script sets and clears the weather, a bad wind changes nothing, and unloading clears it" {
+    var setup: TestSetup = undefined;
+    try setup.init(
+        \\agon.weather_set("/effects/rain.zon", { x = 1, y = 0, z = -2 })
+        \\agon.timer_start(1, function() agon.weather_clear() end)
+        \\agon.timer_start(2, function() agon.weather_set("/effects/ash.zon", { x = 0, y = 0, z = 0 }) end)
+        \\agon.timer_start(3, function() agon.weather_set("/effects/rain.zon", { x = 0 / 0, y = 0, z = 0 }) end)
+    );
+    defer setup.deinit();
+
+    setup.scripts.load(&setup.manifest);
+    try testing.expectEqualStrings("/effects/rain.zon", setup.fake.weather[0..setup.fake.weather_len.?]);
+    try testing.expectEqual(Vec3{ .x = 1, .y = 0, .z = -2 }, setup.fake.wind);
+    for (0..test_tick_rate_hz + 1) |_| setup.scripts.host.tick();
+    try testing.expectEqual(null, setup.fake.weather_len);
+    for (0..test_tick_rate_hz) |_| setup.scripts.host.tick();
+    try testing.expectEqual(0, ErrorCount.errors);
+    for (0..test_tick_rate_hz) |_| setup.scripts.host.tick();
+    try testing.expectEqual(1, ErrorCount.errors);
+    try testing.expectEqualStrings("/effects/ash.zon", setup.fake.weather[0..setup.fake.weather_len.?]);
+    setup.scripts.unload();
+    try testing.expectEqual(null, setup.fake.weather_len);
 }
 
 test "a client script has no function or event that reaches game state" {

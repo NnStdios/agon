@@ -240,6 +240,13 @@ pub fn play(library: *const ParticleEffects, path: []const u8, particles: *Parti
     if (effect.light) |light| lights.add(light, position);
 }
 
+/// The emitters of the effect at `path`; none until `preload` and its
+/// textures are done. Valid until `clear`.
+pub fn emittersOf(library: *const ParticleEffects, path: []const u8) []const Emitter {
+    const effect = library.find(path) orelse return &.{};
+    return if (effect.loaded) effect.emitters else &.{};
+}
+
 fn find(library: *const ParticleEffects, path: []const u8) ?*Effect {
     for (library.effects.items) |effect| {
         if (std.mem.eql(u8, effect.path, path)) return effect;

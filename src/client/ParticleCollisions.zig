@@ -84,6 +84,11 @@ pub fn update(collisions: *ParticleCollisions, gfx: *renderer.Renderer, session:
     gfx.setParticleShapes(collisions.shapes.items);
 }
 
+/// Whether `update` has handed the map over, or it could not be sorted.
+pub fn isReady(collisions: *const ParticleCollisions) bool {
+    return collisions.worker == null;
+}
+
 fn takeSorted(collisions: *ParticleCollisions, gfx: *renderer.Renderer) void {
     collisions.worker.?.join();
     collisions.worker = null;

@@ -41,10 +41,20 @@ pub const View = struct {
     direction: Vec3,
 };
 
+/// What is in the air all round the view.
+pub const Weather = struct {
+    /// Of a particle effect file, an absolute VFS path; valid for the call only.
+    path: []const u8,
+    /// m/s, finite.
+    wind: Vec3,
+};
+
 /// The functions a client implements; see the wrappers below.
 pub const VTable = struct {
     hudText: *const fn (ptr: *anyopaque, item: HudText) void,
     effectPlay: *const fn (ptr: *anyopaque, path: []const u8, position: Vec3) void,
+    /// Null for none.
+    weatherSet: *const fn (ptr: *anyopaque, weather: ?Weather) void,
     soundPlay: *const fn (ptr: *anyopaque, path: []const u8) void,
     view: *const fn (ptr: *anyopaque) View,
 };
@@ -59,6 +69,11 @@ pub fn hudText(presentation: Presentation, item: HudText) void {
 /// An effect still loading, or one that failed to, shows nothing.
 pub fn effectPlay(presentation: Presentation, path: []const u8, position: Vec3) void {
     presentation.vtable.effectPlay(presentation.ptr, path, position);
+}
+
+/// Has `weather` be in the air from now on, in place of what was; null for none.
+pub fn weatherSet(presentation: Presentation, weather: ?Weather) void {
+    presentation.vtable.weatherSet(presentation.ptr, weather);
 }
 
 /// Plays the sound at absolute VFS `path`, given without its extension, in
