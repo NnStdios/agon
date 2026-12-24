@@ -8,6 +8,7 @@ Written while the human was away; `REVIEW.md` lists what was built and what to l
 | `12.7b-live-sun-shadows.md` | 12.7b | Built, except the baked bounce (pieces 5 to 7) |
 | `12.7c-live-bounced-light.md` | 12.7c | Research; the approach is the human's choice |
 | `13-particles.md` | 13.1, 13.2 | Both built, need the next pin; collision in effect files waits on a decision |
+| `13.3-snow.md` | 13.3 | Built (section 7), needs the next pin. Waits on you: look at it, and section 5's questions, the names before other modules use them |
 | `12.12-ray-traced-reflections.md` | 12.12 | Built, needs the next pin; off by default |
 | `12.10-ground-fog.md` | 12.10 | Built (section 10), needs the next pin. Waits on you: look at it (`12.10-try-fog.py`), and section 8's questions, 1 and 3 before a map ships with fog |
 | `12.8-surface-relief.md` | 12.8, 12.9 | 12.8: built (section 13), needs the next pin. 12.9 is advised against |
@@ -30,6 +31,7 @@ These hold work up:
 - **Effect graphs** (`13-particles.md`, section 7): how mods' graphs run without a shader compiler. 13.4 waits on it.
 - **Screen-space displacement** (`12.8`): prototype it or drop it.
 - **Ground fog** (`12.10`, section 8): decoration or part of the game, and are its names right? No map that ships should get fog before that. Now: off for each player until turned on, and servers can forbid it.
+- **Snow** (`13.3`, section 5): are `weather_set`, `weather_clear`, `render_weather`, and the module's name right, and should a map be able to ask for snow itself? Now: only modules turn it on.
 
 These have a default in place that is easy to change:
 
@@ -39,6 +41,7 @@ These have a default in place that is easy to change:
 - Subsurface (`12.6a`, section 9): may players turn the glow of ears off (now: yes), and should the test character get such skin (now: no)?
 - Is one row at a time enough when selecting menu text? Should long console log lines wrap instead of being cut off?
 - Should a sky image's upload, a 9 to 12 ms hitch when switching, be spread over frames?
+- Snow (`13.3`, section 5): may players turn it off (now: yes), and should `render_particles_max` be more than 4096, at which it is a light snowfall (16384 makes it thick)?
 - Which effects collide, and what effect files call it (`13-particles.md`, D2)? Now: none do, only `render_debug_particles_collide`. Advised: `collide`, `bounce`, and `friction`, on for the explosion's sparks.
 - A roof in `maps/test_level.blend`, to see particles stay out (`13-particles.md`, D5)? Now: none; it was checked on copies.
 - Ray-traced reflections (`12.12`): on by default? Now: off; on costs 0.5 to 0.6 ms on the test level, most of it on glass.

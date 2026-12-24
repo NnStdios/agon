@@ -19,6 +19,7 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 | 12.6a | Light spreads under skin and wax, and glows through thin parts such as ears | No: you judge if it is close enough to Cycles | Agon 195a72f to 6d2d461, 3fbc8c3, 87d2d30, and after; Ousia d65be41 to 73ab2ff, and after |
 | 12.8 | Grooves and bumps of a material shade themselves as lights and the sun move, for materials that ask for it | Yes | Agon 1a7f4af to 454a80c, and after; Ousia c7a7a8f to 68bd9c5, b080f40 |
 | 12.10 | Fog on the ground that players and grenades stir, off by default | No: look at it first, and it needs the new pin | Agon 30bcc1f to a384d3f, and after; Ousia 2ef0203 to 368d19b |
+| 13.3 | Snow that falls round the view, stays out from under roofs, and lies where it lands; a module, on no server by default | No: look at it first, and it needs the new pin | Agon 4774b00, b1f3ece, and after; Ousia 9933976, c386a93 |
 
 ## The bugs you reported
 
@@ -57,6 +58,17 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
    The engine's own example: `cd ../ousia/examples/ground_fog && zig build run -- --among`.
 
    Questions for you are in section 8 of `12.10-ground-fog.md`. The ones that matter before a map ships with fog: is it decoration or part of the game, as those who turn it off see players hiding in it; and are the names `ground_fog`, `size`, `density`, and `color` right.
+8. Snow. The second line puts a shed over the spawn in the built copy of the test map, as it has no roof; your map files are not touched:
+
+   ```sh
+   zig build --fork=../ousia -Doptimize=ReleaseFast
+   python3 doc/research/13.3-try-roof.py
+   zig-out/bin/client
+   ```
+
+   Press Escape, Settings, Other, click the field of Modules, press End, type ` snow` after what is there, and Enter. Then Back, Quit, and start the client again: modules are read at start-up. It is dry in the shed; walk out of it and turn round. In the console, `render_particles_max 16384` makes the snow thick and `render_weather false` turns it off, over some seconds. The wind is in `modules/snow/scripts/client.lua`, the flakes in `modules/snow/effects/snow.zon`. `python3 doc/research/13.3-try-roof.py none` takes the shed away; take `snow` out of the field to stop it.
+
+   Questions for you are in section 5 of `13.3-snow.md`. The names there matter before other modules use them.
 
 ## Not checked
 
@@ -75,4 +87,4 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 
 ## Still to come
 
-13.3 (snow), not started.
+Nothing was left half done. 13.4 (effect graphs) waits on your decision in `README.md`.

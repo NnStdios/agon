@@ -1122,6 +1122,8 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - Files: `modules/snow/`, `doc/MAPS.md`.
   - Do: snowfall that follows the view, blows in the wind, and lands. A map or module turns it on with a line or two. Flakes stop turning once they lie still. Snow that piles up and keeps footprints is ROADMAP.
   - Done when: it snows outdoors and not indoors; the human likes it.
+  - Done: `modules/snow`, on `weather_set` and `weather_clear` for client scripts and the engine's `Renderer.setWeather`; as built, costs, and flaws in `doc/research/13.3-snow.md`, section 7. Needs the next Ousia pin; until then build with `--fork=../ousia`.
+  - Do: the human looks at it (`doc/research/REVIEW.md`) and settles the names, the look, and how many particles, in section 5 there.
 
 - [ ] **13.4 Effect graphs** `PLAN FIRST`
   - Files: `src/client/ParticleEffects.zig`, `tools/`.
