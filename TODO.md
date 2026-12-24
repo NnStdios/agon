@@ -1136,10 +1136,11 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Done when: tests cover standing, walking, and jumping off at each share; no prediction errors riding them.
   - Done: a mover's `carry_multiplier` property times `sv_mover_carry_multiplier`; `sim/movement/riding.zig` applies it, so it is predicted. Physics bodies on a mover still ride by friction alone.
 
-- [ ] **12.20 Say what E does**
+- [x] **12.20 Say what E does**
   - Files: `src/client/`, a HUD module.
   - Do: a hint at the crosshair while something usable is in reach, with the key bound to `+use`, such as "E  Open". A mover can name its own text. Drawn by a module through the host API, as all of the HUD.
   - Done when: it shows at the door and on the lift of the playground, and follows a rebind.
+  - Done: the `use_hint` module, on `view_usable` and `input_key` of the host API; a mover's `use_text` names its own. `default.cfg` and the playground load it; a config of your own that sets `sv_modules` needs `use_hint` added on other maps.
 
 - [ ] **12.21 A debug light worth using**
   - Files: `src/client/`, `doc/CVARS.md`, `assets/dev/playground.py`.
