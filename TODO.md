@@ -1129,11 +1129,12 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Do: with `render_effect_lights` on, the particle booth's explosion lights the reflection booth's floor through the wall between them. Live lamps and effect lights have no shadows; that is also why effect lights are off by default, as they could give players away. Confirm the cause, then compare shadow maps for the nearest few lights, tracing against the map's distance field that particles already collide with, and ray tracing where there is hardware for it.
   - Done when: a light is stopped by a wall; effect lights can be on by default; frame cost reported.
 
-- [ ] **12.19 How much a mover carries its rider**
+- [x] **12.19 How much a mover carries its rider**
   - Files: `src/sim/movement/riding.zig`, `src/sim/MovementParams.zig`, `doc/MAPS.md`, `doc/CVARS.md`, `modules/playground/`.
   - Do: a share of a mover's sideways motion given to who stands on it, 1 by default: at 0.5 a platform slides under the player at half its speed. As a property of each mover, and a parameter for all. `sv_mover_velocity_kept_multiplier` only counts when leaving or landing. Up and down always carry fully. It is predicted, so the map's movers must have it on both sides.
   - Do: three platforms side by side in the movers booth: 100%, 50%, and 25%.
   - Done when: tests cover standing, walking, and jumping off at each share; no prediction errors riding them.
+  - Done: a mover's `carry_multiplier` property times `sv_mover_carry_multiplier`; `sim/movement/riding.zig` applies it, so it is predicted. Physics bodies on a mover still ride by friction alone.
 
 - [ ] **12.20 Say what E does**
   - Files: `src/client/`, a HUD module.
