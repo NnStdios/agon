@@ -14,7 +14,9 @@ pub fn declare(layout: *Ui, player: sim.PlayerState, weapons: *const sim.WeaponS
     w.box(.{ .floating = .{ .anchor = .center_center, .z_index = z_index } })({
         w.label(layout, if (player.dead) "you died" else "+", .body);
     });
-    w.box(.{ .direction = .column, .floating = .{ .anchor = .left_bottom, .offset = .{ margin, -margin }, .z_index = z_index } })({
+    var status = backed(layout);
+    status.floating = .{ .anchor = .left_bottom, .offset = .{ margin, -margin }, .z_index = z_index };
+    w.box(status)({
         w.label(layout, layout.print("Health {d}", .{player.health}), .body);
         const held = state.weapon.inHand();
         if (weapons.get(held.weapon -% 1)) |definition| {
@@ -28,4 +30,9 @@ pub fn declare(layout: *Ui, player: sim.PlayerState, weapons: *const sim.WeaponS
             }
         }
     });
+}
+
+/// A box for text over the scene, dark behind it so that it can be read over anything.
+pub fn backed(layout: *const Ui) w.Box {
+    return .{ .background = layout.theme.panel, .corner_radius = layout.theme.control_radius, .padding = layout.theme.control_padding };
 }

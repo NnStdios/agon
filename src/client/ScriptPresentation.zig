@@ -8,6 +8,7 @@ const core = @import("core");
 const modules = @import("modules");
 const ui = @import("ui");
 const EffectLights = @import("EffectLights.zig");
+const Hud = @import("Hud.zig");
 const ParticleEffects = @import("ParticleEffects.zig");
 const Particles = @import("Particles.zig");
 const Weather = @import("Weather.zig");
@@ -65,7 +66,9 @@ pub fn frame(target: *ScriptPresentation, host: *modules.Host, layout: *Ui, seco
 fn hudText(ptr: *anyopaque, item: Presentation.HudText) void {
     const target: *ScriptPresentation = @ptrCast(@alignCast(ptr));
     const layout = target.layout.?; // the host draws HUD text only inside `Host.frame`, which only `frame` calls
-    w.box(.{ .floating = .{ .anchor = uiAnchor(item.anchor), .offset = item.offset, .z_index = hud_z_index } })({
+    var box = Hud.backed(layout);
+    box.floating = .{ .anchor = uiAnchor(item.anchor), .offset = item.offset, .z_index = hud_z_index };
+    w.box(box)({
         w.label(layout, layout.print("{s}", .{item.text}), .body);
     });
 }

@@ -144,7 +144,7 @@ pub fn init(panels: *WorldPanels, app: *App, map: core.map_format.Map) std.mem.A
     panels.* = .{ .gpa = gpa, .panels = &.{}, .layout = undefined, .list = .init(gpa) };
     try panels.layout.init(gpa, &app.fonts.shaper, app.layout.face);
     errdefer panels.layout.deinit();
-    panels.layout.theme = scaledTheme(.{ .slider_width = 170, .button_width_min = 72, .panel_radius = 12, .panel = .{ 0.06, 0.065, 0.08, 1 } }, theme_scale);
+    panels.layout.theme = scaledTheme(.{ .slider_width = 170, .button_width_min = 72, .panel = ui.palette.withAlpha(ui.palette.black, 1) }, theme_scale);
     panels.panels = try found.toOwnedSlice(gpa);
 }
 
