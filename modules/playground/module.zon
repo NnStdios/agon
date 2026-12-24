@@ -10,5 +10,6 @@
         .{ .id = "health", .version = "0.1.0" },
         .{ .id = "grenades", .version = "0.1.0" },
         .{ .id = "snow", .version = "0.1.0" },
+        .{ .id = "use_hint", .version = "0.1.0" },
     },
 }

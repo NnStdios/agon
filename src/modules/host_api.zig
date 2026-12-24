@@ -616,6 +616,22 @@ pub const functions = [_]Function{
         .result = .vec3,
         .impl = viewDirection,
     },
+    .{
+        .name = "view_usable",
+        .doc = "What the local player's use would do now, such as Open; nil when there is nothing to use.",
+        .sides = .client,
+        .params = &.{},
+        .result = .string,
+        .impl = viewUsable,
+    },
+    .{
+        .name = "input_key",
+        .doc = "The name of a key bound to a console line, such as +use; nil when there is none.",
+        .sides = .client,
+        .params = &.{.{ .name = "line", .type = .string }},
+        .result = .string,
+        .impl = inputKey,
+    },
 };
 
 comptime {
@@ -1110,6 +1126,17 @@ fn viewDirection(host: *Host, caller: Caller, args: []const Value) Error!?Value 
     _ = caller;
     _ = args;
     return .{ .vec3 = host.side.client.presentation.view().direction };
+}
+
+fn viewUsable(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    _ = args;
+    return .{ .string = host.side.client.presentation.usable() orelse return null };
+}
+
+fn inputKey(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    return .{ .string = host.side.client.presentation.boundKey(args[0].string) orelse return null };
 }
 
 const testing = std.testing;

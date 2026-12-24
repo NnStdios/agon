@@ -34,6 +34,9 @@ pub const crouch = @import("movement/crouch.zig");
 /// The map's moving geometry: where each mover is at any tick.
 pub const Movers = @import("Movers.zig");
 
+/// What a player's use sets going.
+pub const use = @import("use.zig");
+
 /// One mover's replicated state.
 pub const MoverState = @import("MoverState.zig").MoverState;
 

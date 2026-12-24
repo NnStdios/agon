@@ -336,7 +336,7 @@ test "a mover carries who stands, walks, and jumps on it by its share" {
         var scene: Scene = undefined;
         try scene.init(definition, half, riding, .{ .mover_carry_multiplier = shares[1] });
         defer scene.deinit();
-        scene.world.movers.?.carry_multipliers[0] = shares[0];
+        scene.world.movers.?.traits[0].carry_multiplier = shares[0];
 
         scene.run(.{}, tick_rate / 2);
         try testing.expectApproxEqAbs(start.x + share * speed * 0.5, scene.state().position.x, 0.01);

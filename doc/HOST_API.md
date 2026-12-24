@@ -75,6 +75,8 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `sound_play` | client | `path: string` | - | Plays a sound, named by its path without the extension (`/assets/dev/shot_rifle`), in the center of the stereo field. A missing sound is logged. |
 | `view_position` | client | - | `vec3` | Where the local player's eye was in the last frame drawn. |
 | `view_direction` | client | - | `vec3` | The unit direction the local player looked in the last frame drawn. |
+| `view_usable` | client | - | `string` or nil | What the local player's use would do now, such as `Open`: the mover's `use_text` in the map (`doc/MAPS.md`), or its kind's own word. Nil when there is nothing to use. |
+| `input_key` | client | `line: string` | `string` or nil | The name of a key bound to exactly this console line, such as `E` for `+use`; nil when there is none. |
 
 Positions and velocities are those of an entity's physics body when it is one, and otherwise of its `player_state` component. Players' entities have one; an entity a script creates without `body_spawn` gets one the first time it is given a position or velocity.
 

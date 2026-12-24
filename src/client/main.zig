@@ -204,7 +204,7 @@ pub fn main(init: std.process.Init) u8 {
     app_sound.start();
     // After `module_loader`, whose mounts its worker reads.
     defer app_sound.deinit();
-    var script_presentation: ScriptPresentation = .{ .sound = sound, .particles = &particles, .lights = &effect_lights, .effects = &particle_effects };
+    var script_presentation: ScriptPresentation = .{ .sound = sound, .particles = &particles, .lights = &effect_lights, .effects = &particle_effects, .bindings = &app.bindings };
     var client_scripts: modules.ClientScripts = undefined;
     client_scripts.init(gpa, vfs, cvars, script_presentation.presentation(), @intCast(cvars.integer("sv_tick_rate")));
     defer client_scripts.deinit();
@@ -300,6 +300,7 @@ pub fn main(init: std.process.Init) u8 {
         draw_list.camera = kicked_camera.view(eye);
         sound.setListener(.{ .position = eye, .forward = camera.forward() });
         script_presentation.view = .{ .position = eye, .direction = camera.forward() };
+        script_presentation.usable = usableText(session, &map, own_player, eye, camera.forward());
         if (cvars.boolean("render_debug_light")) draw_list.addLight(debugLight(eye, camera.forward())) catch return outOfMemory();
         map_view.update(gfx);
         var world = map_view.world();
@@ -463,6 +464,17 @@ fn drawMovers(list: *renderer.DrawList, session: *const netcode.ServerSession, m
         const drawn = mesh orelse continue;
         try list.drawMesh(LightProbes.Light.onto(modelLight(map_view, pose.position), .{ .mesh = drawn, .transform = MapMovers.transform(pose), .parts = parts }));
     }
+}
+
+/// What the own player's use would do now, null for nothing.
+fn usableText(session: *const netcode.ServerSession, map: *const sim.Map, player: sim.PlayerState, eye: core.math.Vec3, forward: core.math.Vec3) ?[]const u8 {
+    const movers = if (session.movers) |*movers| movers else return null;
+    const prediction = if (session.prediction) |*prediction| prediction else return null;
+    if (player.dead) return null;
+    movers.place(prediction.next_tick);
+    const reach = forward.scale(session.movement.mover_use_distance_max);
+    const index = sim.use.target(&map.collision, movers, eye, reach, player.ground_mover) orelse return null;
+    return movers.useText(index);
 }
 
 /// Keeps movers blocking sound where they are drawn.

@@ -57,6 +57,8 @@ pub const VTable = struct {
     weatherSet: *const fn (ptr: *anyopaque, weather: ?Weather) void,
     soundPlay: *const fn (ptr: *anyopaque, path: []const u8) void,
     view: *const fn (ptr: *anyopaque) View,
+    usable: *const fn (ptr: *anyopaque) ?[]const u8,
+    boundKey: *const fn (ptr: *anyopaque, line: []const u8) ?[]const u8,
 };
 
 /// Draws a line of HUD text this frame. Only while the host runs `frame`
@@ -85,4 +87,16 @@ pub fn soundPlay(presentation: Presentation, path: []const u8) void {
 /// The local player's view as of the last frame drawn.
 pub fn view(presentation: Presentation) View {
     return presentation.vtable.view(presentation.ptr);
+}
+
+/// What the local player's use would do now, such as "Open"; null when there
+/// is nothing to use. Valid until the next frame.
+pub fn usable(presentation: Presentation) ?[]const u8 {
+    return presentation.vtable.usable(presentation.ptr);
+}
+
+/// The name of a key bound to exactly the console line `line`, null for none.
+/// Valid for as long as the client runs.
+pub fn boundKey(presentation: Presentation, line: []const u8) ?[]const u8 {
+    return presentation.vtable.boundKey(presentation.ptr, line);
 }

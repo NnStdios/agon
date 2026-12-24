@@ -182,7 +182,7 @@ const SoundCounter = struct {
     sounds: usize = 0,
 
     fn presentation(counter: *SoundCounter) modules.Presentation {
-        return .{ .ptr = counter, .vtable = &.{ .hudText = hudText, .effectPlay = effectPlay, .weatherSet = weatherSet, .soundPlay = soundPlay, .view = view } };
+        return .{ .ptr = counter, .vtable = &.{ .hudText = hudText, .effectPlay = effectPlay, .weatherSet = weatherSet, .soundPlay = soundPlay, .view = view, .usable = usable, .boundKey = boundKey } };
     }
 
     fn hudText(_: *anyopaque, _: modules.Presentation.HudText) void {}
@@ -198,6 +198,14 @@ const SoundCounter = struct {
 
     fn view(_: *anyopaque) modules.Presentation.View {
         return .{ .position = .zero, .direction = .zero };
+    }
+
+    fn usable(_: *anyopaque) ?[]const u8 {
+        return null;
+    }
+
+    fn boundKey(_: *anyopaque, _: []const u8) ?[]const u8 {
+        return null;
     }
 };
 

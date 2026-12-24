@@ -2,6 +2,7 @@
 //! frame, particle effects, weather, and sounds. The `modules.Presentation` scripts
 //! reach through the host API.
 
+const std = @import("std");
 const audio = @import("audio");
 const core = @import("core");
 const modules = @import("modules");
@@ -12,6 +13,8 @@ const Particles = @import("Particles.zig");
 const Weather = @import("Weather.zig");
 const Presentation = modules.Presentation;
 const Ui = ui.Ui;
+const Bindings = @import("app").Bindings;
+const Key = @import("platform").InputEvent.Key;
 const Vec3 = core.math.Vec3;
 const w = ui.widgets;
 
@@ -23,9 +26,12 @@ sound: *audio.Audio,
 particles: *Particles,
 lights: *EffectLights,
 effects: *ParticleEffects,
+bindings: *const Bindings,
 weather: Weather = .{},
 /// The local player's view; set it each frame before scripts run.
 view: Presentation.View = .{ .position = .zero, .direction = .{ .x = 0, .y = 0, .z = -1 } },
+/// What the local player's use would do; set it each frame before scripts run.
+usable: ?[]const u8 = null,
 /// The UI frame HUD text goes into; set only while `frame` runs.
 layout: ?*Ui = null,
 
@@ -42,6 +48,8 @@ pub fn presentation(target: *ScriptPresentation) Presentation {
         .weatherSet = weatherSet,
         .soundPlay = soundPlay,
         .view = currentView,
+        .usable = currentUsable,
+        .boundKey = boundKey,
     } };
 }
 
@@ -87,4 +95,29 @@ fn soundPlay(ptr: *anyopaque, path: []const u8) void {
 fn currentView(ptr: *anyopaque) Presentation.View {
     const target: *ScriptPresentation = @ptrCast(@alignCast(ptr));
     return target.view;
+}
+
+fn currentUsable(ptr: *anyopaque) ?[]const u8 {
+    const target: *ScriptPresentation = @ptrCast(@alignCast(ptr));
+    return target.usable;
+}
+
+fn boundKey(ptr: *anyopaque, line: []const u8) ?[]const u8 {
+    const target: *ScriptPresentation = @ptrCast(@alignCast(ptr));
+    for (std.enums.values(Key)) |key| {
+        const bound = target.bindings.get(key) orelse continue;
+        if (std.mem.eql(u8, bound, line)) return keyLabel(key);
+    }
+    return null;
+}
+
+/// The key's name as it is printed on the key where that is one letter.
+fn keyLabel(key: Key) []const u8 {
+    switch (key) {
+        inline else => |known| {
+            const name = @tagName(known);
+            const label = comptime if (name.len == 1) &[1]u8{std.ascii.toUpper(name[0])} else name;
+            return label;
+        },
+    }
 }

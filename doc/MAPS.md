@@ -65,6 +65,8 @@ Snow is not part of a map: the `snow` module makes it, on whatever map is played
 
 A mover with a Float property `carry_multiplier`, 0 to 1, gives who stands on it only that share of its sideways motion: at 0.5 it slides along under them at half its speed. Without one it is 1. `sv_mover_carry_multiplier` scales it for every mover.
 
+A String property `use_text` says what using a door or elevator does, such as `Call the lift`; the `use_hint` module shows it with the key under the crosshair. Without one a door says `Open` and an elevator `Use`.
+
 A mover keeps every custom property it has, for scripts to read with `mover_property`, so a module can add its own and the importer does not warn about unknown ones. `modules/health` reads `health`, the damage that breaks a `breakable`, 100 if it has none; `restore_seconds`, after which a broken one comes back whole, never if it has none; and `blocked_damage`, what a mover does to a player who stops it, rounded down and at most once a second, 10 if it has none. Scripts break a `breakable` with `mover_break`, bring it back with `mover_restore`, and find a mover by its object's name with `mover_find`.
 
 ## The playground

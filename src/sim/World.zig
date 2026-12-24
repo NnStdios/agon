@@ -15,6 +15,7 @@ const Map = @import("Map.zig");
 const Movers = @import("Movers.zig");
 const crouch = @import("movement/crouch.zig");
 const riding = @import("movement/riding.zig");
+const use_target = @import("use.zig");
 const core = @import("core");
 const PlayerMover = @import("movement/PlayerMover.zig");
 const PlayerState = @import("movement/PlayerState.zig").PlayerState;
@@ -318,12 +319,7 @@ fn use(world: *World, player: Player, collision: *const CollisionWorld) void {
     const state = world.ecs.get(player.entity, .player_state).?; // `addPlayer` always adds it
     const eye = state.position.add(.{ .x = 0, .y = crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
     const reach = player.input.viewDirection().scale(world.movement.mover_use_distance_max);
-    if (collision.castRay(eye, reach)) |hit| {
-        if (hit.body) |body| {
-            if (movers.activate(body.index(), world.tick_count)) return;
-        }
-    }
-    if (riding.moverIndex(movers, state.ground_mover)) |index| _ = movers.activate(index, world.tick_count);
+    if (use_target.target(collision, movers, eye, reach, state.ground_mover)) |index| _ = movers.activate(index, world.tick_count);
 }
 
 /// Stops each mover that would crush a player this tick, before anyone moves.

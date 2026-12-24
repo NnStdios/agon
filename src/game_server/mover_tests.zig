@@ -44,8 +44,8 @@ test "riding a platform that carries half its way is predicted without correctio
     game.lift[0].end.position = start.add(.{ .x = 2, .y = 0, .z = 0 });
     const client = &game.clients[0];
     try game.runTicks(game.ticksIn(1));
-    game.server.world.movers.?.carry_multipliers[0] = 0.5;
-    client.session.movers.?.carry_multipliers[0] = 0.5;
+    game.server.world.movers.?.traits[0].carry_multiplier = 0.5;
+    client.session.movers.?.traits[0].carry_multiplier = 0.5;
     game.serverState(client).position.y += 2 * TestGame.lift_start_height;
     try game.runTicks(game.ticksIn(2));
     const prediction = client.prediction();

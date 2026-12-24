@@ -780,12 +780,12 @@ def movers(booth):
     booth.lamp("RoomLamp", (-0.8, 6.6, 2), 35)
     booth.box("Door", (-1.38, 5.05, 0.02), (-0.22, 5.15, 2.13), paint.wood, pivot=(-1.38, 5.1, 0.02), **{"class": "door", "turn_degrees": 95.0, "travel_seconds": 0.6})
     booth.plaque("Door", (-0.8, 5, 2.28), 0.14)
-    booth.box("Lift", (-4.7, 5.9, 0.02), (-2.85, 7.9, 0.14), paint.stripes, **{"class": "elevator", "move": [0.0, 0.0, 2.46], "travel_seconds": 2.0})
+    booth.box("Lift", (-4.7, 5.9, 0.02), (-2.85, 7.9, 0.14), paint.stripes, **{"class": "elevator", "move": [0.0, 0.0, 2.46], "travel_seconds": 2.0, "use_text": "Ride the lift"})
     booth.plaque("Lift", (-3.75, 8, 1.6), 0.22)
     for i, share in enumerate((1.0, 0.5, 0.25)):
-        near = 0.6 + 1.35 * i
-        booth.box("Platform", (-4.6, near, 0.35), (-3, near + 1.15, 0.55), paint.paint((0.85, 0.35, 0.05)), **{"class": "platform", "move": booth.direction(3.6, 0, 0), "travel_seconds": 3.0, "wait_seconds": 1.0, "carry_multiplier": share})
-        booth.text(f"{round(share * 100)}%", (1.15, near + 0.57, 0.006), 0.4, paint.ink, turn=FLAT)
+        near = 0.2 + 1.05 * i
+        booth.box("Platform", (-4.6, near, 0.35), (-3, near + 0.95, 0.55), paint.paint((0.85, 0.35, 0.05)), **{"class": "platform", "move": booth.direction(3.6, 0, 0), "travel_seconds": 3.0, "wait_seconds": 1.0, "carry_multiplier": share})
+        booth.text(f"{round(share * 100)}%", (1.15, near + 0.47, 0.006), 0.4, paint.ink, turn=FLAT)
     for x, z in ((1.6, 0.0), (2.6, 0.0), (3.6, 0.0), (2.1, 0.81), (3.1, 0.81)):
         booth.box("Crate", (x, 6.6, z), (x + 0.8, 7.4, z + 0.8), paint.wood, **{"class": "breakable", "health": 60.0, "restore_seconds": 5.0})
     booth.plaque("Shoot these", (3, 8, 2.2), 0.22)
@@ -793,7 +793,7 @@ def movers(booth):
         booth.box("BallStep", (3.4, 4.7 - 0.45 * i, 0), (4.6, 5.15 - 0.45 * i, 1.4 - 0.35 * i), paint.concrete)
     booth.controls(
         "Doors, lifts and balls",
-        "Press E at the door, and standing on the striped lift. Ride the orange platforms: they take you along by the share painted beside them.\nBalls drop down the steps by themselves; shoot the crates to break them; they come back.",
+        "Use the door, and the striped lift while standing on it: a hint names the key. Ride the orange platforms: they take you along by the share painted beside them.\nBalls drop down the steps by themselves; shoot the crates to break them; they come back.",
         ["sv_mover_use_distance_max", "sv_mover_carry_multiplier", "sv_mover_velocity_kept_multiplier", "sv_gravity"],
     )
 

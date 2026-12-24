@@ -91,9 +91,10 @@ const FakePresentation = struct {
     /// Null for none.
     weather_len: ?usize = null,
     wind: Vec3 = .zero,
+    usable_text: ?[]const u8 = null,
 
     fn presentation(fake: *FakePresentation) Presentation {
-        return .{ .ptr = fake, .vtable = &.{ .hudText = hudText, .effectPlay = effectPlay, .weatherSet = weatherSet, .soundPlay = soundPlay, .view = view } };
+        return .{ .ptr = fake, .vtable = &.{ .hudText = hudText, .effectPlay = effectPlay, .weatherSet = weatherSet, .soundPlay = soundPlay, .view = view, .usable = usable, .boundKey = boundKey } };
     }
 
     fn hudText(ptr: *anyopaque, item: Presentation.HudText) void {
@@ -131,6 +132,16 @@ const FakePresentation = struct {
     fn view(ptr: *anyopaque) Presentation.View {
         _ = ptr;
         return .{ .position = .{ .x = 1, .y = 2, .z = 3 }, .direction = .{ .x = 0, .y = 0, .z = -1 } };
+    }
+
+    fn usable(ptr: *anyopaque) ?[]const u8 {
+        const fake: *FakePresentation = @ptrCast(@alignCast(ptr));
+        return fake.usable_text;
+    }
+
+    fn boundKey(ptr: *anyopaque, line: []const u8) ?[]const u8 {
+        _ = ptr;
+        return if (std.mem.eql(u8, line, "+use")) "F" else null;
     }
 };
 
@@ -350,5 +361,25 @@ test "the example module's client script draws its HUD line and puffs on its tim
     try testing.expectEqual(Vec3{ .x = 1, .y = 2, .z = 0 }, fake.effect_position);
     try testing.expectEqualStrings("/assets/dev/swing_knife", fake.sound[0..fake.sound_len]);
     try testing.expect(vfs.exists("/modules/client_example/effects/example_puff.zon"));
+    try testing.expectEqual(0, ErrorCount.errors);
+}
+
+test "a client script says what use would do, and with which key" {
+    var setup: TestSetup = undefined;
+    try setup.init(
+        \\agon.event_subscribe("frame", function()
+        \\  local text = agon.view_usable()
+        \\  if text then agon.hud_text("center_center", 0, 0, agon.input_key("+use") .. " " .. text) end
+        \\  assert(agon.input_key("+dance") == nil)
+        \\end)
+    );
+    defer setup.deinit();
+    setup.scripts.load(&setup.manifest);
+
+    setup.scripts.host.frame(0.25);
+    try testing.expectEqual(0, setup.fake.hud_len);
+    setup.fake.usable_text = "Open";
+    setup.scripts.host.frame(0.25);
+    try testing.expectEqualStrings("F Open", setup.fake.hud[0..setup.fake.hud_len]);
     try testing.expectEqual(0, ErrorCount.errors);
 }

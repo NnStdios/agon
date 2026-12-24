@@ -40,6 +40,16 @@ const Timing = struct {
     loops: bool,
 };
 
+/// What a mover's custom properties say of how the game treats it; see
+/// `doc/MAPS.md`.
+pub const Traits = struct {
+    /// Share of its sideways motion it gives who stands on it, 0 to 1: at 0.5
+    /// it slides along under them at half its speed.
+    carry_multiplier: f32 = 1,
+    /// What using it does, for the HUD; null for its kind's own word.
+    use_text: ?[]const u8 = null,
+};
+
 gpa: std.mem.Allocator,
 collision: *CollisionWorld,
 definitions: []const format.Mover,
@@ -47,9 +57,9 @@ strings: []const u8,
 timings: []Timing,
 /// Indexed like `definitions`.
 states: []MoverState,
-/// Per mover, the share of its sideways motion it gives who stands on it, 0 to
-/// 1: at 0.5 it slides along under them at half its speed.
-carry_multipliers: []f32,
+/// Indexed like `definitions`; their texts are in `arena`.
+traits: []Traits,
+arena: std.heap.ArenaAllocator,
 /// The farthest any point of any mover goes in one tick, m.
 step_distance_max: f32,
 
@@ -59,11 +69,12 @@ pub fn init(gpa: std.mem.Allocator, source: Source, tick_seconds: f32) std.mem.A
     errdefer gpa.free(timings);
     const states = try gpa.alloc(MoverState, source.definitions.len);
     errdefer gpa.free(states);
-    const carry_multipliers = try gpa.alloc(f32, source.definitions.len);
-    errdefer gpa.free(carry_multipliers);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    errdefer arena.deinit();
+    const traits = try arena.allocator().alloc(Traits, source.definitions.len);
     var step_distance_max: f32 = 0;
-    for (source.definitions, timings, states, carry_multipliers, 0..) |definition, *timing, *state, *carry, i| {
-        carry.* = try carryMultiplier(gpa, source.strings, definition);
+    for (source.definitions, timings, states, traits, 0..) |definition, *timing, *state, *trait, i| {
+        trait.* = try readTraits(arena.allocator(), source.strings, definition);
         timing.* = .{
             .travel = @max(MovementParams.ticks(definition.travel_seconds, tick_seconds), 1),
             .wait = MovementParams.ticks(@max(definition.wait_seconds, 0), tick_seconds),
@@ -80,7 +91,8 @@ pub fn init(gpa: std.mem.Allocator, source: Source, tick_seconds: f32) std.mem.A
         .strings = source.strings,
         .timings = timings,
         .states = states,
-        .carry_multipliers = carry_multipliers,
+        .traits = traits,
+        .arena = arena,
         .step_distance_max = step_distance_max,
     };
 }
@@ -88,23 +100,23 @@ pub fn init(gpa: std.mem.Allocator, source: Source, tick_seconds: f32) std.mem.A
 pub fn deinit(movers: *Movers) void {
     movers.gpa.free(movers.timings);
     movers.gpa.free(movers.states);
-    movers.gpa.free(movers.carry_multipliers);
+    movers.arena.deinit();
 }
 
-/// A mover's `carry_multiplier` property, as `doc/MAPS.md` describes it.
-fn carryMultiplier(gpa: std.mem.Allocator, strings: []const u8, definition: format.Mover) std.mem.Allocator.Error!f32 {
-    const Properties = struct { carry_multiplier: f32 = 1 };
+/// The `Traits` in `definition`'s custom properties; its text is `arena`'s.
+fn readTraits(arena: std.mem.Allocator, strings: []const u8, definition: format.Mover) std.mem.Allocator.Error!Traits {
     const text = strings[definition.properties.offset..][0..definition.properties.len];
-    if (text.len == 0) return 1;
-    const parsed = std.json.parseFromSlice(Properties, gpa, text, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+    if (text.len == 0) return .{};
+    var traits = std.json.parseFromSliceLeaky(Traits, arena, text, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {
-            core.log.warn(.sim, "a mover's carry_multiplier must be a number", .{});
-            return 1;
+            const name = strings[definition.name.offset..][0..definition.name.len];
+            core.log.warn(.sim, "the mover {s} has a carry_multiplier that is no number or a use_text that is no text", .{name});
+            return .{};
         },
     };
-    defer parsed.deinit();
-    return std.math.clamp(parsed.value.carry_multiplier, 0, 1);
+    traits.carry_multiplier = std.math.clamp(traits.carry_multiplier, 0, 1);
+    return traits;
 }
 
 /// A bound on how far a point of `definition`'s mover goes in one tick, m.
@@ -171,7 +183,7 @@ pub fn displacement(movers: *const Movers, index: usize, tick: u32, point: Vec3)
 /// scaled by `multiplier`.
 pub fn carried(movers: *const Movers, index: usize, tick: u32, point: Vec3, multiplier: f32) Vec3 {
     const travel = movers.displacement(index, tick, point);
-    const share = movers.carry_multipliers[index] * multiplier;
+    const share = movers.traits[index].carry_multiplier * multiplier;
     return .{ .x = travel.x * share, .y = travel.y, .z = travel.z * share };
 }
 
@@ -214,12 +226,27 @@ pub fn find(movers: *const Movers, name: []const u8) ?usize {
     return null;
 }
 
-/// Sets mover `index` going from `tick`. A mover already moving, a platform,
-/// a breakable, and a broken mover ignore it. Returns whether it started.
-pub fn activate(movers: *Movers, index: usize, tick: u32) bool {
-    const state = &movers.states[index];
+/// Whether `activate` would start mover `index`: a mover already moving, a
+/// platform, a breakable, and a broken mover do not.
+pub fn canActivate(movers: *const Movers, index: usize) bool {
+    const state = movers.states[index];
     const kind = movers.definitions[index].kind;
-    if (state.running or state.broken or kind == .platform or kind == .breakable) return false;
+    return !state.running and !state.broken and kind != .platform and kind != .breakable;
+}
+
+/// What using mover `index` does, for the HUD; valid as long as `movers`.
+pub fn useText(movers: *const Movers, index: usize) []const u8 {
+    return movers.traits[index].use_text orelse switch (movers.definitions[index].kind) {
+        .door => "Open",
+        .elevator, .platform, .breakable => "Use",
+    };
+}
+
+/// Sets mover `index` going from `tick`, if it can (`canActivate`). Returns
+/// whether it started.
+pub fn activate(movers: *Movers, index: usize, tick: u32) bool {
+    if (!movers.canActivate(index)) return false;
+    const state = &movers.states[index];
     state.running = true;
     state.anchor_tick = tick;
     return true;
@@ -397,7 +424,9 @@ test "a broken mover ignores use and leaves the world when placed" {
     try testing.expectEqual(null, data.castRay(.{ .x = 0, .y = 1, .z = 0 }, down));
 }
 
-test "a mover's carry_multiplier is read from the map, and wrong ones left out" {
+test "a mover's traits are read from the map, and wrong ones left out" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
     const cases = [_]struct { []const u8, f32 }{
         .{ "", 1 },                               .{ "{\"health\":5}", 1 },
         .{ "{\"carry_multiplier\":0.25}", 0.25 }, .{ "{\"class\":\"door\",\"carry_multiplier\":0}", 0 },
@@ -408,6 +437,6 @@ test "a mover's carry_multiplier is read from the map, and wrong ones left out" 
         const definition: format.Mover = .{ .kind = .platform, .properties = .{ .offset = 2, .len = @intCast(text.len) } };
         var strings: [64]u8 = undefined;
         @memcpy(strings[2..][0..text.len], text);
-        try testing.expectEqual(expected, try carryMultiplier(testing.allocator, &strings, definition));
+        try testing.expectEqual(expected, (try readTraits(arena.allocator(), &strings, definition)).carry_multiplier);
     }
 }
