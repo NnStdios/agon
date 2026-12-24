@@ -1104,7 +1104,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
 
 The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs first, then the rest in any order.
 
-- [ ] **12.16 Playground: fixes from the first look**
+- [x] **12.16 Playground: fixes from the first look**
   - Files: `assets/dev/playground.py`, `assets/dev/playground_models.py`, `modules/playground/`, `src/client/WorldPanels.zig`.
   - Do: materials booth: the top row (velvet, purple) is cut off by the beam or ceiling; make it fit.
   - Do: features show themselves on this map without a click: bloom in the bright light booth, ground fog, effect lights. They stay off by default in the engine and game. Find a way for a map to start a cvar at another value for the session, without saving it to the player's settings, with the player's own change winning and Reset going back to the map's value; only for the cvars panels may set.
@@ -1115,12 +1115,13 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Do: leaf: too shiny, lets far too little light through, and plain green. Give it veins and colour from a texture, higher roughness, and strong transmission, with the lamp behind it. Check it against Cycles: if the thin-walled subsurface is too dark there too, that is a shader bug for 12.6a.
   - Do: crates to shoot come back some seconds after breaking.
   - Done when: each is checked by screenshot, and starting with fresh settings shows bloom, fog, and effect lights in their booths.
+  - Done: the bake is at 0.08 m: 80 s, 12 MB of lightmaps; 0.05 m took 197 s, 26 MB, and 4.4 GB of memory. The coloured blotches were noise: the gather rays are now spread evenly, a fifth of the noise for the same time. The dark bar was the bulb shadowing the ceiling from under it. The leaf lets through exactly what Cycles does. A map's own settings are a `map_settings` entity, and `restore_seconds` brings a crate back (`doc/MAPS.md`). The models need Blender 5.4 (`~/Packages/blender-5.4*`). Needs the next Ousia pin; until then build with `--fork=../ousia`.
 
 - [ ] **12.17 Glass flickers where it touches the ground**
   - Files: Ousia's `src/renderer/vulkan/`, `shaders/`.
-  - Do: in the glass booth, glass standing on something shows bad, flickering artifacts at the contact, gone with `render_glass_refraction false`. Find the cause first: the refracted ray reading the copy in front of or beside the contact, z-fighting of the glass's bottom face with the stand or floor (raise one by a millimetre to tell), or the layer peel.
-  - Do: blurred glass looks pixelated. Find out if it is the copy's mips or only the wall's low textures behind it.
-  - Do: `render_glass_detail` shows no difference in the booth. That is its aim, as it only drops what cannot be seen far away; say so on the panel, or show it with a distance multiplier low enough to see.
+  - Done: the tearing where glass stands on something. Its back faces lost to the floor at equal depth, so the ray had no far side; now a floor that hides them ends the ray.
+  - Done: speckle on thin edges and rims: each pixel takes in its whole share of what its rays spread over. Blurred glass looked pixelated because the small levels of the copy were read bilinearly; they are read through a cubic now. Neither costs more than the measurements vary by (2 to 3.5 ms for all glass up close, 1080p). The panel says what glass detail does.
+  - Do: the human walks round every piece and says if anything still crawls; the ball's rim keeps a little.
   - Done when: no flicker walking round every piece, in still pictures and moving ones; frame cost reported.
 
 - [ ] **12.18 Lights shine through walls** `PLAN FIRST`
