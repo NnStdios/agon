@@ -334,7 +334,7 @@ fn blockMovers(world: *World, mover: PlayerMover) void {
         const player = slot orelse continue;
         const state = world.ecs.get(player.entity, .player_state).?.*; // `addPlayer` always adds it
         const box = crouch.box(&world.movement, state.crouch_amount);
-        const body = riding.ride(mover.collision, movers, box, state, world.tick_count).crushed_by orelse continue;
+        const body = riding.ride(mover.collision, movers, box, state, world.tick_count, world.movement.mover_carry_multiplier).crushed_by orelse continue;
         movers.block(body.index(), world.tick_count);
         mover.placeFor(world.tick_count);
         world.recordExtra(.{ .mover_blocked = .{ .mover = body.index(), .player = @intCast(id) } });

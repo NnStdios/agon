@@ -110,6 +110,10 @@ crouch_soft_landing_window_seconds: f32 = 0.008,
 /// onto other ground, and loses on landing on it. 1 keeps a jump off a moving
 /// platform going with it; 0 stops dead in the air, as CS does sideways.
 mover_velocity_kept_multiplier: f32 = 1,
+/// Share of a mover's sideways motion given to who stands on it, times the
+/// mover's own `carry_multiplier`. Below 1 it slides along under them. Up and
+/// down it always carries fully.
+mover_carry_multiplier: f32 = 1,
 /// Farthest a player reaches to use a door or elevator, m.
 mover_use_distance_max: f32 = 1.6,
 /// Width and depth of the collision box, m. The player is an axis-aligned
@@ -158,6 +162,7 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .move_speed_max = .{ .description = "Cap on the speed the movement keys ask for, after every multiplier (m/s)", .max = 50, .step = 0.1 },
     .velocity_max = .{ .description = "Hard cap on each velocity component (m/s)", .max = 500, .step = 1 },
     .mover_velocity_kept_multiplier = .{ .description = "Share of a mover's velocity kept on leaving it", .max = 1, .step = 0.05 },
+    .mover_carry_multiplier = .{ .description = "Share of a mover's sideways motion given to who stands on it", .max = 1, .step = 0.05 },
     .mover_use_distance_max = .{ .description = "Farthest a player reaches to use a door or elevator (m)", .max = 20, .step = 0.1 },
     .walk_speed_multiplier = .{ .description = "Multiplies ground speed while walking", .max = 1, .step = 0.01 },
     .crouch_speed_multiplier = .{ .description = "Multiplies ground speed while crouched", .max = 1, .step = 0.001 },

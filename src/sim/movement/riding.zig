@@ -35,14 +35,18 @@ pub const Ride = struct {
 /// Where movers take `box` at `state`'s feet over `tick`, with the movers
 /// placed for the end of it: the one underfoot carries the box along, and
 /// any other coming at it pushes it. Walls stop both, which crushes it.
+/// `carry_multiplier` is `MovementParams.mover_carry_multiplier`.
 /// The same answer on server and client, so it is predicted exactly.
-pub fn ride(collision: *const CollisionWorld, movers: *const Movers, box: CollisionWorld.Box, state: PlayerState, tick: u32) Ride {
+pub fn ride(collision: *const CollisionWorld, movers: *const Movers, box: CollisionWorld.Box, state: PlayerState, tick: u32, carry_multiplier: f32) Ride {
     var position = state.position;
     var crushed_by: ?BodyId = null;
     if (moverIndex(movers, state.ground_mover)) |index| {
         const id: BodyId = @fromBackingInt(@intCast(index));
-        const carried = movers.displacement(index, tick, position);
-        position = collision.moveBoxIgnoring(box, position, carried, .zero, 0, id).position;
+        const carried = movers.carried(index, tick, position, carry_multiplier);
+        position = collision.moveBoxIgnoring(box, state.position, carried, .zero, 0, id).position;
+        // A wall of the mover's own, sliding along faster than its rider, takes them with it.
+        if (collision.overlapsBody(id, box, position))
+            position = collision.moveBoxIgnoring(box, state.position, movers.displacement(index, tick, state.position), .zero, 0, id).position;
         if (collision.overlapsBody(id, box, position)) crushed_by = id;
     }
     var nearby: [pushers_max]BodyId = undefined;
@@ -76,9 +80,9 @@ fn fastestCorner(movers: *const Movers, index: usize, tick: u32, box: CollisionW
     return fastest;
 }
 
-/// The velocity of the mover in `slot` (as `ground_mover`) at `point` over
-/// `tick`, m/s; zero for none.
-pub fn velocityOf(movers: *const Movers, slot: u16, point: Vec3, tick: u32, tick_seconds: f32) Vec3 {
+/// The velocity the mover in `slot` (as `ground_mover`) gives who stands on it
+/// at `point` over `tick`, m/s; zero for none. `carry_multiplier` as for `ride`.
+pub fn carriedVelocity(movers: *const Movers, slot: u16, point: Vec3, tick: u32, tick_seconds: f32, carry_multiplier: f32) Vec3 {
     const index = moverIndex(movers, slot) orelse return .zero;
-    return movers.displacement(index, tick, point).scale(1 / tick_seconds);
+    return movers.carried(index, tick, point, carry_multiplier).scale(1 / tick_seconds);
 }

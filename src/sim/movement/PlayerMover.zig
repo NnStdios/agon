@@ -65,7 +65,7 @@ fn advance(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerStat
 
     var next = state;
     if (mover.movers) |movers| {
-        next.position = riding.ride(mover.collision, movers, crouch.box(params, state.crouch_amount), state, cmd.tick).position;
+        next.position = riding.ride(mover.collision, movers, crouch.box(params, state.crouch_amount), state, cmd.tick, params.mover_carry_multiplier).position;
     }
     crouch.update(&next, cmd.buttons.crouch or cmd.presses.crouch > 0, mover.collision, params, seconds);
     if (state.on_ground and !next.on_ground) skipLanding(&next);
@@ -146,8 +146,9 @@ pub fn placeFor(mover: PlayerMover, tick: u32) void {
 /// did.
 fn keepMoverVelocity(mover: PlayerMover, movers: *const Movers, state: PlayerState, next: PlayerState, tick: u32) Vec3 {
     if (state.ground_mover == next.ground_mover) return next.velocity;
-    const left = riding.velocityOf(movers, state.ground_mover, state.position, tick, mover.tick_seconds);
-    const reached = riding.velocityOf(movers, next.ground_mover, next.position, tick, mover.tick_seconds);
+    const carry = mover.params.mover_carry_multiplier;
+    const left = riding.carriedVelocity(movers, state.ground_mover, state.position, tick, mover.tick_seconds, carry);
+    const reached = riding.carriedVelocity(movers, next.ground_mover, next.position, tick, mover.tick_seconds, carry);
     var velocity = next.velocity.add(left.sub(reached).scale(mover.params.mover_velocity_kept_multiplier));
     if (next.on_ground) velocity.y = 0;
     return clampComponents(velocity, mover.params.velocity_max);

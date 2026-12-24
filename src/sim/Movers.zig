@@ -47,6 +47,9 @@ strings: []const u8,
 timings: []Timing,
 /// Indexed like `definitions`.
 states: []MoverState,
+/// Per mover, the share of its sideways motion it gives who stands on it, 0 to
+/// 1: at 0.5 it slides along under them at half its speed.
+carry_multipliers: []f32,
 /// The farthest any point of any mover goes in one tick, m.
 step_distance_max: f32,
 
@@ -55,8 +58,12 @@ pub fn init(gpa: std.mem.Allocator, source: Source, tick_seconds: f32) std.mem.A
     const timings = try gpa.alloc(Timing, source.definitions.len);
     errdefer gpa.free(timings);
     const states = try gpa.alloc(MoverState, source.definitions.len);
+    errdefer gpa.free(states);
+    const carry_multipliers = try gpa.alloc(f32, source.definitions.len);
+    errdefer gpa.free(carry_multipliers);
     var step_distance_max: f32 = 0;
-    for (source.definitions, timings, states, 0..) |definition, *timing, *state, i| {
+    for (source.definitions, timings, states, carry_multipliers, 0..) |definition, *timing, *state, *carry, i| {
+        carry.* = try carryMultiplier(gpa, source.strings, definition);
         timing.* = .{
             .travel = @max(MovementParams.ticks(definition.travel_seconds, tick_seconds), 1),
             .wait = MovementParams.ticks(@max(definition.wait_seconds, 0), tick_seconds),
@@ -73,6 +80,7 @@ pub fn init(gpa: std.mem.Allocator, source: Source, tick_seconds: f32) std.mem.A
         .strings = source.strings,
         .timings = timings,
         .states = states,
+        .carry_multipliers = carry_multipliers,
         .step_distance_max = step_distance_max,
     };
 }
@@ -80,6 +88,23 @@ pub fn init(gpa: std.mem.Allocator, source: Source, tick_seconds: f32) std.mem.A
 pub fn deinit(movers: *Movers) void {
     movers.gpa.free(movers.timings);
     movers.gpa.free(movers.states);
+    movers.gpa.free(movers.carry_multipliers);
+}
+
+/// A mover's `carry_multiplier` property, as `doc/MAPS.md` describes it.
+fn carryMultiplier(gpa: std.mem.Allocator, strings: []const u8, definition: format.Mover) std.mem.Allocator.Error!f32 {
+    const Properties = struct { carry_multiplier: f32 = 1 };
+    const text = strings[definition.properties.offset..][0..definition.properties.len];
+    if (text.len == 0) return 1;
+    const parsed = std.json.parseFromSlice(Properties, gpa, text, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            core.log.warn(.sim, "a mover's carry_multiplier must be a number", .{});
+            return 1;
+        },
+    };
+    defer parsed.deinit();
+    return std.math.clamp(parsed.value.carry_multiplier, 0, 1);
 }
 
 /// A bound on how far a point of `definition`'s mover goes in one tick, m.
@@ -139,6 +164,15 @@ pub fn displacement(movers: *const Movers, index: usize, tick: u32, point: Vec3)
     const before = movers.pose(index, tick);
     const after = movers.pose(index, tick +% 1);
     return after.apply(before.unapply(point)).sub(point);
+}
+
+/// How far mover `index` takes who stands on it at `point` over tick `tick`,
+/// m: all of its way up or down, and of its way sideways its share, further
+/// scaled by `multiplier`.
+pub fn carried(movers: *const Movers, index: usize, tick: u32, point: Vec3, multiplier: f32) Vec3 {
+    const travel = movers.displacement(index, tick, point);
+    const share = movers.carry_multipliers[index] * multiplier;
+    return .{ .x = travel.x * share, .y = travel.y, .z = travel.z * share };
 }
 
 /// Puts every mover's body where it is after `tick` ticks, or out of the
@@ -361,4 +395,19 @@ test "a broken mover ignores use and leaves the world when placed" {
     try testing.expect(!movers.activate(0, 0));
     movers.place(0);
     try testing.expectEqual(null, data.castRay(.{ .x = 0, .y = 1, .z = 0 }, down));
+}
+
+test "a mover's carry_multiplier is read from the map, and wrong ones left out" {
+    const cases = [_]struct { []const u8, f32 }{
+        .{ "", 1 },                               .{ "{\"health\":5}", 1 },
+        .{ "{\"carry_multiplier\":0.25}", 0.25 }, .{ "{\"class\":\"door\",\"carry_multiplier\":0}", 0 },
+        .{ "{\"carry_multiplier\":7}", 1 },       .{ "{\"carry_multiplier\":\"half\"}", 1 },
+    };
+    for (cases) |case| {
+        const text, const expected = case;
+        const definition: format.Mover = .{ .kind = .platform, .properties = .{ .offset = 2, .len = @intCast(text.len) } };
+        var strings: [64]u8 = undefined;
+        @memcpy(strings[2..][0..text.len], text);
+        try testing.expectEqual(expected, try carryMultiplier(testing.allocator, &strings, definition));
+    }
 }

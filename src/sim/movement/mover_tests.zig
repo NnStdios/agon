@@ -317,3 +317,40 @@ test "a player stepped by hand matches the world, as prediction must" {
         try testing.expectEqual(scene.state().*, predicted);
     }
 }
+
+test "a mover carries who stands, walks, and jumps on it by its share" {
+    const speed = 4;
+    const half = v(6, 0.2, 6);
+    const start = v(-30, 0.3, -2);
+    const definition: format.Mover = .{
+        .kind = .platform,
+        .start = .{ .position = start },
+        .end = .{ .position = start.add(v(speed * 2, 0, 0)) },
+        .travel_seconds = 2,
+        .wait_seconds = 0.5,
+    };
+    const riding: PlayerState = .{ .position = v(start.x, start.y + half.y + 0.002, start.z), .on_ground = true, .ground_mover = 1 };
+    // The mover's own share, and the one for all.
+    for ([_][2]f32{ .{ 1, 1 }, .{ 0.5, 1 }, .{ 1, 0.25 }, .{ 0.5, 0.5 }, .{ 0, 1 } }) |shares| {
+        const share = shares[0] * shares[1];
+        var scene: Scene = undefined;
+        try scene.init(definition, half, riding, .{ .mover_carry_multiplier = shares[1] });
+        defer scene.deinit();
+        scene.world.movers.?.carry_multipliers[0] = shares[0];
+
+        scene.run(.{}, tick_rate / 2);
+        try testing.expectApproxEqAbs(start.x + share * speed * 0.5, scene.state().position.x, 0.01);
+        try testing.expectApproxEqAbs(0, scene.state().velocity.length(), 1e-3);
+        const before_walk = scene.state().*;
+        scene.run(.{ .forward = 127 }, tick_rate / 4);
+        try testing.expectApproxEqAbs(before_walk.position.x + share * speed * 0.25, scene.state().position.x, 0.01);
+        try testing.expect(scene.state().position.z > before_walk.position.z + 0.5);
+        try testing.expectEqual(1, scene.state().ground_mover);
+
+        scene.run(.{}, tick_rate / 4);
+        scene.run(.{ .buttons = .{ .jump = true }, .presses = .{ .jump = 1 } }, 1);
+        scene.run(.{}, 2);
+        try testing.expect(!scene.state().on_ground);
+        try testing.expectApproxEqAbs(share * speed, scene.state().velocity.x, 0.05);
+    }
+}

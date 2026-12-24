@@ -47,6 +47,7 @@ with them, never its own.
 | `sv_ground_speed` | 6.4 | Ground speed before walk, crouch, or weapon multipliers, m/s |
 | `sv_move_speed_max` | 8 | Cap on the speed the movement keys ask for, after every multiplier, m/s |
 | `sv_velocity_max` | 50 | Cap on each velocity component, m/s |
+| `sv_mover_carry_multiplier` | 1 | Share of a mover's sideways motion given to who stands on it, times the mover's own `carry_multiplier` (`doc/MAPS.md`); below 1 it slides along under them. Up and down it always carries fully |
 | `sv_mover_velocity_kept_multiplier` | 1 | Share of a mover's velocity kept on leaving it, and lost on landing on it; 0 stops dead in the air, as CS does sideways |
 | `sv_mover_use_distance_max` | 1.6 | Farthest a player reaches to use a door or elevator, m |
 | `sv_walk_speed_multiplier` | 0.5 | Multiplies ground speed while walking |
