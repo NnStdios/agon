@@ -1142,16 +1142,18 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Done when: it shows at the door and on the lift of the playground, and follows a rebind.
   - Done: the `use_hint` module, on `view_usable` and `input_key` of the host API; a mover's `use_text` names its own. `default.cfg` and the playground load it; a config of your own that sets `sv_modules` needs `use_hint` added on other maps.
 
-- [ ] **12.21 A debug light worth using**
+- [x] **12.21 A debug light worth using**
   - Files: `src/client/`, `doc/CVARS.md`, `assets/dev/playground.py`.
   - Do: `render_debug_light` is one very bright ball of light. Add its kind (point or spot, a torch that follows the view), strength, radius, cone, and colour as cvars, with sliders in the settings and on the panels that offer it.
   - Done when: a narrow, dim spot can be aimed at the skin, relief, and material booths.
+  - Done: `src/client/debug_light.zig`: `render_debug_light_shape`, `_strength`, `_reach`, `_cone_degrees`, and `_color_red`, `_green`, `_blue`. The torch is held beside the view, so bumps show, and points at what is under the crosshair. Four booths have its rows and buttons.
 
-- [ ] **12.22 Krystallos colours for the UI**
+- [x] **12.22 Krystallos colours for the UI**
   - Files: Ousia's `src/ui/Theme.zig`, `src/client/`.
   - Do: replace the grey and orange with the human's own theme, Krystallos. Its palettes and look are in `~/.config/kosm/kosmoi/krystallos.lua` on their machine: dark black #041c26, white #a3c5cc, red #993d48, orange #995b2e, yellow #7a993d, green #3d9960, cyan #2e9990, blue #2e8799, purple #4d7399, magenta #845c99; 2 px borders, 10 px rounding, half see-through backgrounds. Read how it assigns roles (accent, secondary) there. Copy the values, do not read the file at run time. The theme's colours are linear and hex is sRGB: convert.
   - Do: menu, console, HUD, and world panels all follow it; panels stay opaque so they can be read.
   - Done when: screenshots of each, and text contrast is at least 4.5 to 1.
+  - Done: `src/ui/palette.zig` and `Theme.zig` in Ousia, with a test that all text has 4.5 to 1. Panels are 94% opaque rather than half: at half, text on them cannot be read over a bright wall without the blur the desktop has. HUD text got a dark backing for the same reason. Needs the next Ousia pin.
 
 - [ ] **12.23 Larger booths**
   - Files: `assets/dev/playground.py`, `modules/playground/scripts/booths.lua`.
