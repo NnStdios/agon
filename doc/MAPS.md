@@ -11,6 +11,7 @@ Ousia's `doc/MAPS.md` is the guide: Blender, export settings, geometry, material
 | `panel` | A sign with controls, standing in the world; see below |
 | `model` | A model drawn there, solid to nothing; see below |
 | `map_modules` | Its String property `modules` names the modules the map comes with, separated by spaces: a server playing the map loads them on top of its `sv_modules`, and does not start without them. One per map. |
+| `map_settings` | Its String property `defaults` changes how the map is drawn: `render_bloom true; render_ground_fog true`. Only `render_` cvars. They become the defaults while the map is played: a player's own choice stays, and nothing is saved. |
 
 ### Ground fog
 
@@ -62,7 +63,7 @@ Snow is not part of a map: the `snow` module makes it, on whatever map is played
 
 ## Movers
 
-A mover keeps every custom property it has, for scripts to read with `mover_property`, so a module can add its own and the importer does not warn about unknown ones. `modules/health` reads `health`, the damage that breaks a `breakable`, 100 if it has none, and `blocked_damage`, what a mover does to a player who stops it, rounded down and at most once a second, 10 if it has none. Scripts break a `breakable` with `mover_break` and find a mover by its object's name with `mover_find`.
+A mover keeps every custom property it has, for scripts to read with `mover_property`, so a module can add its own and the importer does not warn about unknown ones. `modules/health` reads `health`, the damage that breaks a `breakable`, 100 if it has none; `restore_seconds`, after which a broken one comes back whole, never if it has none; and `blocked_damage`, what a mover does to a player who stops it, rounded down and at most once a second, 10 if it has none. Scripts break a `breakable` with `mover_break`, bring it back with `mover_restore`, and find a mover by its object's name with `mover_find`.
 
 ## The playground
 

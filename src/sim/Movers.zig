@@ -191,7 +191,8 @@ pub fn activate(movers: *Movers, index: usize, tick: u32) bool {
     return true;
 }
 
-/// Takes mover `index` out of the world for good, as a breakable broken.
+/// Takes mover `index` out of the world, as a breakable broken, until
+/// `World.restoreMover`.
 pub fn breakMover(movers: *Movers, index: usize) void {
     movers.states[index].broken = true;
     movers.states[index].running = false;

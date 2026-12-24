@@ -4,6 +4,7 @@ local respawn_seconds = 3
 local default_mover_health = 100
 local default_blocked_damage = 10
 local blocked_interval_seconds = 1
+local restore_retry_seconds = 1
 local mover_damage = {}
 local blocked_recently = {}
 
@@ -38,9 +39,20 @@ agon.event_subscribe("mover_blocked", function(mover, player)
     hurt(player, agon.mover_property(mover, "blocked_damage") or default_blocked_damage, -1)
 end)
 
+-- Waits for whoever stands in the way.
+local function restore(mover)
+    if agon.mover_restore(mover) then
+        mover_damage[mover] = nil
+    else
+        agon.timer_start(restore_retry_seconds, function() restore(mover) end)
+    end
+end
+
 agon.event_subscribe("mover_shot", function(mover, _, damage)
     mover_damage[mover] = (mover_damage[mover] or 0) + damage
     if mover_damage[mover] >= (agon.mover_property(mover, "health") or default_mover_health) then
         agon.mover_break(mover)
+        local seconds = agon.mover_property(mover, "restore_seconds")
+        if seconds then agon.timer_start(seconds, function() restore(mover) end) end
     end
 end)

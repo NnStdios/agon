@@ -45,6 +45,7 @@ const SkyImages = @import("SkyImages.zig");
 const MapMovers = @import("MapMovers.zig");
 const MapModels = @import("MapModels.zig");
 const WorldPanels = @import("WorldPanels.zig");
+const map_settings = @import("map_settings.zig");
 
 const App = app_layer.App;
 const Bindings = app_layer.Bindings;
@@ -157,6 +158,7 @@ pub fn main(init: std.process.Init) u8 {
     defer gfx.destroyMesh(player_mesh);
     var map_models = MapModels.init(gpa, io, vfs, gfx, map.data) catch return outOfMemory();
     defer map_models.deinit(gfx);
+    map_settings.apply(gpa, map.data, cvars) catch return outOfMemory();
     var world_panels: WorldPanels = undefined;
     world_panels.init(&app, map.data) catch return outOfMemory();
     defer world_panels.deinit();
@@ -634,6 +636,7 @@ test {
     _ = MapFog;
     _ = MapModels;
     _ = WorldPanels;
+    _ = map_settings;
     _ = @import("panel_presets.zig");
     _ = SkyImages;
     _ = @import("LightProbes.zig");

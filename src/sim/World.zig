@@ -8,6 +8,7 @@ const components = @import("components.zig");
 const Event = @import("events.zig").Event;
 const EventRecord = @import("events.zig").Record;
 const CollisionWorld = @import("physics").CollisionWorld;
+const BodyId = CollisionWorld.BodyId;
 const MovementParams = @import("MovementParams.zig");
 const Sky = @import("Sky.zig").Sky;
 const Map = @import("Map.zig");
@@ -242,6 +243,27 @@ fn spawnTaken(world: *World, spawn: Map.Spawn) bool {
         if (@abs(offset.x) < standing.x and @abs(offset.y) < standing.y and @abs(offset.z) < standing.z) return true;
     }
     return false;
+}
+
+/// Brings the broken mover `index` back whole, at rest where it broke. Returns
+/// false, leaving it broken, while a living player is in its place.
+pub fn restoreMover(world: *World, index: usize) bool {
+    const movers = &world.movers.?; // `index` is of one
+    if (!movers.states[index].broken) return true;
+    const id: BodyId = @fromBackingInt(@intCast(index));
+    movers.collision.setBodyPose(id, movers.pose(index, world.tick_count));
+    movers.collision.setBodyEnabled(id, true);
+    for (world.players, 0..) |slot, i| {
+        if (slot == null) continue;
+        const state = world.playerState(@intCast(i)).?; // the slot is taken
+        if (state.dead) continue;
+        if (movers.collision.overlapsBody(id, crouch.box(&world.movement, state.crouch_amount), state.position)) {
+            movers.collision.setBodyEnabled(id, false);
+            return false;
+        }
+    }
+    movers.states[index].broken = false;
+    return true;
 }
 
 /// Advances one fixed step. `inputs[id]` is player `id`'s command for this
@@ -485,4 +507,26 @@ test "when every spawn is taken the next one is used anyway" {
     const fourth = try world.addPlayer();
     try testing.expectEqual(0, world.playerState(third).?.position.x);
     try testing.expectEqual(5, world.playerState(fourth).?.position.x);
+}
+
+test "a broken mover comes back once no player stands in its place" {
+    var data: CollisionWorld = .init(testing.allocator);
+    defer data.deinit();
+    const corners = [_]core.math.Vec3{ .{ .x = -1, .y = 0.5, .z = -1 }, .{ .x = 1, .y = 0.5, .z = -1 }, .{ .x = 0, .y = 0.5, .z = 1 } };
+    const triangles = [_][3]u32{.{ 0, 2, 1 }};
+    _ = try data.addBody(&corners, &triangles, .{});
+    const definitions = [_]core.map_format.Mover{.{ .kind = .breakable }};
+    var world: World = try .init(testing.allocator, .{ .movers = .{ .collision = &data, .definitions = &definitions } });
+    defer world.deinit();
+    const id = try world.addPlayer();
+    world.playerState(id).?.position = .zero;
+
+    world.movers.?.breakMover(0);
+    world.movers.?.place(0);
+    try testing.expect(!world.restoreMover(0));
+    try testing.expect(world.movers.?.states[0].broken);
+    world.playerState(id).?.position = .{ .x = 5, .y = 0, .z = 0 };
+    try testing.expect(world.restoreMover(0));
+    try testing.expect(!world.movers.?.states[0].broken);
+    try testing.expect(data.castRay(.{ .x = 0, .y = 1, .z = 0 }, .{ .x = 0, .y = -1, .z = 0 }) != null);
 }

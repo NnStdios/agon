@@ -353,11 +353,19 @@ pub const functions = [_]Function{
     },
     .{
         .name = "mover_break",
-        .doc = "Takes a mover out of the world for good.",
+        .doc = "Takes a mover out of the world until `mover_restore`.",
         .sides = .server,
         .params = &.{.{ .name = "mover", .type = .integer }},
         .result = null,
         .impl = moverBreak,
+    },
+    .{
+        .name = "mover_restore",
+        .doc = "Brings a broken mover back; returns false, leaving it broken, while a player is in its place.",
+        .sides = .server,
+        .params = &.{.{ .name = "mover", .type = .integer }},
+        .result = .boolean,
+        .impl = moverRestore,
     },
     .{
         .name = "entity_create",
@@ -806,6 +814,12 @@ fn moverBreak(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     const mover = try moverArgument(host, args[0]);
     mover.movers.breakMover(mover.index);
     return null;
+}
+
+fn moverRestore(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const mover = try moverArgument(host, args[0]);
+    return .{ .boolean = host.world().restoreMover(mover.index) };
 }
 
 fn entityPosition(host: *Host, caller: Caller, args: []const Value) Error!?Value {

@@ -36,7 +36,8 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `player_weapon` | server | `player: integer` | `string` or nil | The name of the weapon the player has in hand; nil with empty hands. |
 | `player_eye_position` | server | `player: integer` | `vec3` | Where the player's eye is, in metres, crouching included. |
 | `player_view_direction` | server | `player: integer` | `vec3` | The unit direction the player looked along in their latest command, without the weapon's kick. |
-| `mover_break` | server | `mover: integer` | - | Takes a mover out of the world for good. An unknown mover is an error. |
+| `mover_break` | server | `mover: integer` | - | Takes a mover out of the world until `mover_restore`. An unknown mover is an error. |
+| `mover_restore` | server | `mover: integer` | `boolean` | Brings a broken mover back; returns false, leaving it broken, while a player is in its place. An unknown mover is an error. |
 | `entity_create` | server | - | `entity` | A new entity with no components. |
 | `entity_destroy` | server | `entity: entity` | - | Destroys an entity and its components. A stale entity is left alone; a player's entity is refused (the engine removes it when the player leaves). |
 | `entity_alive` | server | `entity: entity` | `boolean` | Whether the entity exists. |
