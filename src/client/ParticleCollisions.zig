@@ -79,8 +79,9 @@ fn sortMap(gpa: std.mem.Allocator, map: core.map_format.Map) std.mem.Allocator.E
 pub fn update(collisions: *ParticleCollisions, gfx: *renderer.Renderer, session: *const netcode.ServerSession, alpha: f32) std.mem.Allocator.Error!void {
     if (collisions.worker != null and collisions.done.load(.acquire)) collisions.takeSorted(gfx);
     collisions.shapes.clearRetainingCapacity();
-    try collisions.addMovers(session, alpha);
+    // Movers last, as a map may have more than are kept.
     try collisions.addInterpolated(session);
+    try collisions.addMovers(session, alpha);
     gfx.setParticleShapes(collisions.shapes.items);
 }
 
