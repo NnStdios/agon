@@ -324,7 +324,10 @@ pub fn main(init: std.process.Init) u8 {
         if (cvars.boolean("render_debug_light")) draw_list.addLight(debugLight(eye, camera.forward())) catch return outOfMemory();
         map_view.update(gfx);
         var world = map_view.world();
-        world.blocker = mirror_walls.forFrame(gpa, gfx, map.data, map_view.materials.materials) catch return outOfMemory();
+        world.blocker = mirror_walls.forFrame(gpa, gfx, map.data, map_view.materials.materials) catch |err| switch (err) {
+            error.OutOfMemory => return outOfMemory(),
+            else => noMirrorWalls(cvars),
+        };
         draw_list.world = world;
         if (session.sky) |sky| map_sky.show(gfx, &map_reflections, sky);
         const reflection_settings: MapReflections.Settings = .{
@@ -516,6 +519,13 @@ fn moveSoundBodies(sound: *audio.Audio, session: *const netcode.ServerSession, a
 fn outOfMemory() u8 {
     core.log.err(.client, "out of memory", .{});
     return 1;
+}
+
+/// Turns traced reflections off, as without walls they would show players behind them.
+fn noMirrorWalls(cvars: *core.CvarRegistry) ?renderer.Mesh {
+    core.log.warn(.client, "reflections of moving things are off: the walls that hide them could not be made", .{});
+    cvars.set("render_ray_traced_reflections", .{ .boolean = false }) catch unreachable; // the engine registers it
+    return null;
 }
 
 fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {

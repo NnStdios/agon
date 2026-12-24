@@ -14,7 +14,9 @@ const log = core.log;
 /// Free with `deinit`, before the renderer goes. Main thread only.
 pub const MirrorWalls = @This();
 
-/// Made the first time it is wanted; null also when that failed.
+pub const Error = renderer.Renderer.MeshError || std.mem.Allocator.Error;
+
+/// Made the first time it is wanted; null also when nothing hides anything.
 mesh: ?renderer.Mesh = null,
 was_made: bool = false,
 
@@ -24,17 +26,19 @@ pub fn deinit(walls: *MirrorWalls, gfx: *renderer.Renderer) void {
 
 /// The walls of `map`, whose materials are `materials`, for
 /// `World.blocker`: null while `gfx` traces no reflections, so that they
-/// cost nothing until then. Call with the same map every time.
-pub fn forFrame(walls: *MirrorWalls, gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: Map, materials: []const Material) std.mem.Allocator.Error!?renderer.Mesh {
+/// cost nothing until then. Call with the same map every time. When making
+/// them fails, which is logged, trace no reflections: they would show what
+/// is behind walls.
+pub fn forFrame(walls: *MirrorWalls, gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: Map, materials: []const Material) Error!?renderer.Mesh {
     if (!gfx.tracesReflections()) return null;
     if (!walls.was_made) {
-        walls.was_made = true;
         walls.mesh = try makeMesh(gpa, gfx, map, materials);
+        walls.was_made = true;
     }
     return walls.mesh;
 }
 
-fn makeMesh(gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: Map, materials: []const Material) std.mem.Allocator.Error!?renderer.Mesh {
+fn makeMesh(gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: Map, materials: []const Material) Error!?renderer.Mesh {
     const indices = try wallTriangles(gpa, map, materials);
     defer gpa.free(indices);
     if (indices.len == 0) return null;
@@ -42,8 +46,7 @@ fn makeMesh(gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: Map, materials
     defer gpa.free(vertices);
     // Rays only meet them, so nothing but where they are is read.
     for (vertices, map.collision_vertices) |*vertex, position| vertex.* = .{ .position = position, .color = renderer.Mesh.rgb(0), .normal = .zero };
-    // Logged; things then show through walls in mirrors.
-    const mesh = gfx.createMesh(.{ .vertices = vertices, .indices = indices, .name = "mirror walls" }) catch return null;
+    const mesh = try gfx.createMesh(.{ .vertices = vertices, .indices = indices, .name = "mirror walls" });
     log.info(.client, "{d} of the map's {d} collision triangles hide moving things from mirrors", .{ indices.len / 3, map.collision_triangles.len });
     return mesh;
 }
