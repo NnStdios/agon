@@ -988,12 +988,13 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Done when: a skin-like material matches Cycles' closely; ears glow against a light; frame cost reported, and nothing for scenes without it.
   - Done so far: all of it is built, with `examples/subsurface`, and measured (`doc/research/12.6a-subsurface.md`, section 12). Ears glow, and scenes without it pay nothing. Next to Cycles, skin-like balls are within about 2%; beside a hard edge of light it is up to 6% off (1% on average) where the plan aimed for 3%, so the human judges whether that is close enough.
 
-- [ ] **12.6b Ray-traced glass** `PLAN FIRST`
+- [x] **12.6b Ray-traced glass** `PLAN FIRST`
   - Files (Ousia): `src/renderer/vulkan/`, `shaders/`.
   - Needs: 12.6 and 12.12.
   - Do: on ray-tracing GPUs, a bent ray that 12.6 sends to the reflection probe (off screen, or behind something in front of the glass) traces 12.12's structure instead, so moving things show there too. A cvar; off, and without ray tracing, 12.6's probe is read.
   - Do: glass writes its front depth to a target of its own, so a bent ray whose hit on screen is covered by glass drawn earlier (in the screen copy but not in depth) counts as behind something in front, instead of showing that glass (`doc/MODELS.md` in Ousia, glass compared with Cycles).
   - Do: the ray inside the glass too, against the glass's own triangles, and what it meets behind from 12.26, so block, ball, and prism are right from every side (the human's second look, 12.17).
+  - Done: `render_ray_traced_glass`, off by default, in the settings and on the Glass panel. Rays go through the glass's own faces, then to what is behind. The screen's copy is used only where it shows that very point behind the same other glass, which rays check, so no front depth target was needed. Cost at 2560x1440 on the RTX 3060, with the piece filling the view: ball 4.8 ms, block 3.3, ring 3.1, prism 3.0, panes 2.1; whole booth 0.8, spawn 0.1.
   - Done when: a player off screen shows through a glass bent toward them; walking round the playground's glass shows no broken pieces; frame cost reported on the RTX 3060.
 
 - [x] **12.6c Glass performance** `PLAN FIRST`

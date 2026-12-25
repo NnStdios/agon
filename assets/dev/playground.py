@@ -577,9 +577,10 @@ def glass(booth):
     booth.reflected_room((-booth.half, -0.4, 0), (booth.half, 8, 3.4))
     booth.controls(
         "Glass",
-        "Walk round it: glass bends, tints, and blurs what is behind it, other glass too.\nThe prism splits light into colours.\nGlass detail saves time on glass too far off to tell. Lower its distance multiplier to see what goes.",
+        "Walk round it: glass bends, tints, and blurs what is behind it, other glass too.\nThe prism splits light into colours.\nTracing rays gets the block, ball, and prism right from every side.\nGlass detail saves time on glass too far off to tell. Lower its distance multiplier to see what goes.",
         [
             "render_glass_refraction",
+            "render_ray_traced_glass",
             "render_glass_spectrum_samples",
             "render_transparent_layers_max",
             "render_glass_detail",

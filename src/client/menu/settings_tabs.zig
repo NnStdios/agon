@@ -138,6 +138,7 @@ const video = [_]Item{
     .{ .cvar = "render_ray_traced_reflections_bounces" },
     .{ .cvar = "render_ray_traced_reflections_distance_max" },
     .{ .cvar = "render_glass_refraction" },
+    .{ .cvar = "render_ray_traced_glass" },
     .{ .cvar = "render_glass_spectrum_samples" },
     .{ .cvar = "render_glass_detail" },
     .{ .cvar = "render_glass_detail_distance_multiplier" },
