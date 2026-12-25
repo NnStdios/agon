@@ -48,12 +48,12 @@ By script at 128 Hz with default movement. Speeds are after 3 s from 6.4 m/s. Th
 | Bunnyhop | 10.7 m/s | 17.2 |
 | Ground strafe | 10.3 | 16.8 |
 | Standup ground strafe | 6.3 | 16.1 |
-| Bunnyhop ground strafe | 9.1 | 16.8 |
-| Long jump | 5.3 m | 6.0 m |
-| Count jump | 5.4 m | 6.6 m |
+| Bunnyhop ground strafe | 8.7 | 16.7 |
+| Long jump | 5.2 m | 5.9 m |
+| Count jump | 5.3 m | 6.4 m |
 
-- A running jump with no strafe and no crouch goes 4.35 m.
-- A plain jump gets onto a 1.15 m box, a crouch jump onto a 1.6 m one.
+- A running jump with no strafe and no crouch goes 4.29 m.
+- A plain jump gets onto a 1.1 m box, a crouch jump onto a 1.55 m one. Neither gets onto 1.6 m, 64 CS units, which CS's maps count on.
 - **SGS needs high air acceleration**, as every CS tutorial says: crouched, the keys ask for a third of the speed, and air acceleration scales with that.
 - **SGS is weaker at 64 Hz**: 9.8 m/s instead of 16.1. Letting go of crouch, pressing it again, and letting go again take three ticks, which is longer than `sv_landing_grace_seconds` at 64 Hz, so each landing costs friction. With `sv_crouch_early_window_seconds` on it takes two, and 64 Hz gives 16.1 too.
 - **An edgebug depends only on where the feet come down**, see below.

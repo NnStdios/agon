@@ -48,8 +48,9 @@ edge_friction_multiplier: f32 = 2,
 edge_friction_drop_min: f32 = 0.85,
 
 /// Upward take-off speed of a jump, m/s. Jump height is
-/// `jump_speed^2 / (2 * gravity)`: 1.16 m with the defaults.
-jump_speed: f32 = 6.8,
+/// `jump_speed^2 / (2 * gravity)`: 1.12 m with the defaults, and 1.57 m with the
+/// legs pulled up, which as in CS stops just short of a 1.6 m (64 unit) wall.
+jump_speed: f32 = 6.7,
 /// Jumping with horizontal speed above this many ground speeds triggers the
 /// bunnyhop cap; 0 disables it. Off by default, as in CS:S; CS 1.6 uses 1.2.
 bunnyhop_cap_multiplier: f32 = 0,
@@ -136,10 +137,11 @@ player_width: f32 = 0.8,
 player_height_standing: f32 = 1.8,
 /// Crouched collision height, m.
 player_height_crouched: f32 = 0.9,
-/// Standing eye height above the feet, m.
-eye_height_standing: f32 = 1.65,
-/// Crouched eye height above the feet, m.
-eye_height_crouched: f32 = 0.8,
+/// Standing eye height above the feet, m. The default is CS 1.6's 53 units of
+/// 0.025 m, far below the top of the box: its maps are built to be seen from there.
+eye_height_standing: f32 = 1.325,
+/// Crouched eye height above the feet, m. The default is CS 1.6's 30 units.
+eye_height_crouched: f32 = 0.75,
 
 /// Tallest ledge walked up or down without jumping, m. Build steps a few
 /// centimetres lower (0.4 m for the default): a step at exactly this height
@@ -211,8 +213,8 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .player_width = .{ .description = "Width and depth of the collision box (m)", .min = 0.1, .max = 4, .step = 0.01 },
     .player_height_standing = .{ .description = "Standing collision height (m)", .min = 0.01, .max = 4, .step = 0.01 },
     .player_height_crouched = .{ .description = "Crouched collision height (m)", .min = 0.01, .max = 4, .step = 0.01 },
-    .eye_height_standing = .{ .description = "Standing eye height above the feet (m)", .max = 4, .step = 0.01 },
-    .eye_height_crouched = .{ .description = "Crouched eye height above the feet (m)", .max = 4, .step = 0.01 },
+    .eye_height_standing = .{ .description = "Standing eye height above the feet (m)", .max = 4, .step = 0.005 },
+    .eye_height_crouched = .{ .description = "Crouched eye height above the feet (m)", .max = 4, .step = 0.005 },
     .step_height_max = .{ .description = "Tallest ledge walked up without jumping (m); build steps a few cm lower", .max = 2, .step = 0.01 },
     .slope_degrees_max = .{ .description = "Steepest walkable slope (degrees)", .max = 89.9, .step = 0.1 },
     .look_pitch_degrees_max = .{ .description = "Highest pitch up or down (degrees)", .max = 89.9, .step = 0.1 },

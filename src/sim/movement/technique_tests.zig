@@ -118,6 +118,18 @@ test "a crouch jump gets onto a box that a plain jump does not reach" {
     }
 }
 
+test "a crouch jump does not get onto a wall of 64 CS units, which CS's maps count on" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    try addBlock(&world, 64 * 0.025, 2, 6);
+    for (rates) |rate| for (0..20) |start| {
+        const run_up = 0.05 * @as(f32, @floatFromInt(start));
+        var run: Run = .init(&default_params, &world, rate, .{ .position = v(0, 0, run_up), .velocity = v(0, 0, run_speed), .on_ground = true }, .{ .kind = .crouch_jump });
+        try run.tickUntil(1);
+        try testing.expectApproxEqAbs(0, run.state.position.y, 0.01);
+    };
+}
+
 test "letting go of crouch just before landing costs nothing from any height" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();

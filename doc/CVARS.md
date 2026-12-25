@@ -59,7 +59,7 @@ with them, never its own.
 | `sv_ground_friction_speed_min` | 2 | Friction treats slower speeds as this one, so stopping is quick, m/s |
 | `sv_edge_friction_multiplier` | 2 | Friction multiplier past a ledge's edge |
 | `sv_edge_friction_drop_min` | 0.85 | Drop beyond a ledge deeper than which edge friction applies, m |
-| `sv_jump_speed` | 6.8 | Upward take-off speed, m/s (1.16 m jumps) |
+| `sv_jump_speed` | 6.7 | Upward take-off speed, m/s (1.12 m jumps, 1.57 m with crouch: just short of a 1.6 m wall, as in CS) |
 | `sv_auto_bunnyhop` | off | Holding jump jumps again on landing |
 | `sv_bunnyhop_cap_multiplier` | 0 | Take-off speed above this many ground speeds triggers the bunnyhop cap; 0 is off (CS 1.6: 1.2) |
 | `sv_bunnyhop_cap_kept_multiplier` | 0.65 | Speed kept when the cap triggers, times the cap |
@@ -84,8 +84,8 @@ with them, never its own.
 | `sv_player_width` | 0.8 | Width and depth of the collision box, m; an axis-aligned box, as in CS |
 | `sv_player_height_standing` | 1.8 | Standing collision height, m |
 | `sv_player_height_crouched` | 0.9 | Crouched collision height, m |
-| `sv_eye_height_standing` | 1.65 | Standing eye height above the feet, m |
-| `sv_eye_height_crouched` | 0.8 | Crouched eye height above the feet, m |
+| `sv_eye_height_standing` | 1.325 | Standing eye height above the feet, m; the default is CS 1.6's |
+| `sv_eye_height_crouched` | 0.75 | Crouched eye height above the feet, m; the default is CS 1.6's |
 | `sv_step_height_max` | 0.46 | Tallest ledge walked up or down without jumping, m. Build stairs a few cm lower (0.4 m): steps at exactly the limit climb unreliably |
 | `sv_slope_degrees_max` | 45.6 | Steepest walkable slope, degrees |
 | `sv_look_pitch_degrees_max` | 89 | Highest look up or down, degrees |

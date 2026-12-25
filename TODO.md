@@ -840,6 +840,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 - [ ] **10.2H Counter-Strike's jumps on its own maps**
   - Files: `src/sim/movement/`, `src/client/`.
   - Do: play known jumps of `de_dust2` with `sim.Technique` and compare with CS 1.6; measure the frame cost on the heaviest maps; try all 25.
+  - Do: check that gaps of exactly 32 units (0.8 m, as wide as the player) are walked through where CS lets you.
   - Done when: the same jumps and gaps are possible as in CS 1.6; costs are reported.
 
 - [ ] **10.3 Main menu**

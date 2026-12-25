@@ -935,8 +935,8 @@ def build_street(street):
     )
 
 
-# Heights and gaps suit MovementParams' defaults: a jump rises 1.16 m, 0.45 m
-# more crouched, and carries a runner 4.35 m, plus the 0.8 m they are wide.
+# Heights and gaps suit MovementParams' defaults: a jump rises 1.12 m, 0.45 m
+# more crouched, and carries a runner 4.29 m, plus the 0.8 m they are wide.
 GAPS = (2.5, 3.5, 4.4, 5.4)
 SLOPES = (20, 35, 45, 50)
 SLOPE_WALKABLE_MAX = 45.6
