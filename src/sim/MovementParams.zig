@@ -88,9 +88,9 @@ jump_off_edge_window_seconds: f32 = 0,
 
 /// Time from standing to fully crouched, s; the box, eyes, and (with
 /// `crouch_speed_blend`) speed follow it. 0 crouches at once.
-crouch_down_seconds: f32 = 0.4,
+crouch_down_seconds: f32 = 0.2,
 /// Time from fully crouched to standing, s. 0 stands at once.
-crouch_up_seconds: f32 = 0,
+crouch_up_seconds: f32 = 0.1,
 /// Speed blends toward `crouch_speed_multiplier` as the player crouches; off, the
 /// crouch speed applies only once fully crouched.
 crouch_speed_blend: bool = true,

@@ -37,7 +37,8 @@ pub fn speedScale(params: *const MovementParams, amount: f32) f32 {
 /// Advances `state`'s crouch by one tick of `seconds` with crouch `pressed`.
 /// The box shrinks over `crouch_down_seconds` and grows back over
 /// `crouch_up_seconds`, keeping the feet in place on the ground and the centre
-/// in the air; growing waits until there is room. Releasing crouch on the
+/// in the air. Growing waits until there is room: in the air for as far as it
+/// got, on the ground to stand up all the way, or the player goes back down. Releasing crouch on the
 /// ground before fully crouched is a crouch tap: the player pops up
 /// `crouch_tap_height`. Releasing it in the air opens the soft landing window,
 /// which `state.crouch_soft_landing_ticks_left` counts down.
@@ -50,14 +51,19 @@ pub fn update(state: *PlayerState, pressed: bool, collision: *const CollisionWor
 
     if (held) {
         if (!state.on_ground) state.crouch_soft_landing_ticks_left = 0;
-        _ = resize(state, collision, params, @min(state.crouch_amount + rate(params.crouch_down_seconds, seconds), 1));
+        resize(state, params, @min(state.crouch_amount + rate(params.crouch_down_seconds, seconds), 1));
         return;
     }
     if (state.crouch_amount == 0) return;
     const in_air = !state.on_ground;
     if (was_held and !in_air and state.crouch_amount < 1) crouchTap(state, collision, params);
-    const grew = resize(state, collision, params, @max(state.crouch_amount - rate(params.crouch_up_seconds, seconds), 0));
-    if (was_held and grew and in_air and params.crouch_soft_landing) {
+    const higher = @max(state.crouch_amount - rate(params.crouch_up_seconds, seconds), 0);
+    if (!canGrow(state, collision, params, if (in_air) higher else 0)) {
+        if (!in_air) resize(state, params, @min(state.crouch_amount + rate(params.crouch_down_seconds, seconds), 1));
+        return;
+    }
+    resize(state, params, higher);
+    if (was_held and in_air and params.crouch_soft_landing) {
         state.crouch_soft_landing_ticks_left = MovementParams.windowTicks(params.crouch_soft_landing_window_seconds, seconds);
     }
 }
@@ -71,17 +77,22 @@ fn crouchTap(state: *PlayerState, collision: *const CollisionWorld, params: *con
     state.on_ground = false;
 }
 
-/// Sets the crouch to `amount` unless the grown box would not fit; returns
-/// whether it changed.
-fn resize(state: *PlayerState, collision: *const CollisionWorld, params: *const MovementParams, amount: f32) bool {
-    const old_height = playerHeight(params, state.crouch_amount);
-    const new_height = playerHeight(params, amount);
-    const shift: f32 = if (state.on_ground) 0 else (old_height - new_height) / 2;
-    const feet = state.position.add(.{ .x = 0, .y = shift, .z = 0 });
-    if (new_height > old_height and !hasRoom(collision, box(params, amount), feet)) return false;
-    state.position = feet;
+/// Whether the box fits where the player is with the crouch at `amount`.
+fn canGrow(state: *const PlayerState, collision: *const CollisionWorld, params: *const MovementParams, amount: f32) bool {
+    return hasRoom(collision, box(params, amount), feetAt(state, params, amount));
+}
+
+/// Sets the crouch to `amount`.
+fn resize(state: *PlayerState, params: *const MovementParams, amount: f32) void {
+    state.position = feetAt(state, params, amount);
     state.crouch_amount = amount;
-    return true;
+}
+
+/// Where the feet go when the crouch changes to `amount`.
+fn feetAt(state: *const PlayerState, params: *const MovementParams, amount: f32) Vec3 {
+    if (state.on_ground) return state.position;
+    const shift = (playerHeight(params, state.crouch_amount) - playerHeight(params, amount)) / 2;
+    return state.position.add(.{ .x = 0, .y = shift, .z = 0 });
 }
 
 /// How much the crouch amount changes per tick for a full change over `duration` s.
@@ -104,6 +115,8 @@ const geometry = @import("test_geometry.zig");
 const v = geometry.v;
 
 const default_params: MovementParams = .{};
+/// Standing up at once, as CS 1.6 does.
+const instant_up_params: MovementParams = .{ .crouch_up_seconds = 0 };
 const tick_seconds = 1.0 / 128.0;
 const fully_ducked: PlayerState = .{ .crouch_amount = 1, .crouch_held = true };
 
@@ -134,12 +147,12 @@ test "standing up takes crouch_up_seconds, instant at 0" {
     defer world.deinit();
     var instant = fully_ducked;
     instant.on_ground = true;
-    update(&instant, false, &world, &default_params, tick_seconds);
+    update(&instant, false, &world, &instant_up_params, tick_seconds);
     try testing.expectEqual(0, instant.crouch_amount);
     try testing.expectEqual(Vec3.zero, instant.position);
     try testing.expect(instant.on_ground);
 
-    var params = default_params;
+    var params = instant_up_params;
     params.crouch_up_seconds = 0.25;
     var slow = fully_ducked;
     slow.on_ground = true;
@@ -153,14 +166,14 @@ test "releasing crouch on the ground before fully crouched pops the player up" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
     var state: PlayerState = .{ .on_ground = true };
-    update(&state, true, &world, &default_params, tick_seconds);
-    update(&state, false, &world, &default_params, tick_seconds);
+    update(&state, true, &world, &instant_up_params, tick_seconds);
+    update(&state, false, &world, &instant_up_params, tick_seconds);
     try testing.expect(!state.on_ground);
     try testing.expectEqual(0, state.crouch_amount);
-    try testing.expect(state.position.y > default_params.crouch_tap_height - 0.02);
+    try testing.expect(state.position.y > instant_up_params.crouch_tap_height - 0.02);
     try testing.expectEqual(0, state.crouch_soft_landing_ticks_left);
 
-    var no_crouch_tap = default_params;
+    var no_crouch_tap = instant_up_params;
     no_crouch_tap.crouch_tap_height = 0;
     var grounded: PlayerState = .{ .on_ground = true };
     update(&grounded, true, &world, &no_crouch_tap, tick_seconds);
@@ -172,18 +185,18 @@ test "releasing crouch on the ground before fully crouched pops the player up" {
 test "crouching in the air keeps the box centre, so the feet rise, and standing up lowers them" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
-    const shift = (default_params.player_height_standing - default_params.player_height_crouched) / 2;
+    const shift = (instant_up_params.player_height_standing - instant_up_params.player_height_crouched) / 2;
     var state: PlayerState = .{ .position = v(0, 3, 0) };
-    for (0..ticksToCrouch(&default_params)) |_| update(&state, true, &world, &default_params, tick_seconds);
+    for (0..ticksToCrouch(&instant_up_params)) |_| update(&state, true, &world, &instant_up_params, tick_seconds);
     try testing.expectEqual(1, state.crouch_amount);
     try testing.expectApproxEqAbs(3 + shift, state.position.y, 1e-5);
 
-    update(&state, false, &world, &default_params, tick_seconds);
+    update(&state, false, &world, &instant_up_params, tick_seconds);
     try testing.expectEqual(0, state.crouch_amount);
     try testing.expectApproxEqAbs(3, state.position.y, 1e-5);
-    try testing.expectEqual(MovementParams.windowTicks(default_params.crouch_soft_landing_window_seconds, tick_seconds), state.crouch_soft_landing_ticks_left);
+    try testing.expectEqual(MovementParams.windowTicks(instant_up_params.crouch_soft_landing_window_seconds, tick_seconds), state.crouch_soft_landing_ticks_left);
 
-    update(&state, true, &world, &default_params, tick_seconds);
+    update(&state, true, &world, &instant_up_params, tick_seconds);
     try testing.expectEqual(0, state.crouch_soft_landing_ticks_left);
 }
 
@@ -193,15 +206,29 @@ test "standing up under a low ceiling waits for room, and pressing crouch again 
     var state = fully_ducked;
     state.position = v(0, 0.004, 10);
     state.on_ground = true;
-    update(&state, false, &world, &default_params, tick_seconds);
+    update(&state, false, &world, &instant_up_params, tick_seconds);
     try testing.expectEqual(1, state.crouch_amount);
     try testing.expectEqual(v(0, 0.004, 10), state.position);
-    update(&state, true, &world, &default_params, tick_seconds);
+    update(&state, true, &world, &instant_up_params, tick_seconds);
     try testing.expectEqual(1, state.crouch_amount);
 
     state.position.z = -1;
-    update(&state, false, &world, &default_params, tick_seconds);
+    update(&state, false, &world, &instant_up_params, tick_seconds);
     try testing.expectEqual(0, state.crouch_amount);
+}
+
+test "without room to stand all the way, standing up slowly goes back to fully crouched" {
+    var world = try geometry.lowCeiling(testing.allocator);
+    defer world.deinit();
+    var params = default_params;
+    params.crouch_up_seconds = 0.1;
+    var state: PlayerState = .{ .crouch_amount = 0.9, .crouch_held = false, .on_ground = true, .position = v(0, 0.004, 10) };
+    for (0..ticksToCrouch(&params)) |_| {
+        update(&state, false, &world, &params, tick_seconds);
+        try testing.expect(state.crouch_amount > 0.9);
+    }
+    try testing.expectEqual(1, state.crouch_amount);
+    try testing.expectEqual(v(0, 0.004, 10), state.position);
 }
 
 test "standing up in the air waits while the legs would reach into the ground" {
@@ -209,7 +236,7 @@ test "standing up in the air waits while the legs would reach into the ground" {
     defer world.deinit();
     var state = fully_ducked;
     state.position = v(0, 0.2, 0);
-    update(&state, false, &world, &default_params, tick_seconds);
+    update(&state, false, &world, &instant_up_params, tick_seconds);
     try testing.expectEqual(1, state.crouch_amount);
     try testing.expectEqual(0, state.crouch_soft_landing_ticks_left);
 }

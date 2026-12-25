@@ -219,6 +219,8 @@ fn clampComponents(velocity: Vec3, limit: f32) Vec3 {
 }
 
 const default_params: MovementParams = .{};
+/// Standing up at once, as CS 1.6 does.
+const instant_up_params: MovementParams = .{ .crouch_up_seconds = 0 };
 const seconds_per_tick = 1.0 / 128.0;
 const quarter_turn = 1 << 14;
 
@@ -572,13 +574,13 @@ test "a crouched player runs at crouch speed" {
 test "a crouched player under a low ceiling stays crouched until walking out from under it" {
     var world = try geometry.lowCeiling(testing.allocator);
     defer world.deinit();
-    const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    const mover: PlayerMover = .{ .params = &instant_up_params, .collision = &world, .tick_seconds = seconds_per_tick };
     var state = crouched;
     state.position = v(0, 0, 2);
     var ticks: usize = 0;
     while (state.crouch_amount > 0) : (ticks += 1) {
         try testing.expect(ticks < 256);
-        try testing.expect(state.position.z > -(default_params.player_width / 2));
+        try testing.expect(state.position.z > -(instant_up_params.player_width / 2));
         state = mover.step(state, .{ .forward = -127 });
         try testing.expect(state.on_ground);
     }
@@ -687,7 +689,7 @@ test "standing up within the soft landing window lands with no slowdown, and ear
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
     for ([_]u16{ 0, 3 }) |window| {
-        var params = default_params;
+        var params = instant_up_params;
         params.crouch_soft_landing_window_seconds = @as(f32, @floatFromInt(window + 1)) * seconds_per_tick;
         const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
         const landing = try standingLandingTick(mover);
@@ -696,10 +698,27 @@ test "standing up within the soft landing window lands with no slowdown, and ear
         try testing.expect(try slowdownReleasingCrouchAt(mover, landing - window - 1) > 0);
         try testing.expect(try slowdownReleasingCrouchAt(mover, landing + 4) > 0);
     }
-    var disabled = default_params;
+    var disabled = instant_up_params;
     disabled.crouch_soft_landing = false;
     const mover: PlayerMover = .{ .params = &disabled, .collision = &world, .tick_seconds = seconds_per_tick };
     try testing.expect(try slowdownReleasingCrouchAt(mover, try standingLandingTick(mover)) > 0);
+}
+
+test "standing up slowly just before landing lands softly too" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    try testing.expect(default_params.crouch_up_seconds > 0);
+    var landing: usize = 0;
+    var state: PlayerState = .{ .position = v(0, soft_landing_drop_height, 0), .crouch_amount = 1, .crouch_held = true };
+    var wait = waitLimit(mover);
+    while (!state.on_ground) : (landing += 1) {
+        try wait.spend();
+        state = mover.step(state, crouch_held);
+    }
+    try testing.expectEqual(0, try slowdownReleasingCrouchAt(mover, landing - 2));
+    try testing.expect(try slowdownReleasingCrouchAt(mover, landing + 4) > 0);
+    try testing.expect(try slowdownReleasingCrouchAt(mover, landing - 20) > 0);
 }
 
 const forward_run: InputCommand = .{ .forward = 127 };

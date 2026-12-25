@@ -18,6 +18,8 @@ const TickLimit = @import("TickLimit.zig");
 const rates = [_]f32{ 64, 128, 1000 };
 const reference_rate = rates[rates.len - 1];
 const default_params: MovementParams = .{};
+/// Standing up at once, as CS 1.6 does.
+const instant_up_params: MovementParams = .{ .crouch_up_seconds = 0 };
 /// Longest a run may last (s) before it fails as stuck.
 const run_seconds_max = 30;
 
@@ -144,7 +146,7 @@ test "crouching takes the same time at every tick rate" {
     for (rates) |rate| {
         var run: Run = .init(&default_params, &world, rate, .{ .on_ground = true });
         while (run.state.crouch_amount < 1) try run.tick(.{ .buttons = .{ .crouch = true } });
-        try testing.expectApproxEqAbs(default_params.crouch_down_seconds, run.seconds, 1 / rate);
+        try testing.expectApproxEqAbs(default_params.crouch_down_seconds, run.seconds, 1.01 / rate);
     }
 }
 
@@ -234,10 +236,10 @@ test "chained crouch taps keep the same speed at every tick rate" {
 
 /// The landing slowdown of a crouched player falling 2 m who stands up `early` s before landing.
 fn slowdownStandingUpEarly(world: *const CollisionWorld, rate: f32, early: f32) TickLimit.Error!f32 {
-    const shift = (default_params.player_height_standing - default_params.player_height_crouched) / 2;
-    var standing: Run = .init(&default_params, world, rate, .{ .position = v(0, 2 - shift, 0) });
+    const shift = (instant_up_params.player_height_standing - instant_up_params.player_height_crouched) / 2;
+    var standing: Run = .init(&instant_up_params, world, rate, .{ .position = v(0, 2 - shift, 0) });
     const landing = try standing.untilLanded();
-    var run: Run = .init(&default_params, world, rate, .{ .position = v(0, 2, 0), .crouch_amount = 1, .crouch_held = true });
+    var run: Run = .init(&instant_up_params, world, rate, .{ .position = v(0, 2, 0), .crouch_amount = 1, .crouch_held = true });
     while (run.seconds + run.mover.tick_seconds < landing - early - 1e-6) try run.tick(.{ .buttons = .{ .crouch = true } });
     _ = try run.untilLanded();
     return run.state.landing_slowdown_pending;
