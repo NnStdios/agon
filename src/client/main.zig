@@ -558,6 +558,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
 
 fn registerCommands(commands: *core.CommandRegistry, player_input: *PlayerInput, link_requests: *ServerLink.Requests) core.CommandRegistry.Error!void {
     try player_input.registerCommands(commands);
+    try debug_light.registerCommands(commands);
     try link_requests.registerCommands(commands);
 }
 

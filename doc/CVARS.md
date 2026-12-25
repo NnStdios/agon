@@ -187,6 +187,7 @@ read the same ones, so they apply both ways.
 | `+jump` | Jump; a mouse-wheel bind gives one press per notch |
 | `+use` | Use the door or elevator looked at within reach, or else the one stood on (bound to E) |
 | `+crouch` | Crouch while held; one wheel notch is a crouch tap |
+| `switch_debug_light` | Client: carry the next light, torch, pinpoint, lamp, then none (bound to F); only shape, strength, and cone are changed, and a light set by hand goes off first |
 | `+walk` | Walk slowly and quietly while held |
 
 Default binds are in `default.cfg`. The settings screen saves the cvars and binds changed from their defaults to `config.cfg` in the user data folder, run after `default.cfg` at startup, so a new default bind reaches every player.

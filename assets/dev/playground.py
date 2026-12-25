@@ -928,7 +928,7 @@ def build_street(street):
     street.entity("Settings", "map_settings", (0, STREET_START + 2, 1.5), defaults="render_bloom true; render_ground_fog true")
     street.panel(
         "Welcome to the playground",
-        "Every booth shows one thing the engine does, with a panel like this one to change it.\nAim at a control and click with the fire button. A dot marks what you changed, and Reset puts it back. Changes stay until you reset them.",
+        "Every booth shows one thing the engine does, with a panel like this one to change it.\nAim at a control and click with the fire button. A dot marks what you changed, and Reset puts it back. Changes stay until you reset them.\nF carries a light: a torch, a pinpoint, a lamp, then none.",
         (-2.9, STREET_START + 9, 0),
         turn=0.3,
         cvars=("hud_stats", "hud_frame_profile", "mouse_sensitivity", "audio_volume"),
