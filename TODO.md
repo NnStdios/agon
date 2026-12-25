@@ -1173,13 +1173,14 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Do: the player's own shots play without a place, so neither rooms nor walls change them; others' shots do have one. Give them the room's echo.
   - Done when: each is seen or heard on the playground.
 
-- [ ] **12.25 Better baked light**
+- [x] **12.25 Better baked light**
   - Files: Ousia's `tools/assetc/lightmap_bake.zig`, `RayScene.zig`, `shaders/`.
   - Do: black patches behind the fence in the sky booth. Texels behind a one-sided sheet count as inside a wall, as their rays meet its back. See-through materials let rays through by how much they cover, and no texel is ever left black.
   - Do: bright dots, plain at night: few rays find the small, very bright spots beside lamps. Aim rays at those spots.
   - Do: stepped edges of light and shadow: each texel looks at one point only. Spread its shadow rays over its whole area.
   - Do: then see whether texels must be smaller, for all or for chosen objects, and whether reading the lightmap through a cubic is worth its cost.
   - Done when: the sky booth has no black patches or dots by day or night, the baked spots are round, and bake time and size are reported.
+  - Done: `tools/assetc/BrightSpots.zig` aims a fifth of the rays at bright spots; see-through materials let rays through by their share of holes; shadow rays cover the whole texel; the lightmap is read through a cubic up close (0.02 ms at 2560x1440). Smaller texels were not needed. The playground bakes in 108 s (80 before) at the same size. Needs the next Ousia pin; until then build with `--fork=../ousia`.
 
 - [ ] **12.26 The map itself in traced reflections** `PLAN FIRST`
   - Files (Ousia): `src/renderer/vulkan/`, `shaders/`.
