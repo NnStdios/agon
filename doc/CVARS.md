@@ -161,7 +161,7 @@ read the same ones, so they apply both ways.
 | `render_weather` | on | Draw weather that the server's modules put in the air, such as the `snow` module's ("Weather" in `doc/HOST_API.md`). It takes up to half of `render_particles_max` and about 0.3 ms a frame |
 | `render_ground_fog` | off | Draw the map's ground fog, which players and bodies stir (`doc/MAPS.md`). Off by default as it costs up to a few tenths of a millisecond a frame, only on maps that have fog. `render_ground_fog_steps` and `render_ground_fog_half_resolution` are Ousia's |
 | `render_debug_light` | off | Carry a light, for testing how things look lit |
-| `render_debug_light_shape` | 1 | 0 a lamp just ahead that shines all round, 1 a torch held beside the view that shines where the player looks |
+| `render_debug_light_shape` | 1 | 0 a lamp just ahead that shines all round, 1 a torch held just below the view that shines where the player looks |
 | `render_debug_light_strength` | 20 | How strong it is, in watts per steradian (0.1 to 1000), as a map's lights |
 | `render_debug_light_reach` | 20 | How far it shines, m (0.5 to 100) |
 | `render_debug_light_cone_degrees` | 30 | How wide the torch shines, from edge to edge (1 to 150) |

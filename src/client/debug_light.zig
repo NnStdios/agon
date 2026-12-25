@@ -15,13 +15,13 @@ const defaults = .{ .strength = 20.0, .reach = 20.0, .cone_degrees = 30.0, .colo
 
 /// How far ahead of the eye the lamp hangs, m.
 const lamp_distance = 0.5;
-/// Where the torch is held from the eye, m: beside the view, or it would
-/// light nothing from the side, and bumps would not show.
-const torch_right = 0.3;
-const torch_down = 0.15;
+/// How far below the eye the torch is held, m: at the eye it would light
+/// nothing from the side, and bumps would not show; beside it, its light would
+/// be left or right of the crosshair.
+const torch_down = 0.2;
 /// How far ahead the torch's light crosses the middle of the view, m: always
 /// the same, or it would jump between near and far things looked past.
-const torch_crossing = 6;
+const torch_crossing = 10;
 /// Share of the cone at full strength; the rest fades out.
 const cone_full_share = 0.6;
 
@@ -109,20 +109,19 @@ fn torchPosition(eye: Vec3, forward: Vec3) Vec3 {
     const side = forward.cross(up);
     // Looking straight up or down there is no side, and the torch is held at the eye.
     if (side.lengthSq() < 1e-6) return eye;
-    const right = side.normalized();
-    return eye.add(right.scale(torch_right)).sub(right.cross(forward).scale(torch_down));
+    return eye.sub(side.normalized().cross(forward).scale(torch_down));
 }
 
 fn number(cvars: *const core.CvarRegistry, name: []const u8) f32 {
     return @floatCast(cvars.get(name).?.value.floating); // `registerCvars` registers every name asked for
 }
 
-test "the torch is held right of and below the view, whichever way it looks" {
+test "the torch is held right below the view, whichever way it looks" {
     const eye: Vec3 = .{ .x = 1, .y = 2, .z = 3 };
     for ([_]Vec3{ .{ .x = 0, .y = 0, .z = 1 }, .{ .x = 0.6, .y = 0.8, .z = 0 }, .{ .x = 0, .y = -0.6, .z = -0.8 } }) |forward| {
         const held = torchPosition(eye, forward).sub(eye);
         const right = forward.cross(.{ .x = 0, .y = 1, .z = 0 }).normalized();
-        try std.testing.expectApproxEqAbs(torch_right, held.dot(right), 1e-5);
+        try std.testing.expectApproxEqAbs(0, held.dot(right), 1e-5);
         try std.testing.expectApproxEqAbs(0, held.dot(forward), 1e-5);
         try std.testing.expect(held.y < 0);
     }
