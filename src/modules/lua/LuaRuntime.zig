@@ -378,6 +378,7 @@ test "a script logs, reads a cvar, and creates and moves an entity" {
         \\created = agon.entity_create()
         \\assert(agon.entity_alive(created))
         \\assert(agon.entity_position(created) == nil)
+        \\assert(select("#", agon.entity_position(created)) == 1)
         \\agon.entity_set_position(created, { x = 1, y = 2, z = 3.5 })
         \\local position = agon.entity_position(created)
         \\assert(position.x == 1 and position.y == 2 and position.z == 3.5)

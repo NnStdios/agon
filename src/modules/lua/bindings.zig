@@ -89,7 +89,9 @@ fn callHost(lua: *Lua, function: *const host_api.Function) host_api.Error!i32 {
         kept_len += 1;
     }
     const result = try host_api.call(function, module.host, module.caller(), args[0..count]);
-    pushValue(lua, result orelse return 0);
+    if (function.result == null) return 0;
+    // Nil rather than nothing, which `tonumber` and `table.insert` refuse.
+    if (result) |value| pushValue(lua, value) else lua.pushNil();
     return 1;
 }
 
