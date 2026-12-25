@@ -95,6 +95,15 @@ class Materials:
             self.made[key] = self.make(_name(key), sounds, color=(*color, 1), roughness=roughness, metallic=metallic)
         return self.made[key]
 
+    def stained(self, color):
+        """Clear glass of a colour."""
+        key = ("Stained", *color)
+        if key not in self.made:
+            material = self.make(_name(key), "glass", color=(*color, 1), roughness=0.05)
+            _shader(material).inputs["Transmission Weight"].default_value = 1
+            self.made[key] = material
+        return self.made[key]
+
     def glow(self, color, strength):
         """Shines `strength` times as bright as white paper in full light, and lights nothing."""
         key = ("Glow", *color, strength)
@@ -523,9 +532,10 @@ def reflections(booth):
     booth.reflected_room((-booth.half, 0.4, 0), (booth.half, 8, 3.4))
     booth.controls(
         "Reflections",
-        "Shiny things mirror a picture of the room, taken as the map loads. The runner and the orange box move, so they are missing from it until rays are traced.\nTracing takes some seconds to start the first time.",
+        "Shiny things mirror a picture of the room, taken as the map loads. The runner and the orange box move, so they are missing from it until rays are traced, which can show the room itself too, sharp and in its place.\nTracing takes some seconds to start the first time.",
         [
             "render_ray_traced_reflections",
+            "render_ray_traced_reflections_map",
             "render_ray_traced_reflections_roughness_max",
             "render_ray_traced_reflections_bounces",
             "render_ray_traced_reflections_distance_max",
@@ -535,7 +545,7 @@ def reflections(booth):
         ],
         [
             ("Trace rays", "render_ray_traced_reflections true"),
-            ("Room only", "render_ray_traced_reflections false"),
+            ("Picture only", "render_ray_traced_reflections false"),
             ("New picture", "capture_reflection_probes"),
         ],
     )
@@ -645,6 +655,11 @@ def lights(booth):
         booth.lamp(label.split()[0], (middle, 3.9, 2.9), 90, dynamic=dynamic, reach=9 if dynamic else None)
         booth.box("Plate", (middle - 0.5, 3.78, 3.34), (middle + 0.5, 4.02, 3.4), paint.glow(LAMP_WHITE, 2), no_collision=True)
         booth.model("Figure", "test_character", (middle + 0.1, 5.4, 0), clips="idle")
+        # A table of coloured glass, for what light through it does.
+        for i, color in enumerate(((1, 0.5, 0.08), (0.12, 0.35, 1))):
+            booth.box("Tabletop", (middle - 1.3 + 0.45 * i, 4.4, 0.97), (middle - 0.85 + 0.45 * i, 5, 1), paint.stained(color))
+        for x, y in ((-1.28, 4.42), (-1.28, 4.95), (-0.43, 4.42), (-0.43, 4.95)):
+            booth.box("TableLeg", (middle + x, y, 0), (middle + x + 0.03, y + 0.03, 0.97), paint.metal)
         booth.box("Lintel", (left, 2.3, 2.85), (right, 2.5, 3.4), paint.board)
         booth.text(label, (middle, 2.288, 3.1), 0.3, paint.sign)
     # Red by itself, green and blue half over each other.
@@ -653,8 +668,8 @@ def lights(booth):
     booth.plaque("Baked spots", (3.65, 8, 2.6), 0.2)
     booth.controls(
         "Lights",
-        "Baked lamps are free, with soft shadows and light that bounces off the coloured walls.\nLive ones can change. Turn their shadows off to see them shine through the walls.",
-        ["render_light_shadows", "render_light_shadows_max", "render_light_shadow_size", "render_light_shadow_filter", *CARRIED_LIGHT],
+        "Baked lamps are free, with soft shadows and light that bounces off the coloured walls.\nLive ones can change. Turn their shadows off to see them shine through the walls.\nTraced, the coloured glass table colours the light under it.",
+        ["render_light_shadows", "render_ray_traced_light_shadows", "render_light_shadows_max", "render_light_shadow_size", "render_light_shadow_filter", *CARRIED_LIGHT],
         CARRIED_LIGHT_PRESETS,
     )
 

@@ -1185,12 +1185,18 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Done when: the sky booth has no black patches or dots by day or night, the baked spots are round, and bake time and size are reported.
   - Done: `tools/assetc/BrightSpots.zig` aims a fifth of the rays at bright spots; see-through materials let rays through by their share of holes; shadow rays cover the whole texel; the lightmap is read through a cubic up close (0.08 to 0.17 ms at 2560x1440). Smaller texels were not needed. The playground bakes in 108 s (80 before) at the same size. Needs the next Ousia pin; until then build with `--fork=../ousia`.
 
-- [ ] **12.26 The map itself in traced reflections** `PLAN FIRST`
+- [x] **12.26 The map itself in traced reflections** `PLAN FIRST`
   - Files (Ousia): `src/renderer/vulkan/`, `shaders/`.
   - Needs: 12.12.
   - Do: traced rays that hit the map read its materials and baked light, where today it only blocks them and the probe's picture is shown. Mirrors then show the room sharply and in the right place. A cvar; 12.6b needs the same.
   - Do: ray-traced shadows for dynamic lights, off by default, as another choice beside the maps of 12.18: they need the same map to meet, its fences and glass included.
   - Done when: the playground's mirror matches the room, moving things included; frame cost reported on the RTX 3060.
+  - Done: `render_ray_traced_reflections_map`, on whenever reflections are traced: in front of the mirror a frame goes from 3.2 to 4.1 ms at 2560x1440 (3.5 with moving things only), at the start from 5.2 to 5.4. `render_ray_traced_light_shadows`, off: 0.6 to 3 ms more than the maps, coloured by glass, shown by the glass table in the Lights booth. Glass in a mirror only tints, and panels' screens are not mirrored.
+
+- [ ] **12.28 Baked light through glass**
+  - Files (Ousia): `tools/assetc/RayScene.zig`, `lightmap_bake.zig`, `probe_bake.zig`, `map_main.zig`.
+  - Do: the baker takes glass for a wall, so a clear table throws a dark shadow in the baked lamp room. Let glass colour the light passing it, as `glassTint` in `shaders/reflection_rays.slang` does for live lamps.
+  - Done when: the glass table in both rooms of the Lights booth colours the floor alike; bake time reported.
 
 - [ ] **12.27 Blur behind menus**
   - Files: Ousia's `src/renderer/`, `src/ui/`, `src/client/menu/`.

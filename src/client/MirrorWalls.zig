@@ -25,12 +25,12 @@ pub fn deinit(walls: *MirrorWalls, gfx: *renderer.Renderer) void {
 }
 
 /// The walls of `map`, whose materials are `materials`, for
-/// `World.blocker`: null while `gfx` traces no reflections, so that they
+/// `World.blocker`: null while `gfx` does not read it, so that they
 /// cost nothing until then. Call with the same map every time. When making
 /// them fails, which is logged, trace no reflections: they would show what
 /// is behind walls.
 pub fn forFrame(walls: *MirrorWalls, gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: Map, materials: []const Material) Error!?renderer.Mesh {
-    if (!gfx.tracesReflections()) return null;
+    if (!gfx.readsBlocker()) return null;
     if (!walls.was_made) {
         walls.mesh = try makeMesh(gpa, gfx, map, materials);
         walls.was_made = true;
