@@ -48,12 +48,17 @@ pub const Traits = struct {
     carry_multiplier: f32 = 1,
     /// What using it does, for the HUD; null for its kind's own word.
     use_text: ?[]const u8 = null,
+    /// Goes to its end when a player moves into it.
+    opens_on_touch: bool = false,
+    /// Turns the other way when that is away from the player who sets it off.
+    swings_away: bool = false,
 };
 
 gpa: std.mem.Allocator,
 collision: *CollisionWorld,
 definitions: []const format.Mover,
 strings: []const u8,
+collision_vertices: []const Vec3,
 timings: []Timing,
 /// Indexed like `definitions`.
 states: []MoverState,
@@ -89,6 +94,7 @@ pub fn init(gpa: std.mem.Allocator, source: Source, tick_seconds: f32) std.mem.A
         .collision = source.collision,
         .definitions = source.definitions,
         .strings = source.strings,
+        .collision_vertices = source.collision_vertices,
         .timings = timings,
         .states = states,
         .traits = traits,
@@ -111,7 +117,7 @@ fn readTraits(arena: std.mem.Allocator, strings: []const u8, definition: format.
         error.OutOfMemory => return error.OutOfMemory,
         else => {
             const name = strings[definition.name.offset..][0..definition.name.len];
-            core.log.warn(.sim, "the mover {s} has a carry_multiplier that is no number or a use_text that is no text", .{name});
+            core.log.warn(.sim, "the mover {s} has a carry_multiplier that is no number, a use_text that is no text, or an opens_on_touch or swings_away that is neither true nor false", .{name});
             return .{};
         },
     };
@@ -157,7 +163,14 @@ pub fn pose(movers: *const Movers, index: usize, tick: u32) Pose {
     const from_rest: u32 = if (state.running) travelAt(timing, cycleAt(timing, state, tick)) else 0;
     const toward_end = if (state.at_end) timing.travel - from_rest else from_rest;
     const share = @as(f32, @floatFromInt(toward_end)) / @as(f32, @floatFromInt(timing.travel));
-    return blend(definition.start, definition.end, share);
+    return blend(definition.start, farEnd(definition, state.reversed), share);
+}
+
+/// Where `definition`'s mover goes: its end, turned the other way if `reversed`.
+fn farEnd(definition: format.Mover, reversed: bool) Pose {
+    if (!reversed) return definition.end;
+    const turn = definition.start.rotation.conjugate().mul(definition.end.rotation);
+    return .{ .position = definition.end.position, .rotation = definition.start.rotation.mul(turn.conjugate()) };
 }
 
 /// The pose `share` (0..1) of the way from `a` to `b`, exactly `a` and `b` at
@@ -247,9 +260,35 @@ pub fn useText(movers: *const Movers, index: usize) []const u8 {
 pub fn activate(movers: *Movers, index: usize, tick: u32) bool {
     if (!movers.canActivate(index)) return false;
     const state = &movers.states[index];
+    if (!state.at_end) state.reversed = false;
     state.running = true;
     state.anchor_tick = tick;
     return true;
+}
+
+/// `activate` by a player at `player`: one that `swings_away` turns away from them.
+pub fn activateBy(movers: *Movers, index: usize, tick: u32, player: Vec3) bool {
+    if (!movers.activate(index, tick)) return false;
+    const state = &movers.states[index];
+    if (movers.traits[index].swings_away and !state.at_end) state.reversed = movers.turnsToward(index, player);
+    return true;
+}
+
+/// Whether mover `index`, leaving its start as its definition says, comes toward `point`.
+fn turnsToward(movers: *const Movers, index: usize, point: Vec3) bool {
+    const definition = movers.definitions[index];
+    const vertices = movers.collision_vertices[definition.first_collision_vertex..][0..definition.collision_vertex_count];
+    var sum: Vec3 = .zero;
+    for (vertices) |vertex| sum = sum.add(vertex);
+    const middle = if (vertices.len == 0) sum else sum.scale(1 / @as(f32, @floatFromInt(vertices.len)));
+    const at_start = definition.start.apply(middle);
+    const soon = blend(definition.start, definition.end, 0.01).apply(middle);
+    return soon.sub(at_start).dot(point.sub(at_start)) > 0;
+}
+
+/// Whether a player moving into mover `index` sets it off. One that is open only a use closes.
+pub fn opensOnTouch(movers: *const Movers, index: usize) bool {
+    return movers.traits[index].opens_on_touch and !movers.states[index].at_end and movers.canActivate(index);
 }
 
 /// Takes mover `index` out of the world, as a breakable broken, until
@@ -314,6 +353,42 @@ test "a door opens, waits, closes, and comes to rest, exactly on its ends" {
     movers.advance(22);
     try testing.expect(!movers.states[door].running);
     try testing.expectEqual(0, movers.pose(door, 22).position.x);
+}
+
+test "a door that swings away turns from whoever opens it, on either side, and comes back the way it went" {
+    var collision: CollisionWorld = .init(testing.allocator);
+    defer collision.deinit();
+    const properties = "{\"class\":\"door\",\"swings_away\":true,\"opens_on_touch\":true}";
+    // Its leaf goes 1 m along x from the hinge.
+    const leaf = [_]Vec3{ .{ .x = 0, .y = 0, .z = 0 }, .{ .x = 1, .y = 2, .z = 0 } };
+    const definitions = [_]format.Mover{.{
+        .kind = .door,
+        .properties = .{ .offset = 0, .len = properties.len },
+        .start = .{ .position = .{ .x = 5, .y = 0, .z = 5 } },
+        .end = .{ .position = .{ .x = 5, .y = 0, .z = 5 }, .rotation = .fromAxisAngle(.{ .x = 0, .y = 1, .z = 0 }, std.math.pi / 2.0) },
+        .travel_seconds = 1,
+        .wait_seconds = 1,
+        .collision_vertex_count = leaf.len,
+    }};
+    var movers = try init(testing.allocator, .{ .collision = &collision, .definitions = &definitions, .strings = properties, .collision_vertices = &leaf }, 0.25);
+    defer movers.deinit();
+    var tick: u32 = 0;
+    for ([_]f32{ -1, 1, -1 }) |side| {
+        try testing.expect(movers.opensOnTouch(0));
+        try testing.expect(movers.activateBy(0, tick, .{ .x = 5.5, .y = 1, .z = 5 + side }));
+        for (1..12) |i| {
+            const tip = movers.pose(0, tick + @as(u32, @intCast(i))).apply(leaf[1]);
+            try testing.expect((tip.z - 5) * side < -0.3);
+        }
+        const open = movers.pose(0, tick + 6).apply(leaf[1]);
+        try testing.expectApproxEqAbs(5 - side, open.z, 1e-5);
+        tick += 12;
+        movers.advance(tick);
+        try testing.expectApproxEqAbs(5, movers.pose(0, tick).apply(leaf[1]).z, 1e-6);
+    }
+    // A script opens it the way its definition says.
+    try testing.expect(movers.activate(0, tick));
+    try testing.expectEqual(definitions[0].end.rotation, movers.pose(0, tick + 6).rotation);
 }
 
 test "an elevator stays at the far end, and the next use brings it back" {

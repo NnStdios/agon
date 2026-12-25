@@ -815,10 +815,11 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: in CS, falling onto a ramp sometimes only saves from fall damage and sometimes launches the player the way the ramp points, by which tick the landing falls on. Agon never launches. Ask the human whether to add it; it must depend only on how the player lands (slope, fall speed, direction), never on the tick.
   - Done when: the same landing gives the same speed at 64, 128, and 1000 Hz; the human says it feels right.
 
-- [ ] **10.2J A jump begun crouched goes a little higher** `ASK`
+- [ ] **10.2J A jump begun crouched goes a little higher**
   - Files: `src/sim/movement/jump.zig`, `src/sim/MovementParams.zig`, `doc/MOVEMENT.md`.
-  - Do: the human remembers from CS:GO that a bunnyhop with crouch held sometimes launches higher. In its code a jump begun crouched sets the speed up, while a standing one adds it to half a tick of gravity: about 57 units instead of 54.7. Its landings also tire the player, which lowers the next jump, and a jumpbug has no landing. Agon and CS 1.6 have neither: every jump is 1.12 m. Ask the human whether to add a cvar for it and its default. With 2 units more a crouch jump gets onto walls of 64 units, which it must not on CS 1.6's maps.
-  - Done when: the height is the same at 64, 128, and 1000 Hz; the human says it feels right.
+  - Do: as in Source, on by default and a setting. The human agreed, 2026-12-25.
+  - Built: `sv_jump_crouched_extra_height`, 0.06 m, and a slider on the playground's Crouching panel. Walls of 64 units stay out of reach.
+  - Done when: the height is the same at 64, 128, and 1000 Hz (tested); the human says it feels right.
 
 - [ ] **10.2F A player can hang in the air against a ledge**
   - Files: `src/sim/movement/` (`step.zig`, `slide.zig`, `mover_tests.zig`).
@@ -839,8 +840,8 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 - [ ] **10.2G The rest of a Counter-Strike map** `PLAN FIRST`
   - Files: `../counter-strike-to-ousia`, Ousia's `tools/assetc/`, `src/sim/`, `src/client/`.
-  - Done so far: the sky's pictures, breakables that shots break, doors that `E` opens.
-  - Do: doors that open when touched and swing away from the player; buttons and triggers, with what only they break or open; see-through brush entities as glass; invisible walls (`clip` brushes, only in the map's collision tree); buy zones, bomb sites, and other areas as boxes for 9.7 and 9.8; decals. Ladders and water are drawn but nothing more until a step of their own.
+  - Done so far: the sky's pictures, breakables that shots break, doors that open when walked into or used and swing away from the player.
+  - Do: buttons and triggers, with what only they break or open; see-through brush entities as glass; invisible walls (`clip` brushes, only in the map's collision tree); buy zones, bomb sites, and other areas as boxes for 9.7 and 9.8; decals. Ladders and water are drawn but nothing more until a step of their own.
   - Done when: a door, a breakable, glass, the sky, and an invisible wall work on maps of the game.
 
 - [ ] **10.2H Counter-Strike's jumps on its own maps**

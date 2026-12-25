@@ -90,7 +90,9 @@ A mover with a Float property `carry_multiplier`, 0 to 1, gives who stands on it
 
 A String property `use_text` says what using a door or elevator does, such as `Call the lift`; the `use_hint` module shows it with the key under the crosshair. Without one a door says `Open` and an elevator `Use`.
 
-A mover keeps every custom property it has, for scripts to read with `mover_property`, so a module can add its own and the importer does not warn about unknown ones. `modules/health` reads `health`, the damage that breaks a `breakable`, 100 if it has none; `restore_seconds`, after which a broken one comes back whole, never if it has none; and `blocked_damage`, what a mover does to a player who stops it, rounded down and at most once a second, 10 if it has none. Scripts break a `breakable` with `mover_break`, bring it back with `mover_restore`, and find a mover by its object's name with `mover_find`.
+Two Boolean properties make a door open as Counter-Strike's do. With `opens_on_touch` it also opens when a player moves into it; one that stays open is closed with a use. With `swings_away`, a door that turns goes the other way when that is away from the player who opened it.
+
+A mover keeps every custom property it has, for scripts to read with `mover_property`, so a module can add its own and the importer does not warn about unknown ones. `modules/health` reads `health`, the damage that breaks a `breakable`, 100 if it has none (shots break no other mover); `restore_seconds`, after which a broken one comes back whole, never if it has none; and `blocked_damage`, what a mover does to a player who stops it, rounded down and at most once a second, 10 if it has none. Scripts break a `breakable` with `mover_break`, bring it back with `mover_restore`, and find a mover by its object's name with `mover_find`.
 
 ## The playground
 

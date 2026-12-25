@@ -53,7 +53,7 @@ const encodings: Encodings = .{
         .health = .exact,
         .dead = .exact,
     },
-    .mover = .{ .index = .exact, .anchor_tick = .exact, .at_end = .exact, .running = .exact, .broken = .exact },
+    .mover = .{ .index = .exact, .anchor_tick = .exact, .at_end = .exact, .running = .exact, .reversed = .exact, .broken = .exact },
     .body = .{
         .kind = .exact,
         .position = .{ .x = position_axis, .y = position_axis, .z = position_axis },

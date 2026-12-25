@@ -48,23 +48,32 @@ const Solid = struct {
 /// real `World` so tests see blocking and use as the server does.
 const Scene = struct {
     collision: CollisionWorld,
+    solid: Solid,
     definitions: [1]format.Mover,
     world: World,
     player: u16,
 
     /// Must not move after `init`.
     fn init(scene: *Scene, definition: format.Mover, half: Vec3, start: PlayerState, params: MovementParams) !void {
+        return scene.initOffset(definition, half, .zero, start, params);
+    }
+
+    /// `init` with the mover's box `middle` from its origin.
+    fn initOffset(scene: *Scene, definition: format.Mover, half: Vec3, middle: Vec3, start: PlayerState, params: MovementParams) !void {
         scene.collision = try geometry.floorAndWall(testing.allocator);
         errdefer scene.collision.deinit();
-        const solid = Solid.init(half);
+        scene.solid = .init(half);
+        const solid = &scene.solid;
+        for (&solid.corners) |*corner| corner.* = corner.add(middle);
         _ = try scene.collision.addBody(&solid.corners, &solid.triangles, definition.start);
         scene.definitions = .{definition};
-        scene.definitions[0].reach = half.length();
+        scene.definitions[0].reach = middle.length() + half.length();
+        scene.definitions[0].collision_vertex_count = solid.corners.len;
         scene.world = try .init(testing.allocator, .{
             .tick_rate_hz = tick_rate,
             .max_players = 1,
             .movement = params,
-            .movers = .{ .collision = &scene.collision, .definitions = &scene.definitions },
+            .movers = .{ .collision = &scene.collision, .definitions = &scene.definitions, .collision_vertices = &scene.solid.corners },
         });
         scene.player = try scene.world.addPlayer();
         scene.state().* = start;
@@ -228,6 +237,63 @@ test "use sets off a door the player looks at within reach, and not from farther
     far.run(.{}, 8);
     far.run(facing_door, 2);
     try testing.expect(!far.world.movers.?.states[0].running);
+}
+
+test "a door that opens on touch opens for who moves into it, not for who stands or walks beside it" {
+    const start = v(-20, 1.5, 0);
+    const definition: format.Mover = .{
+        .kind = .door,
+        .start = .{ .position = start },
+        .end = .{ .position = start.add(v(0, 3, 0)) },
+        .travel_seconds = 1,
+        .wait_seconds = -1,
+    };
+    const beside: PlayerState = .{ .position = v(start.x, 0.002, start.z - 0.1 - (MovementParams{}).player_width / 2 - 0.01), .on_ground = true };
+    const into: InputCommand = .{ .forward = 127 };
+    for ([_]struct { command: InputCommand, touch: bool, opens: bool }{
+        .{ .command = .{}, .touch = true, .opens = false },
+        .{ .command = .{ .side = 127 }, .touch = true, .opens = false },
+        .{ .command = .{ .forward = -127 }, .touch = true, .opens = false },
+        .{ .command = into, .touch = false, .opens = false },
+        .{ .command = into, .touch = true, .opens = true },
+    }) |case| {
+        var scene: Scene = undefined;
+        try scene.init(definition, v(1.6, 1.5, 0.1), beside, .{});
+        defer scene.deinit();
+        const movers = &scene.world.movers.?;
+        movers.traits[0].opens_on_touch = case.touch;
+        scene.run(case.command, 8);
+        try testing.expectEqual(case.opens, movers.states[0].running);
+        if (!case.opens) continue;
+        // Open for good, it stays so while they walk through.
+        scene.run(into, 2 * tick_rate);
+        try testing.expect(movers.states[0].at_end and !movers.states[0].running);
+        try testing.expect(scene.state().position.z > start.z + 1);
+    }
+}
+
+test "walking into a door that swings away lets a player through and is never blocked, from either side and anywhere in it" {
+    const start = v(-20, 1.5, 0);
+    const definition: format.Mover = .{
+        .kind = .door,
+        .start = .{ .position = start },
+        .end = .{ .position = start, .rotation = .fromAxisAngle(v(0, 1, 0), std.math.pi / 2.0) },
+        .travel_seconds = 0.9,
+        .wait_seconds = 4,
+    };
+    for ([_]f32{ -1, 1 }) |side| for ([_]f32{ 0.45, 0.8, 1.15 }) |along| {
+        const standing: PlayerState = .{ .position = v(start.x + along, 0.002, side * 1.2), .on_ground = true };
+        var scene: Scene = undefined;
+        try scene.initOffset(definition, v(0.8, 1.35, 0.05), v(0.75, 0, 0), standing, .{});
+        defer scene.deinit();
+        const movers = &scene.world.movers.?;
+        movers.traits[0] = .{ .opens_on_touch = true, .swings_away = true };
+        for (0..2 * tick_rate) |_| {
+            scene.run(.{ .forward = if (side < 0) 127 else -127 }, 1);
+            for (scene.world.events.items) |record| try testing.expect(record.event != .mover_blocked);
+        }
+        try testing.expect(-side * scene.state().position.z > 1);
+    };
 }
 
 test "a turning door sweeps a player out of its way" {

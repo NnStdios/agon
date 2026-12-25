@@ -32,6 +32,11 @@ pub const Ecs = @import("ecs").Ecs(components.Components);
 
 pub const PlayerId = components.PlayerId;
 
+/// How near a mover that opens on touch a player pushing toward it must be, m.
+const touch_distance = 0.05;
+/// The most movers looked at for one player's touch in a tick.
+const touched_max = 8;
+
 /// Server-chosen settings, fixed for the world's lifetime.
 pub const Config = struct {
     /// Fixed steps per second; nonzero.
@@ -272,7 +277,8 @@ pub fn restoreMover(world: *World, index: usize) bool {
 /// A player without a command keeps holding the previous command's buttons
 /// and axes, but its presses are not repeated. Inputs for free slots are
 /// ignored. Players move against `collision`, the map's geometry. A player
-/// that newly holds use sets off the door or elevator in reach or underfoot,
+/// that newly holds use sets off the door or elevator in reach or underfoot, one
+/// that moves into a mover that opens on touch sets off that one,
 /// and a mover that would crush a player against something is blocked first.
 pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const CollisionWorld) void {
     std.debug.assert(inputs.len == world.players.len);
@@ -293,6 +299,7 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
             player.input = input orelse repeated(player.input);
             player.input.tick = world.tick_count;
             if (player.input.buttons.use and !was_using) world.use(player.*, collision);
+            world.touchMovers(player.*, collision);
         }
     }
     mover.placeFor(world.tick_count);
@@ -319,7 +326,24 @@ fn use(world: *World, player: Player, collision: *const CollisionWorld) void {
     const state = world.ecs.get(player.entity, .player_state).?; // `addPlayer` always adds it
     const eye = state.position.add(.{ .x = 0, .y = crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
     const reach = player.input.viewDirection().scale(world.movement.mover_use_distance_max);
-    if (use_target.target(collision, movers, eye, reach, state.ground_mover)) |index| _ = movers.activate(index, world.tick_count);
+    if (use_target.target(collision, movers, eye, reach, state.ground_mover)) |index| _ = movers.activateBy(index, world.tick_count, eye);
+}
+
+/// Sets off the movers that open on touch and that `player` is moving, or trying to move, into.
+fn touchMovers(world: *World, player: Player, collision: *const CollisionWorld) void {
+    const movers = if (world.movers) |*movers| movers else return;
+    const state = world.ecs.get(player.entity, .player_state).?; // `addPlayer` always adds it
+    if (state.dead) return;
+    const wish = PlayerMover.wishVelocity(player.input, &world.movement, 1);
+    const path = state.velocity.scale(world.tickSeconds()).add(wish.dir.scale(touch_distance));
+    if (path.lengthSq() == 0) return;
+    const box = crouch.box(&world.movement, state.crouch_amount);
+    var nearby: [touched_max]BodyId = undefined;
+    for (collision.bodiesNear(box, state.position, path.length(), &nearby)) |id| {
+        if (!movers.opensOnTouch(id.index())) continue;
+        if (collision.castBoxAtBody(id, box, state.position, path) == null) continue;
+        _ = movers.activateBy(id.index(), world.tick_count, state.position);
+    }
 }
 
 /// Stops each mover that would crush a player this tick, before anyone moves.

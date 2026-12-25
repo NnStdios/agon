@@ -812,7 +812,7 @@ def movers(booth):
     booth.box("RoomFront", (-0.2, 5, 0), (1, 5.2, 2.4), paint.wall)
     booth.box("RoomLintel", (-1.4, 5, 2.15), (-0.2, 5.2, 2.4), paint.wall)
     booth.lamp("RoomLamp", (-0.8, 6.6, 2), 35)
-    booth.box("Door", (-1.38, 5.05, 0.02), (-0.22, 5.15, 2.13), paint.wood, pivot=(-1.38, 5.1, 0.02), **{"class": "door", "turn_degrees": 95.0, "travel_seconds": 0.6})
+    booth.box("Door", (-1.38, 5.05, 0.02), (-0.22, 5.15, 2.13), paint.wood, pivot=(-1.38, 5.1, 0.02), **{"class": "door", "turn_degrees": 95.0, "travel_seconds": 0.6, "opens_on_touch": True, "swings_away": True})
     booth.plaque("Door", (-0.8, 5, 2.28), 0.14)
     booth.box("Lift", (-4.7, 5.9, 0.02), (-2.85, 7.9, 0.14), paint.stripes, **{"class": "elevator", "move": [0.0, 0.0, 2.46], "travel_seconds": 2.0, "use_text": "Ride the lift"})
     booth.plaque("Lift", (-3.75, 8, 1.6), 0.22)
@@ -827,7 +827,7 @@ def movers(booth):
         booth.box("BallStep", (3.4, 4.7 - 0.45 * i, 0), (4.6, 5.15 - 0.45 * i, 1.4 - 0.35 * i), paint.concrete)
     booth.controls(
         "Doors, lifts and balls",
-        "Use the door, and the striped lift while standing on it: a hint names the key. Ride the orange platforms: they take you along by the share painted beside them.\nBalls drop down the steps by themselves; shoot the crates to break them; they come back.",
+        "Walk into the door from either side: it swings away from you. Use the striped lift while standing on it: a hint names the key. Ride the orange platforms: they take you along by the share painted beside them.\nBalls drop down the steps by themselves; shoot the crates to break them; they come back.",
         ["sv_mover_use_distance_max", "sv_mover_carry_multiplier", "sv_mover_velocity_kept_multiplier", "sv_gravity"],
     )
 
@@ -1079,12 +1079,12 @@ def build_yard(yard):
         )
     yard.panel(
         "Crouching",
-        "Agon crouches in 0.2 seconds and stands up in 0.1. CS 1.6 takes 0.4 to crouch and stands up at once,\nand steers a third as well in the air while crouched. Try both, here and through the tunnel.\nThe easier SGS counts a crouch notch that comes before Ctrl is up.",
+        "Agon crouches in 0.2 seconds and stands up in 0.1. CS 1.6 takes 0.4 to crouch and stands up at once, steers a third as well in the air while crouched, and jumps no higher for it. Try both, here and through the tunnel.\nThe easier SGS counts a crouch notch that comes before Ctrl is up.",
         (-11, 21, 0),
-        cvars=("sv_crouch_down_seconds", "sv_crouch_up_seconds", "sv_crouch_speed_multiplier", "sv_crouch_air_speed_multiplier", "sv_crouch_speed_blend", "sv_crouch_early_window_seconds"),
+        cvars=("sv_crouch_down_seconds", "sv_crouch_up_seconds", "sv_crouch_speed_multiplier", "sv_crouch_air_speed_multiplier", "sv_jump_crouched_extra_height", "sv_crouch_speed_blend", "sv_crouch_early_window_seconds"),
         presets=(
-            ("Agon", "sv_crouch_down_seconds 0.2; sv_crouch_up_seconds 0.1; sv_crouch_air_speed_multiplier 1"),
-            ("As CS 1.6", "sv_crouch_down_seconds 0.4; sv_crouch_up_seconds 0; sv_crouch_air_speed_multiplier 0.333"),
+            ("Agon", "sv_crouch_down_seconds 0.2; sv_crouch_up_seconds 0.1; sv_crouch_air_speed_multiplier 1; sv_jump_crouched_extra_height 0.06"),
+            ("As CS 1.6", "sv_crouch_down_seconds 0.4; sv_crouch_up_seconds 0; sv_crouch_air_speed_multiplier 0.333; sv_jump_crouched_extra_height 0"),
             ("Easier SGS", "sv_crouch_early_window_seconds 0.05"),
         ),
     )

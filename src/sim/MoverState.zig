@@ -12,6 +12,8 @@ pub const MoverState = extern struct {
     at_end: bool = false,
     /// Moving, or waiting to move back.
     running: bool = false,
+    /// Turned the other way than its definition says, away from who opened it.
+    reversed: bool = false,
     /// Broken: gone from the world.
     broken: bool = false,
 };

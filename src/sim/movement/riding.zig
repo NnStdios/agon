@@ -53,6 +53,10 @@ pub fn ride(collision: *const CollisionWorld, movers: *const Movers, box: Collis
     for (collision.bodiesNear(box, position, movers.step_distance_max, &nearby)) |id| {
         if (moverSlot(id) == state.ground_mover or !movers.states[id.index()].running) continue;
         const travel = fastestCorner(movers, id.index(), tick, box, position);
+        // Slower than one box width a tick, it cannot be past the box, so one that is not in it did not reach it.
+        // A door turning away would otherwise seem to push, as not all of it goes as far as its fastest corner.
+        const width = 2 * @min(box.half_extents.x, box.half_extents.y, box.half_extents.z);
+        if (travel.length() < width and !collision.overlapsBody(id, box, position)) continue;
         // Sweeping back along the mover's motion finds where it first reached the box.
         const hit = collision.castBoxAtBody(id, box, position.add(travel), travel.neg()) orelse continue;
         const push = travel.scale(1 - hit.fraction);
