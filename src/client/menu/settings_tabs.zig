@@ -267,6 +267,7 @@ const other = [_]Item{
     .{ .cvar = "audio_period_frames" },
     .{ .cvar = "console_log_level" },
     .{ .cvar = "hud_stats" },
+    .{ .cvar = "technique_time_multiplier" },
     .{ .cvar = "hud_frame_profile" },
     .{ .cvar = "render_debug_light" },
     .{ .cvar = "render_debug_light_shape" },

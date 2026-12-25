@@ -51,20 +51,22 @@ pub const Kind = enum {
     count_jump,
     /// A jump with the legs pulled up, onto what a plain jump does not reach.
     crouch_jump,
-    /// A fall with crouch held and let go just before landing, which then
+    /// Running off a height, falling with crouch held and let go just before landing, which then
     /// costs nothing (CS's crouchbug).
     soft_landing,
     /// Running off a height and clipping the edge of a ledge below, which stops the
     /// fall without a landing.
     edgebug,
-    /// Holding `side` into a slope too steep to stand on, looking along it.
+    /// Running off a height onto a slope too steep to stand on, holding `side` into
+    /// it and looking along it.
     surf,
 };
 
 /// Holding crouch this long before landing pulls the legs all the way up, s.
 const crouch_lead_seconds = 0.06;
-/// The back key, pressed lightly, so an edgebug does not brake past its edge.
-const edgebug_brake = -10;
+/// How hard an edgebug brakes toward its edge, as a share of the back key times the
+/// air acceleration: light, so as not to stop short of it.
+const edgebug_brake = 0.8;
 /// The slowest fall that an edgebug counts as stopping, m/s.
 const edgebug_falling_speed_min = 3;
 /// How far ahead an edgebug looks for its edge, s.
@@ -88,13 +90,21 @@ pub fn next(technique: *Technique, mover: PlayerMover, state: PlayerState) Input
             command.forward = 127;
             if (technique.take_offs == 0) pressJump(&command) else command.buttons.crouch = true;
         },
-        .soft_landing => command.buttons.crouch = !state.on_ground and !landsSoftly(mover, state),
+        .soft_landing => if (technique.take_offs == 0) {
+            command.forward = 127;
+        } else {
+            command.buttons.crouch = !state.on_ground and !landsSoftly(mover, state);
+        },
         .edgebug => if (technique.take_offs == 0) {
             command.forward = 127;
         } else if (technique.take_offs == 1 and !state.on_ground and !clipsEdge(mover, state)) {
-            command.forward = edgebug_brake;
+            command.forward = InputCommand.axisFromFloat(-edgebug_brake / @max(mover.params.air_acceleration, edgebug_brake));
         },
-        .surf => command.side = 127 * technique.side,
+        .surf => if (technique.take_offs == 0) {
+            command.forward = 127;
+        } else {
+            command.side = 127 * technique.side;
+        },
     }
     switch (technique.kind) {
         .crouch_jump, .soft_landing, .edgebug, .surf => technique.yaw = technique.course,

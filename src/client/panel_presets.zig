@@ -8,7 +8,7 @@ const core = @import("core");
 const log = core.log;
 
 /// The commands a button may run.
-const allowed_commands = [_][]const u8{ "audio_play_here", "audio_play_orbit", "audio_stop", "capture_reflection_probes" };
+const allowed_commands = [_][]const u8{ "audio_play_here", "audio_play_orbit", "audio_stop", "capture_reflection_probes", "technique_play" };
 
 /// A button and what it does.
 pub const Preset = struct {

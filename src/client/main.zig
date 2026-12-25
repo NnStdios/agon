@@ -14,6 +14,8 @@ const app_layer = @import("app");
 const AppAudio = @import("app_audio").AppAudio;
 const Camera = @import("Camera.zig");
 const LoadingScreen = @import("LoadingScreen.zig");
+const GameClock = @import("GameClock.zig");
+const HopMeter = @import("HopMeter.zig");
 const LocalServer = @import("LocalServer.zig");
 const ModuleLoader = @import("ModuleLoader.zig");
 const PlayerInput = @import("PlayerInput.zig");
@@ -45,6 +47,8 @@ const SkyImages = @import("SkyImages.zig");
 const MapMovers = @import("MapMovers.zig");
 const MapModels = @import("MapModels.zig");
 const WorldPanels = @import("WorldPanels.zig");
+const TechniqueDemo = @import("TechniqueDemo.zig");
+const technique_hud = @import("technique_hud.zig");
 const debug_light = @import("debug_light.zig");
 const map_settings = @import("map_settings.zig");
 
@@ -118,7 +122,8 @@ pub fn main(init: std.process.Init) u8 {
     };
     const sound = &app_sound.audio;
     var link_requests: ServerLink.Requests = .{ .io = io };
-    registerCommands(&app.commands, &player_input, &link_requests) catch |err| {
+    var technique_demo: TechniqueDemo = .{};
+    registerCommands(&app.commands, &player_input, &link_requests, &technique_demo) catch |err| {
         core.log.err(.client, "command registration failed: {}", .{err});
         return 1;
     };
@@ -227,6 +232,7 @@ pub fn main(init: std.process.Init) u8 {
 
     var accumulator = TickAccumulator.init(link.tickRate(), catch_up_ns_max);
     var rate_log = TickRateLog{};
+    var clock: GameClock = .{};
     var stats: StatsOverlay = .{};
     const probe = app.profile.probe();
     var windows_logged: u64 = 0;
@@ -243,7 +249,7 @@ pub fn main(init: std.process.Init) u8 {
                 menu.settings.captureKey(&app.bindings, key);
                 continue;
             };
-            if (app.window.relative_mouse) look(&camera, event, sensitivity, &session.movement);
+            if (app.window.relative_mouse and !technique_demo.isPlaying()) look(&camera, event, sensitivity, &session.movement);
             if (app.takeEvent(event) catch return outOfMemory()) continue;
             if (!menu.isOpen() and isEscapePress(event)) {
                 menu.open();
@@ -257,7 +263,9 @@ pub fn main(init: std.process.Init) u8 {
         app.capture_mouse = cvars.boolean("mouse_capture") and !menu.isOpen();
         app.text_input = menu.isOpen();
 
-        const game_changed = link.update(&link_requests, std.Io.Timestamp.now(io, .awake)) catch |err| {
+        const time_multiplier = technique_demo.timeMultiplier(cvars);
+        const game_ns = clock.advance(frame.elapsed_ns, time_multiplier);
+        const game_changed = link.update(&link_requests, clock.at(.now(io, .awake))) catch |err| {
             core.log.err(.client, "changing the game failed: {t}", .{err});
             return 1;
         };
@@ -269,21 +277,25 @@ pub fn main(init: std.process.Init) u8 {
             effect_lights.clear();
             particle_effects.clear(gfx);
         }
+        technique_demo.update(link.localServer(), session, map.data, camera.yaw);
         link.applyCvars() catch return outOfMemory();
         accumulator.setRate(link.tickRate());
         client_scripts.host.side.client.tick_rate_hz = link.tickRate();
         probe.stop(.input, input_started);
-        const step = accumulator.advance(frame.elapsed_ns);
+        const step = accumulator.advance(game_ns);
         if (step.dropped > 0) core.log.warn(.client, "fell behind, dropped {d} ticks", .{step.dropped});
         const ticks_started = probe.start();
         const panel_takes_fire = world_panels.takesFire(player_input.isHeld(.attack) and !menu.isOpen() and !app.console.is_open);
         for (0..step.ticks) |_| {
             var command = player_input.takeCommand(camera.yaw, camera.pitch);
             if (panel_takes_fire) command.buttons.attack = false;
-            link.step(std.Io.Timestamp.now(io, .awake), command) catch |err| {
+            command = technique_demo.command(session, command);
+            const before = ownPlayer(session, spawn.position);
+            link.step(clock.at(.now(io, .awake)), command) catch |err| {
                 core.log.err(.client, "the local server stopped: {t}", .{err});
                 return 1;
             };
+            technique_demo.measure(before, ownPlayer(session, spawn.position));
             client_scripts.host.tick();
             rate_log.ticks += 1;
         }
@@ -291,7 +303,12 @@ pub fn main(init: std.process.Init) u8 {
         rate_log.frame(frame.elapsed_ns);
         stats.record(frame.elapsed_ns, step.ticks);
         const update_started = probe.start();
-        session.frame(frame.dt);
+        session.frame(frame.dt * time_multiplier);
+        technique_demo.frame(@floatCast(frame.dt));
+        if (technique_demo.viewYaw(step.alpha)) |yaw| {
+            camera.yaw = yaw;
+            camera.pitch = technique_demo.viewPitch();
+        }
         probe.stop(.update, update_started);
         const scene_started = probe.start();
         const eye = eyePosition(session, spawn.position, step.alpha);
@@ -387,6 +404,7 @@ pub fn main(init: std.process.Init) u8 {
         probe.stop(.ui_declare, declare_started);
         const overlay_started = probe.start();
         Hud.declare(layout, own_player, &session.weapons);
+        technique_hud.declare(layout, &technique_demo, own_player, TechniqueDemo.playMultiplier(cvars));
         script_presentation.frame(&client_scripts.host, layout, frame.dt);
         if (cvars.boolean("hud_stats")) stats.declare(layout, ownPlayer(session, spawn.position));
         if (app.profile.enabled) StatsOverlay.declareProfile(layout, &app.profile);
@@ -496,6 +514,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try Camera.registerCvars(cvars);
     try debug_light.registerCvars(cvars);
     try StatsOverlay.registerCvars(cvars);
+    try TechniqueDemo.registerCvars(cvars);
     try modules.ServerScripts.registerCvars(cvars);
     try @import("game_server").sky_cvars.register(cvars);
     try @import("game_server").ground_fog_cvar.register(cvars);
@@ -556,10 +575,11 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     });
 }
 
-fn registerCommands(commands: *core.CommandRegistry, player_input: *PlayerInput, link_requests: *ServerLink.Requests) core.CommandRegistry.Error!void {
+fn registerCommands(commands: *core.CommandRegistry, player_input: *PlayerInput, link_requests: *ServerLink.Requests, technique_demo: *TechniqueDemo) core.CommandRegistry.Error!void {
     try player_input.registerCommands(commands);
     try debug_light.registerCommands(commands);
     try link_requests.registerCommands(commands);
+    try technique_demo.registerCommands(commands);
 }
 
 fn isEscapePress(event: platform.InputEvent) bool {
@@ -607,6 +627,10 @@ const TickRateLog = struct {
 test {
     _ = Camera;
     _ = LocalServer;
+    _ = GameClock;
+    _ = HopMeter;
+    _ = TechniqueDemo;
+    _ = technique_hud;
     _ = ServerLink;
     _ = ModuleLoader;
     _ = player_model;

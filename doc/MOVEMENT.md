@@ -6,6 +6,12 @@ Agon aims to be better than CS 1.6, not the same. Where a value differs on purpo
 
 `src/sim/movement/Technique.zig` plays each technique by script: the keys and view turn for each tick, worked out from where the player is. `technique_tests.zig` checks that each one gives the player what it is used for.
 
+## Watching them
+
+In the yard at the end of the playground, left of the way in, two panels play every technique with your own keys and view: one at `sv_air_acceleration` 10, as matches are played, and one at 100, as on surf and strafe servers. The display shows the keys, the speed, and each hop. `technique_time_multiplier` slows time meanwhile, as an SGS is over in 40 ms. Any movement key stops it, and no setting of the player's changes.
+
+`technique_play standup_ground_strafe 100` in the console does the same, on any map: from the map's `technique_place` for it (`doc/MAPS.md`), or from where the player stands. It uses the movement rules the player has set, apart from the air acceleration, so it also shows what a changed cvar does to a technique.
+
 ## The techniques
 
 | Technique | By hand | What it gives |

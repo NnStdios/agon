@@ -159,6 +159,14 @@ pub fn tickRate(link: *const ServerLink) u32 {
     };
 }
 
+/// Singleplayer's server, or null on a joined one.
+pub fn localServer(link: *ServerLink) ?*LocalServer {
+    return switch (link.route) {
+        .local => |*local| local,
+        .remote => null,
+    };
+}
+
 /// A joined server's movement rules, which the client's cvars cannot change;
 /// null in singleplayer.
 pub fn serverMovement(link: *const ServerLink) ?*const sim.MovementParams {

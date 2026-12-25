@@ -808,6 +808,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: a place in the yard for each technique, with a button that plays it: `sim.Technique` presses the keys instead of the player, who sees it from their own eyes. Show the keys held, the speed, and the length and height of each hop, live. Slow motion, as the timing of an SGS is 40 ms. Any key of the player's stops it.
   - Do: each place sets the cvars its technique needs (SGS: `sv_air_acceleration 100`) and puts them back after.
   - Done when: every technique plays from its button and gives what `doc/MOVEMENT.md` says; the human has watched them.
+  - Built: two panels in the yard, for air acceleration 10 and 100, and `technique_play`; all ten techniques checked on the map at both. The air acceleration is overridden for the demo only, so no cvar changes. Waiting: the human watches them.
 
 - [ ] **10.2B Import Counter-Strike maps** `PLAN FIRST`
   - Files (Ousia): `tools/assetc/`, `doc/MAPS.md`.

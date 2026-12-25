@@ -941,6 +941,20 @@ GAPS = (2.5, 3.5, 4.4, 5.4)
 SLOPES = (20, 35, 45, 50)
 SLOPE_WALKABLE_MAX = 45.6
 FULL_SPEED_JUMP = 4.35
+# Buttons that play a technique (src/client/TechniqueDemo.zig), and how fast time runs meanwhile.
+TECHNIQUES = (
+    ("Bunnyhop", "bunnyhop"),
+    ("Ground strafe", "ground_strafe"),
+    ("SGS", "standup_ground_strafe"),
+    ("BGS", "bunnyhop_ground_strafe"),
+    ("Long jump", "long_jump"),
+    ("Count jump", "count_jump"),
+    ("Crouch jump", "crouch_jump"),
+    ("Soft landing", "soft_landing"),
+    ("Edgebug", "edgebug"),
+    ("Surf", "surf"),
+)
+TECHNIQUE_PACES = (("Slow motion", 0.2), ("Half speed", 0.5), ("Real time", 1))
 
 
 def build_yard(yard):
@@ -997,6 +1011,30 @@ def build_yard(yard):
     yard.prism("SurfRidge", [(peak - reach, 0), (peak + reach, 0), (peak, ridge)], (start, end), paint.paint((0.25, 0.35, 0.65), 0.5))
     yard.text("Surf", (peak, 2.994, 3), 0.7, paint.ink)
 
+    # A tower to drop from, over a ledge whose edge stops a fall, and a box only a crouch jump gets onto.
+    left, right, front, tower = -15, -12, 37, 4.0
+    for i in range(10):
+        yard.box("TowerStair", (left, front - 4 + 0.4 * i, 0), (right, front - 3.6 + 0.4 * i, 0.4 * (i + 1)), tan)
+    yard.box("Tower", (left, front, 0), (right, front + 3, tower), rust)
+    yard.box("EdgebugLedge", (left, front + 4.6, 0), (right, front + 5.6, 0.8), blue)
+    yard.text("Edgebug", ((left + right) / 2, front + 7, 0.006), 0.5, paint.ink, turn=FLAT)
+    yard.text("Soft landing", (-8.5, front + 0.3, 0.006), 0.5, paint.ink, turn=FLAT)
+    yard.box("CrouchJumpBox", (-4, 36, 0), (-1, 38.5, 1.55), tan)
+    yard.text("Crouch jump 1.55", (-2.5, 35.994, 1.3), 0.28, paint.ink)
+
+    # Where the techniques start. Turned by pi, a place faces down the yard.
+    ahead = math.pi
+    for location, turn, techniques in (
+        ((17.5, 1.5, 0), ahead, "bunnyhop ground_strafe standup_ground_strafe bunnyhop_ground_strafe"),
+        ((20.5, 2, 0), ahead, "long_jump count_jump"),
+        ((-2.5, 32.5, 0), ahead, "crouch_jump"),
+        ((left + 0.6, front + 1.5, tower), math.pi / 2, "soft_landing"),
+        (((left + right) / 2, front + 0.6, tower), ahead, "edgebug"),
+        # A little away from the ridge, which is down its side: that gains speed.
+        ((8.2, 4, 3.6), ahead + math.radians(5), "surf"),
+    ):
+        yard.entity("TechniquePlace", "technique_place", location, turn, techniques=techniques)
+
     # A straight run marked at every full-speed jump.
     for i in range(11):
         y = 3 + FULL_SPEED_JUMP * i
@@ -1023,16 +1061,31 @@ def build_yard(yard):
             "sv_gravity",
             "sv_slope_degrees_max",
             "sv_crouch_tap_height",
+            "sv_edge_soft_landing_window_seconds",
         ),
     )
+    for location, turn, air_acceleration, what in (
+        ((-5, 2.6, 0), 0.35, 10, "what matches are played with"),
+        ((-2.1, 3.3, 0), 0.2, 100, "what surf and strafe servers use"),
+    ):
+        presets = [(label, f"technique_play {name} {air_acceleration}") for label, name in TECHNIQUES]
+        presets += [(label, f"technique_time_multiplier {pace}") for label, pace in TECHNIQUE_PACES]
+        yard.panel(
+            f"Watch techniques: air acceleration {air_acceleration}",
+            f"Each button plays a technique with your own keys and view, at {air_acceleration}, {what}.\nAny movement key stops it. Your settings stay as they are.",
+            location,
+            turn=turn,
+            presets=presets,
+        )
     yard.panel(
         "Crouching",
-        "Agon crouches in 0.2 seconds and stands up in 0.1. CS 1.6 takes 0.4 to crouch and stands up at once.\nTry both, here and through the tunnel.",
+        "Agon crouches in 0.2 seconds and stands up in 0.1. CS 1.6 takes 0.4 to crouch and stands up at once.\nTry both, here and through the tunnel. The easier SGS counts a crouch notch that comes before Ctrl is up.",
         (-11, 21, 0),
-        cvars=("sv_crouch_down_seconds", "sv_crouch_up_seconds", "sv_crouch_speed_multiplier", "sv_crouch_speed_blend"),
+        cvars=("sv_crouch_down_seconds", "sv_crouch_up_seconds", "sv_crouch_speed_multiplier", "sv_crouch_speed_blend", "sv_crouch_early_window_seconds"),
         presets=(
             ("Agon", "sv_crouch_down_seconds 0.2; sv_crouch_up_seconds 0.1"),
             ("As CS 1.6", "sv_crouch_down_seconds 0.4; sv_crouch_up_seconds 0"),
+            ("Easier SGS", "sv_crouch_early_window_seconds 0.05"),
         ),
     )
 

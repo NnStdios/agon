@@ -33,6 +33,8 @@ server: Server,
 /// server mounts never changes what the client reads.
 vfs: core.Vfs,
 scripts: modules.ServerScripts,
+/// Takes the place of `sv_air_acceleration` while set, without changing the player's settings.
+air_acceleration_override: ?f32 = null,
 
 /// The map singleplayer runs until there is a way to pick one.
 pub const map_name = "playground";
@@ -54,6 +56,7 @@ pub fn init(
     local.client_end = try local.network.open();
     local.fake_network = try .init(gpa, local.server_end.transport(), .{ .seed = randomSeed(io) });
     errdefer local.fake_network.deinit();
+    local.air_acceleration_override = null;
     try net.net_cvars.readFakeNetwork(cvars, &local.fake_network.options);
     local.server = try .init(gpa, io, local.fake_network.transport(), .generate(io), &map.collision, now, .{
         .tick_rate_hz = @intCast(cvars.get("sv_tick_rate").?.value.integer),
@@ -93,11 +96,19 @@ pub fn step(local: *LocalServer, now: Timestamp) Server.StepError!void {
     local.fake_network.update(now);
 }
 
+/// Stands player `id` at `position` (the feet), alive and still, with what they carry.
+pub fn placePlayer(local: *LocalServer, id: sim.PlayerId, position: core.math.Vec3) void {
+    const state = local.server.world.playerState(id) orelse return;
+    state.* = .{ .position = position, .weapon = state.weapon };
+}
+
 /// Puts changed cvars into effect: the movement rules, the sky, and whether ground
 /// fog is allowed (sent on to the client), the fake network, and connection params for the next connection.
 /// The tick rate applies when the next local server starts.
 pub fn applyCvars(local: *LocalServer, cvars: *const core.CvarRegistry) !void {
-    try local.server.setMovement(try sim.MovementParams.fromCvars(cvars));
+    var movement = try sim.MovementParams.fromCvars(cvars);
+    if (local.air_acceleration_override) |air_acceleration| movement.air_acceleration = air_acceleration;
+    try local.server.setMovement(movement);
     try net.net_cvars.readFakeNetwork(cvars, &local.fake_network.options);
     local.server.connection_params = try net.net_cvars.connectionParams(cvars);
     local.server.setCvarSky(try sky_cvars.read(cvars));

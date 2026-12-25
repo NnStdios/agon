@@ -44,9 +44,13 @@ A `panel` tells players what is beside it and lets them change it: aim at it fro
 | `presets` | String | | Buttons that each set several cvars: `Day: sv_sky_sun true; sv_sky_sun_elevation_degrees 60 \| Night: sv_sky_sun_elevation_degrees -10` |
 | `size` | Float Array of 2 | 2.2, 1.5 | Width and height, m, at most 3.2 each. A row takes about 13 cm |
 
-- A preset can also run `audio_play_here`, `audio_play_orbit`, `audio_stop`, or `capture_reflection_probes`, and no other command, as maps come from anyone.
+- A preset can also run `audio_play_here`, `audio_play_orbit`, `audio_stop`, `capture_reflection_probes`, or `technique_play`, and no other command, as maps come from anyone.
 - What a player changes is theirs, and is saved with their settings like any other change. On someone else's server, its `sv_` cvars only show their value.
 - The 8 nearest in view show, up to 24 m away. Glass, fog, and smoke in front of a panel do not cover it.
+
+### Technique places
+
+A `technique_place` is where `technique_play` starts a movement technique (`doc/MOVEMENT.md`), facing the way the Empty does. Stand it on the floor. Its String property `techniques` names one or more, separated by spaces: `bunnyhop`, `ground_strafe`, `standup_ground_strafe`, `bunnyhop_ground_strafe`, `long_jump`, `count_jump`, `crouch_jump`, `soft_landing`, `edgebug`, `surf`. The first place that names a technique counts. For `surf`, stand it on a height left of the slope, turned a little away from it.
 
 ### Models
 
