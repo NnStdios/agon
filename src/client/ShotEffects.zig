@@ -40,7 +40,7 @@ pub fn update(
     if (session.prediction) |*prediction| {
         var state = prediction.current;
         if (moved(&effects.own_shots, state.weapon.shots_fired)) {
-            playShot(&session.weapons, &state, sound, .{ .particles = particles, .lights = lights, .flashes = flashes }, eye.add(forward.scale(flash_distance)), null);
+            playShot(&session.weapons, &state, sound, .{ .particles = particles, .lights = lights, .flashes = flashes }, eye.add(forward.scale(flash_distance)), .{ .position = eye, .centre_radius = own_shot_centre_radius });
         }
     }
     const interpolation = if (session.interpolation) |*interpolation| interpolation else return;
@@ -50,7 +50,7 @@ pub fn update(
         var state = (interpolation.sample(entry.entity) orelse continue).player_state orelse continue;
         if (!moved(&effects.others[id], state.weapon.shots_fired)) continue;
         const muzzle = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&session.movement, state.crouch_amount), .z = 0 });
-        playShot(&session.weapons, &state, sound, .{ .particles = particles, .lights = lights, .flashes = flashes }, muzzle, muzzle);
+        playShot(&session.weapons, &state, sound, .{ .particles = particles, .lights = lights, .flashes = flashes }, muzzle, .{ .position = muzzle });
     }
 }
 
@@ -77,6 +77,10 @@ fn moved(seen: *?u8, count: u8) bool {
     return true;
 }
 
+/// The player's own shot has a place, so that rooms echo it, but stays in the
+/// middle of the head this far on, m, however fast they run from it.
+const own_shot_centre_radius = 10;
+
 /// Where a shot's flash plays.
 const FlashTargets = struct {
     particles: *Particles,
@@ -90,12 +94,12 @@ fn playShot(
     sound: *audio.Audio,
     flash: FlashTargets,
     flash_position: Vec3,
-    sound_position: ?Vec3,
+    emitter: audio.Emitter,
 ) void {
     const definition = weapons.get(state.weapon.inHand().weapon -% 1) orelse return;
     const path = sim.WeaponDefinition.text(&definition.sound);
     if (path.len > 0) {
-        _ = sound.play(path, .{ .priority = .high, .emitter = if (sound_position) |position| .{ .position = position } else null });
+        _ = sound.play(path, .{ .priority = .high, .emitter = emitter });
     }
     flash.flashes.play(sim.WeaponDefinition.text(&definition.flash), flash.particles, flash.lights, flash_position);
 }
