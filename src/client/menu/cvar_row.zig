@@ -124,23 +124,30 @@ pub fn apply(result: CvarRegistry.Error!void, name: []const u8) void {
     result catch |err| core.log.warn(.client, "setting {s} from the menu failed: {t}", .{ name, err });
 }
 
-fn set(cvars: *CvarRegistry, cvar: *const Cvar, value: Cvar.Value) void {
-    apply(cvars.set(cvar.name, value), cvar.name);
+/// Sets the cvar `name` for the player. One of the sky's also shows that
+/// sky, as they do nothing while the map's own is kept.
+pub fn set(cvars: *CvarRegistry, name: []const u8, value: Cvar.Value) void {
+    apply(cvars.set(name, value), name);
+    if (!std.mem.startsWith(u8, name, sky_prefix) or std.mem.eql(u8, name, sky_override_name)) return;
+    apply(cvars.set(sky_override_name, .{ .boolean = true }), sky_override_name);
 }
+
+const sky_prefix = "sv_sky_";
+const sky_override_name = "sv_sky_override";
 
 fn control(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar, id: Ui.Id) void {
     if (cvar.flags.contains(.readonly)) return w.label(layout, valueText(layout, cvar, cvar.value), .body);
     switch (cvar.value) {
         .boolean => |on| {
             var value = on;
-            if (w.toggle(layout, id, &value)) set(cvars, cvar, .{ .boolean = value });
+            if (w.toggle(layout, id, &value)) set(cvars, cvar.name, .{ .boolean = value });
         },
         .integer => |number| if (cvar.choices.len > 0) {
             var selected: usize = @intCast(number); // registration checks choices run from 0, and sets check the range
-            if (w.choice(layout, id, &selected, cvar.choices)) set(cvars, cvar, .{ .integer = @intCast(selected) });
+            if (w.choice(layout, id, &selected, cvar.choices)) set(cvars, cvar.name, .{ .integer = @intCast(selected) });
         } else numeric(layout, cvars, cvar, id),
         .floating => numeric(layout, cvars, cvar, id),
-        .string => |text| if (w.textField(layout, id, text, null)) |kept| set(cvars, cvar, .{ .string = kept }),
+        .string => |text| if (w.textField(layout, id, text, null)) |kept| set(cvars, cvar.name, .{ .string = kept }),
     }
 }
 
@@ -149,7 +156,7 @@ fn control(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar, id: Ui.Id) void
 fn numeric(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar, id: Ui.Id) void {
     var value = slide(layout, cvars, cvar, id);
     const limits: w.NumberLimits = .{ .min = cvar.min, .max = cvar.max, .integer = cvar.type == .integer };
-    if (w.numberField(layout, partId(cvar.name, .extra), &value, limits)) set(cvars, cvar, fromNumber(cvar.type, value));
+    if (w.numberField(layout, partId(cvar.name, .extra), &value, limits)) set(cvars, cvar.name, fromNumber(cvar.type, value));
 }
 
 /// A slider when the cvar has a full range. Returns the value it is at.
@@ -157,7 +164,7 @@ fn slide(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar, id: Ui.Id) f64 {
     var value = toNumber(cvar.value);
     if (cvar.min == null or cvar.max == null) return value;
     const range: w.SliderRange = .{ .min = cvar.min.?, .max = cvar.max.?, .step = cvar.step, .logarithmic = cvar.logarithmic };
-    if (w.slider(layout, id, &value, range)) set(cvars, cvar, fromNumber(cvar.type, value));
+    if (w.slider(layout, id, &value, range)) set(cvars, cvar.name, fromNumber(cvar.type, value));
     return value;
 }
 
@@ -198,6 +205,17 @@ fn valueText(layout: *Ui, cvar: *const Cvar, value: Cvar.Value) []const u8 {
         .floating => |f| layout.print("{d}", .{@as(f32, @floatCast(f))}),
         .string => |text| layout.print("\"{s}\"", .{text}),
     };
+}
+
+test "choosing a sky setting shows that sky, and going back to the map's stays" {
+    var cvars: CvarRegistry = .init(std.testing.allocator);
+    defer cvars.deinit();
+    try @import("game_server").sky_cvars.register(&cvars);
+    set(&cvars, "sv_sky_image", .{ .string = "dusk" });
+    try std.testing.expect(cvars.boolean(sky_override_name));
+    try std.testing.expectEqualStrings("dusk", cvars.get("sv_sky_image").?.value.string);
+    set(&cvars, sky_override_name, .{ .boolean = false });
+    try std.testing.expect(!cvars.boolean(sky_override_name));
 }
 
 test "slider numbers become whole integers, saturating at the ends of i64" {

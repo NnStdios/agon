@@ -71,8 +71,8 @@ with them, never its own.
 | `sv_landing_slowdown_fall_speed_max` | 15 | Falling speed that gives the max slowdown, m/s (a 5.6 m drop) |
 | `sv_landing_slowdown_recovery_seconds` | 1.3 | Time for the max landing slowdown to fade; smaller ones fade sooner |
 | `sv_landing_grace_seconds` | 0.024 | Time after landing a jump or crouch tap keeps full speed, before friction and the landing slowdown start, s (3 ticks at 128 Hz) |
-| `sv_crouch_down_seconds` | 0.4 | Time from standing to fully crouched; 0 is instant |
-| `sv_crouch_up_seconds` | 0 | Time from fully crouched to standing; 0 is instant |
+| `sv_crouch_down_seconds` | 0.2 | Time from standing to fully crouched; 0 is instant |
+| `sv_crouch_up_seconds` | 0.1 | Time from fully crouched to standing; 0 is instant |
 | `sv_crouch_speed_blend` | on | Speed blends toward crouch speed while crouching; off applies it only once fully crouched |
 | `sv_crouch_tap_height` | 0.45 | Pop-up when releasing crouch before fully crouched, m; chained, this is ground strafing; 0 is off |
 | `sv_crouch_cooldown_seconds` | 0 | Time after a crouch starts in which a new crouch press is ignored, s |
@@ -114,7 +114,7 @@ Registered by `game_server.sky_cvars`, on the dedicated server and the client (f
 
 | Cvar | Default | Meaning |
 |---|---|---|
-| `sv_sky_override` | false | Set the sky from the `sv_sky_` cvars instead of the map's own; off goes back to the map's sky |
+| `sv_sky_override` | false | Set the sky from the `sv_sky_` cvars instead of the map's own; off goes back to the map's sky. Changing one of them in the settings or on a panel turns it on |
 | `sv_sky_image` | "" | The sky image: the name of an `.hdr` file in the `skies` folder (the player's own, then the game's), without `.hdr`; empty draws the atmosphere. Clients without the file draw the sky without it |
 | `sv_sky_image_yaw_degrees` | 0 | Turns the sky image about the vertical, -180 to 180 degrees |
 | `sv_sky_image_pitch_degrees` | 0 | Tilts the sky image forward or back, -180 to 180 degrees, after the yaw |
@@ -161,7 +161,7 @@ read the same ones, so they apply both ways.
 | `render_weather` | on | Draw weather that the server's modules put in the air, such as the `snow` module's ("Weather" in `doc/HOST_API.md`). It takes up to half of `render_particles_max` and about 0.3 ms a frame |
 | `render_ground_fog` | off | Draw the map's ground fog, which players and bodies stir (`doc/MAPS.md`). Off by default as it costs up to a few tenths of a millisecond a frame, only on maps that have fog. `render_ground_fog_steps` and `render_ground_fog_half_resolution` are Ousia's |
 | `render_debug_light` | off | Carry a light, for testing how things look lit |
-| `render_debug_light_shape` | 1 | 0 a lamp just ahead that shines all round, 1 a torch held beside the view that points at what is under the crosshair |
+| `render_debug_light_shape` | 1 | 0 a lamp just ahead that shines all round, 1 a torch held beside the view that shines where the player looks |
 | `render_debug_light_strength` | 20 | How strong it is, in watts per steradian (0.1 to 1000), as a map's lights |
 | `render_debug_light_reach` | 20 | How far it shines, m (0.5 to 100) |
 | `render_debug_light_cone_degrees` | 30 | How wide the torch shines, from edge to edge (1 to 150) |
@@ -179,7 +179,7 @@ read the same ones, so they apply both ways.
 | `quit` | Dedicated server: disconnect every player and stop |
 | `connect <address>` | Client: leave the current game and join the server at `127.0.0.1`, `[::1]`, or a host name, each with `:port` if it is not 27015 |
 | `disconnect` | Client: leave the server and return to singleplayer; the same happens if the server closes or never answers |
-| `capture_reflection_probes` | Client: capture what shiny surfaces mirror again, as after changing how the map looks |
+| `capture_reflection_probes` | Client: capture what shiny surfaces mirror again, as after changing how the map looks or `render_reflection_probe_size` |
 | `+move_forward` `+move_back` | Move forward or back while held |
 | `+move_left` `+move_right` | Strafe while held |
 | `+attack` `+reload` | Fire while held; reload |

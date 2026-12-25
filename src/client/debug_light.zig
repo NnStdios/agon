@@ -4,7 +4,6 @@
 const std = @import("std");
 const core = @import("core");
 const renderer = @import("renderer");
-const sim = @import("sim");
 
 const Vec3 = core.math.Vec3;
 const Light = renderer.DrawList.Light;
@@ -20,6 +19,9 @@ const lamp_distance = 0.5;
 /// light nothing from the side, and bumps would not show.
 const torch_right = 0.3;
 const torch_down = 0.15;
+/// How far ahead the torch's light crosses the middle of the view, m: always
+/// the same, or it would jump between near and far things looked past.
+const torch_crossing = 6;
 /// Share of the cone at full strength; the rest fades out.
 const cone_full_share = 0.6;
 
@@ -85,8 +87,8 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
 }
 
 /// The light as carried by who looks along `forward` from `eye`, or null when
-/// it is off. The torch points at what of `map` is under the crosshair.
-pub fn carried(cvars: *const core.CvarRegistry, map: *const sim.Map, eye: Vec3, forward: Vec3) ?Light {
+/// it is off.
+pub fn carried(cvars: *const core.CvarRegistry, eye: Vec3, forward: Vec3) ?Light {
     if (!cvars.boolean("render_debug_light")) return null;
     var light: Light = .{
         .position = eye.add(forward.scale(lamp_distance)),
@@ -95,11 +97,9 @@ pub fn carried(cvars: *const core.CvarRegistry, map: *const sim.Map, eye: Vec3, 
         .range = number(cvars, "render_debug_light_reach"),
     };
     if (cvars.integer("render_debug_light_shape") == @backingInt(Shape.torch)) {
-        const ahead = forward.scale(light.range);
-        const target = eye.add(if (map.collision.castRay(eye, ahead)) |hit| ahead.scale(hit.fraction) else ahead);
         light.position = torchPosition(eye, forward);
         const cone = std.math.degreesToRadians(number(cvars, "render_debug_light_cone_degrees")) / 2;
-        light.spot = .{ .direction = aim(light.position, target, forward), .cone_inner = cone * cone_full_share, .cone_outer = cone };
+        light.spot = .{ .direction = eye.add(forward.scale(torch_crossing)).sub(light.position).normalized(), .cone_inner = cone * cone_full_share, .cone_outer = cone };
     }
     return light;
 }
@@ -111,12 +111,6 @@ fn torchPosition(eye: Vec3, forward: Vec3) Vec3 {
     if (side.lengthSq() < 1e-6) return eye;
     const right = side.normalized();
     return eye.add(right.scale(torch_right)).sub(right.cross(forward).scale(torch_down));
-}
-
-/// The way from `from` to `to`, or `otherwise` when they are too close to tell.
-fn aim(from: Vec3, to: Vec3, otherwise: Vec3) Vec3 {
-    const way = to.sub(from);
-    return if (way.lengthSq() < 1e-4) otherwise else way.normalized();
 }
 
 fn number(cvars: *const core.CvarRegistry, name: []const u8) f32 {

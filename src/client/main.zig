@@ -302,7 +302,7 @@ pub fn main(init: std.process.Init) u8 {
         sound.setListener(.{ .position = eye, .forward = camera.forward() });
         script_presentation.view = .{ .position = eye, .direction = camera.forward() };
         script_presentation.usable = usableText(session, &map, own_player, eye, camera.forward());
-        if (debug_light.carried(cvars, &map, eye, camera.forward())) |light| draw_list.addLight(light) catch return outOfMemory();
+        if (debug_light.carried(cvars, eye, camera.forward())) |light| draw_list.addLight(light) catch return outOfMemory();
         map_view.update(gfx);
         var world = map_view.world();
         world.blocker = mirror_walls.forFrame(gpa, gfx, map.data, map_view.materials.materials) catch |err| switch (err) {
@@ -314,6 +314,7 @@ pub fn main(init: std.process.Init) u8 {
         const reflection_settings: MapReflections.Settings = .{
             .enabled = cvars.boolean("render_reflection_probes"),
             .bounces = @intCast(cvars.integer("render_reflection_probe_bounces")),
+            .size = @intCast(cvars.integer("render_reflection_probe_size")),
         };
         map_reflections.frame(gfx, &map_view, reflection_settings, &app.passes, draw_list) catch |err| {
             core.log.err(.client, "capturing reflection probes failed: {t}", .{err});

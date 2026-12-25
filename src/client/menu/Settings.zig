@@ -276,7 +276,7 @@ fn declareSkyImage(layout: *Ui, context: Context) void {
         var chosen = selected.?;
         if (w.choice(layout, cvar_row.partId(name, .control), &chosen, labels[0..count]) and chosen != selected.?) {
             const value = if (chosen == 0) "" else labels[chosen];
-            cvar_row.apply(context.cvars.set(name, .{ .string = value }), name);
+            cvar_row.set(context.cvars, name, .{ .string = value });
         }
         cvar_row.note(layout, name, "default atmosphere");
         if (cvar_row.resetButton(layout, name, modified)) cvar_row.apply(context.cvars.reset(name), name);

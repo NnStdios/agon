@@ -19,6 +19,8 @@ probes: ReflectionProbes,
 placements: []ReflectionProbes.Placement,
 /// Whether the probes were given their placements and started capturing.
 started: bool = false,
+/// Whether to capture them all again, at the size the settings now ask for.
+capture_wanted: bool = false,
 
 /// Probes for `map`'s reflection probes at `size` pixels a face; nothing is
 /// captured until `frame` sees the map loaded.
@@ -49,6 +51,8 @@ pub const Settings = struct {
     enabled: bool,
     /// See `ReflectionProbes.setBounces`.
     bounces: u32,
+    /// Pixels a face, from the next `capture_reflection_probes` on.
+    size: u32,
 };
 
 /// Captures what is due into `frame` and has `list` reflect the probes
@@ -63,6 +67,11 @@ pub fn frame(reflections: *MapReflections, gfx: *renderer.Renderer, map_view: *c
     if (!reflections.started and map_view.isLoaded()) {
         try reflections.probes.set(gfx, reflections.placements);
         reflections.started = true;
+        reflections.capture_wanted = false;
+    }
+    if (reflections.started and reflections.capture_wanted) {
+        try reflections.probes.setSize(gfx, settings.size);
+        reflections.capture_wanted = false;
     }
     if (reflections.probes.isCapturing()) try reflections.probes.captureNext(pass_frame, gfx, list);
     list.reflection_probes = reflections.probes.drawn();
@@ -76,11 +85,11 @@ pub fn relight(reflections: *MapReflections) void {
 }
 
 /// Adds `capture_reflection_probes`, which captures every probe again, as
-/// when the map's look changed. `reflections` must outlive `commands`' use of it.
+/// when the map's look or `render_reflection_probe_size` changed. `reflections` must outlive `commands`' use of it.
 pub fn registerCommands(reflections: *MapReflections, commands: *core.CommandRegistry) core.CommandRegistry.Error!void {
     try commands.register(.{
         .name = "capture_reflection_probes",
-        .description = "Capture what shiny surfaces mirror again, as after changing how the map looks",
+        .description = "Capture what shiny surfaces mirror again, as after changing how the map looks or render_reflection_probe_size",
         .handler = cmdCapture,
         .ctx = reflections,
     });
@@ -88,5 +97,5 @@ pub fn registerCommands(reflections: *MapReflections, commands: *core.CommandReg
 
 fn cmdCapture(_: *core.CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _: *std.Io.Writer) core.CommandRegistry.RunError!void {
     const reflections: *MapReflections = @ptrCast(@alignCast(ctx.?));
-    reflections.probes.recapture();
+    reflections.capture_wanted = true;
 }

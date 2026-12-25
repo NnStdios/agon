@@ -66,7 +66,7 @@ pub const sliders = [_]Slider{
 pub fn register(cvars: *CvarRegistry) CvarRegistry.Error!void {
     _ = try cvars.register(.{
         .name = override_name,
-        .description = "Set the sky from the sv_sky_ cvars instead of the map's own; off goes back to the map's sky. Game modes can still change it",
+        .description = "Set the sky from the sv_sky_ cvars instead of the map's own; off goes back to the map's sky. Changing one in the settings turns it on. Game modes can still change it",
         .flags = server_only,
         .default = .{ .boolean = false },
     });
