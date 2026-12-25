@@ -1074,7 +1074,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: volumetric fog that players and bodies push aside (https://www.youtube.com/watch?v=Sm8x4lOGOYE), placed per map. Client only, so it never affects the simulation. Server operators can turn it off.
   - Done when: walking and throwing through fog stirs it; frame cost reported.
   - Built and measured (`doc/research/12.10-ground-fog.md`, section 10), off by default; the playground has a booth of it. Waiting: the human looks at it and answers section 8 of that file; the Ousia pin.
-  - More work on the fog is coming: the human will say what.
+  - More work on the fog is step 12.30.
 
 - [x] **12.11 Reflection bounces and flash lights**
   - Files: `src/renderer/`, `src/client/`, `doc/CVARS.md`.
@@ -1219,11 +1219,30 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Do: the scene behind menu panels is blurred, as Krystallos does on the desktop; panels can then be half see-through again (12.22) and still be read. A cvar.
   - Done when: screenshots over bright and dark scenes, text contrast still at least 4.5 to 1, frame cost reported.
 
+- [ ] **12.30 Fog of any shape** `PLAN FIRST`
+  - Files (Ousia): `src/renderer/`, `src/renderer/vulkan/`, `shaders/`; Agon: `src/client/`, `doc/MAPS.md`.
+  - Not urgent: the human wants the feel of the game right first.
+  - Do: one fog system of Ousia's, a part a game can leave out, in place of ground fog alone: fog in a box, a sphere, and other simple shapes, even or thinning with height, and over the whole map. Still fog by a closed form along the view ray; being stirred is an option of a volume, as today's flat fluid only suits fog on the ground. Agon keeps only its map entities and cvars.
+  - Done when: a box, a sphere, and stirred ground fog show together, seen from inside and outside; frame cost of each reported.
+
+- [ ] **12.31 Shadows of players out of sight** `PLAN FIRST`
+  - Files: `src/netcode/Interest.zig`, `src/netcode/LineOfSight.zig`, `src/client/`.
+  - Later. Agon's, not Ousia's.
+  - Do: a player the server judges hidden is not sent, so their shadow is missing where you should see it, and pops in. Send them while their shadow may fall where you can see, judged by the sun's direction and the lamps near them, and send no more than the shadow needs, as a cheat could show what is sent. The same for traced reflections, if it can be judged cheaply.
+  - Do: ask the human whether players see their own shadow (`doc/research/12.7b-live-sun-shadows.md`, section 9); today they do not.
+  - Done when: a player behind a corner throws a shadow round it and it does not pop in; what more is sent is reported.
+
+- [ ] **12.32 Rough surfaces reflect what is near** `PLAN FIRST`
+  - Files (Ousia): `shaders/`, `src/renderer/vulkan/`.
+  - Later.
+  - Do: traced reflections stop at a roughness of 0.3 (`render_ray_traced_reflections_roughness_max`), so a rougher ball shows only its probe's picture, without who stands before it. Find a way that fits without noise or history over frames: blurring what one ray met by how far it went, or simple shapes of players that darken and tint the probe's picture.
+  - Done when: walking up to a ball of roughness 0.5 shows a blurred player in it, with no step where rays end; frame cost reported.
+
 ---
 
 ## Phase 13: Particles and snow
 
-Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live on the GPU (Ousia's `doc/ARCHITECTURE.md`, "Particles"), up to a million, and collide where their emitter asks. Effects are graphs of nodes, not a stack of modules.
+Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live on the GPU (Ousia's `doc/ARCHITECTURE.md`, "Particles"), up to 4 million, and collide where their emitter asks. Effects are graphs of nodes, not a stack of modules.
 
 - [x] **13.1 GPU particles** `PLAN FIRST`
   - Files: `src/renderer/`, `shaders/`, `src/client/Particles.zig`.
@@ -1243,6 +1262,11 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - Done when: it snows outdoors and not indoors; the human likes it.
   - Done: `modules/snow`, on `weather_set` and `weather_clear` for client scripts and the engine's `Renderer.setWeather`; as built, costs, and flaws in `doc/research/13.3-snow.md`, section 7. Needs the next Ousia pin; until then build with `--fork=../ousia`.
   - Do: the human looks at it (`doc/research/REVIEW.md`) and settles the names, the look, and how many particles, in section 5 there.
+
+- [ ] **13.3a Effect files ask for collision**
+  - Files: `src/client/ParticleEffects.zig`, `doc/HOST_API.md`, the grenades' effect files.
+  - Do: fields for `ParticleEmitter.collision`, which the engine already does; agree the names with the human first (suggested: `collide`, `bounce`, `friction`), as mods will write them. Turn it on for the explosion's sparks, not for smoke or flashes.
+  - Done when: an explosion's sparks bounce off the floor and walls.
 
 - [ ] **13.4 Effect graphs** `PLAN FIRST`
   - Files: `src/client/ParticleEffects.zig`, `tools/`.

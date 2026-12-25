@@ -73,6 +73,8 @@ Sections:
 
 **Outline:** 1) static or minimal server build target; 2) config entirely via config file, cvars, and environment variables; 3) example `Containerfile` and compose file; 4) module pulling at startup (needs section 3); 5) health check and graceful shutdown; 6) logs to stdout, metrics hook; 7) documentation for operators.
 
+**Settings a server requires:** a server can put its own values over players' settings, such as sun shadows or fog on, as a config applied on top of the player's that is taken off again on leaving. Nothing is required by default. A rule for honest clients only, as a changed one can ignore it.
+
 ---
 
 ## 5. Anti-cheat

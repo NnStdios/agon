@@ -20,6 +20,14 @@ Written while the human was away; `REVIEW.md` lists what was built and what to l
 2. Tick 12.7a: its checks pass with the new pin.
 3. Judge sky brightness again. The live sky lit nothing until Ousia `52fa190`, so levels under one look brighter now.
 
+## Decided on 2026-12-25
+
+- Players may turn sun shadows off; a server may one day require them (`ROADMAP.md`, section 4).
+- Players out of sight should still throw shadows you can see, and whether you see your own is asked there: step 12.31.
+- Fog becomes a system of Ousia's in any shape: step 12.30. Reflections in rougher surfaces: 12.32. Collision in effect files: 13.3a.
+- Traced effects stay off by default, light shadows on, relief shadows only for materials that ask, and a map's Sun baked unless it asks to be live.
+- Bounced light and screen-space displacement are talked about later, effect graphs with mods.
+
 ## Decisions waiting
 
 These hold work up:
@@ -35,14 +43,10 @@ These hold work up:
 
 These have a default in place that is easy to change:
 
-- Should players see their own shadow? Now: no.
-- May players turn sun shadows off, though a shadow can give a player away? Now: yes.
-- A player the server judges out of sight is not sent, so their shadow around a corner is missing and may pop in. Sending them would help cheats. Now: not sent.
 - Subsurface (`12.6a`, section 9): may players turn the glow of ears off (now: yes), and should the test character get such skin (now: no)?
 - Is one row at a time enough when selecting menu text? Should long console log lines wrap instead of being cut off?
 - Should a sky image's upload, a 9 to 12 ms hitch when switching, be spread over frames?
-- Snow (`13.3`, section 5): may players turn it off (now: yes), and should `render_particles_max` be more than 4096, at which it is a light snowfall (16384 makes it thick)?
-- Which effects collide, and what effect files call it (`13-particles.md`, D2)? Now: none do, only `render_debug_particles_collide`. Advised: `collide`, `bounce`, and `friction`, on for the explosion's sparks.
+- Snow (`13.3`, section 5): may players turn it off (now: yes)? `render_particles_max` is now 65536, so it is thick.
 - Ray-traced reflections (`12.12`): on by default? Now: off; on costs 0.5 to 0.6 ms on the test level, most of it on glass.
 - What hides players from mirrors (`12.12`)? Now: the collision mesh, as `TODO.md` says. With the drawn world, invisible clips would not hide them, and details without collision would.
 - How shiny is shiny, how far, and how many bounces (`12.12`)? Now: roughness under 0.3, 30 m, one.
