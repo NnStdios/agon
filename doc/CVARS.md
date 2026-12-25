@@ -156,7 +156,7 @@ read the same ones, so they apply both ways.
 | `mouse_yaw_degrees_per_count` | 0.022 | Degrees turned per mouse count, before sensitivity |
 | `mouse_pitch_degrees_per_count` | 0.022 | Degrees looked up or down per mouse count, before sensitivity; negative inverts |
 | `mouse_capture` | on | Hide the cursor and turn with raw mouse motion while the console is closed |
-| `render_particles_max` | 4096 | Most particles alive at once (0 to 1048576); new ones are dropped past it |
+| `render_particles_max` | 65536 | Most particles alive at once (0 to 4000000, or the build option `-Dparticles_limit`); new ones are dropped past it. About 76 bytes of graphics memory each |
 | `render_effect_lights` | on | Let muzzle flashes, explosions, and other effects light what is near them for a moment (an effect file's `light`); only with `render_light_shadows` on, as the light would show players through walls |
 | `render_weather` | on | Draw weather that the server's modules put in the air, such as the `snow` module's ("Weather" in `doc/HOST_API.md`). It takes up to half of `render_particles_max` and about 0.3 ms a frame |
 | `render_ground_fog` | off | Draw the map's ground fog, which players and bodies stir (`doc/MAPS.md`). Off by default as it costs up to a few tenths of a millisecond a frame, only on maps that have fog. `render_ground_fog_steps` and `render_ground_fog_half_resolution` are Ousia's |
@@ -167,7 +167,7 @@ read the same ones, so they apply both ways.
 | `render_debug_light_cone_degrees` | 30 | How wide the torch shines, from edge to edge (1 to 150) |
 | `render_debug_light_color_red`, `_green`, `_blue` | 1, 0.85, 0.6 | Its colour, linear, 0 to 1 each |
 | `render_debug_effects` | off | Loop a muzzle flash and an explosion near the middle of the map, for testing sprites and particles |
-| `render_debug_particles` | 0 | Keep this many small particles alive in the middle of the map (0 to 1048576), or up to 16384 of smoke with `render_debug_effects`, for measuring their cost; `render_particles_max` must allow them |
+| `render_debug_particles` | 0 | Keep this many small particles alive in the middle of the map (0 to 4000000, or `-Dparticles_limit`), or up to 16384 of smoke with `render_debug_effects`, for measuring their cost; `render_particles_max` must allow them |
 | `render_debug_particles_collide` | off | Let the small particles of `render_debug_particles` rain on the map and collide with it, movers, other players, and bodies |
 | `hud_stats` | off | Show frame rate, frame time, tick rate, and the player's speed, position, and ground contact in a corner |
 | `hud_frame_profile` | off | Show where each frame's time goes on the CPU and GPU in a corner, and write it to the log twice a second |

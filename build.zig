@@ -58,10 +58,12 @@ const opus_bitrate_kbps_default = 96;
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const particles_limit = b.option(u32, "particles_limit", "The highest render_particles_max can go (default: Ousia's, 4000000)");
     const engine = b.dependency("ousia", .{
         .target = target,
         .optimize = optimize,
         .layers = @as([]const []const u8, &(shared_engine_layers ++ client_engine_layers)),
+        .particles_limit = particles_limit,
     });
 
     var layer_mods: [layers.len]*std.Build.Module = undefined;

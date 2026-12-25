@@ -508,7 +508,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .name = "render_particles_max",
         .description = "Most particles alive at once; new ones are dropped past it, lower is faster in big explosions",
         .flags = .initOne(.client),
-        .default = .{ .integer = 4096 },
+        .default = .{ .integer = @min(65536, Particles.alive_max) },
         .min = 0,
         .max = Particles.alive_max,
         .step = 64,

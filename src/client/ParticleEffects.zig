@@ -42,6 +42,7 @@ const FileEmitter = struct {
     gravity: f32 = 0,
     drag: f32 = 0,
     spin: Range = .exactly(0),
+    sorted: bool = true,
 
     fn valid(emitter: FileEmitter) bool {
         if (emitter.count == 0 or emitter.count > count_max) return false;
@@ -70,6 +71,7 @@ const FileEmitter = struct {
             .gravity = emitter.gravity,
             .drag = emitter.drag,
             .spin = emitter.spin,
+            .sorted = emitter.sorted,
         };
     }
 };
