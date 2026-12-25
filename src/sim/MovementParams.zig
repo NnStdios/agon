@@ -64,10 +64,11 @@ bunnyhop_cap_kept_multiplier: f32 = 0.65,
 landing_slowdown_min: f32 = 0.25,
 /// Share of speed lost on landing at `landing_slowdown_fall_speed_max` or faster.
 landing_slowdown_max: f32 = 0.6,
-/// Downward speed at landing below which it costs nothing, m/s. Above a
-/// crouch tap's landing (about 4.2 m/s) so ground strafing keeps its speed.
-/// A jump on flat ground lands at about `jump_speed`.
-landing_slowdown_fall_speed_min: f32 = 5,
+/// Downward speed at landing below which it costs nothing, m/s. Above the
+/// landing of a crouch tap (about 4 m/s) and of one with the legs pulled up
+/// (5.8 m/s), so ground strafing keeps its speed. A jump on flat ground lands
+/// at about `jump_speed`.
+landing_slowdown_fall_speed_min: f32 = 6.2,
 /// Downward speed at landing that gives `landing_slowdown_max`, m/s: a
 /// 5.6 m drop with the default gravity.
 landing_slowdown_fall_speed_max: f32 = 15,
@@ -89,6 +90,10 @@ jump_off_edge_window_seconds: f32 = 0,
 /// Time from standing to fully crouched, s; the box, eyes, and (with
 /// `crouch_speed_blend`) speed follow it. 0 crouches at once.
 crouch_down_seconds: f32 = 0.2,
+/// The same in the air, s, where crouching pulls the feet up. Short, so that
+/// crouch pressed just before landing pulls them up in time and the player falls
+/// that much further: standup ground strafing (SGS). 0 is CS 1.6's.
+crouch_air_down_seconds: f32 = 0.05,
 /// Time from fully crouched to standing, s. 0 stands at once.
 crouch_up_seconds: f32 = 0.1,
 /// Speed blends toward `crouch_speed_multiplier` as the player crouches; off, the
@@ -104,8 +109,8 @@ crouch_cooldown_seconds: f32 = 0,
 crouch_soft_landing: bool = true,
 /// How long before landing standing up in the air still counts as a soft
 /// landing, s. The landing tick always counts, so under a tick counts only
-/// standing up on it: the default is one tick at 128 Hz.
-crouch_soft_landing_window_seconds: f32 = 0.008,
+/// standing up on it: the default is two ticks at 128 Hz.
+crouch_soft_landing_window_seconds: f32 = 0.016,
 /// Share of a mover's velocity a player keeps on leaving it, in the air or
 /// onto other ground, and loses on landing on it. 1 keeps a jump off a moving
 /// platform going with it; 0 stops dead in the air, as CS does sideways.
@@ -178,7 +183,7 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .bunnyhop_cap_kept_multiplier = .{ .description = "Multiplies the bunnyhop cap to give the speed kept when it triggers", .max = 1, .step = 0.01 },
     .landing_slowdown_min = .{ .description = "Share of speed lost landing at the min falling speed (0.25 = 25%)", .max = 1, .step = 0.01 },
     .landing_slowdown_max = .{ .description = "Share of speed lost landing at the max falling speed or faster (0.6 = 60%)", .max = 1, .step = 0.01 },
-    .landing_slowdown_fall_speed_min = .{ .description = "Falling speed below which landing costs nothing (m/s)", .max = 100, .step = 0.5 },
+    .landing_slowdown_fall_speed_min = .{ .description = "Falling speed below which landing costs nothing (m/s)", .max = 100, .step = 0.1 },
     .landing_slowdown_fall_speed_max = .{ .description = "Falling speed that gives the max landing slowdown (m/s)", .max = 100, .step = 0.5 },
     .landing_slowdown_recovery_seconds = .{ .description = "Time for the max landing slowdown to fade (s)", .max = 10, .step = 0.05 },
     .landing_grace_seconds = .{ .description = "Time after landing a jump or crouch tap keeps full speed, before friction and the landing slowdown start (s)", .max = window_seconds_max, .step = window_seconds_step },
@@ -186,6 +191,7 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .jump_early_window_seconds = .{ .description = "Time before landing a jump press still fires on landing (s)", .max = window_seconds_max, .step = window_seconds_step },
     .jump_off_edge_window_seconds = .{ .description = "Time after walking off an edge a jump still fires (s)", .max = window_seconds_max, .step = window_seconds_step },
     .crouch_down_seconds = .{ .description = "Time from standing to fully crouched (s); 0 = instant", .max = 10, .step = 0.01 },
+    .crouch_air_down_seconds = .{ .description = "Time from standing to fully crouched in the air (s); 0 = instant", .max = 10, .step = 0.01 },
     .crouch_up_seconds = .{ .description = "Time from fully crouched to standing (s); 0 = instant", .max = 10, .step = 0.01 },
     .crouch_speed_blend = .{ .description = "Speed blends toward crouch speed while crouching; off = only once fully crouched" },
     .crouch_tap_height = .{ .description = "Pop-up height when releasing crouch before fully crouched (m); 0 = no crouch tap", .max = 2, .step = 0.01 },
@@ -388,8 +394,8 @@ test "timing windows cover the same time at any tick rate, and at least one tick
     try testing.expectEqual(3, windowTicks(p.landing_grace_seconds, 1.0 / 128.0));
     try testing.expectEqual(24, windowTicks(p.landing_grace_seconds, 1.0 / 1000.0));
     try testing.expectEqual(2, windowTicks(p.landing_grace_seconds, 1.0 / 64.0));
-    try testing.expectEqual(1, windowTicks(p.crouch_soft_landing_window_seconds, 1.0 / 128.0));
-    try testing.expectEqual(8, windowTicks(p.crouch_soft_landing_window_seconds, 1.0 / 1000.0));
+    try testing.expectEqual(2, windowTicks(p.crouch_soft_landing_window_seconds, 1.0 / 128.0));
+    try testing.expectEqual(16, windowTicks(p.crouch_soft_landing_window_seconds, 1.0 / 1000.0));
     try testing.expectEqual(1, windowTicks(p.crouch_soft_landing_window_seconds, 1.0 / 64.0));
     try testing.expectEqual(1, windowTicks(0, 1.0 / 128.0));
     try testing.expectEqual(0, ticks(0, 1.0 / 128.0));

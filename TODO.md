@@ -796,6 +796,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Files: `src/sim/movement/crouch.zig`, `PlayerMover.zig`, `src/sim/MovementParams.zig`.
   - Do: chained crouch taps do not work as in CS 1.6: they feel wrong even with `sv_air_acceleration 100`. Compare frame by frame with GoldSrc's `PM_Duck`/`PM_UnDuck` (instant duck in the air, the one ground frame a ducktap needs) and close the gap. The defaults of 0.2 s down and 0.1 s up stay: standing up slowly also changes a tap in the air, which CS's instant one does not.
   - Done when: the human can chain them on the playground and says they feel right; `tick_rate_tests` still pass.
+  - Built: crouch in the air takes 0.05 s (`sv_crouch_air_down_seconds`), so crouch held into a landing adds about 90 ms in the air a tap, as in CS 1.6; a crouch tap is as high however long it was held. Checked against a frame by frame model of CS's `PM_Duck` and `PM_UnDuck`. Waiting: the human tries it.
 
 - [ ] **10.3 Main menu**
   - Files: `src/client/menu/MainMenu.zig`.

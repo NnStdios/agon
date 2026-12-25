@@ -406,8 +406,8 @@ test "the landing slowdown grows with the drop and is capped" {
     defer world.deinit();
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
     try testing.expectEqual(0, try slowdownAfterDrop(mover, 0.2));
-    const short = try slowdownAfterDrop(mover, 0.8);
-    const medium = try slowdownAfterDrop(mover, 1.1);
+    const short = try slowdownAfterDrop(mover, 1.2);
+    const medium = try slowdownAfterDrop(mover, 1.6);
     try testing.expect(short > 0 and short < medium);
     try testing.expect(medium < default_params.landing_slowdown_max);
     try testing.expectEqual(default_params.landing_slowdown_max, try slowdownAfterDrop(mover, 10));

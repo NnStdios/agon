@@ -62,6 +62,13 @@ const Run = struct {
         return run.seconds;
     }
 
+    /// Ticks `cmd` until the player has left the ground and landed; returns when that was.
+    fn untilAirborneAndLanded(run: *Run, cmd: InputCommand) TickLimit.Error!f32 {
+        while (run.state.on_ground) try run.tick(cmd);
+        while (!run.state.on_ground) try run.tick(cmd);
+        return run.seconds;
+    }
+
     /// Idles to the tick in which real time `seconds` after `since` falls,
     /// so a press sent next happens then.
     fn idleUntil(run: *Run, since: f32, seconds: f32) TickLimit.Error!void {
@@ -232,6 +239,37 @@ test "chained crouch taps keep the same speed at every tick rate" {
     defer world.deinit();
     const reference = try groundStrafeSpeed(&world, reference_rate);
     for (rates) |rate| try expectWithinShare(reference, try groundStrafeSpeed(&world, rate), 0.001);
+}
+
+/// The time a crouch tap lasts from take-off to landing, with crouch held again
+/// from `lead` s before the feet would land and let go on the ground, as in a standup
+/// ground strafe; null leaves crouch alone.
+fn crouchTapAirtime(world: *const CollisionWorld, rate: f32, lead: ?f32) !f32 {
+    var dry_run: Run = .init(&default_params, world, rate, .{ .on_ground = true });
+    try dry_run.tick(crouch_scroll);
+    const landing = try dry_run.untilAirborneAndLanded(.{});
+    const early = lead orelse return landing;
+    var run: Run = .init(&default_params, world, rate, .{ .on_ground = true });
+    try run.tick(crouch_scroll);
+    try run.idleUntil(0, landing - early);
+    const landed = try run.untilAirborneAndLanded(.{ .buttons = .{ .crouch = true } });
+    try testing.expectEqual(0, run.state.landing_slowdown_pending);
+    try run.tick(.{});
+    try testing.expect(run.state.on_ground);
+    try run.tick(crouch_scroll);
+    try run.tick(.{});
+    try testing.expect(!run.state.on_ground);
+    return landed;
+}
+
+test "crouch held into the landing of a crouch tap keeps the player up longer at every tick rate" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    for (rates) |rate| {
+        const tap = try crouchTapAirtime(&world, rate, null);
+        try testing.expectApproxEqAbs(0.2, tap, 0.02);
+        for ([_]f32{ 0.04, 0.08 }) |lead| try testing.expectApproxEqAbs(tap + 0.09, try crouchTapAirtime(&world, rate, lead), 1.5 / rate);
+    }
 }
 
 /// The landing slowdown of a crouched player falling 2 m who stands up `early` s before landing.

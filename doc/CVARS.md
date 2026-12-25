@@ -67,17 +67,18 @@ with them, never its own.
 | `sv_jump_off_edge_window_seconds` | 0 | Time after walking off an edge a jump still fires, s |
 | `sv_landing_slowdown_min` | 0.25 | Share of speed lost landing at the min falling speed (0.25 = 25%); a flat jump costs about 31% |
 | `sv_landing_slowdown_max` | 0.6 | Share of speed lost landing at the max falling speed or faster |
-| `sv_landing_slowdown_fall_speed_min` | 5 | Falling speed below which landing costs nothing, m/s; crouch taps and small drops stay free |
+| `sv_landing_slowdown_fall_speed_min` | 6.2 | Falling speed below which landing costs nothing, m/s; crouch taps and small drops stay free |
 | `sv_landing_slowdown_fall_speed_max` | 15 | Falling speed that gives the max slowdown, m/s (a 5.6 m drop) |
 | `sv_landing_slowdown_recovery_seconds` | 1.3 | Time for the max landing slowdown to fade; smaller ones fade sooner |
 | `sv_landing_grace_seconds` | 0.024 | Time after landing a jump or crouch tap keeps full speed, before friction and the landing slowdown start, s (3 ticks at 128 Hz) |
 | `sv_crouch_down_seconds` | 0.2 | Time from standing to fully crouched; 0 is instant |
+| `sv_crouch_air_down_seconds` | 0.05 | The same in the air, where crouching pulls the feet up; short enough that crouch held into a landing adds to the fall (standup ground strafing); 0 is CS 1.6's |
 | `sv_crouch_up_seconds` | 0.1 | Time from fully crouched to standing; 0 is instant |
 | `sv_crouch_speed_blend` | on | Speed blends toward crouch speed while crouching; off applies it only once fully crouched |
 | `sv_crouch_tap_height` | 0.45 | Pop-up when releasing crouch before fully crouched, m; chained, this is ground strafing; 0 is off |
 | `sv_crouch_cooldown_seconds` | 0 | Time after a crouch starts in which a new crouch press is ignored, s |
 | `sv_crouch_soft_landing` | on | Standing up in the air just before landing lands as if at zero falling speed (CS's crouchbug) |
-| `sv_crouch_soft_landing_window_seconds` | 0.008 | Time before landing that standing up still lands softly, s; the landing tick always counts (1 tick at 128 Hz) |
+| `sv_crouch_soft_landing_window_seconds` | 0.016 | Time before landing that standing up still lands softly, s; the landing tick always counts (2 ticks at 128 Hz) |
 | `sv_player_width` | 0.8 | Width and depth of the collision box, m; an axis-aligned box, as in CS |
 | `sv_player_height_standing` | 1.8 | Standing collision height, m |
 | `sv_player_height_crouched` | 0.9 | Crouched collision height, m |

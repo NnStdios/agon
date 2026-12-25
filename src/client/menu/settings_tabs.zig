@@ -186,7 +186,7 @@ const movement = movementGroup("Speed", &.{ .ground_speed, .move_speed_max, .vel
     movementGroup("Movers", &.{ .mover_carry_multiplier, .mover_velocity_kept_multiplier, .mover_use_distance_max }) ++
     movementGroup("Jumping and bunnyhop", &.{ .gravity, .jump_speed, .auto_bunnyhop, .bunnyhop_cap_multiplier, .bunnyhop_cap_kept_multiplier, .jump_early_window_seconds, .jump_off_edge_window_seconds }) ++
     movementGroup("Landing", &.{ .landing_slowdown_min, .landing_slowdown_max, .landing_slowdown_fall_speed_min, .landing_slowdown_fall_speed_max, .landing_slowdown_recovery_seconds, .landing_grace_seconds }) ++
-    movementGroup("Crouching", &.{ .crouch_down_seconds, .crouch_up_seconds, .crouch_speed_blend, .crouch_tap_height, .crouch_cooldown_seconds, .crouch_soft_landing, .crouch_soft_landing_window_seconds }) ++
+    movementGroup("Crouching", &.{ .crouch_down_seconds, .crouch_air_down_seconds, .crouch_up_seconds, .crouch_speed_blend, .crouch_tap_height, .crouch_cooldown_seconds, .crouch_soft_landing, .crouch_soft_landing_window_seconds }) ++
     movementGroup("Player size", &.{ .player_width, .player_height_standing, .player_height_crouched, .eye_height_standing, .eye_height_crouched }) ++
     movementGroup("Steps and slopes", &.{ .step_height_max, .slope_degrees_max }) ++
     movementGroup("View", &.{.look_pitch_degrees_max});

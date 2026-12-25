@@ -35,11 +35,12 @@ pub fn speedScale(params: *const MovementParams, amount: f32) f32 {
 }
 
 /// Advances `state`'s crouch by one tick of `seconds` with crouch `pressed`.
-/// The box shrinks over `crouch_down_seconds` and grows back over
-/// `crouch_up_seconds`, keeping the feet in place on the ground and the centre
-/// in the air. Growing waits until there is room: in the air for as far as it
-/// got, on the ground to stand up all the way, or the player goes back down. Releasing crouch on the
-/// ground before fully crouched is a crouch tap: the player pops up
+/// The box shrinks over `crouch_down_seconds`, or `crouch_air_down_seconds` in
+/// the air, and grows back over `crouch_up_seconds`, keeping the feet in place
+/// on the ground and the centre in the air. Growing waits until there is room
+/// to stand up all the way; without it, a player on the ground goes back down,
+/// and one in the air who had begun grows as far as fits. Releasing crouch on
+/// the ground before fully crouched is a crouch tap: the player pops up
 /// `crouch_tap_height`. Releasing it in the air opens the soft landing window,
 /// which `state.crouch_soft_landing_ticks_left` counts down.
 pub fn update(state: *PlayerState, pressed: bool, collision: *const CollisionWorld, params: *const MovementParams, seconds: f32) void {
@@ -51,29 +52,34 @@ pub fn update(state: *PlayerState, pressed: bool, collision: *const CollisionWor
 
     if (held) {
         if (!state.on_ground) state.crouch_soft_landing_ticks_left = 0;
-        resize(state, params, @min(state.crouch_amount + rate(params.crouch_down_seconds, seconds), 1));
+        const down_seconds = if (state.on_ground) params.crouch_down_seconds else params.crouch_air_down_seconds;
+        resize(state, params, @min(state.crouch_amount + rate(down_seconds, seconds), 1));
         return;
     }
     if (state.crouch_amount == 0) return;
     const in_air = !state.on_ground;
     if (was_held and !in_air and state.crouch_amount < 1) crouchTap(state, collision, params);
     const higher = @max(state.crouch_amount - rate(params.crouch_up_seconds, seconds), 0);
-    if (!canGrow(state, collision, params, if (in_air) higher else 0)) {
+    if (was_held and in_air and params.crouch_soft_landing and canGrow(state, collision, params, higher)) {
+        state.crouch_soft_landing_ticks_left = MovementParams.windowTicks(params.crouch_soft_landing_window_seconds, seconds);
+    }
+    // Legs pulled up just above the ground stay up until landing, which is what a standup ground strafe gains from.
+    const has_begun = in_air and state.crouch_amount < 1;
+    if (!canGrow(state, collision, params, if (has_begun) higher else 0)) {
         if (!in_air) resize(state, params, @min(state.crouch_amount + rate(params.crouch_down_seconds, seconds), 1));
         return;
     }
     resize(state, params, higher);
-    if (was_held and in_air and params.crouch_soft_landing) {
-        state.crouch_soft_landing_ticks_left = MovementParams.windowTicks(params.crouch_soft_landing_window_seconds, seconds);
-    }
 }
 
-/// Lifts the player off the ground by `crouch_tap_height`, if there is room.
+/// Lifts the player off the ground so that the feet are `crouch_tap_height` up
+/// once standing, however far crouched the tap got, if there is room to stand there.
 fn crouchTap(state: *PlayerState, collision: *const CollisionWorld, params: *const MovementParams) void {
     if (params.crouch_tap_height == 0) return;
-    const lifted = state.position.add(.{ .x = 0, .y = params.crouch_tap_height, .z = 0 });
-    if (!hasRoom(collision, box(params, state.crouch_amount), lifted)) return;
-    state.position = lifted;
+    const standing = state.position.add(.{ .x = 0, .y = params.crouch_tap_height, .z = 0 });
+    if (!hasRoom(collision, box(params, 0), standing)) return;
+    const legs_pulled_up = (params.player_height_standing - playerHeight(params, state.crouch_amount)) / 2;
+    state.position = standing.add(.{ .x = 0, .y = legs_pulled_up, .z = 0 });
     state.on_ground = false;
 }
 
@@ -180,6 +186,19 @@ test "releasing crouch on the ground before fully crouched pops the player up" {
     update(&grounded, false, &world, &no_crouch_tap, tick_seconds);
     try testing.expect(grounded.on_ground);
     try testing.expectEqual(Vec3.zero, grounded.position);
+}
+
+test "a crouch tap ends as high however far crouched it got" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    for ([_]usize{ 1, 12, ticksToCrouch(&default_params) - 1 }) |held_ticks| {
+        var state: PlayerState = .{ .on_ground = true };
+        for (0..held_ticks) |_| update(&state, true, &world, &default_params, tick_seconds);
+        update(&state, false, &world, &default_params, tick_seconds);
+        try testing.expect(!state.on_ground);
+        while (state.crouch_amount > 0) update(&state, false, &world, &default_params, tick_seconds);
+        try testing.expectApproxEqAbs(default_params.crouch_tap_height, state.position.y, 1e-4);
+    }
 }
 
 test "crouching in the air keeps the box centre, so the feet rise, and standing up lowers them" {
