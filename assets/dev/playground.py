@@ -652,8 +652,8 @@ def lights(booth):
     booth.plaque("Baked spots", (3.65, 8, 2.6), 0.2)
     booth.controls(
         "Lights",
-        "Baked lamps are free, with soft shadows and light that bounces off the coloured walls.\nLive ones can change, but cast no shadows yet.",
-        ["render_dynamic_lights_max", "render_effect_lights", *CARRIED_LIGHT],
+        "Baked lamps are free, with soft shadows and light that bounces off the coloured walls.\nLive ones can change. Turn their shadows off to see them shine through the walls.",
+        ["render_light_shadows", "render_light_shadows_max", "render_light_shadow_size", "render_light_shadow_filter", *CARRIED_LIGHT],
         CARRIED_LIGHT_PRESETS,
     )
 
@@ -907,7 +907,7 @@ def build_street(street):
         street.entity("Spawn", "player_spawn", (x, STREET_START + 4, 0.01), turn=math.pi)
     street.entity("Modules", "map_modules", (0, STREET_START + 2, 1), modules="playground")
     # Off in the game, but this map is here to show them.
-    street.entity("Settings", "map_settings", (0, STREET_START + 2, 1.5), defaults="render_bloom true; render_effect_lights true; render_ground_fog true")
+    street.entity("Settings", "map_settings", (0, STREET_START + 2, 1.5), defaults="render_bloom true; render_ground_fog true")
     street.panel(
         "Welcome to the playground",
         "Every booth shows one thing the engine does, with a panel like this one to change it.\nAim at a control and click with the fire button. A dot marks what you changed, and Reset puts it back. Changes stay until you reset them.",

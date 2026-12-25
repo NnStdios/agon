@@ -1,6 +1,6 @@
 //! Short-lived lights that effects leave behind, such as a muzzle flash's
 //! glint on nearby walls and guns: each fades from full to nothing over its
-//! lifetime. They cast no shadows, so they shine through walls.
+//! lifetime.
 
 const std = @import("std");
 const core = @import("core");

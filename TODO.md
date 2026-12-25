@@ -1127,12 +1127,13 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Do: with the game unfocused, glass now and then changes its look for a moment (very clear, then back). Find out why.
   - Done when: no flicker walking round every piece, in still pictures and moving ones; frame cost reported.
 
-- [ ] **12.18 Lights shine through walls** `PLAN FIRST` (plan agreed 2026-12-25)
+- [x] **12.18 Lights shine through walls** `PLAN FIRST` (plan agreed 2026-12-25)
   - Files: Ousia's `src/renderer/`, `shaders/`, `src/client/`.
   - Do: with `render_effect_lights` on, the particle booth's explosion lights the reflection booth's floor through the wall between them. Live lamps and effect lights have no shadows; that is also why effect lights are off by default, as they could give players away. Confirm the cause, then compare shadow maps for the nearest few lights, tracing against the map's distance field that particles already collide with, and ray tracing where there is hardware for it.
   - Plan: shadow maps for the nearest few lamps, torches, and flashes, built on the sun's (`vulkan/SunShadowPass`); a light that stays still keeps its map until something moves near it. A cvar for how many lights get one, past which lights fade out instead of shining through walls. Ray-traced shadows as another choice on GPUs with ray queries, as the human wants options. Then effect lights on by default in Agon.
   - Seen by the human too: the carried torch shows on every surface along its way, not only the first.
   - Done when: a light is stopped by a wall; effect lights can be on by default; frame cost reported.
+  - Done: `render_light_shadows` and its three settings, in the settings and on the Lights panel. 0.2 to 0.45 ms of a 5 ms frame at 2560x1440 on the RTX 3060, about 0.1 of it to draw the maps, 48 MiB for 8 lights. Effect lights are on, but only while light shadows are, as they would show players through walls. Ray-traced shadows moved to 12.26, which puts the map where rays can meet it.
 
 - [x] **12.19 How much a mover carries its rider**
   - Files: `src/sim/movement/riding.zig`, `src/sim/MovementParams.zig`, `doc/MAPS.md`, `doc/CVARS.md`, `modules/playground/`.
@@ -1165,13 +1166,14 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Do: more room in every booth for tests and features to come. Not urgent, but wanted. After 12.16, so that the bake is only tuned once.
   - Done when: every booth is larger, panels are still in reach of what they change, and frame rates are reported.
 
-- [ ] **12.24 Playground: fixes from the second look**
+- [x] **12.24 Playground: fixes from the second look**
   - Files: Ousia's `shaders/scene.slang`, `src/client/ShotEffects.zig`, `modules/weapons/`, `default.cfg`, `assets/dev/playground.py`.
   - Do: the mirror shows the whole map's picture instead of its room's: a probe fades out over the last metre inside its box, and mirrors hang on the box's walls. A surface facing into the box from its wall takes all of the probe.
   - Do: an empty hand on 5, for looking at things without a weapon in view.
   - Do: crouching feels slow, like a punished crouch in newer CS. `sv_crouch_down_seconds` is 0.4, as in 1.6. A panel in the yard to try both; the human picks the default.
   - Do: the player's own shots play without a place, so neither rooms nor walls change them; others' shots do have one. Give them the room's echo.
   - Done when: each is seen or heard on the playground.
+  - Done: weapon slots are now five (network protocol 22). Agon's crouch already takes as long as 1.6's; the "Crouching" panel in the yard has quicker ones, and the human picks the default and judges the gun's sound.
 
 - [x] **12.25 Better baked light**
   - Files: Ousia's `tools/assetc/lightmap_bake.zig`, `RayScene.zig`, `shaders/`.
@@ -1180,12 +1182,13 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Do: stepped edges of light and shadow: each texel looks at one point only. Spread its shadow rays over its whole area.
   - Do: then see whether texels must be smaller, for all or for chosen objects, and whether reading the lightmap through a cubic is worth its cost.
   - Done when: the sky booth has no black patches or dots by day or night, the baked spots are round, and bake time and size are reported.
-  - Done: `tools/assetc/BrightSpots.zig` aims a fifth of the rays at bright spots; see-through materials let rays through by their share of holes; shadow rays cover the whole texel; the lightmap is read through a cubic up close (0.02 ms at 2560x1440). Smaller texels were not needed. The playground bakes in 108 s (80 before) at the same size. Needs the next Ousia pin; until then build with `--fork=../ousia`.
+  - Done: `tools/assetc/BrightSpots.zig` aims a fifth of the rays at bright spots; see-through materials let rays through by their share of holes; shadow rays cover the whole texel; the lightmap is read through a cubic up close (0.08 to 0.17 ms at 2560x1440). Smaller texels were not needed. The playground bakes in 108 s (80 before) at the same size. Needs the next Ousia pin; until then build with `--fork=../ousia`.
 
 - [ ] **12.26 The map itself in traced reflections** `PLAN FIRST`
   - Files (Ousia): `src/renderer/vulkan/`, `shaders/`.
   - Needs: 12.12.
   - Do: traced rays that hit the map read its materials and baked light, where today it only blocks them and the probe's picture is shown. Mirrors then show the room sharply and in the right place. A cvar; 12.6b needs the same.
+  - Do: ray-traced shadows for dynamic lights, off by default, as another choice beside the maps of 12.18: they need the same map to meet, its fences and glass included.
   - Done when: the playground's mirror matches the room, moving things included; frame cost reported on the RTX 3060.
 
 - [ ] **12.27 Blur behind menus**

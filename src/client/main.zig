@@ -349,7 +349,7 @@ pub fn main(init: std.process.Init) u8 {
         particles.update(frame.dt);
         particles.draw(draw_list);
         effect_lights.update(frame.dt);
-        if (cvars.boolean("render_effect_lights")) effect_lights.draw(draw_list) catch return outOfMemory();
+        if (cvars.boolean("render_effect_lights") and cvars.boolean("render_light_shadows")) effect_lights.draw(draw_list) catch return outOfMemory();
         probe.stop(.scene, scene_started);
         app.beginUi() catch return outOfMemory();
         if (menu.isOpen() and !menu_was_open) {
@@ -515,9 +515,9 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     });
     _ = try cvars.register(.{
         .name = "render_effect_lights",
-        .description = "Let muzzle flashes, explosions, and other effects light what is near them for a moment; the light shines through walls",
+        .description = "Let muzzle flashes, explosions, and other effects light what is near them for a moment; only with render_light_shadows on, as the light would show players through walls",
         .flags = .initOne(.client),
-        .default = .{ .boolean = false },
+        .default = .{ .boolean = true },
     });
     _ = try cvars.register(.{
         .name = "render_weather",
