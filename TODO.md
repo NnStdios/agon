@@ -993,7 +993,8 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Needs: 12.6 and 12.12.
   - Do: on ray-tracing GPUs, a bent ray that 12.6 sends to the reflection probe (off screen, or behind something in front of the glass) traces 12.12's structure instead, so moving things show there too. A cvar; off, and without ray tracing, 12.6's probe is read.
   - Do: glass writes its front depth to a target of its own, so a bent ray whose hit on screen is covered by glass drawn earlier (in the screen copy but not in depth) counts as behind something in front, instead of showing that glass (`doc/MODELS.md` in Ousia, glass compared with Cycles).
-  - Done when: a player off screen shows through a glass bent toward them; frame cost reported on the RTX 3060.
+  - Do: the ray inside the glass too, against the glass's own triangles, and what it meets behind from 12.26, so block, ball, and prism are right from every side (the human's second look, 12.17).
+  - Done when: a player off screen shows through a glass bent toward them; walking round the playground's glass shows no broken pieces; frame cost reported on the RTX 3060.
 
 - [x] **12.6c Glass performance** `PLAN FIRST`
   - Files (Ousia): `src/renderer/vulkan/`, `shaders/`, `doc/CVARS.md`.
@@ -1121,12 +1122,16 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Files: Ousia's `src/renderer/vulkan/`, `shaders/`.
   - Done: the tearing where glass stands on something. Its back faces lost to the floor at equal depth, so the ray had no far side; now a floor that hides them ends the ray.
   - Done: speckle on thin edges and rims: each pixel takes in its whole share of what its rays spread over. Blurred glass looked pixelated because the small levels of the copy were read bilinearly; they are read through a cubic now. Neither costs more than the measurements vary by (2 to 3.5 ms for all glass up close, 1080p). The panel says what glass detail does.
-  - Do: the human walks round every piece and says if anything still crawls; the ball's rim keeps a little.
+  - The human's second look: not good enough, all of it from refraction. The frosted pane has blocky noise that moves with the view; block, ball, and prism break up while moving, with stepped edges and pieces of the wrong picture, at the highest settings too. That is what bending the screen's picture cannot know (what is hidden or off screen), so 12.6b is the way to good glass where there is ray tracing.
+  - Do: the frosted pane's noise, and hide the breaks better without ray tracing: fade to something calm where a ray finds nothing, never a hard edge.
+  - Do: with the game unfocused, glass now and then changes its look for a moment (very clear, then back). Find out why.
   - Done when: no flicker walking round every piece, in still pictures and moving ones; frame cost reported.
 
-- [ ] **12.18 Lights shine through walls** `PLAN FIRST`
+- [ ] **12.18 Lights shine through walls** `PLAN FIRST` (plan agreed 2026-12-25)
   - Files: Ousia's `src/renderer/`, `shaders/`, `src/client/`.
   - Do: with `render_effect_lights` on, the particle booth's explosion lights the reflection booth's floor through the wall between them. Live lamps and effect lights have no shadows; that is also why effect lights are off by default, as they could give players away. Confirm the cause, then compare shadow maps for the nearest few lights, tracing against the map's distance field that particles already collide with, and ray tracing where there is hardware for it.
+  - Plan: shadow maps for the nearest few lamps, torches, and flashes, built on the sun's (`vulkan/SunShadowPass`); a light that stays still keeps its map until something moves near it. A cvar for how many lights get one, past which lights fade out instead of shining through walls. Ray-traced shadows as another choice on GPUs with ray queries, as the human wants options. Then effect lights on by default in Agon.
+  - Seen by the human too: the carried torch shows on every surface along its way, not only the first.
   - Done when: a light is stopped by a wall; effect lights can be on by default; frame cost reported.
 
 - [x] **12.19 How much a mover carries its rider**
@@ -1159,6 +1164,33 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Files: `assets/dev/playground.py`, `modules/playground/scripts/booths.lua`.
   - Do: more room in every booth for tests and features to come. Not urgent, but wanted. After 12.16, so that the bake is only tuned once.
   - Done when: every booth is larger, panels are still in reach of what they change, and frame rates are reported.
+
+- [ ] **12.24 Playground: fixes from the second look**
+  - Files: Ousia's `shaders/scene.slang`, `src/client/ShotEffects.zig`, `modules/weapons/`, `default.cfg`, `assets/dev/playground.py`.
+  - Do: the mirror shows the whole map's picture instead of its room's: a probe fades out over the last metre inside its box, and mirrors hang on the box's walls. A surface facing into the box from its wall takes all of the probe.
+  - Do: an empty hand on 5, for looking at things without a weapon in view.
+  - Do: crouching feels slow, like a punished crouch in newer CS. `sv_crouch_down_seconds` is 0.4, as in 1.6. A panel in the yard to try both; the human picks the default.
+  - Do: the player's own shots play without a place, so neither rooms nor walls change them; others' shots do have one. Give them the room's echo.
+  - Done when: each is seen or heard on the playground.
+
+- [ ] **12.25 Better baked light**
+  - Files: Ousia's `tools/assetc/lightmap_bake.zig`, `RayScene.zig`, `shaders/`.
+  - Do: black patches behind the fence in the sky booth. Texels behind a one-sided sheet count as inside a wall, as their rays meet its back. See-through materials let rays through by how much they cover, and no texel is ever left black.
+  - Do: bright dots, plain at night: few rays find the small, very bright spots beside lamps. Aim rays at those spots.
+  - Do: stepped edges of light and shadow: each texel looks at one point only. Spread its shadow rays over its whole area.
+  - Do: then see whether texels must be smaller, for all or for chosen objects, and whether reading the lightmap through a cubic is worth its cost.
+  - Done when: the sky booth has no black patches or dots by day or night, the baked spots are round, and bake time and size are reported.
+
+- [ ] **12.26 The map itself in traced reflections** `PLAN FIRST`
+  - Files (Ousia): `src/renderer/vulkan/`, `shaders/`.
+  - Needs: 12.12.
+  - Do: traced rays that hit the map read its materials and baked light, where today it only blocks them and the probe's picture is shown. Mirrors then show the room sharply and in the right place. A cvar; 12.6b needs the same.
+  - Done when: the playground's mirror matches the room, moving things included; frame cost reported on the RTX 3060.
+
+- [ ] **12.27 Blur behind menus**
+  - Files: Ousia's `src/renderer/`, `src/ui/`, `src/client/menu/`.
+  - Do: the scene behind menu panels is blurred, as Krystallos does on the desktop; panels can then be half see-through again (12.22) and still be read. A cvar.
+  - Done when: screenshots over bright and dark scenes, text contrast still at least 4.5 to 1, frame cost reported.
 
 ---
 
