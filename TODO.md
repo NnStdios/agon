@@ -789,8 +789,13 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 - [ ] **10.2 Movement tuning session (human playtest)**
   - Files: `src/sim/MovementParams.zig` (defaults), console tooling.
-  - Do: with the human, tune `MovementParams` defaults and add missing parameters until bhop, ground-strafe chains, and general movement feel right. Ground strafing (SGS) still feels less smooth than in CS 1.6 even with `sv_air_acceleration 100`; compare frame by frame with GoldSrc's `PM_Duck`/`PM_UnDuck` (instant duck in the air, the one ground frame a ducktap needs) and close the gap. Provide a console workflow for live-editing parameters. Record the final defaults in doc comments.
+  - Do: with the human, tune `MovementParams` defaults and add missing parameters until bhop, ground-strafe chains, and general movement feel right. Provide a console workflow for live-editing parameters. Record the final defaults in doc comments.
   - Done when: the human says the feel is right at the default tick rate and at least one other rate.
+
+- [ ] **10.2A Make ground strafing (SGS) work**
+  - Files: `src/sim/movement/crouch.zig`, `PlayerMover.zig`, `src/sim/MovementParams.zig`.
+  - Do: chained crouch taps do not work as in CS 1.6: they feel wrong even with `sv_air_acceleration 100`. Compare frame by frame with GoldSrc's `PM_Duck`/`PM_UnDuck` (instant duck in the air, the one ground frame a ducktap needs) and close the gap. The defaults of 0.2 s down and 0.1 s up stay: standing up slowly also changes a tap in the air, which CS's instant one does not.
+  - Done when: the human can chain them on the playground and says they feel right; `tick_rate_tests` still pass.
 
 - [ ] **10.3 Main menu**
   - Files: `src/client/menu/MainMenu.zig`.
@@ -1125,7 +1130,9 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Done: speckle on thin edges and rims: each pixel takes in its whole share of what its rays spread over. Blurred glass looked pixelated because the small levels of the copy were read bilinearly; they are read through a cubic now. Neither costs more than the measurements vary by (2 to 3.5 ms for all glass up close, 1080p). The panel says what glass detail does.
   - The human's second look: not good enough, all of it from refraction. The frosted pane has blocky noise that moves with the view; block, ball, and prism break up while moving, with stepped edges and pieces of the wrong picture, at the highest settings too. That is what bending the screen's picture cannot know (what is hidden or off screen), so 12.6b is the way to good glass where there is ray tracing.
   - Done: the frosted pane's noise. How wide it blurs came from the one point each pixel's ray met, which jumps at every outline and step behind; now from how far away the light it blurs is on the whole, kept in the copy's alpha. Costs 0 to 0.3 ms at 2560x1440 close up, about what runs vary by.
-  - Do: hide the breaks better without ray tracing: fade to something calm where a ray finds nothing, never a hard edge.
+  - Do: hide the breaks better without ray tracing: fade to something calm where a ray finds nothing, never a hard edge. It need not be exact, but must look good: the engine is for weak graphics cards too.
+  - Do: without ray tracing, frosted glass vanishes behind the block when the block bends the view onto it: both are peeled in the same layer, so the copy the block reads does not hold the pane yet. Draw pieces that a plane parts one after another, each with a copy of its own, and peel only those that really cross.
+  - Do: with reflections traced, glass filling the view costs 6 ms more at 2560x1440. Try the probe's picture where glass is seen head-on and mirrors 4 percent, and look at what that loses.
   - Do: with the game unfocused, glass now and then changes its look for a moment (very clear, then back). Find out why. Not seen yet: 866 pictures standing still at the block, ball, and panes, at full speed and at 8 and 3 frames a second in headless gamescope, all alike. Nothing in the code depends on focus. Try it on the desktop, with the window on another workspace.
   - Done when: no flicker walking round every piece, in still pictures and moving ones; frame cost reported.
 
@@ -1193,6 +1200,11 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Do: ray-traced shadows for dynamic lights, off by default, as another choice beside the maps of 12.18: they need the same map to meet, its fences and glass included.
   - Done when: the playground's mirror matches the room, moving things included; frame cost reported on the RTX 3060.
   - Done: `render_ray_traced_reflections_map`, on whenever reflections are traced: in front of the mirror a frame goes from 3.2 to 4.1 ms at 2560x1440 (3.5 with moving things only), at the start from 5.2 to 5.4. `render_ray_traced_light_shadows`, off: 0.6 to 3 ms more than the maps, coloured by glass, shown by the glass table in the Lights booth. Glass in a mirror only tints, and panels' screens are not mirrored.
+
+- [ ] **12.29 Reflection probes that know how far things are** `PLAN FIRST`
+  - Files (Ousia): `src/renderer/ReflectionCapture.zig`, `ReflectionProbes.zig`, `shaders/scene.slang`.
+  - Do: a probe's picture is laid on the walls of its box, so what stands in the room looks painted on them, as the feet of the columns do in the playground's mirror. Capture depth beside colour and march the mirrored ray through it, so that things show in their place without ray tracing. Moving things already come in front by rays with `render_ray_traced_reflections_map` off. The one real-time try found on the web was too slow by plain marching, so read about marching with a pyramid of depths first.
+  - Done when: the columns in the mirror stand on the floor in the picture, without ray tracing; frame cost and memory reported.
 
 - [ ] **12.28 Baked light through glass**
   - Files (Ousia): `tools/assetc/RayScene.zig`, `lightmap_bake.zig`, `probe_bake.zig`, `map_main.zig`.

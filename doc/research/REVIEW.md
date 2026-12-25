@@ -32,13 +32,15 @@ Everything is on the playground, with switches on the booth's panel. The traced 
 |---|---|---|
 | 12.18 | Walls and things stop the light of lamps, torches, and flashes; effect lights are on by default because of it, and off where light shadows are | 0.2 to 0.45 ms |
 | 12.18 | The same shadows traced instead (`render_ray_traced_light_shadows`), coloured by glass | 0.6 to 3.2 ms more than the maps |
-| 12.26 | Traced reflections show the map itself, so a mirror shows its room | 0.1 to 0.6 ms more |
+| 12.26 | Traced reflections show the map itself, so a mirror shows its room | 0.1 to 0.6 ms more; 6 with glass filling the view |
 | 12.6b | Traced glass (`render_ray_traced_glass`): block, ball, ring, and prism are whole from every side | 0.1 ms at spawn, 2 to 5 with a piece filling the view |
 | 12.17 | Frosted glass is smooth; the rest of glass without ray tracing still breaks up, so the step stays open | 0 to 0.3 ms |
 | 12.25 | Baked light without stepped edges, dots near lamps, or black patches behind fences | baked |
 | 12.24 | An empty hand on 5, a Crouching panel in the yard, rooms that echo your own shots, and no coloured lines in the skin booth and by the mirror | |
 
-To judge yourself: how the echo sounds, how long crouching should take, and whether any traced option should be on by default. New steps for later: blur behind menus (12.27), baked light through glass (12.28), larger booths (12.23).
+After your third look: crouching takes 0.2 s and standing up 0.1, and a roof too low to stand under keeps you crouched; traced glass shows frosted glass as frosted and murky glass as light as it is; "New picture" takes the probe size you set; picking a sky image shows it; the torch no longer jumps between near and far things; traced reflections show two bounces.
+
+To judge yourself: how the echo sounds, and whether any traced option should be on by default. New steps for later: ground strafing (10.2A), probes that know how far things are (12.29), blur behind menus (12.27), baked light through glass (12.28), larger booths (12.23).
 
 ## The bugs you reported
 
