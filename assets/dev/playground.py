@@ -351,12 +351,13 @@ class Place:
 
     def reflected_room(self, low, high):
         """The box whose walls shiny things in it mirror, as seen from its middle."""
-        low, high = Vector(low), Vector(high)
+        # The booth's walls are the box's, so only its open side needs to blend: into the walls, or their feet show it.
+        blend = 0.05
+        low, high = Vector(low) - Vector((blend,) * 3), Vector(high) + Vector((blend,) * 3)
         probe = self.entity("Probe", "reflection_probe", (low + high) / 2)
         probe.empty_display_type = "CUBE"
         probe.empty_display_size = 1
-        # The booth's walls are the box's, so only its open side needs to blend.
-        probe["blend_distance"] = 0.2
+        probe["blend_distance"] = blend
         probe.matrix_world = probe.matrix_world @ Matrix.Diagonal((*((high - low) / 2), 1))
 
     def panel(self, title, text, location, turn=0, cvars=(), presets=()):

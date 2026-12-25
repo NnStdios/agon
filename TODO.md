@@ -1123,7 +1123,8 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Done: the tearing where glass stands on something. Its back faces lost to the floor at equal depth, so the ray had no far side; now a floor that hides them ends the ray.
   - Done: speckle on thin edges and rims: each pixel takes in its whole share of what its rays spread over. Blurred glass looked pixelated because the small levels of the copy were read bilinearly; they are read through a cubic now. Neither costs more than the measurements vary by (2 to 3.5 ms for all glass up close, 1080p). The panel says what glass detail does.
   - The human's second look: not good enough, all of it from refraction. The frosted pane has blocky noise that moves with the view; block, ball, and prism break up while moving, with stepped edges and pieces of the wrong picture, at the highest settings too. That is what bending the screen's picture cannot know (what is hidden or off screen), so 12.6b is the way to good glass where there is ray tracing.
-  - Do: the frosted pane's noise, and hide the breaks better without ray tracing: fade to something calm where a ray finds nothing, never a hard edge.
+  - Done: the frosted pane's noise. How wide it blurs came from the one point each pixel's ray met, which jumps at every outline and step behind; now from how far away the light it blurs is on the whole, kept in the copy's alpha. Costs 0 to 0.3 ms at 2560x1440 close up, about what runs vary by.
+  - Do: hide the breaks better without ray tracing: fade to something calm where a ray finds nothing, never a hard edge.
   - Do: with the game unfocused, glass now and then changes its look for a moment (very clear, then back). Find out why.
   - Done when: no flicker walking round every piece, in still pictures and moving ones; frame cost reported.
 
