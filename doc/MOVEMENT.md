@@ -8,7 +8,7 @@ Agon aims to be better than CS 1.6, not the same. Where a value differs on purpo
 
 ## Watching them
 
-In the yard at the end of the playground, left of the way in, two panels play every technique with your own keys and view: one at `sv_air_acceleration` 10, as matches are played, and one at 100, as on surf and strafe servers. The display shows the keys, the speed, and each hop. `technique_time_multiplier` slows time meanwhile, as an SGS is over in 40 ms. Any movement key stops it, and no setting of the player's changes.
+In the yard at the end of the playground, left of the way in, two panels play every technique with your own keys and view: one at `sv_air_acceleration` 10, as matches are played, and one at 100, as on surf and strafe servers. The display shows the keys, the speed, and each hop. `technique_time_multiplier` slows time meanwhile, as an SGS is over in 40 ms. While the display shows, which is until 8 s after the end, R plays the technique again and Esc takes the player back to where they were. Any movement key stops it, and no setting of the player's changes.
 
 `technique_play standup_ground_strafe 100` in the console does the same, on any map: from the map's `technique_place` for it (`doc/MAPS.md`), or from where the player stands. It uses the movement rules the player has set, apart from the air acceleration, so it also shows what a changed cvar does to a technique.
 

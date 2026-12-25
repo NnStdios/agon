@@ -251,6 +251,7 @@ pub fn main(init: std.process.Init) u8 {
             };
             if (app.window.relative_mouse and !technique_demo.isPlaying()) look(&camera, event, sensitivity, &session.movement);
             if (app.takeEvent(event) catch return outOfMemory()) continue;
+            if (!menu.isOpen() and technique_demo.takeKey(event)) continue;
             if (!menu.isOpen() and isEscapePress(event)) {
                 menu.open();
                 desktop = desktopSize(&app.window);
@@ -277,7 +278,7 @@ pub fn main(init: std.process.Init) u8 {
             effect_lights.clear();
             particle_effects.clear(gfx);
         }
-        technique_demo.update(link.localServer(), session, map.data, camera.yaw);
+        technique_demo.update(link.localServer(), session, map.data, &camera);
         link.applyCvars() catch return outOfMemory();
         accumulator.setRate(link.tickRate());
         client_scripts.host.side.client.tick_rate_hz = link.tickRate();

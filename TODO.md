@@ -803,12 +803,17 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: a script that plays each technique (bunnyhop, GS, SGS, BGS, long jump, count jump, crouch jump, soft landing, edgebug, surf), and tests that each gives what it is used for. Notes on how they work and what CS2's subtick got wrong.
   - Done when: the tests pass at 64 and 128 Hz.
 
-- [ ] **10.2D Watch every movement technique on the playground** `PLAN FIRST`
+- [x] **10.2D Watch every movement technique on the playground** `PLAN FIRST`
   - Files: `src/client/`, `src/sim/root.zig`, `modules/playground/`, `assets/dev/playground.py`, `doc/CVARS.md`, `doc/MOVEMENT.md`.
   - Do: a place in the yard for each technique, with a button that plays it: `sim.Technique` presses the keys instead of the player, who sees it from their own eyes. Show the keys held, the speed, and the length and height of each hop, live. Slow motion, as the timing of an SGS is 40 ms. Any key of the player's stops it.
   - Do: each place sets the cvars its technique needs (SGS: `sv_air_acceleration 100`) and puts them back after.
   - Done when: every technique plays from its button and gives what `doc/MOVEMENT.md` says; the human has watched them.
-  - Built: two panels in the yard, for air acceleration 10 and 100, and `technique_play`; all ten techniques checked on the map at both. The air acceleration is overridden for the demo only, so no cvar changes. Waiting: the human watches them.
+  - Built: two panels in the yard, for air acceleration 10 and 100, and `technique_play`; all ten techniques checked on the map at both. The air acceleration is overridden for the demo only, so no cvar changes. The human watched them, 2026-12-25. R plays one again and Esc goes back to the panel.
+
+- [ ] **10.2E Falling onto a ramp turns the fall into speed** `ASK`
+  - Files: `src/sim/movement/PlayerMover.zig`, `landing.zig`, `src/sim/MovementParams.zig`, `doc/MOVEMENT.md`.
+  - Do: in CS, falling onto a ramp sometimes only saves from fall damage and sometimes launches the player the way the ramp points, by which tick the landing falls on. Agon never launches. Ask the human whether to add it; it must depend only on how the player lands (slope, fall speed, direction), never on the tick.
+  - Done when: the same landing gives the same speed at 64, 128, and 1000 Hz; the human says it feels right.
 
 - [ ] **10.2B Import Counter-Strike maps** `PLAN FIRST`
   - Files (Ousia): `tools/assetc/`, `doc/MAPS.md`.

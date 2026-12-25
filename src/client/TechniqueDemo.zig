@@ -6,6 +6,8 @@ const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
 const netcode = @import("netcode");
+const platform = @import("platform");
+const Camera = @import("Camera.zig");
 const HopMeter = @import("HopMeter.zig");
 const LocalServer = @import("LocalServer.zig");
 
@@ -23,6 +25,9 @@ pub const place_class = "technique_place";
 const time_cvar = "technique_time_multiplier";
 /// How long the player stands still first, s, to see where they are.
 const settle_seconds = 0.6;
+/// How long the player is held in place at first, s: the server still gets commands sent
+/// before they were put there, which would start each replay somewhere else.
+const hold_seconds = 0.1;
 /// Longest wait for the player to stand in place, s.
 const place_seconds_max = 3;
 /// How long the techniques that go on and on are played, s.
@@ -33,7 +38,7 @@ const play_seconds_max = 8;
 const landed_seconds_min = 0.4;
 /// How long what happened stays on screen afterwards, s of real time.
 const shown_after_seconds = 8;
-/// How long Ctrl and the wheel stay lit at least, s of real time; a notch lasts one tick.
+/// How long Ctrl, Space, and the wheel stay lit at least, s of real time; a press may last one tick.
 const lit_seconds_min = 0.12;
 /// Low air acceleration cannot follow a faster view turn, rad/s.
 const slow_turn_speed = std.math.degreesToRadians(200);
@@ -43,6 +48,20 @@ const slow_turn_air_acceleration = 50;
 const run_up_turn = std.math.degreesToRadians(137);
 
 const Request = struct { kind: Kind, air_acceleration: f32 };
+
+const Pending = union(enum) {
+    play: Request,
+    /// The last technique again, from where it started.
+    replay,
+    /// Back to where the player was before the demo.
+    go_back,
+};
+
+/// Where a technique starts, and the way it goes, rad.
+const Place = struct { position: Vec3, yaw: f32 };
+
+/// Where the player was, and looked, before the demo took them away.
+const Origin = struct { position: Vec3, yaw: f32, pitch: f32 };
 
 pub const Stage = enum {
     idle,
@@ -56,17 +75,17 @@ pub const Stage = enum {
 };
 
 /// What the display shows as pressed.
-pub const Key = enum { forward, left, back, right, crouch, jump_notch, crouch_notch };
+pub const Key = enum { forward, left, back, right, walk, crouch, jump, jump_notch, crouch_notch };
 
-/// What `technique_play` asked for, until the next frame.
-pending: ?Request = null,
+/// What the player asked for, until the next frame.
+pending: ?Pending = null,
 stage: Stage = .idle,
 request: Request = undefined,
 technique: sim.Technique = undefined,
-/// Where the technique starts, or null to start where the player is.
-start: ?Vec3 = null,
-/// The way it goes, rad.
-course: f32 = 0,
+start: Place = undefined,
+origin: Origin = undefined,
+/// The player has moved on their own since the demo took them away.
+moved_away: bool = false,
 /// Game time in this stage, s, and since the player last moved in it.
 stage_seconds: f32 = 0,
 still_seconds: f32 = 0,
@@ -112,7 +131,7 @@ fn cmdPlay(commands: *core.CommandRegistry, ctx: ?*anyopaque, args: []const []co
         for (std.enums.values(Kind)) |listed| try out.print("  {t}\n", .{listed});
         return;
     }
-    demo.pending = .{ .kind = kind.?, .air_acceleration = @floatCast(air_acceleration) };
+    demo.pending = .{ .play = .{ .kind = kind.?, .air_acceleration = @floatCast(air_acceleration) } };
 }
 
 fn cmdStop(_: *core.CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _: *std.Io.Writer) core.CommandRegistry.RunError!void {
@@ -121,27 +140,57 @@ fn cmdStop(_: *core.CommandRegistry, ctx: ?*anyopaque, _: []const []const u8, _:
     demo.stop();
 }
 
-/// Starts what was asked for, and keeps the server's rules as the demo needs them.
+/// Takes R (play it again) and Esc (go back to where the player was) while the display
+/// shows. Returns whether `event` was one of them, and so is not for anything else.
+pub fn takeKey(demo: *TechniqueDemo, event: platform.InputEvent) bool {
+    if (!demo.isShown() or event.kind != .key) return false;
+    const change = event.kind.key;
+    if (!change.down or change.repeat) return false;
+    demo.pending = switch (change.key) {
+        .r => .replay,
+        .escape => .go_back,
+        else => return false,
+    };
+    return true;
+}
+
+/// Does what was asked for, and keeps the server's rules as the demo needs them.
 /// Call once a frame before the ticks. `local` is null on someone else's server.
-pub fn update(demo: *TechniqueDemo, local: ?*LocalServer, session: *const netcode.ServerSession, map: core.map_format.Map, facing: f32) void {
+/// Going back turns `camera` to where it looked.
+pub fn update(demo: *TechniqueDemo, local: ?*LocalServer, session: *const netcode.ServerSession, map: core.map_format.Map, camera: *Camera) void {
     const server = local orelse {
         if (demo.pending != null) log.info(.client, "technique_play works in singleplayer only", .{});
         demo.pending = null;
         demo.stage = .idle;
         return;
     };
-    if (demo.pending) |request| if (session.prediction != null) {
+    if (demo.pending) |pending| if (session.prediction) |*prediction| {
         demo.pending = null;
-        demo.begin(request, map, facing);
-        if (demo.start) |position| server.placePlayer(session.playerId().?, position);
+        const here: Origin = .{ .position = prediction.current.position, .yaw = camera.yaw, .pitch = camera.pitch };
+        switch (pending) {
+            .play => |request| {
+                const origin = if (demo.isShown() and !demo.moved_away) demo.origin else here;
+                demo.begin(request, findPlace(map, request.kind) orelse .{ .position = here.position, .yaw = here.yaw }, origin);
+            },
+            .replay => demo.begin(demo.request, demo.start, demo.origin),
+            .go_back => {
+                demo.stop();
+                demo.stage = .idle;
+                camera.yaw = demo.origin.yaw;
+                camera.pitch = demo.origin.pitch;
+            },
+        }
+        if (pending == .go_back) server.placePlayer(session.playerId().?, demo.origin.position);
     };
+    if (demo.stage == .placing and demo.stage_seconds < hold_seconds) {
+        if (session.playerId()) |id| server.placePlayer(id, demo.start.position);
+    }
     server.air_acceleration_override = if (demo.isPlaying()) demo.request.air_acceleration else null;
 }
 
-fn begin(demo: *TechniqueDemo, request: Request, map: core.map_format.Map, facing: f32) void {
-    const place = findPlace(map, request.kind);
-    const course = if (place) |found| found.yaw else facing;
-    demo.* = .{ .stage = .placing, .request = request, .start = if (place) |found| found.position else null, .course = course };
+fn begin(demo: *TechniqueDemo, request: Request, start: Place, origin: Origin) void {
+    const course = start.yaw;
+    demo.* = .{ .stage = .placing, .request = request, .start = start, .origin = origin };
     const first_yaw = switch (request.kind) {
         .long_jump, .count_jump => course - run_up_turn,
         else => course,
@@ -151,8 +200,6 @@ fn begin(demo: *TechniqueDemo, request: Request, map: core.map_format.Map, facin
     demo.yaw = first_yaw;
     demo.previous_yaw = first_yaw;
 }
-
-const Place = struct { position: Vec3, yaw: f32 };
 
 /// Where `map` has `kind` start: a `technique_place` whose `techniques` names it.
 fn findPlace(map: core.map_format.Map, kind: Kind) ?Place {
@@ -231,12 +278,16 @@ pub fn viewPitch(demo: *const TechniqueDemo) f32 {
 /// The command for the next tick: `own`, or the demo's while it plays. A key of the
 /// player's that moves them stops the demo.
 pub fn command(demo: *TechniqueDemo, session: *const netcode.ServerSession, own: InputCommand) InputCommand {
-    if (!demo.isPlaying()) return own;
+    if (!demo.isPlaying()) {
+        if (moves(own)) demo.moved_away = true;
+        return own;
+    }
     const prediction = &(session.prediction orelse return own);
     if (!moves(own)) {
         demo.keys_let_go = true;
     } else if (demo.keys_let_go) {
         demo.stop();
+        demo.moved_away = true;
         return own;
     }
     const seconds = session.tickSeconds().?;
@@ -270,7 +321,8 @@ fn enter(demo: *TechniqueDemo, stage: Stage) void {
 
 /// Waits until the player stands in place under the demo's rules.
 fn stand(demo: *TechniqueDemo, state: sim.PlayerState, air_acceleration: f32, seconds: f32) InputCommand {
-    const in_place = if (demo.start) |start| std.math.hypot(state.position.x - start.x, state.position.z - start.z) < 0.5 else true;
+    const start = demo.start.position;
+    const in_place = std.math.hypot(state.position.x - start.x, state.position.z - start.z) < 0.5;
     const ready = in_place and state.on_ground and speedOf(state) < 0.1 and state.crouch_amount == 0 and air_acceleration == demo.request.air_acceleration;
     demo.still_seconds = if (ready) demo.still_seconds + seconds else 0;
     if (demo.still_seconds >= settle_seconds) {
@@ -314,18 +366,25 @@ fn speedOf(state: sim.PlayerState) f32 {
     return std.math.hypot(state.velocity.x, state.velocity.z);
 }
 
-/// Lights the keys `next` presses. A press that comes with its button is a wheel notch.
+/// Lights the keys `next` presses. A crouch press that comes with its button is a wheel
+/// notch, and so is a jump, but for the one jump made while running, which needs no timing.
 fn light(demo: *TechniqueDemo, next: InputCommand) void {
+    const jump_is_scrolled = switch (demo.request.kind) {
+        .long_jump, .crouch_jump => false,
+        else => true,
+    };
     demo.pressed = .init(.{
         .forward = next.forward > 0,
         .back = next.forward < 0,
         .left = next.side < 0,
         .right = next.side > 0,
+        .walk = next.buttons.walk,
         .crouch = next.buttons.crouch and next.presses.crouch == 0,
-        .jump_notch = next.presses.jump > 0,
+        .jump = next.presses.jump > 0 and !jump_is_scrolled,
+        .jump_notch = next.presses.jump > 0 and jump_is_scrolled,
         .crouch_notch = next.presses.crouch > 0,
     });
-    for ([_]Key{ .crouch, .jump_notch, .crouch_notch }) |key| {
+    for ([_]Key{ .crouch, .jump, .jump_notch, .crouch_notch }) |key| {
         if (demo.pressed.contains(key)) demo.linger.set(key, lit_seconds_min);
     }
 }
@@ -353,6 +412,7 @@ const TestGame = struct {
     local: LocalServer,
     session: netcode.ServerSession,
     demo: TechniqueDemo,
+    camera: Camera,
     out: std.Io.Writer.Discarding,
     now_ns: i64,
 
@@ -360,6 +420,7 @@ const TestGame = struct {
         const net = @import("net");
         const gpa = testing.allocator;
         game.demo = .{};
+        game.camera = .{};
         game.out = .init(&.{});
         game.now_ns = 0;
         game.cvars = .init(gpa);
@@ -398,7 +459,7 @@ const TestGame = struct {
     }
 
     fn tick(game: *TestGame, own: InputCommand) !void {
-        game.demo.update(&game.local, &game.session, game.map.data, 0);
+        game.demo.update(&game.local, &game.session, game.map.data, &game.camera);
         try game.local.applyCvars(&game.cvars);
         const now: std.Io.Timestamp = .{ .nanoseconds = game.now_ns };
         try game.local.step(now);
@@ -410,9 +471,9 @@ const TestGame = struct {
         game.now_ns += std.time.ns_per_s / 128;
     }
 
-    /// Plays `line` from the middle of the floor to its end.
-    fn play(game: *TestGame, line: []const u8) !void {
-        game.local.placePlayer(game.session.playerId().?, .zero);
+    /// Plays `line` from `position` to its end.
+    fn play(game: *TestGame, line: []const u8, position: Vec3) !void {
+        game.local.placePlayer(game.session.playerId().?, position);
         for (0..64) |_| try game.tick(.{});
         game.commands.execute(line, &game.out.writer);
         for (0..128 * 15) |_| {
@@ -436,7 +497,7 @@ test "each technique for flat ground plays to its end, under its own air acceler
         .{ .line = "technique_play long_jump 10", .hops = 1, .longest = 5.1, .top_speed = 7 },
         .{ .line = "technique_play count_jump 100", .hops = 2, .longest = 6.3, .top_speed = 8 },
     }) |wanted| {
-        try game.play(wanted.line);
+        try game.play(wanted.line, .zero);
         errdefer std.debug.print("{s}: {d} hops, longest {d:.2} m, top {d:.1} m/s, course {d:.3}\n", .{ wanted.line, game.demo.hops.count, game.demo.hops.longest, game.demo.hops.top_speed, game.demo.technique.course });
         try testing.expect(game.demo.hops.count >= wanted.hops);
         try testing.expect(game.demo.hops.longest > wanted.longest);
@@ -465,6 +526,68 @@ test "the demo borrows the air acceleration, gives it back, and stops at a movem
     try testing.expectEqual(1, game.demo.timeMultiplier(&game.cvars));
     for (0..16) |_| try game.tick(forward);
     try testing.expectEqual(10, game.session.movement.air_acceleration);
+}
+
+test "R plays the technique again from the same place, and Esc takes the player back, only while the display shows" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    const r: platform.InputEvent = .{ .time_ns = 0, .kind = .{ .key = .{ .key = .r, .down = true } } };
+    const escape: platform.InputEvent = .{ .time_ns = 0, .kind = .{ .key = .{ .key = .escape, .down = true } } };
+    try testing.expect(!game.demo.takeKey(r) and !game.demo.takeKey(escape));
+
+    const sign: Vec3 = .{ .x = 3, .y = 0, .z = -2 };
+    game.camera = .{ .yaw = 0.3, .pitch = -0.2 };
+    try game.play("technique_play bunnyhop 10", sign);
+    const far = game.state().position;
+    try testing.expect(far.sub(sign).length() > 10);
+
+    // Again: once from its end, and once cut short by a key.
+    for (0..2) |_| {
+        game.camera = .{ .yaw = 2, .pitch = 0.5 };
+        try testing.expect(game.demo.takeKey(r));
+        for (0..64) |_| try game.tick(.{});
+        try testing.expect(game.demo.isPlaying());
+        try testing.expect(game.state().position.sub(sign).length() < 0.001);
+        for (0..200) |_| try game.tick(.{});
+    }
+    try testing.expectEqual(.playing, game.demo.stage);
+    for (0..32) |_| try game.tick(.{ .forward = 127 });
+    try testing.expectEqual(.over, game.demo.stage);
+
+    try testing.expect(game.demo.takeKey(escape));
+    for (0..64) |_| try game.tick(.{});
+    // The server still got a few steps forward sent before.
+    try testing.expect(game.state().position.sub(sign).length() < 0.3);
+    try testing.expectApproxEqAbs(0.3, game.camera.yaw, 1e-6);
+    try testing.expectApproxEqAbs(-0.2, game.camera.pitch, 1e-6);
+    try testing.expect(!game.demo.takeKey(r) and !game.demo.takeKey(escape));
+}
+
+test "Esc goes back to before the first of several techniques, unless the player walked on in between" {
+    var game: TestGame = undefined;
+    try game.init();
+    defer game.deinit();
+    const sign: Vec3 = .{ .x = 3, .y = 0, .z = -2 };
+    try game.play("technique_play long_jump 10", sign);
+    game.commands.execute("technique_play bunnyhop 10", &game.out.writer);
+    for (0..256) |_| try game.tick(.{});
+    try testing.expect(game.demo.origin.position.sub(sign).length() < 0.1);
+    for (0..64) |_| try game.tick(.{ .forward = -127 });
+    const walked_to = game.state().position;
+    game.commands.execute("technique_play bunnyhop 10", &game.out.writer);
+    try game.tick(.{});
+    try testing.expect(game.demo.origin.position.sub(walked_to).length() < 0.2);
+}
+
+test "one jump from a run shows as Space, and jumps timed to a landing as the wheel" {
+    var demo: TechniqueDemo = .{ .request = .{ .kind = .long_jump, .air_acceleration = 10 } };
+    const jump: InputCommand = .{ .buttons = .{ .jump = true }, .presses = .{ .jump = 1 } };
+    demo.light(jump);
+    try testing.expect(demo.isLit(.jump) and !demo.isLit(.jump_notch));
+    demo = .{ .request = .{ .kind = .bunnyhop, .air_acceleration = 10 } };
+    demo.light(jump);
+    try testing.expect(demo.isLit(.jump_notch) and !demo.isLit(.jump));
 }
 
 test "a technique or an air acceleration that does not exist starts nothing" {

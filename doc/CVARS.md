@@ -192,7 +192,7 @@ read the same ones, so they apply both ways.
 | `+use` | Use the door or elevator looked at within reach, or else the one stood on (bound to E) |
 | `+crouch` | Crouch while held; one wheel notch is a crouch tap |
 | `switch_debug_light` | Client: carry the next light, torch, pinpoint, lamp, then none (bound to F); only shape, strength, and cone are changed, and a light set by hand goes off first |
-| `technique_play <technique> [air acceleration]` | Client, singleplayer only: watch a movement technique (`doc/MOVEMENT.md`) played with your own keys and view, at that air acceleration or `sv_air_acceleration`; any movement key stops it. With no technique it lists them. It starts at the map's `technique_place` for it, or where you stand |
+| `technique_play <technique> [air acceleration]` | Client, singleplayer only: watch a movement technique (`doc/MOVEMENT.md`) played with your own keys and view, at that air acceleration or `sv_air_acceleration`; any movement key stops it. While its display shows, R plays it again and Esc takes you back to where you were. With no technique it lists them. It starts at the map's `technique_place` for it, or where you stand |
 | `technique_stop` | Client: stop it |
 | `+walk` | Walk slowly and quietly while held |
 

@@ -16,8 +16,23 @@ const margin = 24;
 const width = 400;
 const column_width = 90;
 const Key = TechniqueDemo.Key;
-/// The keys as they lie by hand and mouse.
-const key_rows = [_][]const Key{ &.{ .forward, .left, .back, .right, .crouch }, &.{ .jump_notch, .crouch_notch } };
+/// Side of a letter key, in pixels.
+const key_size = 40;
+const key_gap = 4;
+/// Of Shift and Ctrl.
+const side_key_width = 60;
+const space_width = 3 * key_size + 2 * key_gap;
+const wheel_width = 140;
+/// The keys as they lie under the left hand, each letter right above the next, and
+/// the wheel at their right. Null leaves room.
+const key_rows = [_][]const Cap{
+    &.{ .{ .key = null, .width = side_key_width }, .{ .key = null }, .{ .key = .forward } },
+    &.{ .{ .key = .walk, .width = side_key_width }, .{ .key = .left }, .{ .key = .back }, .{ .key = .right }, .{ .key = null, .width = key_gap }, .{ .key = .jump_notch, .width = wheel_width } },
+    &.{ .{ .key = .crouch, .width = side_key_width }, .{ .key = .jump, .width = space_width }, .{ .key = null, .width = key_gap }, .{ .key = .crouch_notch, .width = wheel_width } },
+};
+
+/// A key's place in its row.
+const Cap = struct { key: ?Key, width: f32 = key_size };
 
 const Text = struct {
     title: []const u8,
@@ -43,7 +58,9 @@ const key_names: std.EnumArray(Key, []const u8) = .init(.{
     .left = "A",
     .back = "S",
     .right = "D",
+    .walk = "Shift",
     .crouch = "Ctrl",
+    .jump = "Space",
     .jump_notch = "Wheel: jump",
     .crouch_notch = "Wheel: crouch",
 });
@@ -63,9 +80,12 @@ pub fn declare(layout: *Ui, demo: *const TechniqueDemo, player: sim.PlayerState,
         w.paragraph(layout, text.how);
         const pace = if (play_multiplier < 1) layout.print("{d:.0}% speed", .{play_multiplier * 100}) else "real time";
         w.label(layout, layout.print("Air acceleration {d}, {s}", .{ demo.request.air_acceleration, pace }), .body);
+        w.label(layout, "R plays it again, Esc takes you back.", .dim);
         w.label(layout, "Any movement key stops it.", .dim);
-        for (key_rows) |keys| w.box(.{ .direction = .row, .gap = theme.gap })({
-            for (keys) |key| declareKey(layout, key_names.get(key), demo.isLit(key));
+        w.box(.{ .gap = key_gap })({
+            for (key_rows) |caps| w.box(.{ .direction = .row, .gap = key_gap })({
+                for (caps) |cap| declareCap(layout, demo, cap);
+            });
         });
         const speed = std.math.hypot(player.velocity.x, player.velocity.z);
         w.label(layout, layout.print("{d:.1} m/s", .{speed}), .title);
@@ -82,10 +102,12 @@ pub fn declare(layout: *Ui, demo: *const TechniqueDemo, player: sim.PlayerState,
     });
 }
 
-fn declareKey(layout: *const Ui, name: []const u8, lit: bool) void {
+fn declareCap(layout: *const Ui, demo: *const TechniqueDemo, cap: Cap) void {
     const theme = &layout.theme;
-    w.box(.{ .background = if (lit) theme.accent else theme.control, .corner_radius = theme.control_radius, .padding = theme.control_padding })({
-        w.label(layout, name, .body);
+    var box: w.Box = .{ .width = .{ .fixed = cap.width }, .height = .{ .fixed = key_size }, .align_x = .center, .align_y = .center, .corner_radius = theme.control_radius };
+    if (cap.key) |key| box.background = if (demo.isLit(key)) theme.accent else theme.control;
+    w.box(box)({
+        if (cap.key) |key| w.label(layout, key_names.get(key), .body);
     });
 }
 
