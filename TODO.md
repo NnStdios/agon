@@ -839,7 +839,8 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 - [ ] **10.2G The rest of a Counter-Strike map** `PLAN FIRST`
   - Files: `../counter-strike-to-ousia`, Ousia's `tools/assetc/`, `src/sim/`, `src/client/`.
-  - Do: the sky's pictures (`skyname`, six images), drawn by the map itself; doors that move, as Ousia's movers; breakables; see-through brush entities as glass; invisible walls (`clip` brushes, only in the map's collision tree); buy zones, bomb sites, and other areas as boxes for 9.7 and 9.8; decals. Ladders and water are drawn but nothing more until a step of their own.
+  - Done so far: the sky's pictures, breakables that shots break, doors that `E` opens.
+  - Do: doors that open when touched and swing away from the player; buttons and triggers, with what only they break or open; see-through brush entities as glass; invisible walls (`clip` brushes, only in the map's collision tree); buy zones, bomb sites, and other areas as boxes for 9.7 and 9.8; decals. Ladders and water are drawn but nothing more until a step of their own.
   - Done when: a door, a breakable, glass, the sky, and an invisible wall work on maps of the game.
 
 - [ ] **10.2H Counter-Strike's jumps on its own maps**

@@ -2,6 +2,7 @@ const std = @import("std");
 const core = @import("core");
 const physics = @import("physics");
 const Movers = @import("Movers.zig");
+const Sky = @import("Sky.zig").Sky;
 const counter_strike = @import("counter_strike.zig");
 
 const format = core.map_format;
@@ -48,6 +49,8 @@ spawns: []const Spawn = &.{},
 /// Ids of the modules the map comes with, separated by spaces: what its
 /// `map_modules` entity names, or a Counter-Strike map's entities need. Owned.
 modules: []const u8 = "",
+/// The sky it was lit for, or behind a Counter-Strike map's own picture of one.
+sky: Sky = .{},
 
 /// Registers `sv_map`.
 pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
@@ -112,6 +115,7 @@ fn fromNamedData(gpa: std.mem.Allocator, name: []const u8, data: format.Map) err
     map.name = try gpa.dupe(u8, name);
     map.spawns = try findSpawns(gpa, data);
     map.modules = try findModules(gpa, data);
+    map.sky = try skyOf(gpa, data);
     // One mesh: `CollisionWorld.castBox` checks each mesh shape in turn, with no bounds tree across them.
     map.collision.addMesh(data.collision_vertices, data.collision_triangles) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -159,6 +163,16 @@ fn findModules(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}![]co
         if (counter_strike.moduleFor(data.string(entity.class))) |id| return gpa.dupe(u8, id);
     }
     return "";
+}
+
+fn skyOf(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}!Sky {
+    var sky: Sky = .fromMap(data);
+    // In front of the rest, which shows when the picture is missing.
+    if (try counter_strike.skyImageName(gpa, data)) |name| {
+        sky.layers[sky.layer_count] = .ofImage(.{ .name = name });
+        sky.layer_count += 1;
+    }
+    return sky;
 }
 
 /// What a `Movers` needs of this map; valid while the map is.
@@ -330,4 +344,28 @@ test "a map that is not there gives way to the one the game comes with" {
     var map = try loadChosen(testing.allocator, &vfs, &cvars);
     defer map.deinit();
     try testing.expectEqualStrings(default_name, map.name);
+}
+
+test "a Counter-Strike map's own sky covers the one it was lit for" {
+    const text = "worldspawn{\"skyname\":\"des\"}{\"skyname\":\"../des\"}{}";
+    for ([_]struct { offset: u32, len: u32, layers: u32 }{
+        .{ .offset = 10, .len = 17, .layers = 3 },
+        .{ .offset = 27, .len = 20, .layers = 2 },
+        .{ .offset = 47, .len = 2, .layers = 2 },
+    }) |case| {
+        var data = try testData(testing.allocator, .{ .x = 0, .y = 0, .z = 0, .w = 1 });
+        testing.allocator.free(data.strings);
+        data.strings = try testing.allocator.dupe(u8, text);
+        testing.allocator.free(data.entities);
+        data.entities = try testing.allocator.dupe(format.Entity, &.{.{
+            .class = .{ .offset = 0, .len = 10 },
+            .properties = .{ .offset = case.offset, .len = case.len },
+            .position = .{ .x = 0, .y = 0, .z = 0 },
+        }});
+        var map = try fromData(testing.allocator, data);
+        defer map.deinit();
+        try map.sky.validate();
+        try testing.expectEqual(case.layers, map.sky.layer_count);
+        if (case.layers == 3) try testing.expectEqualStrings("des", map.sky.layers[2].image.imageName());
+    }
 }

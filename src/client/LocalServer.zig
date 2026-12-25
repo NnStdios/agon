@@ -60,7 +60,7 @@ pub fn init(
         .players_max = 1,
         .map_name = map.name,
         .spawns = map.spawns,
-        .sky = .fromMap(map.data),
+        .sky = map.sky,
         .movement = try sim.MovementParams.fromCvars(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),
         .movers = map.moverSource(),

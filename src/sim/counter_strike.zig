@@ -2,6 +2,10 @@
 //! by counter-strike-to-ousia, which keeps their names.
 
 const std = @import("std");
+const core = @import("core");
+const Sky = @import("Sky.zig").Sky;
+
+const format = core.map_format;
 
 /// Where the counter-terrorists and the terrorists start.
 const player_spawn_classes = [_][]const u8{ "info_player_start", "info_player_deathmatch" };
@@ -11,6 +15,9 @@ const module_classes = [_]struct { class: []const u8, module: []const u8 }{
     .{ .class = "env_snow", .module = "snow" },
 };
 
+/// The entity that is the map itself, whose `skyname` names its sky's image.
+const world_class = "worldspawn";
+
 pub fn isPlayerSpawn(class: []const u8) bool {
     for (player_spawn_classes) |spawn| if (std.mem.eql(u8, class, spawn)) return true;
     return false;
@@ -19,5 +26,21 @@ pub fn isPlayerSpawn(class: []const u8) bool {
 /// The id of the module that does what entities of `class` do, if there is one.
 pub fn moduleFor(class: []const u8) ?[]const u8 {
     for (module_classes) |known| if (std.mem.eql(u8, class, known.class)) return known.module;
+    return null;
+}
+
+/// The sky image `map` names, for `Sky.Image.name`; null when it names none.
+pub fn skyImageName(gpa: std.mem.Allocator, map: format.Map) error{OutOfMemory}!?[Sky.image_name_size_max]u8 {
+    for (map.entities) |entity| {
+        if (!std.mem.eql(u8, map.string(entity.class), world_class)) continue;
+        const Properties = struct { skyname: []const u8 };
+        const parsed = std.json.parseFromSlice(Properties, gpa, map.string(entity.properties), .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        };
+        defer parsed.deinit();
+        const name = parsed.value.skyname;
+        return if (Sky.isImageName(name)) Sky.paddedImageName(name) else null;
+    }
     return null;
 }

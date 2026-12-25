@@ -54,13 +54,12 @@ pub const MapSun = enum {
     }
 };
 
-/// The sky of `map`, shown at once as the map was lit until the server
-/// says otherwise. `gpa` must be thread-safe and `vfs` readable from
-/// worker threads.
-pub fn init(gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, gfx: *renderer.Renderer, map: format.Map) MapSky {
-    var sky: MapSky = .{ .has_sky = map.skies.len > 0, .images = .init(gpa, io, vfs), .map_sun = .of(map) };
-    sky.show(gfx, null, .fromMap(map));
-    return sky;
+/// Shows the sky `at_start` of `map` until the server says otherwise. `gpa`
+/// must be thread-safe and `vfs` readable from worker threads. `sky` must not
+/// move until `deinit`, as those threads point into it.
+pub fn init(sky: *MapSky, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, gfx: *renderer.Renderer, map: format.Map, at_start: sim.Sky) void {
+    sky.* = .{ .has_sky = map.skies.len > 0, .images = .init(gpa, io, vfs), .map_sun = .of(map) };
+    sky.show(gfx, null, at_start);
 }
 
 /// Draws no sky from the next frame, and frees the images.

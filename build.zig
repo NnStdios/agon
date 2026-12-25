@@ -148,6 +148,12 @@ fn addMapStep(b: *std.Build, engine: *std.Build.Dependency) void {
     const output = run.addOutputDirectoryArg2(stem, .{});
     _ = run.addDepFileOutputArg2(b.fmt("{s}.d", .{stem}), .{});
     step.dependOn(&b.addInstallDirectory(.{ .source_dir = output, .install_dir = .prefix, .install_subdir = ousia.ContentTools.data_dir ++ "/maps" }).step);
+
+    // The skies counter-strike-to-ousia puts beside its maps.
+    const skies = b.pathJoin(&.{ std.fs.path.dirname(source) orelse ".", "skies" });
+    b.dependOnDirectoryContents(.{ .cwd_relative = skies });
+    std.Io.Dir.cwd().access(b.graph.io, skies, .{}) catch return;
+    step.dependOn(&b.addInstallDirectory(.{ .source_dir = .{ .cwd_relative = skies }, .install_dir = .prefix, .install_subdir = ousia.ContentTools.data_dir ++ "/skies", .include_extensions = &.{".hdr"} }).step);
 }
 
 /// Gives `module` every layer the client and the dedicated server share.

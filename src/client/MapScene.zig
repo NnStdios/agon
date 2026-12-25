@@ -53,7 +53,7 @@ pub fn init(scene: *MapScene, app: *App, map: sim.Map) !void {
     scene.mirror_walls = .{};
     scene.reflections = try .init(gpa, gfx, data, &scene.view, @intCast(app.cvars.integer("render_reflection_probe_size")));
     errdefer scene.reflections.deinit(gfx);
-    scene.sky = .init(gpa, io, vfs, gfx, data);
+    scene.sky.init(gpa, io, vfs, gfx, data, scene.map.sky);
     errdefer scene.sky.deinit(gfx);
     scene.movers = try .init(gpa, gfx, data, scene.view.materials.materials);
     errdefer scene.movers.deinit(gfx);
