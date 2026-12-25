@@ -815,6 +815,11 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: in CS, falling onto a ramp sometimes only saves from fall damage and sometimes launches the player the way the ramp points, by which tick the landing falls on. Agon never launches. Ask the human whether to add it; it must depend only on how the player lands (slope, fall speed, direction), never on the tick.
   - Done when: the same landing gives the same speed at 64, 128, and 1000 Hz; the human says it feels right.
 
+- [ ] **10.2F A player can hang in the air against a ledge**
+  - Files: `src/sim/movement/` (`step.zig`, `slide.zig`, `mover_tests.zig`).
+  - Do: bunnyhopping into the platform after the 4.4 m gap in the playground's yard left the human stuck in the air, 2026-12-25: feet at -18.82 0.77 63.70, not on the ground, 1.06 m/s shown, 128 Hz. The box (half width 0.4) touches the platform's front face at z 64.10 exactly, and the platform's top, at 1.2, is 0.43 above the feet, just under `sv_step_height_max` (0.46): look first at stepping up while in the air. Find it with a test that flies players into a ledge at many heights and speeds.
+  - Done when: that test fails before the fix, and passes after it at 64, 128, and 1000 Hz: nobody hangs, they land on top or fall.
+
 - [ ] **10.2B Import Counter-Strike maps** `PLAN FIRST`
   - Files (Ousia): `tools/assetc/`, `doc/MAPS.md`.
   - Do: read a CS 1.6 map (`.bsp` version 30, and the `.wad` files its textures are in) straight into a packed map, in Agon's units: geometry, textures, player spawns, ladders, doors, and lights. Its glass (brush entities drawn see-through) becomes our glass on its own. Then Source's maps (CS:S, CS:GO), then CS2's, each a step of its own. A map is converted from the human's own copy of the game: never commit Valve's maps, textures, or sounds.
