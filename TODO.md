@@ -796,7 +796,18 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Files: `src/sim/movement/crouch.zig`, `PlayerMover.zig`, `src/sim/MovementParams.zig`.
   - Do: chained crouch taps do not work as in CS 1.6: they feel wrong even with `sv_air_acceleration 100`. Compare frame by frame with GoldSrc's `PM_Duck`/`PM_UnDuck` (instant duck in the air, the one ground frame a ducktap needs) and close the gap. The defaults of 0.2 s down and 0.1 s up stay: standing up slowly also changes a tap in the air, which CS's instant one does not.
   - Done when: the human can chain them on the playground and says they feel right; `tick_rate_tests` still pass.
-  - Built: crouch in the air takes 0.05 s (`sv_crouch_air_down_seconds`), so crouch held into a landing adds about 90 ms in the air a tap, as in CS 1.6; a crouch tap is as high however long it was held. Checked against a frame by frame model of CS's `PM_Duck` and `PM_UnDuck`. Waiting: the human tries it.
+  - Built: crouch in the air takes 0.05 s (`sv_crouch_air_down_seconds`), so crouch held into a landing adds about 90 ms in the air a tap, as in CS 1.6; a crouch tap is as high however long it was held. Checked against a frame by frame model of CS's `PM_Duck` and `PM_UnDuck`. The human tried it, 2026-12-25: much better, and the 0.2 s and 0.1 s stay for good. Waiting: the human says it feels right.
+
+- [x] **10.2C Every movement technique, tested**
+  - Files: `src/sim/movement/Technique.zig`, `technique_tests.zig`, `doc/MOVEMENT.md`.
+  - Do: a script that plays each technique (bunnyhop, GS, SGS, BGS, long jump, count jump, crouch jump, soft landing, edgebug, surf), and tests that each gives what it is used for. Notes on how they work and what CS2's subtick got wrong.
+  - Done when: the tests pass at 64 and 128 Hz.
+
+- [ ] **10.2D Watch every movement technique on the playground** `PLAN FIRST`
+  - Files: `src/client/`, `src/sim/root.zig`, `modules/playground/`, `assets/dev/playground.py`, `doc/CVARS.md`, `doc/MOVEMENT.md`.
+  - Do: a place in the yard for each technique, with a button that plays it: `sim.Technique` presses the keys instead of the player, who sees it from their own eyes. Show the keys held, the speed, and the length and height of each hop, live. Slow motion, as the timing of an SGS is 40 ms. Any key of the player's stops it.
+  - Do: each place sets the cvars its technique needs (SGS: `sv_air_acceleration 100`) and puts them back after. Pick the edgebug's drop from heights that work at 128 Hz.
+  - Done when: every technique plays from its button and gives what `doc/MOVEMENT.md` says; the human has watched them.
 
 - [ ] **10.2B Import Counter-Strike maps** `PLAN FIRST`
   - Files (Ousia): `tools/assetc/`, `doc/MAPS.md`.

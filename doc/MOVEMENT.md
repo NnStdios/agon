@@ -1,0 +1,77 @@
+# Movement techniques
+
+What skilled Counter-Strike 1.6 players do, how it works here, and what to keep in mind when changing movement. The rules themselves are in `doc/ARCHITECTURE.md`, the cvars in `doc/CVARS.md`, and CS's values in `doc/CS_CONVERSION.md`.
+
+Agon aims to be better than CS 1.6, not the same. Where a value differs on purpose, it stays different: crouching takes 0.2 s down and 0.1 s up because that looks and feels right (the human's choice, 2026-12-25).
+
+`src/sim/movement/Technique.zig` plays each technique by script: the keys and view turn for each tick, worked out from where the player is. `technique_tests.zig` checks that each one gives the player what it is used for.
+
+## The techniques
+
+| Technique | By hand | What it gives |
+|---|---|---|
+| Strafe | In the air: hold D and turn right, then A and turn left. No W | Speed, and turns without losing it |
+| Bunnyhop | Strafe, and jump on each landing (wheel) | Speed kept from jump to jump |
+| Ground strafe (GS) | Strafe, and one notch of crouch on the wheel on each landing | Speed gained while staying low |
+| Standup ground strafe (SGS) | The same, and hold Ctrl just before each landing, letting go on the ground | About 0.09 s more in the air per hop |
+| Bunnyhop ground strafe (BGS) | An SGS, a jump on its landing, an SGS on that landing, and so on | Bunnyhop speed with an uneven rhythm |
+| Long jump (LJ) | Run with W and D while turning right, jump, strafe fast, hold Ctrl at the end | Distance |
+| Count jump (CJ) | A long jump on the landing of a crouch notch, strafing in both | More distance |
+| Crouch jump | Jump, then hold Ctrl | Height: the legs come up 0.45 m |
+| Soft landing (CS's crouchbug) | Fall holding Ctrl, let go just before landing | No landing slowdown, and no fall damage |
+| Edgebug | Fall so that the feet clip a ledge's edge while moving off it | The fall stops with no landing |
+| Surf | On a slope too steep to stand on, hold the strafe key into it and look along it | Height kept; speed gained looking a little down it |
+
+Why some of them work:
+
+- **The diagonal run-up** is faster because the ground speed limit applies along the pressed direction only, so pressing at an angle to the motion adds speed, as strafing does. Turning at 120 deg/s gives 7.1 m/s instead of 6.4: 11% more, the same share as CS's 277 u/s from 250.
+- **Crouch at the end of a long jump** pulls the feet up, so they touch the ground later.
+- **A crouch jump does not save health**; letting go of crouch just before landing does. The two are easily mixed up, as both are done with crouch in the air.
+- **BGS** is often shown on servers with a double jump. It does not need one.
+
+## Measured
+
+By script at 128 Hz with default movement. Speeds are after 3 s from 6.4 m/s. The view turns 300 deg/s, except 200 for the first four rows at air acceleration 10, where 300 is too fast to gain. A person does worse.
+
+| | `sv_air_acceleration` 10 | 100 |
+|---|---|---|
+| Bunnyhop | 10.7 m/s | 17.2 |
+| Ground strafe | 10.3 | 16.8 |
+| Standup ground strafe | 6.3 | 16.1 |
+| Bunnyhop ground strafe | 9.1 | 16.8 |
+| Long jump | 5.3 m | 6.0 m |
+| Count jump | 5.4 m | 6.6 m |
+
+- A running jump with no strafe and no crouch goes 4.35 m.
+- A plain jump gets onto a 1.15 m box, a crouch jump onto a 1.6 m one.
+- **SGS needs high air acceleration**, as every CS tutorial says: crouched, the keys ask for a third of the speed, and air acceleration scales with that.
+- **SGS is weaker at 64 Hz**: 9.8 m/s instead of 16.1. Letting go of crouch, pressing it again, and letting go again take three ticks, which is longer than `sv_landing_grace_seconds` at 64 Hz, so each landing costs friction.
+- **An edgebug depends on the height and the tick rate**, as in CS: the fall must pass the 5 cm ground probe within one tick. Of 24 heights tried, 12 worked at 64 Hz, 5 at 128 Hz, and none at 1000 Hz.
+
+## Lessons from CS2's subtick
+
+From ["Why bhopping is so different in CS2"](https://www.youtube.com/watch?v=csajj2JlDGk), which summarizes an analysis by a developer of CS2's KZ plugin. It describes reverse-engineered code; none of it was checked here.
+
+| | CS:GO | CS2 | Agon at 128 Hz |
+|---|---|---|---|
+| When a jump counts | On the first tick on the ground | About +/-3.9 ms round the landing, shifted by the bugs below | On the first three ticks on the ground |
+| Scrolling too fast | Presses on two ticks in a row: the second is ignored | A press within 15.6 ms of the last is ignored, and restarts the wait | Never matters: presses are counted |
+| Best chance with a wheel | 50% | About as CS:GO at 128 Hz | 100% with a notch at least every 23 ms |
+
+What went wrong there, as rules for here:
+
+1. **Input must not decide how time is cut up.** CS2 splits a tick at every key press and view change and runs all of movement on each piece. A strafe key pressed between landing and jumping then runs ground friction first, so players who press more, or have more fps, lose more hops. Agon steps whole ticks. If presses ever get times within a tick, use them to work out a result, not to add steps.
+2. **"On the ground" and "touching the ground" are different times.** CS2 counts a player as landed up to 2 units above the floor and stores that as the landing time, so its jump window moves with the falling speed. Agon's probe has the same 5 cm reach, but its window starts once the player has landed and only runs forward.
+3. **Remember a press until it is used or too old**, not until the next step. CS2 forgets an early jump when another key arrives. Agon's `InputBuffer` counts ticks and nothing else clears it.
+4. **An ignored press must not have side effects**, such as restarting the wait that ignored it.
+5. **Few cases.** CS2 has four kinds of bunnyhop with slightly different heights and speeds. Players feel that as "wrong" without knowing why. Here a hop within the window is always the same hop.
+6. **Seconds, not ticks, in every window**, and tests at several tick rates (`tick_rate_tests.zig`).
+
+"a scrolled bunnyhop keeps its speed..." in `technique_tests.zig` holds rules 1, 3, and 4.
+
+## Ideas
+
+Not decided; each changes how the game plays.
+
+- **A crouch notch while crouch still counts as held.** Letting go of Ctrl and scrolling within one tick, or scrolling a moment too early, is one long hold today, so the notch is lost, as in CS 1.6. Counting it as letting go and pressing again would make SGS more forgiving, and one tick shorter, which helps most at 64 Hz.
+- **Edgebugs that do not depend on the tick**: decide from the path within the tick whether the feet left the edge, so the same drop always works or never does.
