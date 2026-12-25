@@ -114,10 +114,10 @@ fn drawParts(gpa: std.mem.Allocator, storage: std.mem.Allocator, baked: model_me
     var parts: std.ArrayList(Part) = .empty;
     for (baked.parts) |from| {
         const material: *const renderer.DrawList.Material = if (from.material != format.none) &materials.materials[from.material] else &.default;
-        const pieces = try part_pieces.split(gpa, baked.vertices, baked.indices, from.first_index, from.index_count, material.isTransparent());
+        const pieces = try part_pieces.split(gpa, storage, baked.vertices, baked.indices, from.first_index, from.index_count, material.isTransparent());
         defer gpa.free(pieces);
         for (pieces) |piece| {
-            try parts.append(storage, .{ .first_index = piece.first_index, .index_count = piece.index_count, .bounds = piece.bounds, .material = material, .front_layers = piece.front_layers, .oriented_bounds = piece.oriented_bounds });
+            try parts.append(storage, .{ .first_index = piece.first_index, .index_count = piece.index_count, .bounds = piece.bounds, .material = material, .front_layers = piece.front_layers, .oriented_bounds = piece.oriented_bounds, .flat_sides = piece.flat_sides });
         }
     }
     return parts.items;

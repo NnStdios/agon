@@ -27,6 +27,8 @@ pub const MapView = @This();
 gpa: std.mem.Allocator,
 mesh: renderer.Mesh,
 surfaces: []World.Surface,
+/// Holds the surfaces' flat sides.
+arena: std.heap.ArenaAllocator,
 /// Per surface, its lightmap's images' indices in `lightmapPaths`' result.
 surface_lightmaps: []LightmapPaths.Images,
 materials: MaterialTextures,
@@ -48,16 +50,18 @@ pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, 
         .gpa = gpa,
         .mesh = undefined,
         .surfaces = &.{},
+        .arena = .init(gpa),
         .surface_lightmaps = &.{},
         .materials = undefined,
         .lights = lights,
         .probes = probes,
     };
+    errdefer view.arena.deinit();
     try view.materials.init(gpa, io, vfs, sim.Map.folder, .of(map), paths.paths.items);
     errdefer view.materials.deinit(gfx);
     const indices = try gpa.dupe(u32, map.indices);
     defer gpa.free(indices);
-    const built = try buildSurfaces(gpa, map, view.materials.materials, indices);
+    const built = try buildSurfaces(gpa, view.arena.allocator(), map, view.materials.materials, indices);
     defer gpa.free(built.from);
     errdefer gpa.free(built.surfaces);
     const surface_lightmaps = try gpa.alloc(LightmapPaths.Images, built.from.len);
@@ -77,6 +81,7 @@ pub fn deinit(view: *MapView, gfx: *renderer.Renderer) void {
     gfx.destroyMesh(view.mesh);
     view.gpa.free(view.surface_lightmaps);
     view.gpa.free(view.surfaces);
+    view.arena.deinit();
     view.gpa.free(view.lights);
     if (view.probes) |*probes| probes.deinit();
 }
@@ -207,15 +212,15 @@ const BuiltSurfaces = struct {
 /// with its entry of `materials` (indexed like `Map.materials`) and the
 /// bounds of its triangles: a point box at the origin when it has none.
 /// `indices` is a copy of the map's, which transparent surfaces reorder.
-/// The caller owns both slices.
-fn buildSurfaces(gpa: std.mem.Allocator, map: format.Map, materials: []const Material, indices: []u32) error{OutOfMemory}!BuiltSurfaces {
+/// The caller owns both slices, and what the surfaces point to is in `storage`.
+fn buildSurfaces(gpa: std.mem.Allocator, storage: std.mem.Allocator, map: format.Map, materials: []const Material, indices: []u32) error{OutOfMemory}!BuiltSurfaces {
     var surfaces: std.ArrayList(World.Surface) = .empty;
     defer surfaces.deinit(gpa);
     var from: std.ArrayList(u32) = .empty;
     defer from.deinit(gpa);
     for (map.surfaces, 0..) |surface, index| {
         const material = if (surface.material == format.none) &Material.default else &materials[surface.material];
-        const pieces = try part_pieces.split(gpa, map.vertices, indices, surface.first_index, surface.index_count, material.isTransparent());
+        const pieces = try part_pieces.split(gpa, storage, map.vertices, indices, surface.first_index, surface.index_count, material.isTransparent());
         defer gpa.free(pieces);
         for (pieces) |piece| {
             try surfaces.append(gpa, .{
@@ -225,6 +230,7 @@ fn buildSurfaces(gpa: std.mem.Allocator, map: format.Map, materials: []const Mat
                 .material = material,
                 .front_layers = piece.front_layers,
                 .oriented_bounds = piece.oriented_bounds,
+                .flat_sides = piece.flat_sides,
             });
             try from.append(gpa, @intCast(index));
         }
@@ -265,7 +271,7 @@ test "surfaces get their triangles' bounds and their material, and transparent o
     };
     const materials = [_]Material{ .{ .base_color = .{ .value = .{ 1, 0.5, 0.25 } } }, .{ .blend = true } };
     var indices = map_indices;
-    const built = try buildSurfaces(testing.allocator, map, &materials, &indices);
+    const built = try buildSurfaces(testing.allocator, testing.failing_allocator, map, &materials, &indices);
     defer testing.allocator.free(built.from);
     const surfaces = built.surfaces;
     defer testing.allocator.free(surfaces);

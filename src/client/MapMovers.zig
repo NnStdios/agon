@@ -21,6 +21,8 @@ meshes: []?renderer.Mesh,
 parts: []DrawList.Part,
 /// Indexed like `Map.movers`; slices of `parts`.
 mover_parts: [][]const DrawList.Part,
+/// Holds the parts' flat sides.
+arena: std.heap.ArenaAllocator.State = .{},
 
 /// Uploads each mover's mesh. `map` is only read during the call;
 /// `materials`, indexed like `Map.materials`, must outlive the movers.
@@ -35,16 +37,19 @@ pub fn init(gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: format.Map, ma
     defer gpa.free(part_starts);
     var parts: std.ArrayList(DrawList.Part) = .empty;
     defer parts.deinit(gpa);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    errdefer arena.deinit();
     for (map.movers, meshes, part_starts[0..map.movers.len]) |mover, *mesh, *part_start| {
         const indices = try gpa.dupe(u32, map.mover_indices[mover.first_index..][0..mover.index_count]);
         defer gpa.free(indices);
         part_start.* = parts.items.len;
-        try appendParts(gpa, &parts, map, mover, indices, materials);
+        try appendParts(gpa, arena.allocator(), &parts, map, mover, indices, materials);
         mesh.* = try createMesh(gpa, gfx, map, mover, indices);
     }
     part_starts[map.movers.len] = parts.items.len;
     movers.parts = try parts.toOwnedSlice(gpa);
     for (movers.mover_parts, part_starts[0..map.movers.len], part_starts[1..]) |*slice, start, end| slice.* = movers.parts[start..end];
+    movers.arena = arena.state;
     return movers;
 }
 
@@ -53,6 +58,7 @@ pub fn deinit(movers: *MapMovers, gfx: *renderer.Renderer) void {
     movers.gpa.free(movers.meshes);
     movers.gpa.free(movers.parts);
     movers.gpa.free(movers.mover_parts);
+    movers.arena.promote(movers.gpa).deinit();
 }
 
 /// The model transform that puts a mover's mesh at `pose`.
@@ -60,15 +66,15 @@ pub fn transform(pose: Pose) Mat4 {
     return Mat4.fromQuat(pose.rotation).mul(.fromTranslation(pose.position));
 }
 
-/// Appends `mover`'s parts, `indices` being its own, which transparent parts reorder.
-fn appendParts(gpa: std.mem.Allocator, parts: *std.ArrayList(DrawList.Part), map: format.Map, mover: format.Mover, indices: []u32, materials: []const DrawList.Material) error{OutOfMemory}!void {
+/// Appends `mover`'s parts, `indices` being its own, which transparent parts reorder. `storage` holds what the parts point to.
+fn appendParts(gpa: std.mem.Allocator, storage: std.mem.Allocator, parts: *std.ArrayList(DrawList.Part), map: format.Map, mover: format.Mover, indices: []u32, materials: []const DrawList.Material) error{OutOfMemory}!void {
     const vertices = map.mover_vertices[mover.first_vertex..][0..mover.vertex_count];
     for (map.mover_surfaces[mover.first_surface..][0..mover.surface_count]) |surface| {
         const material: *const DrawList.Material = if (surface.material != format.none) &materials[surface.material] else &.default;
-        const pieces = try part_pieces.split(gpa, vertices, indices, surface.first_index, surface.index_count, material.isTransparent());
+        const pieces = try part_pieces.split(gpa, storage, vertices, indices, surface.first_index, surface.index_count, material.isTransparent());
         defer gpa.free(pieces);
         for (pieces) |piece| {
-            try parts.append(gpa, .{ .first_index = piece.first_index, .index_count = piece.index_count, .bounds = piece.bounds, .material = material, .front_layers = piece.front_layers, .oriented_bounds = piece.oriented_bounds });
+            try parts.append(gpa, .{ .first_index = piece.first_index, .index_count = piece.index_count, .bounds = piece.bounds, .material = material, .front_layers = piece.front_layers, .oriented_bounds = piece.oriented_bounds, .flat_sides = piece.flat_sides });
         }
     }
 }
