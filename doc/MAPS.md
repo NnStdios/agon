@@ -2,6 +2,23 @@
 
 Ousia's `doc/MAPS.md` is the guide: Blender, export settings, geometry, materials, entities, movers, lighting, and sound. This file is what Agon adds. List each `maps/<name>.glb` in `map_sources` in `build.zig` once, and commit the `.blend` beside it.
 
+## Playing your own map
+
+`zig build map -Dmap=<file.glb>` converts a map that is not part of the game and puts it in `zig-out/data/maps`. Then set `sv_map` to its name, without `.glb`, and start the game again.
+
+### Counter-Strike 1.6 maps
+
+[counter-strike-to-ousia](../../counter-strike-to-ousia) makes such a `.glb` of a map in your own copy of the game:
+
+```sh
+cd ../counter-strike-to-ousia
+zig build run -- <Half-Life>/cstrike/maps/de_dust2.bsp converted
+cd ../agon
+zig build map -Dmap=../counter-strike-to-ousia/converted/de_dust2.glb
+```
+
+Its entities keep their names. Of those, Agon knows `info_player_start` and `info_player_deathmatch`, which are spawns like `player_spawn`, and `env_snow`, which brings the `snow` module (`src/sim/counter_strike.zig`). Never commit such a map: it is Valve's, or its maker's.
+
 ## Entity classes
 
 | Class | Meaning |

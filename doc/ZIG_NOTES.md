@@ -166,3 +166,4 @@ When unsure about any std function, grep the std source for its definition befor
 - **An incremental link takes whole static libraries:** a C library that calls a symbol its Zig binding `export`s then fails with "undefined global symbol" in a binary that never uses the binding (zlua's `zlua_assert` in the server's tests). Reference the binding from a `comptime` block in the layer that links it.
 - **Two copies of one static library break incremental linking** with "multiple definitions" (zlib built at two optimize modes by FreeType and Steam Audio); the normal linker hides this by picking one.
 - **The self-hosted ELF linker ignores `compress_debug_sections`,** so it cannot shrink Debug binaries.
+- **`b.args` is gone from `std.Build` in 0.17:** what follows `--` on the command line reaches a step only through `run.addPassthruArgs()`; a build script that needs a value itself takes a `b.option`.

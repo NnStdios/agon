@@ -33,8 +33,6 @@ const data_mount_point = "/server";
 const config_paths = [_][]const u8{ "server.cfg", "server/server.cfg" };
 /// Where modules are installed, in the game tree and in `data_folder`.
 const modules_folder = "modules";
-/// The map every server runs until there is a way to pick one.
-const map_name = "playground";
 
 /// Starts the environment variables that set cvars.
 const env_prefix = "AGON_";
@@ -127,8 +125,8 @@ fn run(
     defer fake_network.deinit();
     try net.net_cvars.readFakeNetwork(cvars, &fake_network.options);
 
-    var map = sim.Map.load(gpa, vfs, map_name) catch |err| {
-        core.log.err(.server, "cannot load the map {s}: {t}", .{ map_name, err });
+    var map = sim.Map.loadChosen(gpa, vfs, cvars) catch |err| {
+        core.log.err(.server, "cannot load the map: {t}", .{err});
         return 1;
     };
     defer map.deinit();
@@ -136,7 +134,7 @@ fn run(
     var server = try Server.init(gpa, io, fake_network.transport(), identity, &map.collision, Timestamp.now(io, .awake), .{
         .tick_rate_hz = tick_rate,
         .players_max = @intCast(cvars.get("sv_players_max").?.value.integer),
-        .map_name = map_name,
+        .map_name = map.name,
         .spawns = map.spawns,
         .sky = .fromMap(map.data),
         .movement = try sim.MovementParams.fromCvars(cvars),
@@ -219,6 +217,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try net.net_cvars.registerShared(cvars);
     try net.net_cvars.registerServer(cvars);
     try netcode.netcode_cvars.registerServer(cvars);
+    try sim.Map.registerCvars(cvars);
     try modules.ServerScripts.registerCvars(cvars);
     try sky_cvars.register(cvars);
     try ground_fog_cvar.register(cvars);

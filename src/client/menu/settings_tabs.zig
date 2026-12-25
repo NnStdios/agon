@@ -245,6 +245,7 @@ const other = [_]Item{
     .{ .cvar = "sv_tick_rate" },
     .{ .cvar = "sv_cheats" },
     .{ .cvar = "sv_ground_fog" },
+    .{ .cvar = "sv_map" },
     .{ .cvar = "sv_modules" },
     .{ .cvar = "sv_script_instructions_per_tick_max" },
     .{ .cvar = "sv_script_memory_max_megabytes" },

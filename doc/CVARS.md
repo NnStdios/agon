@@ -92,7 +92,7 @@ with them, never its own.
 
 ## Dedicated server
 
-Registered by `src/server/main.zig`, `netcode.netcode_cvars.registerServer`, and `modules.ServerScripts.registerCvars`. Singleplayer's local server reads the same `sv_modules` and script limits, so the client registers those too.
+Registered by `src/server/main.zig`, `netcode.netcode_cvars.registerServer`, `sim.Map.registerCvars`, and `modules.ServerScripts.registerCvars`. Singleplayer's local server reads the same `sv_map`, `sv_modules` and script limits, so the client registers those too.
 Set them in `server.cfg` (in the game folder or `server_data/`), with
 `AGON_<NAME>` environment variables, or on the console.
 
@@ -105,6 +105,7 @@ Set them in `server.cfg` (in the game folder or `server_data/`), with
 | `sv_lag_compensation_max_milliseconds` | 500 | Furthest back in time a shot is judged, up to 1000 (CS's `sv_maxunlag`); players with a higher ping are compensated only this far. Read at start-up |
 | `sv_interest_distance_max` | 200 | Players further away than this are not sent to a client, m; read at start-up |
 | `sv_ground_fog` | on | Let clients draw the map's ground fog, for those who turned `render_ground_fog` on; off removes it for everyone, live. A rule for honest clients, as a changed one can ignore it. The client registers it too, for singleplayer |
+| `sv_map` | playground | The map played: the name of a file in `zig-out/data/maps`, without its extension; `zig build map` puts your own there (`doc/MAPS.md`). Read at start-up. If it cannot be played, the log says so and the playground is played |
 | `sv_modules` | (empty) | Ids of the modules the server runs, separated by spaces (`sv_modules "weapons health use_hint"`); their dependencies load too. `default.cfg` sets exactly that for singleplayer; a dedicated server sets it in `server.cfg` or `AGON_SV_MODULES`. The modules a map comes with (`doc/MAPS.md`) load too. A missing or broken module stops the server from starting. Read at start-up |
 | `sv_script_instructions_per_tick_max` | 1000000 | Script instructions one module may run per tick before it is stopped with an error; read at start-up |
 | `sv_script_memory_max_megabytes` | 16 | Memory one module's scripts may hold, MiB; read at start-up |

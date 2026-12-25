@@ -298,7 +298,7 @@ const TestServer = struct {
         test_server.server = try .init(testing.allocator, test_io, test_server.socket.transport(), .generate(test_io), &map.collision, .zero, .{
             .tick_rate_hz = 128,
             .players_max = 4,
-            .map_name = LocalServer.map_name,
+            .map_name = map.name,
             .spawns = map.spawns,
         });
         errdefer test_server.server.deinit();

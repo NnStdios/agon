@@ -128,8 +128,10 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
 
-    var map = sim.Map.load(gpa, vfs, LocalServer.map_name) catch |err| {
-        core.log.err(.client, "loading the map {s} failed: {t}", .{ LocalServer.map_name, err });
+    // The player's settings, before anything below reads them.
+    app.start() catch return 1;
+    var map = sim.Map.loadChosen(gpa, vfs, cvars) catch |err| {
+        core.log.err(.client, "loading the map failed: {t}", .{err});
         return 1;
     };
     defer map.deinit();
@@ -187,7 +189,6 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer particle_collisions.deinit();
-    app.start() catch return 1;
     const loaded = LoadingScreen.run(&app) catch |err| {
         core.log.err(.client, "showing the loading screen failed: {t}", .{err});
         return 1;
@@ -206,7 +207,7 @@ pub fn main(init: std.process.Init) u8 {
     var particle_effects: ParticleEffects = .init(gpa, io, vfs);
     defer particle_effects.deinit(gfx);
     var acoustics_path_buffer: [core.vfs_path.max_path_len]u8 = undefined;
-    sound.setMap(map.data, std.fmt.bufPrint(&acoustics_path_buffer, "{s}/{s}/{s}", .{ sim.Map.folder, LocalServer.map_name, core.acoustics_format.file_name }) catch null);
+    sound.setMap(map.data, std.fmt.bufPrint(&acoustics_path_buffer, "{s}/{s}/{s}", .{ sim.Map.folder, map.name, core.acoustics_format.file_name }) catch null);
     app_sound.start();
     // After `module_loader`, whose mounts its worker reads.
     defer app_sound.deinit();
@@ -516,6 +517,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try debug_light.registerCvars(cvars);
     try StatsOverlay.registerCvars(cvars);
     try TechniqueDemo.registerCvars(cvars);
+    try sim.Map.registerCvars(cvars);
     try modules.ServerScripts.registerCvars(cvars);
     try @import("game_server").sky_cvars.register(cvars);
     try @import("game_server").ground_fog_cvar.register(cvars);

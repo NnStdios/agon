@@ -129,7 +129,25 @@ pub fn build(b: *std.Build) void {
     const opus_bitrate = b.option(u32, "opus-bitrate", "Bitrate of sounds converted by -Dopus-sounds, kbit/s, 6 to 510 (default: 96)") orelse opus_bitrate_kbps_default;
     for (sound_sources) |source| content.installSound(source, if (opus_sounds) opus_bitrate else null);
     content.installHrtfs();
+    addMapStep(b, engine);
     addBenchmark(b, target, optimize, engine, &layer_mods, content);
+}
+
+/// `zig build map -Dmap=<file.glb>`: converts and installs one map that is
+/// not part of the game, such as one made by counter-strike-to-ousia.
+fn addMapStep(b: *std.Build, engine: *std.Build.Dependency) void {
+    const step = b.step("map", "Add your own map to the built game: -Dmap=<file.glb>");
+    const source = b.option([]const u8, "map", "The glTF map `zig build map` adds") orelse {
+        step.dependOn(&b.addFail("say which map to add: zig build map -Dmap=<file.glb>").step);
+        return;
+    };
+    const stem = std.fs.path.stem(source);
+    const run = std.Build.Step.Run.create(b, b.fmt("assetc map {s}", .{source}));
+    run.addFileArg2(engine.namedLazyPath("assetc_map"), .{});
+    run.addFileArg2(.{ .cwd_relative = source }, .{});
+    const output = run.addOutputDirectoryArg2(stem, .{});
+    _ = run.addDepFileOutputArg2(b.fmt("{s}.d", .{stem}), .{});
+    step.dependOn(&b.addInstallDirectory(.{ .source_dir = output, .install_dir = .prefix, .install_subdir = ousia.ContentTools.data_dir ++ "/maps" }).step);
 }
 
 /// Gives `module` every layer the client and the dedicated server share.

@@ -87,6 +87,7 @@ test {
     _ = @import("Sky.zig");
     _ = @import("TestLevel.zig");
     _ = @import("Map.zig");
+    _ = @import("counter_strike.zig");
     _ = @import("Movers.zig");
     _ = @import("bodies/Bodies.zig");
     _ = @import("bodies/BodyDefinition.zig");

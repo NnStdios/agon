@@ -36,9 +36,6 @@ scripts: modules.ServerScripts,
 /// Takes the place of `sv_air_acceleration` while set, without changing the player's settings.
 air_acceleration_override: ?f32 = null,
 
-/// The map singleplayer runs until there is a way to pick one.
-pub const map_name = "playground";
-
 /// Starts a one-player server on `map`, which must outlive it, with the tick rate and rules from `cvars` and the
 /// modules `sv_modules` and the map name, found in `module_folders`.
 pub fn init(
@@ -61,7 +58,7 @@ pub fn init(
     local.server = try .init(gpa, io, local.fake_network.transport(), .generate(io), &map.collision, now, .{
         .tick_rate_hz = @intCast(cvars.get("sv_tick_rate").?.value.integer),
         .players_max = 1,
-        .map_name = map_name,
+        .map_name = map.name,
         .spawns = map.spawns,
         .sky = .fromMap(map.data),
         .movement = try sim.MovementParams.fromCvars(cvars),

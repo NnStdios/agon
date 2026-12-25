@@ -820,11 +820,21 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: bunnyhopping into the platform after the 4.4 m gap in the playground's yard left the human stuck in the air, 2026-12-25: feet at -18.82 0.77 63.70, not on the ground, 1.06 m/s shown, 128 Hz. The box (half width 0.4) touches the platform's front face at z 64.10 exactly, and the platform's top, at 1.2, is 0.43 above the feet, just under `sv_step_height_max` (0.46): look first at stepping up while in the air. Find it with a test that flies players into a ledge at many heights and speeds.
   - Done when: that test fails before the fix, and passes after it at 64, 128, and 1000 Hz: nobody hangs, they land on top or fall.
 
-- [ ] **10.2B Import Counter-Strike maps** `PLAN FIRST`
-  - Files (Ousia): `tools/assetc/`, `doc/MAPS.md`.
-  - Do: read a CS 1.6 map (`.bsp` version 30, and the `.wad` files its textures are in) straight into a packed map, in Agon's units: geometry, textures, player spawns, ladders, doors, and lights. Its glass (brush entities drawn see-through) becomes our glass on its own. Then Source's maps (CS:S, CS:GO), then CS2's, each a step of its own. A map is converted from the human's own copy of the game: never commit Valve's maps, textures, or sounds.
-  - Do: movement is checked on one: the same jumps and gaps are possible as in CS 1.6.
-  - Done when: `de_dust2` from CS 1.6 loads and plays with one command and no Blender; its frame cost is reported.
+- [x] **10.2B Walk around a Counter-Strike map** `PLAN FIRST`
+  - Files: `../counter-strike-to-ousia` (a project of its own), `build.zig`, `src/sim/Map.zig`, `src/sim/counter_strike.zig`, `doc/MAPS.md`, `doc/CVARS.md`.
+  - Do: read a CS 1.6 map (`.bsp` version 30 and its `.wad` files) into a `.glb` that Blender opens and Ousia converts: shape, textures, spawns, lamps, and the light it came with. A way to choose the map played.
+  - Done when: `de_dust2` from the human's own copy loads and plays, and opens in Blender.
+  - Built: plan agreed 2026-12-25. All 25 maps of the game convert, and 167 of the 168 the human downloaded (the other's file is cut short). `de_dust2` and `de_inferno_snow`, with its snow, checked in the game.
+
+- [ ] **10.2G The rest of a Counter-Strike map** `PLAN FIRST`
+  - Files: `../counter-strike-to-ousia`, Ousia's `tools/assetc/`, `src/sim/`, `src/client/`.
+  - Do: the sky's pictures (`skyname`, six images), drawn by the map itself; doors that move, as Ousia's movers; breakables; see-through brush entities as glass; invisible walls (`clip` brushes, only in the map's collision tree); buy zones, bomb sites, and other areas as boxes for 9.7 and 9.8; decals. Ladders and water are drawn but nothing more until a step of their own.
+  - Done when: a door, a breakable, glass, the sky, and an invisible wall work on maps of the game.
+
+- [ ] **10.2H Counter-Strike's jumps on its own maps**
+  - Files: `src/sim/movement/`, `src/client/`.
+  - Do: play known jumps of `de_dust2` with `sim.Technique` and compare with CS 1.6; measure the frame cost on the heaviest maps; try all 25.
+  - Done when: the same jumps and gaps are possible as in CS 1.6; costs are reported.
 
 - [ ] **10.3 Main menu**
   - Files: `src/client/menu/MainMenu.zig`.

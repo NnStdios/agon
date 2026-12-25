@@ -2,6 +2,7 @@ const std = @import("std");
 const core = @import("core");
 const physics = @import("physics");
 const Movers = @import("Movers.zig");
+const counter_strike = @import("counter_strike.zig");
 
 const format = core.map_format;
 const Vec3 = core.math.Vec3;
@@ -13,6 +14,9 @@ pub const Map = @This();
 
 /// The VFS folder maps load from.
 pub const folder = "/maps";
+
+/// The map played when `sv_map` does not name another.
+pub const default_name = "playground";
 
 /// Class of the entities players spawn at.
 pub const player_spawn_class = "player_spawn";
@@ -34,14 +38,37 @@ pub const origin_spawn = [_]Spawn{.{ .position = .{ .x = 0, .y = 0, .z = 0 }, .y
 pub const LoadError = error{ OutOfMemory, MissingFile, BadMap, NameTooLong };
 
 gpa: std.mem.Allocator,
+/// What it was loaded as; `default_name` for one made in memory. Owned.
+name: []const u8 = "",
 data: format.Map,
 collision: physics.CollisionWorld,
-/// Every `player_spawn` entity in map order, or `origin_spawn` when there
+/// Every `player_spawn` entity, or a Counter-Strike map's own, in map order, or `origin_spawn` when there
 /// are none; never empty. Owned.
 spawns: []const Spawn = &.{},
 /// Ids of the modules the map comes with, separated by spaces: what its
-/// `map_modules` entity names. Owned.
+/// `map_modules` entity names, or a Counter-Strike map's entities need. Owned.
 modules: []const u8 = "",
+
+/// Registers `sv_map`.
+pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
+    _ = try cvars.register(.{
+        .name = "sv_map",
+        .description = "The map played: the name of a file in data/maps, without its extension; read at start-up",
+        .flags = .initOne(.server),
+        .default = .{ .string = default_name },
+    });
+}
+
+/// Loads the map `sv_map` names, or `default_name`'s if that cannot be, so
+/// that a mistyped name never keeps the game from starting.
+pub fn loadChosen(gpa: std.mem.Allocator, vfs: *core.Vfs, cvars: *const core.CvarRegistry) LoadError!Map {
+    const name = cvars.get("sv_map").?.value.string;
+    return load(gpa, vfs, name) catch |err| {
+        if (err == error.OutOfMemory or std.mem.eql(u8, name, default_name)) return err;
+        core.log.err(.sim, "sv_map is {s}, which cannot be played; playing {s} instead", .{ name, default_name });
+        return load(gpa, vfs, default_name);
+    };
+}
 
 /// Reads and checks `<folder>/<name><extension>` and builds its collision
 /// world. Failures are logged naming the map.
@@ -57,7 +84,7 @@ pub fn load(gpa: std.mem.Allocator, vfs: *core.Vfs, name: []const u8) LoadError!
         core.log.warn(.sim, "map {s} is unreadable: {t}", .{ path, err });
         return if (err == error.OutOfMemory) error.OutOfMemory else error.BadMap;
     };
-    return fromData(gpa, data) catch |err| {
+    return fromNamedData(gpa, name, data) catch |err| {
         if (err == error.BadMap) core.log.warn(.sim, "map {s} has no usable collision mesh", .{path});
         return err;
     };
@@ -66,8 +93,13 @@ pub fn load(gpa: std.mem.Allocator, vfs: *core.Vfs, name: []const u8) LoadError!
 /// Takes ownership of `data`, whose slices must all come from `gpa`, and
 /// loads its collision mesh; `data` is freed on failure too.
 pub fn fromData(gpa: std.mem.Allocator, data: format.Map) error{ OutOfMemory, BadMap }!Map {
+    return fromNamedData(gpa, default_name, data);
+}
+
+fn fromNamedData(gpa: std.mem.Allocator, name: []const u8, data: format.Map) error{ OutOfMemory, BadMap }!Map {
     var map: Map = .{ .gpa = gpa, .data = data, .collision = .init(gpa) };
     errdefer map.deinit();
+    map.name = try gpa.dupe(u8, name);
     map.spawns = try findSpawns(gpa, data);
     map.modules = try findModules(gpa, data);
     // One mesh: `CollisionWorld.castBox` checks each mesh shape in turn, with no bounds tree across them.
@@ -90,7 +122,8 @@ fn findSpawns(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}![]con
     var found: std.ArrayList(Spawn) = .empty;
     errdefer found.deinit(gpa);
     for (data.entities) |entity| {
-        if (!std.mem.eql(u8, data.string(entity.class), player_spawn_class)) continue;
+        const class = data.string(entity.class);
+        if (!std.mem.eql(u8, class, player_spawn_class) and !counter_strike.isPlayerSpawn(class)) continue;
         const facing = entity.rotation.rotate(.{ .x = 0, .y = 0, .z = 1 });
         try found.append(gpa, .{ .position = entity.position, .yaw = std.math.atan2(facing.x, facing.z) });
     }
@@ -111,6 +144,9 @@ fn findModules(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}![]co
         };
         defer parsed.deinit();
         return gpa.dupe(u8, parsed.value.modules);
+    }
+    for (data.entities) |entity| {
+        if (counter_strike.moduleFor(data.string(entity.class))) |id| return gpa.dupe(u8, id);
     }
     return "";
 }
@@ -142,6 +178,7 @@ pub fn deinit(map: *Map) void {
     map.data.deinit(map.gpa);
     map.gpa.free(map.spawns);
     map.gpa.free(map.modules);
+    map.gpa.free(map.name);
     map.* = undefined;
 }
 
@@ -244,4 +281,43 @@ test "a map without a collision mesh is refused without leaking" {
     testing.allocator.free(data.collision_triangles);
     data.collision_triangles = &.{};
     try testing.expectError(error.BadMap, fromData(testing.allocator, data));
+}
+
+test "a Counter-Strike map's spawns are spawns, and its snow brings the snow module" {
+    const classes = "info_player_startinfo_player_deathmatchenv_snow";
+    var data = try testData(testing.allocator, .{ .x = 0, .y = 0, .z = 0, .w = 1 });
+    testing.allocator.free(data.strings);
+    data.strings = try testing.allocator.dupe(u8, classes);
+    testing.allocator.free(data.entities);
+    data.entities = try testing.allocator.dupe(format.Entity, &.{
+        .{ .class = .{ .offset = 0, .len = 17 }, .position = .{ .x = 1, .y = 0, .z = 0 } },
+        .{ .class = .{ .offset = 17, .len = 22 }, .position = .{ .x = 2, .y = 0, .z = 0 } },
+        .{ .class = .{ .offset = 39, .len = 8 }, .position = .{ .x = 3, .y = 0, .z = 0 } },
+    });
+    var map = try fromData(testing.allocator, data);
+    defer map.deinit();
+    try testing.expectEqual(2, map.spawns.len);
+    try testing.expectEqual(2, map.spawns[1].position.x);
+    try testing.expectEqualStrings("snow", map.modules);
+}
+
+test "a map that is not there gives way to the one the game comes with" {
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const bytes = try format.encode(arena.allocator(), try testData(arena.allocator(), .{ .x = 0, .y = 0, .z = 0, .w = 1 }));
+    try tmp.dir.createDirPath(testing.io, "maps");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "maps/" ++ default_name ++ format.extension, .data = bytes });
+    var source: core.Vfs.DirSource = .{ .io = testing.io, .dir = tmp.dir };
+    var vfs: core.Vfs = .init(testing.allocator);
+    defer vfs.deinit();
+    try vfs.mount("/", source.source());
+    var cvars: core.CvarRegistry = .init(testing.allocator);
+    defer cvars.deinit();
+    try registerCvars(&cvars);
+    try cvars.setFromString("sv_map", "nowhere");
+    var map = try loadChosen(testing.allocator, &vfs, &cvars);
+    defer map.deinit();
+    try testing.expectEqualStrings(default_name, map.name);
 }

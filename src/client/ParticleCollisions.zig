@@ -71,7 +71,24 @@ fn sortMap(gpa: std.mem.Allocator, map: core.map_format.Map) std.mem.Allocator.E
         .vertices = map.mover_collision_vertices[mover.first_collision_vertex..][0..mover.collision_vertex_count],
         .triangles = map.mover_collision_triangles[mover.first_collision_triangle..][0..mover.collision_triangle_count],
     };
-    return .init(gpa, .{ .vertices = map.collision_vertices, .triangles = map.collision_triangles }, moving);
+    const triangles = try solidTriangles(gpa, map);
+    defer gpa.free(triangles);
+    return .init(gpa, .{ .vertices = map.collision_vertices, .triangles = triangles }, moving);
+}
+
+/// The collision triangles of `map` that particles meet: all but those that
+/// let sound pass, which are its invisible walls and sky, as snow falls
+/// through a sky that players cannot leave by. The caller owns the result.
+fn solidTriangles(gpa: std.mem.Allocator, map: core.map_format.Map) std.mem.Allocator.Error![][3]u32 {
+    var solid: std.ArrayList([3]u32) = .empty;
+    errdefer solid.deinit(gpa);
+    try solid.ensureTotalCapacity(gpa, map.collision_triangles.len);
+    for (map.collision_triangles, 0..) |triangle, i| {
+        const material = if (map.collision_materials.len == 0) core.map_format.none else map.collision_materials[i];
+        if (material != core.map_format.none and map.materials[material].acoustic.blocks_sound == 0) continue;
+        solid.appendAssumeCapacity(triangle);
+    }
+    return solid.toOwnedSlice(gpa);
 }
 
 /// Hands the sorted map to `gfx` once it is ready, and every frame what
@@ -155,6 +172,17 @@ test "a player's box stands on their feet, crouched or not" {
         try testing.expectApproxEqAbs(2, shape.pose.position.y - shape.form.box.y, 1e-6);
         try testing.expectApproxEqAbs(2 + height, shape.pose.position.y + shape.form.box.y, 1e-6);
     }
+}
+
+test "particles pass what sound passes" {
+    const map: core.map_format.Map = .{
+        .materials = &.{ .{}, .{ .acoustic = .{ .blocks_sound = 0 } } },
+        .collision_triangles = &.{ .{ 0, 1, 2 }, .{ 3, 4, 5 }, .{ 6, 7, 8 } },
+        .collision_materials = &.{ 0, 1, core.map_format.none },
+    };
+    const triangles = try solidTriangles(testing.allocator, map);
+    defer testing.allocator.free(triangles);
+    try testing.expectEqualSlices([3]u32, &.{ .{ 0, 1, 2 }, .{ 6, 7, 8 } }, triangles);
 }
 
 test "movers, players, and bodies of one number are told apart" {
