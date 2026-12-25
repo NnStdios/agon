@@ -103,5 +103,6 @@ test {
     _ = @import("movement/riding.zig");
     _ = @import("movement/mover_tests.zig");
     _ = @import("movement/tick_rate_tests.zig");
+    _ = @import("movement/technique_tests.zig");
     _ = @import("movement/TickLimit.zig");
 }
