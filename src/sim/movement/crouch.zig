@@ -4,6 +4,7 @@
 const std = @import("std");
 const Vec3 = @import("core").math.Vec3;
 const CollisionWorld = @import("physics").CollisionWorld;
+const InputCommand = @import("../InputCommand.zig").InputCommand;
 const MovementParams = @import("../MovementParams.zig");
 const PlayerState = @import("PlayerState.zig").PlayerState;
 
@@ -32,6 +33,28 @@ pub fn box(params: *const MovementParams, amount: f32) CollisionWorld.Box {
 pub fn speedScale(params: *const MovementParams, amount: f32) f32 {
     if (params.crouch_speed_blend) return blend(1, params.crouch_speed_multiplier, amount);
     return if (amount >= 1) params.crouch_speed_multiplier else 1;
+}
+
+/// `update` with the crouch keys of `cmd`. A press while crouch is still held is
+/// lost, unless `crouch_early_window_seconds` keeps it until crouch is let go.
+pub fn apply(state: *PlayerState, cmd: InputCommand, collision: *const CollisionWorld, params: *const MovementParams, seconds: f32) void {
+    const window = params.crouch_early_window_seconds;
+    if (window > 0 and state.crouch_held and cmd.presses.crouch > 0) state.crouch_buffer.press(MovementParams.ticks(window, seconds));
+    if (state.crouch_buffer.isPending() and state.crouch_held and !cmd.buttons.crouch and state.on_ground) {
+        state.crouch_buffer.consume();
+        letGoAndPress(state, collision, params, seconds);
+    } else {
+        update(state, cmd.buttons.crouch or cmd.presses.crouch > 0, collision, params, seconds);
+    }
+}
+
+/// Lets go of crouch and presses it again within one tick on the ground, so that
+/// letting go on the next is a crouch tap. Letting go here may already be one.
+fn letGoAndPress(state: *PlayerState, collision: *const CollisionWorld, params: *const MovementParams, seconds: f32) void {
+    update(state, false, collision, params, seconds);
+    if (!state.on_ground or state.crouch_cooldown_ticks_left > 0) return;
+    state.crouch_held = true;
+    state.crouch_cooldown_ticks_left = MovementParams.ticks(params.crouch_cooldown_seconds, seconds);
 }
 
 /// Advances `state`'s crouch by one tick of `seconds` with crouch `pressed`.
@@ -274,6 +297,35 @@ test "a crouch press within the cooldown is ignored" {
     try testing.expectEqual(0, state.crouch_amount);
     update(&state, true, &world, &params, tick_seconds);
     try testing.expect(state.crouch_amount > 0);
+}
+
+/// Whether a player crouched on the ground hops who scrolls one crouch notch `early`
+/// seconds before letting go of crouch.
+fn hopsScrollingEarly(params: *const MovementParams, world: *const CollisionWorld, rate_hz: f32, early: f32) bool {
+    const seconds = 1 / rate_hz;
+    var state = fully_ducked;
+    state.on_ground = true;
+    const held_ticks = MovementParams.ticks(early, seconds);
+    for (0..held_ticks + 1) |i| {
+        apply(&state, .{ .buttons = .{ .crouch = i < held_ticks }, .presses = .{ .crouch = if (i == 0) 1 else 0 } }, world, params, seconds);
+        state.crouch_buffer.advance();
+    }
+    for (0..2) |_| apply(&state, .{}, world, params, seconds);
+    return !state.on_ground;
+}
+
+test "a crouch notch before letting go of crouch taps within crouch_early_window_seconds, and is lost at 0" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    var forgiving = default_params;
+    forgiving.crouch_early_window_seconds = 0.05;
+    for ([_]f32{ 64, 128, 1000 }) |rate_hz| {
+        try testing.expect(hopsScrollingEarly(&forgiving, &world, rate_hz, 0));
+        try testing.expect(hopsScrollingEarly(&forgiving, &world, rate_hz, 0.045));
+        try testing.expect(!hopsScrollingEarly(&forgiving, &world, rate_hz, 0.07));
+        try testing.expect(!hopsScrollingEarly(&default_params, &world, rate_hz, 0));
+        try testing.expect(!hopsScrollingEarly(&default_params, &world, rate_hz, 0.045));
+    }
 }
 
 test "crouch speed blends with the crouch amount, or applies only fully crouched" {

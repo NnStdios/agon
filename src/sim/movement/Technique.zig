@@ -161,6 +161,8 @@ fn strafe(technique: *Technique, mover: PlayerMover, state: PlayerState, command
         .crouch_tap => if (!state.crouch_held) {
             command.buttons.crouch = true;
             command.presses.crouch = 1;
+        } else if (state.crouch_amount == 1 and mover.params.crouch_early_window_seconds > 0) {
+            command.presses.crouch = 1;
         },
     }
 }

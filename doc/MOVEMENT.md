@@ -29,6 +29,10 @@ Why some of them work:
 - **A crouch jump does not save health**; letting go of crouch just before landing does. The two are easily mixed up, as both are done with crouch in the air.
 - **BGS** is often shown on servers with a double jump. It does not need one.
 
+## A more forgiving SGS
+
+Scrolling crouch while Ctrl is still down, or on the tick it comes up, is one long hold to the game, so the notch is lost and the player does not hop. CS does the same. `sv_crouch_early_window_seconds` keeps the notch for that long and lets it take effect as Ctrl comes up on the ground; 0.05 is a good value to try. It is off by default. Ctrl still has to come up: holding it and scrolling does nothing, so the technique stays a technique.
+
 ## Measured
 
 By script at 128 Hz with default movement. Speeds are after 3 s from 6.4 m/s. The view turns 300 deg/s, except 200 for the first four rows at air acceleration 10, where 300 is too fast to gain. A person does worse.
@@ -45,10 +49,12 @@ By script at 128 Hz with default movement. Speeds are after 3 s from 6.4 m/s. Th
 - A running jump with no strafe and no crouch goes 4.35 m.
 - A plain jump gets onto a 1.15 m box, a crouch jump onto a 1.6 m one.
 - **SGS needs high air acceleration**, as every CS tutorial says: crouched, the keys ask for a third of the speed, and air acceleration scales with that.
-- **SGS is weaker at 64 Hz**: 9.8 m/s instead of 16.1. Letting go of crouch, pressing it again, and letting go again take three ticks, which is longer than `sv_landing_grace_seconds` at 64 Hz, so each landing costs friction.
+- **SGS is weaker at 64 Hz**: 9.8 m/s instead of 16.1. Letting go of crouch, pressing it again, and letting go again take three ticks, which is longer than `sv_landing_grace_seconds` at 64 Hz, so each landing costs friction. With `sv_crouch_early_window_seconds` on it takes two, and 64 Hz gives 16.1 too.
 - **An edgebug depends on the height and the tick rate**, as in CS: the fall must pass the 5 cm ground probe within one tick. Of 24 heights tried, 12 worked at 64 Hz, 5 at 128 Hz, and none at 1000 Hz.
 
 ## Lessons from CS2's subtick
+
+CS2's movement is the example of what not to do: it feels awful to play (the human's verdict, 2026-12-25). Agon also ignores no press for coming right after another, as CS:GO does with every other one, and has no option for it.
 
 From ["Why bhopping is so different in CS2"](https://www.youtube.com/watch?v=csajj2JlDGk), which summarizes an analysis by a developer of CS2's KZ plugin. It describes reverse-engineered code; none of it was checked here.
 
@@ -71,7 +77,6 @@ What went wrong there, as rules for here:
 
 ## Ideas
 
-Not decided; each changes how the game plays.
+Not decided; it changes how the game plays.
 
-- **A crouch notch while crouch still counts as held.** Letting go of Ctrl and scrolling within one tick, or scrolling a moment too early, is one long hold today, so the notch is lost, as in CS 1.6. Counting it as letting go and pressing again would make SGS more forgiving, and one tick shorter, which helps most at 64 Hz.
 - **Edgebugs that do not depend on the tick**: decide from the path within the tick whether the feet left the edge, so the same drop always works or never does.

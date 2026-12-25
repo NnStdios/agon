@@ -77,6 +77,7 @@ with them, never its own.
 | `sv_crouch_speed_blend` | on | Speed blends toward crouch speed while crouching; off applies it only once fully crouched |
 | `sv_crouch_tap_height` | 0.45 | Pop-up when releasing crouch before fully crouched, m; chained, this is ground strafing; 0 is off |
 | `sv_crouch_cooldown_seconds` | 0 | Time after a crouch starts in which a new crouch press is ignored, s |
+| `sv_crouch_early_window_seconds` | 0 | Time before letting go of crouch a new crouch press (a wheel notch) still counts, s: it then takes effect as crouch is let go on the ground, which makes standup ground strafing more forgiving; 0 loses it, as CS does |
 | `sv_crouch_soft_landing` | on | Standing up in the air just before landing lands as if at zero falling speed (CS's crouchbug) |
 | `sv_crouch_soft_landing_window_seconds` | 0.016 | Time before landing that standing up still lands softly, s; the landing tick always counts (2 ticks at 128 Hz) |
 | `sv_player_width` | 0.8 | Width and depth of the collision box, m; an axis-aligned box, as in CS |

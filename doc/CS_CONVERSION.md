@@ -88,6 +88,7 @@ Agon's cvars are the `MovementParams` fields with an `sv_` prefix (see
 | duck time (fixed 0.4 s) | `sv_crouch_down_seconds` | unchanged | 0.4 (Agon: 0.2) |
 | duck time in the air (instant) | `sv_crouch_air_down_seconds` | - | 0 (Agon: 0.05) |
 | unduck time (instant) | `sv_crouch_up_seconds` | - | 0 (Agon: 0.1) |
+| ducktap pressed while duck is still held (lost) | `sv_crouch_early_window_seconds` | - | 0 |
 | ducktap pop-up (fixed 18 u) | `sv_crouch_tap_height` | * 0.0254 | 18 -> 0.457 |
 | crouchbug / jumpbug (an engine quirk) | `sv_crouch_soft_landing`, `sv_crouch_soft_landing_window_seconds` | - | on, - |
 

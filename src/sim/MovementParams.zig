@@ -104,6 +104,10 @@ crouch_speed_blend: bool = true,
 crouch_tap_height: f32 = 0.45,
 /// How long after a crouch starts a new crouch press is ignored, s.
 crouch_cooldown_seconds: f32 = 0,
+/// How long before letting go of crouch a new crouch press, such as a wheel
+/// notch, still counts, s: it then takes effect as crouch is let go on the
+/// ground. Makes standup ground strafing more forgiving. 0 loses the press, as CS does.
+crouch_early_window_seconds: f32 = 0,
 /// Standing up in the air just before landing lands as if at zero falling
 /// speed: no landing slowdown and no fall damage.
 crouch_soft_landing: bool = true,
@@ -196,6 +200,7 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .crouch_speed_blend = .{ .description = "Speed blends toward crouch speed while crouching; off = only once fully crouched" },
     .crouch_tap_height = .{ .description = "Pop-up height when releasing crouch before fully crouched (m); 0 = no crouch tap", .max = 2, .step = 0.01 },
     .crouch_cooldown_seconds = .{ .description = "Time after a crouch starts in which a new crouch press is ignored (s)", .max = window_seconds_max, .step = window_seconds_step },
+    .crouch_early_window_seconds = .{ .description = "Time before letting go of crouch a new crouch press (a wheel notch) still counts (s); 0 = lost, as in CS", .max = window_seconds_max, .step = window_seconds_step },
     .crouch_soft_landing = .{ .description = "Standing up in the air just before landing lands softly" },
     .crouch_soft_landing_window_seconds = .{ .description = "Time before landing standing up still lands softly (s); under a tick = landing tick only", .max = window_seconds_max, .step = window_seconds_step },
     .player_width = .{ .description = "Width and depth of the collision box (m)", .min = 0.1, .max = 4, .step = 0.01 },

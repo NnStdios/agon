@@ -67,7 +67,7 @@ fn advance(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerStat
     if (mover.movers) |movers| {
         next.position = riding.ride(mover.collision, movers, crouch.box(params, state.crouch_amount), state, cmd.tick, params.mover_carry_multiplier).position;
     }
-    crouch.update(&next, cmd.buttons.crouch or cmd.presses.crouch > 0, mover.collision, params, seconds);
+    crouch.apply(&next, cmd, mover.collision, params, seconds);
     if (state.on_ground and !next.on_ground) skipLanding(&next);
     const wish = wishVelocity(cmd, params, crouch.speedScale(params, next.crouch_amount));
     if (cmd.presses.jump > 0) next.jump_buffer.press(MovementParams.ticks(params.jump_early_window_seconds, seconds));
@@ -130,6 +130,7 @@ fn advance(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerStat
     if (!airborne and !next.on_ground) next.jump_off_edge_ticks_left = MovementParams.ticks(params.jump_off_edge_window_seconds, seconds);
     if (mover.movers) |movers| next.velocity = mover.keepMoverVelocity(movers, state, next, cmd.tick);
     next.jump_buffer.advance();
+    next.crouch_buffer.advance();
     next.crouch_soft_landing_ticks_left -|= 1;
     next.last_yaw = cmd.yaw;
     return next;
@@ -943,6 +944,7 @@ test "identical inputs give identical states" {
     params.crouch_soft_landing_window_seconds = 0.024;
     params.crouch_up_seconds = 0.1;
     params.crouch_cooldown_seconds = 0.024;
+    params.crouch_early_window_seconds = 0.03;
     const mover_a: PlayerMover = .{ .params = &params, .collision = &world_a, .tick_seconds = seconds_per_tick };
     const mover_b: PlayerMover = .{ .params = &params, .collision = &world_b, .tick_seconds = seconds_per_tick };
     var commands: [1024]InputCommand = undefined;

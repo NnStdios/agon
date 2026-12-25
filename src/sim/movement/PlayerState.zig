@@ -36,6 +36,8 @@ pub const PlayerState = extern struct {
     crouch_held: bool = false,
     /// Ticks left in which a new crouch press is ignored.
     crouch_cooldown_ticks_left: u16 = 0,
+    /// A crouch press made while crouch was held, waiting for it to be let go.
+    crouch_buffer: InputBuffer = .{},
     /// Ticks left in which a landing counts as a soft landing: as if at zero
     /// falling speed.
     crouch_soft_landing_ticks_left: u16 = 0,
