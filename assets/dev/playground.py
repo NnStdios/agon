@@ -532,7 +532,7 @@ def reflections(booth):
     booth.reflected_room((-booth.half, 0.4, 0), (booth.half, 8, 3.4))
     booth.controls(
         "Reflections",
-        "Shiny things mirror a picture of the room, taken as the map loads. The runner and the orange box move, so they are missing from it until rays are traced, which can show the room itself too, sharp and in its place.\nTracing takes some seconds to start the first time.",
+        "Shiny things mirror a picture of the room, taken as the map loads. The runner and the orange box move, so they are missing from it until rays are traced, which can show the room itself too, sharp and in its place.\nKeep the pictures on with rays: rough things and what no ray reaches need them.\nTracing takes some seconds to start the first time.",
         [
             "render_ray_traced_reflections",
             "render_ray_traced_reflections_map",
@@ -544,8 +544,9 @@ def reflections(booth):
             "render_reflection_probe_size",
         ],
         [
-            ("Trace rays", "render_ray_traced_reflections true"),
-            ("Picture only", "render_ray_traced_reflections false"),
+            ("Trace all", "render_reflection_probes true; render_ray_traced_reflections true; render_ray_traced_reflections_map true"),
+            ("Mixed", "render_reflection_probes true; render_ray_traced_reflections true; render_ray_traced_reflections_map false"),
+            ("Pictures only", "render_reflection_probes true; render_ray_traced_reflections false"),
             ("New picture", "capture_reflection_probes"),
         ],
     )

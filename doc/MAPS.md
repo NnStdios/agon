@@ -34,7 +34,7 @@ An Empty with these custom properties, standing on the floor in the middle of th
 
 ### Panels
 
-A `panel` tells players what is beside it and lets them change it: aim at it from up to 6 m away and press fire, which then does not fire. The Empty is the middle of the panel's face, and the panel faces where the Empty does. Only the face is drawn, so put a board 2 cm behind it.
+A `panel` tells players what is beside it and lets them change it: aim at it from up to 6 m away and press fire, which then does not fire. The Empty is the middle of the panel's face, and the panel faces where the Empty does. Only the face is drawn, so put a board 2 cm behind it: the light and shade on the board show on the panel too.
 
 | Property | Type | Default | Meaning |
 |---|---|---|---|
