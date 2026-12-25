@@ -7,8 +7,10 @@ const renderer = @import("renderer");
 const part_pieces = @import("part_pieces.zig");
 
 const format = core.map_format;
+const Aabb = core.math.Aabb;
 const Mat4 = core.math.Mat4;
 const Pose = core.math.Pose;
+const Vec3 = core.math.Vec3;
 const DrawList = renderer.DrawList;
 
 /// Owns the meshes; free with `deinit` before the renderer goes. Main thread only.
@@ -17,6 +19,8 @@ pub const MapMovers = @This();
 gpa: std.mem.Allocator,
 /// Indexed like `Map.movers`.
 meshes: []?renderer.Mesh,
+/// The middle of each mover's mesh, from its origin, which may be far away or in a wall. Indexed like `Map.movers`.
+middles: []Vec3 = &.{},
 /// Every mover's parts, in the order of `Map.movers`.
 parts: []DrawList.Part,
 /// Indexed like `Map.movers`; slices of `parts`.
@@ -33,6 +37,8 @@ pub fn init(gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: format.Map, ma
     errdefer movers.deinit(gfx);
     movers.mover_parts = try gpa.alloc([]const DrawList.Part, map.movers.len);
     @memset(movers.mover_parts, &.{});
+    movers.middles = try gpa.alloc(Vec3, map.movers.len);
+    for (map.movers, movers.middles) |mover, *middle| middle.* = middleOf(map.mover_vertices[mover.first_vertex..][0..mover.vertex_count]);
     const part_starts = try gpa.alloc(usize, map.movers.len + 1);
     defer gpa.free(part_starts);
     var parts: std.ArrayList(DrawList.Part) = .empty;
@@ -56,6 +62,7 @@ pub fn init(gpa: std.mem.Allocator, gfx: *renderer.Renderer, map: format.Map, ma
 pub fn deinit(movers: *MapMovers, gfx: *renderer.Renderer) void {
     for (movers.meshes) |mesh| if (mesh) |m| gfx.destroyMesh(m);
     movers.gpa.free(movers.meshes);
+    movers.gpa.free(movers.middles);
     movers.gpa.free(movers.parts);
     movers.gpa.free(movers.mover_parts);
     movers.arena.promote(movers.gpa).deinit();
@@ -64,6 +71,13 @@ pub fn deinit(movers: *MapMovers, gfx: *renderer.Renderer) void {
 /// The model transform that puts a mover's mesh at `pose`.
 pub fn transform(pose: Pose) Mat4 {
     return Mat4.fromQuat(pose.rotation).mul(.fromTranslation(pose.position));
+}
+
+fn middleOf(vertices: []const format.Vertex) Vec3 {
+    if (vertices.len == 0) return .zero;
+    var box: Aabb = .{ .min = vertices[0].position, .max = vertices[0].position };
+    for (vertices[1..]) |vertex| box = box.merged(.{ .min = vertex.position, .max = vertex.position });
+    return box.min.add(box.max).scale(0.5);
 }
 
 /// Appends `mover`'s parts, `indices` being its own, which transparent parts reorder. `storage` holds what the parts point to.

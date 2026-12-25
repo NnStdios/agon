@@ -471,7 +471,8 @@ fn drawMovers(list: *renderer.DrawList, session: *const netcode.ServerSession, m
         if (state.broken) continue;
         const pose = sim.Movers.blend(movers.pose(i, tick -% 1), movers.pose(i, tick), alpha);
         const drawn = mesh orelse continue;
-        try list.drawMesh(LightProbes.Light.onto(modelLight(map_view, pose.position), .{ .mesh = drawn, .transform = MapMovers.transform(pose), .parts = parts }));
+        const light = map_view.lightAt(pose.apply(map_movers.middles[i]));
+        try list.drawMesh(LightProbes.Light.onto(light, .{ .mesh = drawn, .transform = MapMovers.transform(pose), .parts = parts }));
     }
 }
 
