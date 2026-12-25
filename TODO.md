@@ -826,6 +826,12 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Done when: `de_dust2` from the human's own copy loads and plays, and opens in Blender.
   - Built: plan agreed 2026-12-25. All 25 maps of the game convert, and 167 of the 168 the human downloaded (the other's file is cut short). `de_dust2` and `de_inferno_snow`, with its snow, checked in the game.
 
+- [x] **10.2I Change the map while playing**
+  - Files: `src/client/MapScene.zig`, `src/client/MapSettings.zig`, `src/client/ServerLink.zig`, `src/client/main.zig`, `src/sim/Map.zig`.
+  - Do: setting `sv_map` in singleplayer changes the map without starting the game again. A name that cannot be played leaves the current map running.
+  - Done when: the map changes back and forth many times with no leak; quitting right after a change is quick.
+  - Built: 5 to 70 ms a change, checked with 70 in a row. Dedicated servers still read it at start-up only: their clients would have to follow, and today each client plays its own `sv_map` there.
+
 - [ ] **10.2G The rest of a Counter-Strike map** `PLAN FIRST`
   - Files: `../counter-strike-to-ousia`, Ousia's `tools/assetc/`, `src/sim/`, `src/client/`.
   - Do: the sky's pictures (`skyname`, six images), drawn by the map itself; doors that move, as Ousia's movers; breakables; see-through brush entities as glass; invisible walls (`clip` brushes, only in the map's collision tree); buy zones, bomb sites, and other areas as boxes for 9.7 and 9.8; decals. Ladders and water are drawn but nothing more until a step of their own.
@@ -884,7 +890,8 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: Tab puts the next suggestion in the input line and Shift+Tab the previous, wrapping around; typing or editing ends the cycle and refilters. This replaces today's Tab (fill in the shared start and list matches in the scrollback).
   - Do: Up/Down stay on history and already return the line being typed after the newest entry; keep that.
   - Do: tell Shift+Tab from Tab by the key event's `modifiers`.
-  - Done when: tests for cycling forward, backward, wrapping, and resetting on typing; in the client the box follows typing and Tab/Shift+Tab cycle.
+  - Do: complete arguments too, which Tab does not do at all today (the human typed `sv_map ` and Tab gave nothing, 2026-12-25). A cvar or command says what it takes: `on` and `off`, a cvar's `choices`, and lists only the game knows, asked for when the box opens: the maps in `data/maps` for `sv_map`, the techniques of `technique_play`, module ids for `sv_modules`, key names for `bind`, files for `exec`. For a number show its range and default. The box stays open past the first word while there is something to suggest.
+  - Done when: tests for cycling forward, backward, wrapping, and resetting on typing; in the client the box follows typing and Tab/Shift+Tab cycle; `sv_map ` offers every map by name.
 
 - [ ] **10.10 Settings: display modes from the system**
   - Files: `src/platform/Window.zig`, `src/client/menu/settings_tabs.zig`.

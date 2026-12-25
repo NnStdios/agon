@@ -195,7 +195,6 @@ Dump new ideas here. When one grows, give it its own section above.
 - Per-character text animation (letters popping in as typed, other effects); only if it costs nothing measurable. Text already draws one quad per glyph (TODO 3.9)
 - Smooth caret/cursor in input fields: real animated motion between positions, not a shader trail
 - UI animation timelines: chain and stagger tweens and springs (TODO 10.8) for menu transitions such as fades, slides, and list items arriving one by one
-- Console argument completion: map names, cvar values, key names for `bind`, building on the suggestion box (TODO 10.9)
 - Config migration: `config.cfg` carries a version, but a file with another version is ignored today, so a format bump drops every saved setting. Migrate instead, one `v(N) -> v(N+1)` function per bump as replays plan (renamed cvars, changed units), and keep a backup of the old file. Prefer this over `if version > x` conditionals in cfgs: those turn cfgs into a scripting language, and logic belongs in modules.
 - Snapshot rate below the tick rate (an `sv_snapshot_rate`, as CS's `cl_updaterate`): only worth it for servers above 128 Hz, where one snapshot per tick costs a lot of bandwidth; at 128 Hz it would only add delay. Interpolation already handles gaps between snapshots, and `InputLead`'s drift smoothing assumes one snapshot per tick.
 

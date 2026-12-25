@@ -173,6 +173,18 @@ pub fn serverMovement(link: *const ServerLink) ?*const sim.MovementParams {
     return if (link.route == .remote) &link.session.movement else null;
 }
 
+/// Ends singleplayer's game, so that the map in `Context.map` can be replaced
+/// there. The session is gone until `enterMap`, which must come next.
+pub fn leaveMap(link: *ServerLink, now: Timestamp) error{OutOfMemory}!void {
+    std.debug.assert(link.route == .local);
+    try link.stop(now);
+}
+
+/// Starts singleplayer anew after `leaveMap`, on the map now in `Context.map`.
+pub fn enterMap(link: *ServerLink, now: Timestamp) !void {
+    try link.startLocal(now);
+}
+
 fn connect(link: *ServerLink, address: net.Transport.Address, now: Timestamp) !bool {
     const any_local: net.Transport.Address = switch (address) {
         .ip4 => .{ .ip4 = .unspecified(0) },
@@ -524,4 +536,31 @@ test "connect and disconnect queue a request, and a bad address queues nothing" 
     try testing.expectEqual(27016, requests.pending.?.connect.getPort());
     commands.execute("disconnect", &out.writer);
     try testing.expect(requests.pending.? == .disconnect);
+}
+
+test "singleplayer goes on at the new map's spawn after its map is replaced" {
+    var cvars = core.CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try testCvars(&cvars);
+    var map = try sim.Map.flatFloor(testing.allocator, 32);
+    defer map.deinit();
+    var clock: Clock = .{};
+    var client: TestClient = undefined;
+    try client.init(&map, &cvars);
+    defer client.deinit(clock.now());
+    try clock.run(null, &.{&client}, 64);
+    client.input = .{ .forward = 127 };
+    try clock.run(null, &.{&client}, 128);
+    try testing.expect(client.own().position.length() > 1);
+
+    try client.link.leaveMap(clock.now());
+    try testing.expect(!client.vfs.exists("/weapons.zon"));
+    map.deinit();
+    map = try sim.Map.flatFloor(testing.allocator, 8);
+    try client.link.enterMap(clock.now());
+    client.input = .{};
+    try clock.run(null, &.{&client}, 64);
+    try testing.expectEqual(.connected, client.link.session.connection.phase);
+    try testing.expect(client.own().position.length() < 0.01);
+    try testing.expect(client.vfs.exists("/weapons.zon"));
 }

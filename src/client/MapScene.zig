@@ -1,0 +1,112 @@
+//! The map being played, with everything the client made from it to draw it
+//! and be used in it. A change of map replaces all of it at once.
+
+const std = @import("std");
+const core = @import("core");
+const sim = @import("sim");
+const App = @import("app").App;
+const MapFog = @import("MapFog.zig");
+const MapModels = @import("MapModels.zig");
+const MapMovers = @import("MapMovers.zig");
+const MapReflections = @import("MapReflections.zig");
+const MapSettings = @import("MapSettings.zig");
+const MapSky = @import("MapSky.zig");
+const MapView = @import("MapView.zig");
+const MirrorWalls = @import("MirrorWalls.zig");
+const ParticleCollisions = @import("ParticleCollisions.zig");
+const WorldPanels = @import("WorldPanels.zig");
+
+const log = core.log;
+
+/// Must not move after `init`, as its parts point into it; free with
+/// `deinit`. Main thread only.
+pub const MapScene = @This();
+
+/// Whether there is anything to free: false after a failed `init`.
+is_loaded: bool = false,
+map: sim.Map,
+view: MapView,
+mirror_walls: MirrorWalls,
+reflections: MapReflections,
+sky: MapSky,
+movers: MapMovers,
+fog: MapFog,
+models: MapModels,
+settings: MapSettings,
+panels: WorldPanels,
+particle_collisions: ParticleCollisions,
+
+/// Takes ownership of `map`, also on failure. Its images load in the
+/// background. Call once the player's settings are in effect, and again only
+/// after `deinit`. `app` must outlive the scene.
+pub fn init(scene: *MapScene, app: *App, map: sim.Map) !void {
+    const gpa = app.gpa;
+    const io = app.io;
+    const vfs = &app.folders.vfs;
+    const gfx = &app.gfx;
+    scene.is_loaded = false;
+    scene.map = map;
+    errdefer scene.map.deinit();
+    const data = scene.map.data;
+    try scene.view.init(gpa, io, vfs, gfx, data);
+    errdefer scene.view.deinit(gfx);
+    scene.mirror_walls = .{};
+    scene.reflections = try .init(gpa, gfx, data, &scene.view, @intCast(app.cvars.integer("render_reflection_probe_size")));
+    errdefer scene.reflections.deinit(gfx);
+    scene.sky = .init(gpa, io, vfs, gfx, data);
+    errdefer scene.sky.deinit(gfx);
+    scene.movers = try .init(gpa, gfx, data, scene.view.materials.materials);
+    errdefer scene.movers.deinit(gfx);
+    scene.fog = try .init(gpa, data);
+    errdefer scene.fog.deinit();
+    scene.models = try .init(gpa, io, vfs, gfx, data);
+    errdefer scene.models.deinit(gfx);
+    scene.settings = try .apply(gpa, data, &app.cvars);
+    errdefer scene.settings.undo(&app.cvars);
+    try scene.panels.init(app, data);
+    errdefer scene.panels.deinit();
+    try scene.particle_collisions.init(gpa, io, data);
+    scene.is_loaded = true;
+}
+
+/// Frees everything, once no game is played on the map. Does nothing when not loaded.
+pub fn deinit(scene: *MapScene, app: *App) void {
+    if (!scene.is_loaded) return;
+    scene.is_loaded = false;
+    const gfx = &app.gfx;
+    scene.particle_collisions.deinit();
+    scene.panels.deinit();
+    scene.settings.undo(&app.cvars);
+    scene.models.deinit(gfx);
+    scene.fog.takeAway(gfx);
+    scene.fog.deinit();
+    scene.movers.deinit(gfx);
+    scene.sky.deinit(gfx);
+    scene.reflections.deinit(gfx);
+    scene.mirror_walls.deinit(gfx);
+    scene.view.deinit(gfx);
+    scene.map.deinit();
+}
+
+/// The map `sv_map` asks for, if it is not the one being played. When it
+/// cannot be loaded, which is logged, `sv_map` goes back to the one that is.
+/// The caller owns the result.
+pub fn loadWanted(scene: *const MapScene, app: *App) error{OutOfMemory}!?sim.Map {
+    const wanted = sim.Map.chosenName(&app.cvars);
+    if (std.mem.eql(u8, wanted, scene.map.name)) return null;
+    return sim.Map.load(app.gpa, &app.folders.vfs, wanted) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        log.err(.client, "{s} cannot be played, so {s} goes on", .{ wanted, scene.map.name });
+        try scene.nameInCvar(&app.cvars);
+        return null;
+    };
+}
+
+/// Has `sv_map` say what is played, as after a name that could not be loaded.
+pub fn nameInCvar(scene: *const MapScene, cvars: *core.CvarRegistry) error{OutOfMemory}!void {
+    if (std.mem.eql(u8, sim.Map.chosenName(cvars), scene.map.name)) return;
+    sim.Map.choose(cvars, scene.map.name) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => unreachable, // `sv_map` is registered and takes any text
+    };
+}

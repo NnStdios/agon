@@ -4,7 +4,7 @@ Ousia's `doc/MAPS.md` is the guide: Blender, export settings, geometry, material
 
 ## Playing your own map
 
-`zig build map -Dmap=<file.glb>` converts a map that is not part of the game and puts it in `zig-out/data/maps`. Then set `sv_map` to its name, without `.glb`, and start the game again.
+`zig build map -Dmap=<file.glb>` converts a map that is not part of the game and puts it in `zig-out/data/maps`. Then set `sv_map` to its name, without `.glb`: `sv_map de_dust2` in the console changes to it at once.
 
 ### Counter-Strike 1.6 maps
 

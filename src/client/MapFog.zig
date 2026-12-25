@@ -55,6 +55,13 @@ pub fn init(gpa: std.mem.Allocator, map: core.map_format.Map) std.mem.Allocator.
     return .{ .gpa = gpa, .fogs = try found.toOwnedSlice(gpa) };
 }
 
+/// Takes the fogs back from `gfx`, before a map without them. Call before `deinit`.
+pub fn takeAway(map_fog: *MapFog, gfx: *renderer.Renderer) void {
+    if (!map_fog.handed_over) return;
+    map_fog.handed_over = false;
+    gfx.setGroundFogs(&.{}) catch |err| log.warn(.client, "the last map's ground fog cannot be taken away: {t}", .{err});
+}
+
 pub fn deinit(map_fog: *MapFog) void {
     var fogs: std.ArrayList(GroundFog.Desc) = .fromOwnedSlice(map_fog.fogs);
     freeFogs(map_fog.gpa, &fogs);

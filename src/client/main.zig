@@ -32,25 +32,19 @@ const ScriptPresentation = @import("ScriptPresentation.zig");
 const ShotEffects = @import("ShotEffects.zig");
 const ViewModels = @import("ViewModels.zig");
 const BodyModels = @import("BodyModels.zig");
-const ParticleCollisions = @import("ParticleCollisions.zig");
 const Particles = @import("Particles.zig");
 const PauseMenu = @import("menu/PauseMenu.zig");
 const Settings = @import("menu/Settings.zig");
 const settings_tabs = @import("menu/settings_tabs.zig");
+const MapScene = @import("MapScene.zig");
 const MapView = @import("MapView.zig");
-const MirrorWalls = @import("MirrorWalls.zig");
 const LightProbes = @import("LightProbes.zig");
 const MapReflections = @import("MapReflections.zig");
-const MapFog = @import("MapFog.zig");
-const MapSky = @import("MapSky.zig");
 const SkyImages = @import("SkyImages.zig");
 const MapMovers = @import("MapMovers.zig");
-const MapModels = @import("MapModels.zig");
-const WorldPanels = @import("WorldPanels.zig");
 const TechniqueDemo = @import("TechniqueDemo.zig");
 const technique_hud = @import("technique_hud.zig");
 const debug_light = @import("debug_light.zig");
-const map_settings = @import("map_settings.zig");
 
 const App = app_layer.App;
 const Bindings = app_layer.Bindings;
@@ -130,46 +124,20 @@ pub fn main(init: std.process.Init) u8 {
 
     // The player's settings, before anything below reads them.
     app.start() catch return 1;
-    var map = sim.Map.loadChosen(gpa, vfs, cvars) catch |err| {
+    const first_map = sim.Map.loadChosen(gpa, vfs, cvars) catch |err| {
         core.log.err(.client, "loading the map failed: {t}", .{err});
         return 1;
     };
-    defer map.deinit();
-    const spawn = map.spawn();
-    var map_view: MapView = undefined;
-    map_view.init(gpa, io, vfs, gfx, map.data) catch |err| {
-        core.log.err(.client, "drawing the map failed: {t}", .{err});
-        return 1;
-    };
-    defer map_view.deinit(gfx);
-    var mirror_walls: MirrorWalls = .{};
-    defer mirror_walls.deinit(gfx);
-    var map_reflections = MapReflections.init(gpa, gfx, map.data, &map_view, @intCast(cvars.integer("render_reflection_probe_size"))) catch |err| {
-        core.log.err(.client, "making the map's reflection probes failed: {t}", .{err});
-        return 1;
-    };
-    defer map_reflections.deinit(gfx);
-    var map_sky: MapSky = .init(gpa, io, vfs, gfx, map.data);
-    defer map_sky.deinit(gfx);
-    map_reflections.registerCommands(&app.commands) catch |err| {
+    var scene: MapScene = undefined;
+    scene.init(&app, first_map) catch |err| return cannotShowMap(err);
+    defer scene.deinit(&app);
+    scene.nameInCvar(cvars) catch return outOfMemory();
+    scene.reflections.registerCommands(&app.commands) catch |err| {
         core.log.err(.client, "command registration failed: {}", .{err});
         return 1;
     };
-    var map_movers = MapMovers.init(gpa, gfx, map.data, map_view.materials.materials) catch |err| {
-        core.log.err(.client, "drawing the map's movers failed: {t}", .{err});
-        return 1;
-    };
-    defer map_movers.deinit(gfx);
-    var map_fog = MapFog.init(gpa, map.data) catch return outOfMemory();
-    defer map_fog.deinit();
     const player_mesh = player_model.createMesh(gfx) catch return 1;
     defer gfx.destroyMesh(player_mesh);
-    var map_models = MapModels.init(gpa, io, vfs, gfx, map.data) catch return outOfMemory();
-    defer map_models.deinit(gfx);
-    map_settings.apply(gpa, map.data, cvars) catch return outOfMemory();
-    var world_panels: WorldPanels = undefined;
-    world_panels.init(&app, map.data) catch return outOfMemory();
-    defer world_panels.deinit();
     var view_models: ViewModels = .init(gpa, io);
     defer view_models.deinit(gfx);
     var body_models: BodyModels = .init(gpa, io);
@@ -183,12 +151,6 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer debug_effects.deinit(gfx);
-    var particle_collisions: ParticleCollisions = undefined;
-    particle_collisions.init(gpa, io, map.data) catch |err| {
-        core.log.err(.client, "starting to sort the map for particles failed: {t}", .{err});
-        return 1;
-    };
-    defer particle_collisions.deinit();
     const loaded = LoadingScreen.run(&app) catch |err| {
         core.log.err(.client, "showing the loading screen failed: {t}", .{err});
         return 1;
@@ -206,8 +168,7 @@ pub fn main(init: std.process.Init) u8 {
     // After `module_loader`, whose mounts its worker reads.
     var particle_effects: ParticleEffects = .init(gpa, io, vfs);
     defer particle_effects.deinit(gfx);
-    var acoustics_path_buffer: [core.vfs_path.max_path_len]u8 = undefined;
-    sound.setMap(map.data, std.fmt.bufPrint(&acoustics_path_buffer, "{s}/{s}/{s}", .{ sim.Map.folder, map.name, core.acoustics_format.file_name }) catch null);
+    setSoundMap(sound, &scene.map);
     app_sound.start();
     // After `module_loader`, whose mounts its worker reads.
     defer app_sound.deinit();
@@ -220,7 +181,7 @@ pub fn main(init: std.process.Init) u8 {
     link.init(.{
         .gpa = gpa,
         .io = io,
-        .map = &map,
+        .map = &scene.map,
         .cvars = cvars,
         .module_folders = module_folders.items,
         .module_loader = &module_loader,
@@ -237,7 +198,7 @@ pub fn main(init: std.process.Init) u8 {
     var stats: StatsOverlay = .{};
     const probe = app.profile.probe();
     var windows_logged: u64 = 0;
-    var camera: Camera = .{ .yaw = spawn.yaw };
+    var camera: Camera = .{ .yaw = scene.map.spawn().yaw };
     var desktop: ?settings_tabs.Size = null;
     var sky_names: [][]u8 = &.{};
     defer SkyImages.freeNames(gpa, sky_names);
@@ -267,10 +228,19 @@ pub fn main(init: std.process.Init) u8 {
 
         const time_multiplier = technique_demo.timeMultiplier(cvars);
         const game_ns = clock.advance(frame.elapsed_ns, time_multiplier);
-        const game_changed = link.update(&link_requests, clock.at(.now(io, .awake))) catch |err| {
+        var game_changed = link.update(&link_requests, clock.at(.now(io, .awake))) catch |err| {
             core.log.err(.client, "changing the game failed: {t}", .{err});
             return 1;
         };
+        // On someone else's server it waits until the player is back.
+        const next_map = if (link.localServer() != null) scene.loadWanted(&app) catch return outOfMemory() else null;
+        if (next_map) |map| {
+            changeMap(&app, &link, &scene, map, clock) catch |err| return cannotShowMap(err);
+            setSoundMap(sound, &scene.map);
+            camera = .{ .yaw = scene.map.spawn().yaw };
+            technique_demo = .{};
+            game_changed = true;
+        }
         if (game_changed) {
             shot_effects = .{};
             view_models.clear(gfx);
@@ -279,7 +249,8 @@ pub fn main(init: std.process.Init) u8 {
             effect_lights.clear();
             particle_effects.clear(gfx);
         }
-        technique_demo.update(link.localServer(), session, map.data, &camera);
+        technique_demo.update(link.localServer(), session, scene.map.data, &camera);
+        const spawn = scene.map.spawn();
         link.applyCvars() catch return outOfMemory();
         accumulator.setRate(link.tickRate());
         client_scripts.host.side.client.tick_rate_hz = link.tickRate();
@@ -287,7 +258,7 @@ pub fn main(init: std.process.Init) u8 {
         const step = accumulator.advance(game_ns);
         if (step.dropped > 0) core.log.warn(.client, "fell behind, dropped {d} ticks", .{step.dropped});
         const ticks_started = probe.start();
-        const panel_takes_fire = world_panels.takesFire(player_input.isHeld(.attack) and !menu.isOpen() and !app.console.is_open);
+        const panel_takes_fire = scene.panels.takesFire(player_input.isHeld(.attack) and !menu.isOpen() and !app.console.is_open);
         for (0..step.ticks) |_| {
             var command = player_input.takeCommand(camera.yaw, camera.pitch);
             if (panel_takes_fire) command.buttons.attack = false;
@@ -320,42 +291,42 @@ pub fn main(init: std.process.Init) u8 {
         draw_list.camera = kicked_camera.view(eye);
         sound.setListener(.{ .position = eye, .forward = camera.forward() });
         script_presentation.view = .{ .position = eye, .direction = camera.forward() };
-        script_presentation.usable = usableText(session, &map, own_player, eye, camera.forward());
+        script_presentation.usable = usableText(session, &scene.map, own_player, eye, camera.forward());
         if (debug_light.carried(cvars, eye, camera.forward())) |light| draw_list.addLight(light) catch return outOfMemory();
-        map_view.update(gfx);
-        var world = map_view.world();
-        world.blocker = mirror_walls.forFrame(gpa, gfx, map.data, map_view.materials.materials) catch |err| switch (err) {
+        scene.view.update(gfx);
+        var world = scene.view.world();
+        world.blocker = scene.mirror_walls.forFrame(gpa, gfx, scene.map.data, scene.view.materials.materials) catch |err| switch (err) {
             error.OutOfMemory => return outOfMemory(),
             else => noMirrorWalls(cvars),
         };
         draw_list.world = world;
-        if (session.sky) |sky| map_sky.show(gfx, &map_reflections, sky);
+        if (session.sky) |sky| scene.sky.show(gfx, &scene.reflections, sky);
         const reflection_settings: MapReflections.Settings = .{
             .enabled = cvars.boolean("render_reflection_probes"),
             .bounces = @intCast(cvars.integer("render_reflection_probe_bounces")),
             .size = @intCast(cvars.integer("render_reflection_probe_size")),
         };
-        map_reflections.frame(gfx, &map_view, reflection_settings, &app.passes, draw_list) catch |err| {
+        scene.reflections.frame(gfx, &scene.view, reflection_settings, &app.passes, draw_list) catch |err| {
             core.log.err(.client, "capturing reflection probes failed: {t}", .{err});
             return 1;
         };
-        map_view.addLights(draw_list) catch return outOfMemory();
-        drawMovers(draw_list, session, &map_movers, &map_view, step.alpha) catch return outOfMemory();
+        scene.view.addLights(draw_list) catch return outOfMemory();
+        drawMovers(draw_list, session, &scene.movers, &scene.view, step.alpha) catch return outOfMemory();
         moveSoundBodies(sound, session, step.alpha);
-        map_models.draw(gfx, draw_list, &map_view, frame.dt) catch return outOfMemory();
-        drawOtherPlayers(draw_list, session, player_mesh, &map_view) catch return outOfMemory();
+        scene.models.draw(gfx, draw_list, &scene.view, frame.dt) catch return outOfMemory();
+        drawOtherPlayers(draw_list, session, player_mesh, &scene.view) catch return outOfMemory();
         body_models.update(gfx, vfs, &session.body_kinds);
-        if (session.interpolation) |*interpolation| body_models.draw(draw_list, interpolation, &map_view) catch return outOfMemory();
+        if (session.interpolation) |*interpolation| body_models.draw(draw_list, interpolation, &scene.view) catch return outOfMemory();
         view_models.update(gfx, vfs, &session.weapons);
         view_models.draw(draw_list, &session.weapons, own_player, .{
             .eye = eye,
             .forward = kicked_camera.forward(),
-            .light = map_view.lightAt(eye),
+            .light = scene.view.lightAt(eye),
             .tick_seconds = 1 / @as(f32, @floatFromInt(link.tickRate())),
             .alpha = step.alpha,
         }) catch return outOfMemory();
         if (session.ground_fog and cvars.boolean("render_ground_fog")) {
-            map_fog.draw(gfx, draw_list, &map_view, &map.collision, session, own_player, frame.dt) catch return outOfMemory();
+            scene.fog.draw(gfx, draw_list, &scene.view, &scene.map.collision, session, own_player, frame.dt) catch return outOfMemory();
         }
         particles.setMax(@intCast(cvars.integer("render_particles_max")));
         debug_effects.update(gfx, &particles, &effect_lights, frame.dt, cvars.boolean("render_debug_effects"), .{
@@ -364,8 +335,8 @@ pub fn main(init: std.process.Init) u8 {
         });
         particle_effects.update(gfx);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, eye, kicked_camera.forward());
-        particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
-        script_presentation.weather.update(&particles, &particle_effects, &particle_collisions, &map_view, eye, cvars.boolean("render_weather"), frame.dt);
+        scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
+        script_presentation.weather.update(&particles, &particle_effects, &scene.particle_collisions, &scene.view, eye, cvars.boolean("render_weather"), frame.dt);
         particles.update(frame.dt);
         particles.draw(draw_list);
         effect_lights.update(frame.dt);
@@ -379,10 +350,10 @@ pub fn main(init: std.process.Init) u8 {
         }
         menu_was_open = menu.isOpen();
         const declare_started = probe.start();
-        world_panels.draw(&app, .{
+        scene.panels.draw(&app, .{
             .eye = eye,
             .forward = camera.forward(),
-            .collision = &map.collision,
+            .collision = &scene.map.collision,
             .remote = link.serverMovement() != null,
         }) catch |err| {
             core.log.err(.client, "drawing the map's panels failed: {t}", .{err});
@@ -426,6 +397,35 @@ pub fn main(init: std.process.Init) u8 {
         app.profile.setEnabled(cvars.boolean("hud_frame_profile"));
     }
     return 0;
+}
+
+/// Ends singleplayer's game and starts it anew on `map`, which `scene` takes.
+fn changeMap(app: *App, link: *ServerLink, scene: *MapScene, map: sim.Map, clock: GameClock) !void {
+    const started = std.Io.Timestamp.now(app.io, .awake);
+    link.leaveMap(clock.at(started)) catch |err| {
+        var unused = map;
+        unused.deinit();
+        return err;
+    };
+    scene.deinit(app);
+    try scene.init(app, map);
+    try link.enterMap(clock.at(.now(app.io, .awake)));
+    // The next frame starts counting anew, so the time this took is not played.
+    app.clock = null;
+    const seconds = @as(f64, @floatFromInt(started.untilNow(app.io, .awake).toNanoseconds())) / std.time.ns_per_s;
+    core.log.info(.client, "now on {s}, changed in {d:.0} ms", .{ map.name, seconds * std.time.ms_per_s });
+}
+
+fn cannotShowMap(err: anyerror) u8 {
+    core.log.err(.client, "showing the map failed: {t}", .{err});
+    return 1;
+}
+
+/// Lets `map` cover sounds, and gives them its baked rooms if it has any.
+fn setSoundMap(sound: *audio.Audio, map: *const sim.Map) void {
+    var buffer: [core.vfs_path.max_path_len]u8 = undefined;
+    sound.stopAll();
+    sound.setMap(map.data, std.fmt.bufPrint(&buffer, "{s}/{s}/{s}", .{ sim.Map.folder, map.name, core.acoustics_format.file_name }) catch null);
 }
 
 /// The client's own player as predicted, or standing at the spawn before
@@ -655,13 +655,13 @@ test {
     _ = settings_tabs;
     _ = @import("menu/cvar_row.zig");
     _ = MapView;
-    _ = MirrorWalls;
-    _ = MapSky;
-    _ = MapFog;
-    _ = MapModels;
-    _ = WorldPanels;
+    _ = @import("MirrorWalls.zig");
+    _ = @import("MapSky.zig");
+    _ = @import("MapFog.zig");
+    _ = @import("MapModels.zig");
+    _ = @import("WorldPanels.zig");
     _ = debug_light;
-    _ = map_settings;
+    _ = @import("MapSettings.zig");
     _ = @import("panel_presets.zig");
     _ = SkyImages;
     _ = @import("LightProbes.zig");

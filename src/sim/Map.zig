@@ -53,16 +53,26 @@ modules: []const u8 = "",
 pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     _ = try cvars.register(.{
         .name = "sv_map",
-        .description = "The map played: the name of a file in data/maps, without its extension; read at start-up",
+        .description = "The map played: the name of a file in data/maps, without its extension; a dedicated server reads it at start-up",
         .flags = .initOne(.server),
         .default = .{ .string = default_name },
     });
 }
 
+/// What `sv_map` says; valid until it is set again.
+pub fn chosenName(cvars: *const core.CvarRegistry) []const u8 {
+    return cvars.get("sv_map").?.value.string;
+}
+
+/// Sets `sv_map`, for who runs the game to act on.
+pub fn choose(cvars: *core.CvarRegistry, name: []const u8) core.CvarRegistry.Error!void {
+    try cvars.set("sv_map", .{ .string = name });
+}
+
 /// Loads the map `sv_map` names, or `default_name`'s if that cannot be, so
 /// that a mistyped name never keeps the game from starting.
 pub fn loadChosen(gpa: std.mem.Allocator, vfs: *core.Vfs, cvars: *const core.CvarRegistry) LoadError!Map {
-    const name = cvars.get("sv_map").?.value.string;
+    const name = chosenName(cvars);
     return load(gpa, vfs, name) catch |err| {
         if (err == error.OutOfMemory or std.mem.eql(u8, name, default_name)) return err;
         core.log.err(.sim, "sv_map is {s}, which cannot be played; playing {s} instead", .{ name, default_name });
