@@ -347,18 +347,7 @@ Compiling everything with an empty driver cache takes as long with particles (2.
 - With tone mapping and bloom off, particles crossing glass were all drawn behind it. Fixed as 3.14 now says.
 - Every gap was drawn, and noted as covering glass, wherever a cloud was. A muzzle flash made the glass far behind it copy its background again. Now a gap no cloud is deep enough for is skipped.
 
-**Since then (2026-12-25)** the limit is a build option, 4 million unless set lower, the default of `render_particles_max` is 65536, and particles are not sorted while none needs it. At 1920x1080 on the playground, small particles, the limit's change costs nothing at a million:
-
-| Alive | Sorted | Frame, ms | simulate | order |
-|---|---|---|---|---|
-| 100000 | yes | 4.16 | 0.09 | 0.21 |
-| 100000 | no | 4.06 | 0.12 | 0.10 |
-| 1000000 | yes | 6.64 | 0.57 | 1.64 |
-| 1000000 | no | 6.25 | 0.9 to 1.2 | 0.65 |
-| 4000000 | yes | 14.0 | 1.49 | 5.95 |
-| 4000000 | no | 10.6 | 1.50 | 2.58 |
-
-Why simulate takes longer at a million unsorted was not looked into. A debug build found all 4 million in order.
+**Since then (2026-12-25)** the limit is a build option, 4 million unless set lower, the default of `render_particles_max` is 65536, and particles are not sorted while none needs it. The changed sort takes as long as the old one at a million. A debug build found all 4 million in order. Costs are in `performance.md`.
 
 **Today's effects look the same.** In a temporary build the game drew each effect twice at a fixed age and place: as particles, and as sprites moved by a CPU copy of the shader's random numbers and step.
 - The muzzle flash, its file, and `example_puff.zon`: no channel differs by more than 1 of 255 beyond what else moves in the map (behind the windows, in one, in front, seen from the side, in the crossing panes, against the sky, with bloom).

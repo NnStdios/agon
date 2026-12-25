@@ -1238,6 +1238,21 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Do: traced reflections stop at a roughness of 0.3 (`render_ray_traced_reflections_roughness_max`), so a rougher ball shows only its probe's picture, without who stands before it. Find a way that fits without noise or history over frames: blurring what one ray met by how far it went, or simple shapes of players that darken and tint the probe's picture.
   - Done when: walking up to a ball of roughness 0.5 shows a blurred player in it, with no step where rays end; frame cost reported.
 
+- [ ] **12.33 Exposure** `PLAN FIRST`
+  - Files (Ousia): `src/renderer/`, `src/renderer/vulkan/`, `shaders/tone_map.slang`; Agon: `src/client/`, `doc/CVARS.md`, `doc/MAPS.md`.
+  - Not urgent.
+  - Do: an exposure for the whole scene, before bloom and tone mapping, so a sky too bright for the screen is brought down with the light it gives (`doc/research/sky-brightness.md`). Each sky keeps an intensity of its own, `sv_sky_image_brightness` today.
+  - Do: two modes, both wanted by the human: fixed, set by the map or the player, and automatic, which follows how bright the view is, with limits, a speed for getting brighter and one for darker, and a bias. Automatic exposure is state over frames, which the renderer otherwise avoids: step it by time, so it is the same at any frame rate, and start it settled after a spawn or teleport.
+  - Do: ask the human which is the default, and whether a server may require one (`ROADMAP.md`, section 4), as automatic exposure changes how well players are seen in the dark and against the sky.
+  - Done when: every sky in the user's `skies/` folder looks right with fixed exposure, walking from a dark room into the sun adapts, and the frame cost is reported.
+
+- [ ] **12.34 Cheaper probes and glass**
+  - Files (Ousia): `shaders/`, `src/renderer/vulkan/`.
+  - Later.
+  - Do: the two largest costs in `doc/research/performance.md`. Reflection probes add 1 ms at the playground's spawn at 2560x1440, half of what the world's surfaces take: see whether rough surfaces can do with less. Refracting glass adds 1.6 ms there from far off, and `render_glass_detail` saves nothing: find what it pays for.
+  - Do: find why 100000 particles in the middle of the map triple what transparent things cost, and why simulating a million takes 0.6 to 1.9 ms.
+  - Done when: the same views are measured again and reported beside the old numbers, and look the same.
+
 ---
 
 ## Phase 13: Particles and snow

@@ -4,7 +4,8 @@ Written while the human was away; `REVIEW.md` lists what was built and what to l
 
 | File | Step | State |
 |---|---|---|
-| `sky-brightness.md` | 12.7a | Research; nothing changed |
+| `performance.md` | 12.34 | What each feature costs, measured on an idle PC |
+| `sky-brightness.md` | 12.33 | Research; nothing changed. Exposure was chosen instead of its options |
 | `12.7b-live-sun-shadows.md` | 12.7b | Built, except the baked bounce (pieces 5 to 7) |
 | `12.7c-live-bounced-light.md` | 12.7c | Research; the approach is the human's choice |
 | `13-particles.md` | 13.1, 13.2 | Both built, need the next pin; collision in effect files waits on a decision |
@@ -26,13 +27,13 @@ Written while the human was away; `REVIEW.md` lists what was built and what to l
 - Players out of sight should still throw shadows you can see, and whether you see your own is asked there: step 12.31.
 - Fog becomes a system of Ousia's in any shape: step 12.30. Reflections in rougher surfaces: 12.32. Collision in effect files: 13.3a.
 - Traced effects stay off by default, light shadows on, relief shadows only for materials that ask, and a map's Sun baked unless it asks to be live.
+- Sky brightness is settled by an exposure for the whole scene, fixed or automatic: step 12.33.
 - Bounced light and screen-space displacement are talked about later, effect graphs with mods.
 
 ## Decisions waiting
 
 These hold work up:
 
-- **Sky brightness** (`sky-brightness.md`): which of the four options. Advised: draw an image dimmer than it lights the world, picked per image.
 - **Bounced light** (`12.7c`): patches or probes. Advised: patches.
 - **The sun's baked bounce** (`12.7b`, pieces 5 to 7): build it, or skip it because 12.7c replaces it. It changes the map format, and a map's own Sun cannot be live without at least part of it.
 - **The test map's Sun**: tick `dynamic` on it in `maps/test_level.blend`, or not. Not yet: the map build refuses a Sun with it until 12.7b's pieces 5 to 7 (above) are built, at least in part. 12.7b stays unticked until then.
