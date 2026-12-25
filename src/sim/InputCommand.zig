@@ -72,6 +72,11 @@ pub const InputCommand = extern struct {
     pub const Presses = packed struct(u8) {
         jump: u4 = 0,
         crouch: u4 = 0,
+
+        /// The presses of both.
+        pub fn plus(presses: Presses, more: Presses) Presses {
+            return .{ .jump = presses.jump +| more.jump, .crouch = presses.crouch +| more.crouch };
+        }
     };
 
     /// `read` failures: running out of input, or a field outside its range.

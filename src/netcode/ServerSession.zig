@@ -50,6 +50,8 @@ welcome_problem: ?WelcomeProblem = null,
 stream: ?Stream = null,
 /// Created from the first snapshot holding this client's player.
 prediction: ?Prediction = null,
+/// Presses of ticks that ran no command, for the next one that does.
+waiting_presses: sim.InputCommand.Presses = .{},
 /// Created from the first snapshot.
 interpolation: ?Interpolation = null,
 /// The server's movement rules, from the welcome and later messages; the
@@ -201,8 +203,10 @@ pub const TickError = Connection.SendError || BitWriter.Error;
 pub fn tick(session: *ServerSession, now: Timestamp, command: sim.InputCommand) TickError!void {
     if (session.prediction) |*prediction| {
         const stream = &session.stream.?; // a prediction needs a snapshot
-        const viewed = session.withViewTime(command);
+        var viewed = session.withViewTime(command);
+        viewed.presses = viewed.presses.plus(session.waiting_presses);
         const step = stream.lead.step(prediction.next_tick);
+        session.waiting_presses = if (step.count == 0) viewed.presses else .{};
         for (0..step.count) |i| {
             var next = viewed;
             next.tick = step.first_tick + @as(u32, @intCast(i));

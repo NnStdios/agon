@@ -101,3 +101,18 @@ test "a movement change on the server at 128 Hz reaches the client, whose predic
 test "a movement change on the server at 1000 Hz reaches the client, whose prediction then follows it" {
     try followsMovementChange(1000);
 }
+
+test "a jump pressed on a tick that waits for the server happens on the next one" {
+    var game: TestGame = undefined;
+    try game.init(128, 1, .{});
+    defer game.deinit();
+    const client = &game.clients[0];
+    try game.runTicks(128);
+    client.session.stream.?.lead.hold_ticks = 1;
+    client.input.presses.jump = 1;
+    try game.runTicks(1);
+    client.input.presses.jump = 0;
+    try testing.expect(client.prediction().current.on_ground);
+    try game.runTicks(4);
+    try testing.expect(!client.prediction().current.on_ground);
+}
