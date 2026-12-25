@@ -1126,7 +1126,7 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - The human's second look: not good enough, all of it from refraction. The frosted pane has blocky noise that moves with the view; block, ball, and prism break up while moving, with stepped edges and pieces of the wrong picture, at the highest settings too. That is what bending the screen's picture cannot know (what is hidden or off screen), so 12.6b is the way to good glass where there is ray tracing.
   - Done: the frosted pane's noise. How wide it blurs came from the one point each pixel's ray met, which jumps at every outline and step behind; now from how far away the light it blurs is on the whole, kept in the copy's alpha. Costs 0 to 0.3 ms at 2560x1440 close up, about what runs vary by.
   - Do: hide the breaks better without ray tracing: fade to something calm where a ray finds nothing, never a hard edge.
-  - Do: with the game unfocused, glass now and then changes its look for a moment (very clear, then back). Find out why.
+  - Do: with the game unfocused, glass now and then changes its look for a moment (very clear, then back). Find out why. Not seen yet: 866 pictures standing still at the block, ball, and panes, at full speed and at 8 and 3 frames a second in headless gamescope, all alike. Nothing in the code depends on focus. Try it on the desktop, with the window on another workspace.
   - Done when: no flicker walking round every piece, in still pictures and moving ones; frame cost reported.
 
 - [x] **12.18 Lights shine through walls** `PLAN FIRST` (plan agreed 2026-12-25)

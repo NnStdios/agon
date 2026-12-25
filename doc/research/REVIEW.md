@@ -24,6 +24,22 @@ Nothing is pushed. To see everything: `git log --reverse 8f8a2f7..` here, and `g
 
 Fixes that came after these are in Agon 8a8720a and 0b04f43, and in Ousia a9d2273 to 4a4a9ab.
 
+## After your second look at the playground
+
+Everything is on the playground, with switches on the booth's panel. The traced options are off by default, are only for GPUs with ray tracing, and take some seconds to start the first time.
+
+| Step | What | Cost at 2560x1440 |
+|---|---|---|
+| 12.18 | Walls and things stop the light of lamps, torches, and flashes; effect lights are on by default because of it, and off where light shadows are | 0.2 to 0.45 ms |
+| 12.18 | The same shadows traced instead (`render_ray_traced_light_shadows`), coloured by glass | 0.6 to 3.2 ms more than the maps |
+| 12.26 | Traced reflections show the map itself, so a mirror shows its room | 0.1 to 0.6 ms more |
+| 12.6b | Traced glass (`render_ray_traced_glass`): block, ball, ring, and prism are whole from every side | 0.1 ms at spawn, 2 to 5 with a piece filling the view |
+| 12.17 | Frosted glass is smooth; the rest of glass without ray tracing still breaks up, so the step stays open | 0 to 0.3 ms |
+| 12.25 | Baked light without stepped edges, dots near lamps, or black patches behind fences | baked |
+| 12.24 | An empty hand on 5, a Crouching panel in the yard, rooms that echo your own shots, and no coloured lines in the skin booth and by the mirror | |
+
+To judge yourself: how the echo sounds, how long crouching should take, and whether any traced option should be on by default. New steps for later: blur behind menus (12.27), baked light through glass (12.28), larger booths (12.23).
+
 ## The bugs you reported
 
 - **Skies too bright, white blobs**: brightness is unchanged, as you asked. The drawing has no bug; the image files hold values that bright. Options are in `sky-brightness.md`.
@@ -77,7 +93,7 @@ The game starts on the playground: a street of booths, one for each feature, eac
 | Sky and sun | Live sun shadows: soft and hard ones, through a mesh fence and slats. Low sun, night |
 | Materials | 12 rows of balls, each row changing one thing |
 | Reflections | "Trace rays": the runner and the moving box appear in the mirror and the floor, after some seconds the first time |
-| Glass | Panes, prism, ball, ring, and block from all sides, with refraction on and off |
+| Glass | Panes, prism, ball, ring, and block from all sides, with refraction on and off, and `render_ray_traced_glass`; the first time takes some seconds |
 | Particles | "Dust" and "Rain" put 100000 in the street; `hud_frame_profile` on the welcome panel shows the cost |
 | Skin and wax | Each beside a plain twin; look at the ears from the front, with the lamp behind. Is it close enough? |
 | Bright light | "Bloom on" |
@@ -107,6 +123,7 @@ Beside the playground:
 - At 08:03 on the 23rd this run used up the memory and your terminal was killed. gamescope crashed on exit about 130 times, and each time left a copy of the game running with about 400 MB; large files in `/tmp`, which is in memory, added to it. Test runs are now capped and cleaned up, and a watchdog stops them if memory runs low.
 - Build caches (`.zig-cache`) in both repos and Ousia's examples were deleted a few times to free disk space. Those of the two repos are back, 1.6 GB each; the examples' come back when you build them, slowly the first time.
 - Scratch files are deleted.
+- On the 25th, the kernel log got about 30 NVIDIA "Xid 109" lines from test runs: the first version of traced glass hung the graphics card for a moment. The cause is fixed (it read the map's glass through an empty address), and the version committed gave none in several minutes of trying.
 - `/var/lib/systemd/coredump` holds about 1.8 GB of crash dumps. It belongs to root and was left alone.
 
 ## Still to come
