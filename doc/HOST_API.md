@@ -167,7 +167,7 @@ A particle effect is a file in a module, version 1: `.{ .version = 1, .emitters 
 agon.weather_set("/effects/snow.zon", { x = 0.8, y = 0, z = 0.3 })
 ```
 
-They stay where they are in the world while players move and turn, are as thick wherever a player goes, do not come under roofs, not even blown at an angle, and lie still where they land, then fade. There is one weather at a time: a later call, from any module, replaces it, and it ends when the server's modules are unloaded. Setting it is for the client that runs the script only, and the server knows nothing of it.
+They stay where they are in the world while players move and turn, are as thick wherever a player goes, do not come under roofs, not even blown at an angle, and lie still where they land, then fade: over `landed_seconds`, or at the end of their life without it. There is one weather at a time: a later call, from any module, replaces it, and it ends when the server's modules are unloaded. Setting it is for the client that runs the script only, and the server knows nothing of it.
 
 The file is an ordinary one, read a little differently:
 

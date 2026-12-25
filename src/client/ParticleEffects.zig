@@ -41,6 +41,7 @@ const FileEmitter = struct {
     color_end: renderer.DrawList.Color,
     gravity: f32 = 0,
     drag: f32 = 0,
+    landed_seconds: f32 = 0,
     spin: Range = .exactly(0),
     sorted: bool = true,
 
@@ -50,7 +51,7 @@ const FileEmitter = struct {
         for ([_]Range{ emitter.lifetime_seconds, emitter.speed, emitter.start_radius, emitter.size_start, emitter.size_end, emitter.spin }) |range| {
             if (!std.math.isFinite(range.min) or !std.math.isFinite(range.max) or range.min > range.max) return false;
         }
-        for (emitter.color_start ++ emitter.color_end ++ [_]f32{ emitter.gravity, emitter.drag }) |value| {
+        for (emitter.color_start ++ emitter.color_end ++ [_]f32{ emitter.gravity, emitter.drag, emitter.landed_seconds }) |value| {
             if (!std.math.isFinite(value)) return false;
         }
         return true;
@@ -70,6 +71,7 @@ const FileEmitter = struct {
             .color_end = emitter.color_end,
             .gravity = emitter.gravity,
             .drag = emitter.drag,
+            .landed_seconds = emitter.landed_seconds,
             .spin = emitter.spin,
             .sorted = emitter.sorted,
         };
