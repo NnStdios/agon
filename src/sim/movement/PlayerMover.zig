@@ -75,7 +75,7 @@ fn advance(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerStat
     const can_jump = next.on_ground or next.jump_off_edge_ticks_left > 0;
     next.jump_off_edge_ticks_left -|= 1;
     if (can_jump and jump.isWanted(next.jump_buffer, cmd, params)) {
-        velocity = jump.takeOff(velocity, params);
+        velocity = jump.takeOff(velocity, next.crouch_amount, params);
         next.jump_buffer.consume();
         next.on_ground = false;
         skipLanding(&next);
@@ -238,7 +238,7 @@ const Wish = struct {
 
 /// The horizontal velocity the input asks for, at `crouch_multiplier` of run
 /// speed. Diagonal input is no faster than straight input.
-fn wishVelocity(cmd: InputCommand, params: *const MovementParams, crouch_multiplier: f32) Wish {
+pub fn wishVelocity(cmd: InputCommand, params: *const MovementParams, crouch_multiplier: f32) Wish {
     const yaw = InputCommand.yawToRadians(cmd.yaw);
     const forward: Vec3 = .{ .x = @sin(yaw), .y = 0, .z = @cos(yaw) };
     const right: Vec3 = .{ .x = @cos(yaw), .y = 0, .z = -@sin(yaw) };
@@ -630,7 +630,7 @@ test "a crouched player under a low ceiling stays crouched until walking out fro
     try testing.expectApproxEqAbs(0, state.position.y, 0.006);
 }
 
-test "jumping while crouched takes off at full jump speed and stays crouched" {
+test "jumping while crouched rises a little higher and stays crouched" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
@@ -639,7 +639,7 @@ test "jumping while crouched takes off at full jump speed and stays crouched" {
     const jumped = mover.step(crouched, cmd);
     try testing.expect(tookOff(crouched, jumped));
     try testing.expectEqual(1, jumped.crouch_amount);
-    try testing.expectApproxEqAbs(default_params.jump_speed - default_params.gravity * seconds_per_tick, jumped.velocity.y, 1e-4);
+    try testing.expectApproxEqAbs(jump.takeOffSpeed(&default_params, 1) - default_params.gravity * seconds_per_tick, jumped.velocity.y, 1e-4);
 
     var state = jumped;
     var peak: f32 = 0;
@@ -649,7 +649,7 @@ test "jumping while crouched takes off at full jump speed and stays crouched" {
         state = mover.step(state, crouch_held);
         peak = @max(peak, state.position.y);
     }
-    const height = default_params.jump_speed * default_params.jump_speed / (2 * default_params.gravity);
+    const height = default_params.jump_speed * default_params.jump_speed / (2 * default_params.gravity) + default_params.jump_crouched_extra_height;
     try testing.expectApproxEqAbs(height, peak, 0.01);
     try testing.expectEqual(1, state.crouch_amount);
 }

@@ -13,10 +13,16 @@ pub fn isWanted(buffer: InputBuffer, cmd: InputCommand, params: *const MovementP
     return buffer.isPending() or (params.auto_bunnyhop and cmd.buttons.jump);
 }
 
-/// `velocity` at take-off: moving up at `jump_speed`, with
+/// Upward speed of a jump begun at `crouch_amount` crouched, m/s.
+pub fn takeOffSpeed(params: *const MovementParams, crouch_amount: f32) f32 {
+    const extra_height = params.jump_crouched_extra_height * crouch_amount;
+    return @sqrt(params.jump_speed * params.jump_speed + 2 * params.gravity * extra_height);
+}
+
+/// `velocity` at take-off, `crouch_amount` crouched: moving up at `takeOffSpeed`, with
 /// horizontal speed cut to `bunnyhop_cap_kept_multiplier` of the cap when it is above
 /// `bunnyhop_cap_multiplier` ground speeds.
-pub fn takeOff(velocity: Vec3, params: *const MovementParams) Vec3 {
+pub fn takeOff(velocity: Vec3, crouch_amount: f32, params: *const MovementParams) Vec3 {
     var result = velocity;
     const cap = params.bunnyhop_cap_multiplier * params.ground_speed;
     const speed = std.math.hypot(velocity.x, velocity.z);
@@ -25,7 +31,7 @@ pub fn takeOff(velocity: Vec3, params: *const MovementParams) Vec3 {
         result.x *= kept;
         result.z *= kept;
     }
-    result.y = params.jump_speed;
+    result.y = takeOffSpeed(params, crouch_amount);
     return result;
 }
 
@@ -68,22 +74,35 @@ test "a buffered press or held jump with auto_bunnyhop wants a jump" {
 }
 
 test "take-off sets the jump speed and keeps horizontal speed under the cap" {
-    const slow = takeOff(v(3, -2, 4), &default_params);
+    const slow = takeOff(v(3, -2, 4), 0, &default_params);
     try testing.expectEqual(v(3, default_params.jump_speed, 4), slow);
+}
+
+test "a jump begun crouched rises by the extra height more, and by half of it from half crouched" {
+    const height = struct {
+        fn of(crouch_amount: f32) f32 {
+            const speed = takeOffSpeed(&default_params, crouch_amount);
+            return speed * speed / (2 * default_params.gravity);
+        }
+    }.of;
+    const extra = default_params.jump_crouched_extra_height;
+    try testing.expect(extra > 0);
+    try testing.expectApproxEqAbs(height(0) + extra, height(1), 1e-5);
+    try testing.expectApproxEqAbs(height(0) + extra / 2, height(0.5), 1e-5);
 }
 
 test "the bunnyhop cap cuts horizontal speed and is off by default" {
     var capped_params = default_params;
     capped_params.bunnyhop_cap_multiplier = 1.2;
     const cap = capped_params.bunnyhop_cap_multiplier * capped_params.ground_speed;
-    const capped = takeOff(v(0, 0, 10), &capped_params);
+    const capped = takeOff(v(0, 0, 10), 0, &capped_params);
     try testing.expectApproxEqAbs(cap * capped_params.bunnyhop_cap_kept_multiplier, capped.z, 1e-5);
     try testing.expectEqual(0, capped.x);
 
-    const at_cap = takeOff(v(cap, 0, 0), &capped_params);
+    const at_cap = takeOff(v(cap, 0, 0), 0, &capped_params);
     try testing.expectEqual(cap, at_cap.x);
 
-    try testing.expectEqual(10, takeOff(v(0, 0, 10), &default_params).z);
+    try testing.expectEqual(10, takeOff(v(0, 0, 10), 0, &default_params).z);
 }
 
 test "the landing slowdown is free below the min speed, then grows from its min to its max share" {

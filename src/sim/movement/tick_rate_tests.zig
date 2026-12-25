@@ -95,13 +95,15 @@ fn bigFloor() !CollisionWorld {
     return world;
 }
 
-/// A jump from flat ground: its highest point, and the time until it lands.
-fn jump(world: *const CollisionWorld, rate: f32) TickLimit.Error!struct { peak: f32, airtime: f32 } {
-    var run: Run = .init(&default_params, world, rate, .{ .on_ground = true });
-    try run.tick(jump_press);
+/// A jump from flat ground, crouched all along or not: its highest point, and the time until it lands.
+fn jump(world: *const CollisionWorld, rate: f32, crouched: bool) TickLimit.Error!struct { peak: f32, airtime: f32 } {
+    var run: Run = .init(&default_params, world, rate, .{ .on_ground = true, .crouch_amount = if (crouched) 1 else 0, .crouch_held = crouched });
+    var press = jump_press;
+    press.buttons.crouch = crouched;
+    try run.tick(press);
     var peak: f32 = 0;
     while (!run.state.on_ground) {
-        try run.tick(.{});
+        try run.tick(.{ .buttons = .{ .crouch = crouched } });
         peak = @max(peak, run.state.position.y);
     }
     return .{ .peak = peak, .airtime = run.seconds };
@@ -110,13 +112,16 @@ fn jump(world: *const CollisionWorld, rate: f32) TickLimit.Error!struct { peak: 
 test "a jump reaches the same height and lands at the same time at every tick rate" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
-    const height = default_params.jump_speed * default_params.jump_speed / (2 * default_params.gravity);
-    const reference = try jump(&world, reference_rate);
-    for (rates) |rate| {
-        const result = try jump(&world, rate);
-        try testing.expectApproxEqAbs(height, result.peak, 0.01);
-        // The ground probe lands the player once the floor is a few centimetres below, so allow a millisecond more.
-        try testing.expectApproxEqAbs(reference.airtime, result.airtime, 1 / rate + 0.001);
+    for ([_]bool{ false, true }) |crouched| {
+        const extra: f32 = if (crouched) default_params.jump_crouched_extra_height else 0;
+        const height = default_params.jump_speed * default_params.jump_speed / (2 * default_params.gravity) + extra;
+        const reference = try jump(&world, reference_rate, crouched);
+        for (rates) |rate| {
+            const result = try jump(&world, rate, crouched);
+            try testing.expectApproxEqAbs(height, result.peak, 0.01);
+            // The ground probe lands the player once the floor is a few centimetres below, so allow a millisecond more.
+            try testing.expectApproxEqAbs(reference.airtime, result.airtime, 1 / rate + 0.001);
+        }
     }
 }
 

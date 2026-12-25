@@ -54,6 +54,10 @@ edge_friction_drop_min: f32 = 0.85,
 /// `jump_speed^2 / (2 * gravity)`: 1.12 m with the defaults, and 1.57 m with the
 /// legs pulled up, which as in CS stops just short of a 1.6 m (64 unit) wall.
 jump_speed: f32 = 6.7,
+/// How much higher a jump begun fully crouched goes, m, and less the less
+/// crouched it begins. Source has it (CS 1.6 does not): 0.06 is what it gives at 64 ticks a second.
+/// The legs have as much less to pull up, so no jump gets onto higher walls for it.
+jump_crouched_extra_height: f32 = 0.06,
 /// Jumping with horizontal speed above this many ground speeds triggers the
 /// bunnyhop cap; 0 disables it. Off by default, as in CS:S; CS 1.6 uses 1.2.
 bunnyhop_cap_multiplier: f32 = 0,
@@ -193,6 +197,7 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .edge_friction_multiplier = .{ .description = "Friction multiplier at a ledge with a drop", .max = 10, .step = 0.1 },
     .edge_friction_drop_min = .{ .description = "Drop beyond a ledge deeper than which edge friction applies (m)", .max = 10, .step = 0.05 },
     .jump_speed = .{ .description = "Upward take-off speed of a jump (m/s)", .max = 50, .step = 0.1 },
+    .jump_crouched_extra_height = .{ .description = "How much higher a jump begun crouched goes (m); 0 = none, as in CS 1.6", .max = 2, .step = 0.01 },
     .bunnyhop_cap_multiplier = .{ .description = "Bunnyhop cap in ground speeds; 0 disables it", .max = 10, .step = 0.05 },
     .bunnyhop_cap_kept_multiplier = .{ .description = "Multiplies the bunnyhop cap to give the speed kept when it triggers", .max = 1, .step = 0.01 },
     .landing_slowdown_min = .{ .description = "Share of speed lost landing at the min falling speed (0.25 = 25%)", .max = 1, .step = 0.01 },

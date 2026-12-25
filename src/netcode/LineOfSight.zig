@@ -177,7 +177,7 @@ fn reachOf(line_of_sight: *const LineOfSight, movement: *const sim.MovementParam
     const acceleration = movement.ground_acceleration * movement.ground_speed;
     const side_reach = margin + horizontal_speed * seconds + startDistance(acceleration, movement.ground_speed, seconds);
 
-    const rise_speed = if (viewer.on_ground) movement.jump_speed else @max(velocity.y, 0);
+    const rise_speed = if (viewer.on_ground) sim.jump.takeOffSpeed(movement, 1) else @max(velocity.y, 0);
     const rise_max = if (movement.gravity > 0) rise_speed * rise_speed / (2 * movement.gravity) else std.math.inf(f32);
     const stand_up = @max(movement.eye_height_standing - eye_height, 0);
     const up_reach = margin + stand_up + @min(rise_speed * seconds, rise_max);
@@ -195,7 +195,7 @@ fn reachOf(line_of_sight: *const LineOfSight, movement: *const sim.MovementParam
 fn travelMax(movement: *const sim.MovementParams, player: sim.PlayerState, seconds: f32) f32 {
     if (seconds == 0) return 0;
     const acceleration = movement.ground_acceleration * movement.ground_speed;
-    const rise = @max(movement.jump_speed, player.velocity.y) * seconds;
+    const rise = @max(sim.jump.takeOffSpeed(movement, 1), player.velocity.y) * seconds;
     return player.velocity.length() * seconds + startDistance(acceleration, movement.ground_speed, seconds) + rise;
 }
 

@@ -33,6 +33,8 @@ pub const Technique = @import("movement/Technique.zig");
 
 /// Crouching: the crouch state machine and the collision box and eye height it sets.
 pub const crouch = @import("movement/crouch.zig");
+/// Jumping: when a jump fires and how fast it takes off.
+pub const jump = @import("movement/jump.zig");
 
 /// The map's moving geometry: where each mover is at any tick.
 pub const Movers = @import("Movers.zig");
