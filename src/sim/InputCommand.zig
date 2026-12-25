@@ -63,8 +63,9 @@ pub const InputCommand = extern struct {
         weapon_2: bool = false,
         weapon_3: bool = false,
         weapon_4: bool = false,
+        weapon_5: bool = false,
         /// Must be zero; `read` rejects commands that set them.
-        reserved: u5 = 0,
+        reserved: u4 = 0,
     };
 
     /// Press counts, saturating at 15.
@@ -299,7 +300,7 @@ pub const InputCommand = extern struct {
 
 comptime {
     std.debug.assert(InputCommand.wire_bits == 20 * 8);
-    std.debug.assert(InputCommand.delta_bits_max == 140);
+    std.debug.assert(InputCommand.delta_bits_max == 141);
 }
 
 fn roundTrip(cmd: InputCommand) !InputCommand {

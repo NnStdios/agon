@@ -61,6 +61,7 @@ fn selectedSlot(cmd: InputCommand) ?u8 {
     if (cmd.buttons.weapon_2) return 1;
     if (cmd.buttons.weapon_3) return 2;
     if (cmd.buttons.weapon_4) return 3;
+    if (cmd.buttons.weapon_5) return 4;
     return null;
 }
 

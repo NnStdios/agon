@@ -40,6 +40,7 @@ const encodings: Encodings = .{
             .second = carried,
             .third = carried,
             .fourth = carried,
+            .fifth = carried,
             .held = .exact,
             .cooldown_ticks_left = .exact,
             .action_ticks_left = .exact,
@@ -482,7 +483,7 @@ test "a delta sends only the fields that changed and rebuilds the rest from the 
     moved.player_state.?.position.y = 2.5;
     const back, const moved_bits = try deltaRoundTrip(moved, base);
     try testing.expectEqual(moved, back);
-    const leaf_count = 39;
+    const leaf_count = 42;
     try testing.expectEqual(presence_bits + 1 + leaf_count + 23, moved_bits);
 }
 

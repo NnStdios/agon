@@ -13,7 +13,7 @@ const InputCommand = sim.InputCommand;
 pub const PlayerInput = @This();
 
 /// A button a `+name`/`-name` command pair holds; the tag is the name.
-pub const Action = enum { move_forward, move_back, move_left, move_right, jump, crouch, walk, use, attack, reload, weapon_1, weapon_2, weapon_3, weapon_4 };
+pub const Action = enum { move_forward, move_back, move_left, move_right, jump, crouch, walk, use, attack, reload, weapon_1, weapon_2, weapon_3, weapon_4, weapon_5 };
 
 /// What each action does, in lower case, for help text and menus.
 pub const descriptions: std.enums.EnumFieldStruct(Action, []const u8, null) = .{
@@ -31,6 +31,7 @@ pub const descriptions: std.enums.EnumFieldStruct(Action, []const u8, null) = .{
     .weapon_2 = "draw the second weapon",
     .weapon_3 = "draw the third weapon",
     .weapon_4 = "draw the fourth weapon",
+    .weapon_5 = "draw the fifth weapon",
 };
 
 const Button = struct {
@@ -81,7 +82,7 @@ pub fn takeCommand(input: *PlayerInput, yaw: f32, pitch: f32) InputCommand {
         .side = InputCommand.axisFromFloat(input.axis(.move_right, .move_left)),
         .yaw = InputCommand.yawFromRadians(yaw),
         .pitch = InputCommand.pitchFromRadians(pitch),
-        .buttons = .{ .jump = input.isHeld(.jump), .crouch = input.isHeld(.crouch), .walk = input.isHeld(.walk), .use = input.isHeld(.use), .attack = input.isHeld(.attack), .reload = input.isHeld(.reload), .weapon_1 = input.isHeld(.weapon_1), .weapon_2 = input.isHeld(.weapon_2), .weapon_3 = input.isHeld(.weapon_3), .weapon_4 = input.isHeld(.weapon_4) },
+        .buttons = .{ .jump = input.isHeld(.jump), .crouch = input.isHeld(.crouch), .walk = input.isHeld(.walk), .use = input.isHeld(.use), .attack = input.isHeld(.attack), .reload = input.isHeld(.reload), .weapon_1 = input.isHeld(.weapon_1), .weapon_2 = input.isHeld(.weapon_2), .weapon_3 = input.isHeld(.weapon_3), .weapon_4 = input.isHeld(.weapon_4), .weapon_5 = input.isHeld(.weapon_5) },
         .presses = .{ .jump = input.buttons.get(.jump).presses, .crouch = input.buttons.get(.crouch).presses },
     };
 }
@@ -154,6 +155,7 @@ test "the keys default.cfg binds reach the command, for attack and every weapon"
         .{ .key = .@"2", .buttons = .{ .weapon_2 = true } },
         .{ .key = .@"3", .buttons = .{ .weapon_3 = true } },
         .{ .key = .@"4", .buttons = .{ .weapon_4 = true } },
+        .{ .key = .@"5", .buttons = .{ .weapon_5 = true } },
     };
     for (pressed) |entry| {
         var event: platform.InputEvent = .{ .time_ns = 0, .kind = .{ .key = .{ .key = entry.key, .down = true, .repeat = false } } };

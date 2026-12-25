@@ -22,7 +22,7 @@ pub const WeaponDefinition = extern struct {
     /// The numbers a weapon file sets. Every field is 32 bits, so the type
     /// has no padding and travels as its bytes.
     pub const Stats = extern struct {
-        /// Which of the four carried weapons this is: 0 to 3.
+        /// Which of the five carried weapons this is: 0 to 4.
         slot: u32 = 0,
         trigger: Trigger = .single,
         /// Health taken by a body shot; 0 for a weapon whose shots hit nothing
@@ -103,7 +103,7 @@ pub const WeaponDefinition = extern struct {
 };
 
 /// Weapons one player carries at once.
-pub const slots_carried = 4;
+pub const slots_carried = 5;
 /// Most health one shot takes before multipliers.
 pub const damage_max = 10_000;
 /// Most rounds in a magazine or reserve; `WeaponState` holds them in 16 bits.
