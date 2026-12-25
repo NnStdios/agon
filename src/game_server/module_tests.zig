@@ -453,6 +453,29 @@ test "a blocked mover hurts by its blocked_damage, rounded down, once a second h
     try testing.expectEqual(96, world.playerState(player).?.health);
 }
 
+test "shots break a breakable, and no other mover, however much they do" {
+    for ([_]bool{ true, false }) |breakable| {
+        var health: HealthGame = undefined;
+        try health.init(armoury_script, 1, true, null);
+        defer health.deinit();
+        const game = &health.game;
+        const world = &game.server.world;
+        const movers = &world.movers.?;
+        if (breakable) {
+            const properties = "{\"class\":\"breakable\"}";
+            movers.strings = properties;
+            game.lift[0].name = .empty;
+            game.lift[0].properties = .{ .offset = 0, .len = properties.len };
+        }
+        for ([_]i32{ 60, 60 }) |damage| {
+            try testing.expect(!movers.states[0].broken);
+            world.recordExtra(.{ .mover_shot = .{ .mover = 0, .player = 0, .damage = damage } });
+            try game.runTicks(1);
+        }
+        try testing.expectEqual(breakable, movers.states[0].broken);
+    }
+}
+
 test "a grenade thrown with the real modules flies, bounces on the map, reaches another client, and is gone after its fuse" {
     var cvars = core.CvarRegistry.init(testing.allocator);
     defer cvars.deinit();
