@@ -43,3 +43,11 @@ end
 
 agon.timer_start(1, rollThroughFog)
 agon.timer_start(1, dropOnSteps)
+
+-- Nothing in the hand, to look at things: the fifth slot.
+local function emptyHand(player)
+    agon.player_give_weapon(player, "empty hand")
+end
+
+agon.event_subscribe("player_joined", emptyHand)
+agon.event_subscribe("player_spawned", emptyHand)

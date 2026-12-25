@@ -355,6 +355,8 @@ class Place:
         probe = self.entity("Probe", "reflection_probe", (low + high) / 2)
         probe.empty_display_type = "CUBE"
         probe.empty_display_size = 1
+        # The booth's walls are the box's, so only its open side needs to blend.
+        probe["blend_distance"] = 0.2
         probe.matrix_world = probe.matrix_world @ Matrix.Diagonal((*((high - low) / 2), 1))
 
     def panel(self, title, text, location, turn=0, cvars=(), presets=()):
@@ -491,7 +493,7 @@ def materials(booth):
     booth.ceiling_lamp("Lamp2", 3.4, 6, 3.4, 60)
     # Highlights come from live lights alone.
     booth.lamp("Shine", (-1.5, 1.4, 2.9), 90, dynamic=True, reach=9)
-    booth.reflected_room((-4.8, -0.4, 0), (4.8, 8, 3.4))
+    booth.reflected_room((-booth.half, -0.4, 0), (booth.half, 8, 3.4))
     booth.controls(
         "Materials",
         "Every ball in a row differs in one thing, named under it.\nCarry a light, and the shine moves as you do.",
@@ -517,7 +519,7 @@ def reflections(booth):
     booth.model("Runner", "test_character", (-2.6, 3.3, 0.02), clips="idle run")
     booth.ceiling_lamp("Lamp0", -2.5, 3, 3.4, 130)
     booth.ceiling_lamp("Lamp1", 1.5, 5, 3.4, 110)
-    booth.reflected_room((-4.8, 0.4, 0), (4.8, 8, 3.4))
+    booth.reflected_room((-booth.half, 0.4, 0), (booth.half, 8, 3.4))
     booth.controls(
         "Reflections",
         "Shiny things mirror a picture of the room, taken as the map loads. The runner and the orange box move, so they are missing from it until rays are traced.\nTracing takes some seconds to start the first time.",
@@ -561,7 +563,7 @@ def glass(booth):
     booth.ceiling_lamp("Lamp1", 0.5, 2.4, 3.4, 90)
     booth.ceiling_lamp("Lamp2", -1.3, 6.4, 3.4, 130)
     booth.lamp("Shine", (-1.5, 1.2, 2.8), 60, dynamic=True, reach=8)
-    booth.reflected_room((-4.8, -0.4, 0), (4.8, 8, 3.4))
+    booth.reflected_room((-booth.half, -0.4, 0), (booth.half, 8, 3.4))
     booth.controls(
         "Glass",
         "Walk round it: glass bends, tints, and blurs what is behind it, other glass too.\nThe prism splits light into colours.\nGlass detail saves time on glass too far off to tell. Lower its distance multiplier to see what goes.",
@@ -590,7 +592,7 @@ def skin(booth):
     # From the side, for shade across the faces.
     booth.lamp("Side", (-2.6, 0.7, 2.6), 60, dynamic=True, reach=8)
     booth.ceiling_lamp("Lamp", -1, 1.6, 3.4, 40)
-    booth.reflected_room((-4.8, -0.4, 0), (4.8, 8, 3.4))
+    booth.reflected_room((-booth.half, -0.4, 0), (booth.half, 8, 3.4))
     booth.controls(
         "Skin, wax and jade",
         "Light goes into these and comes out beside where it went in. Each has a plain twin on its right.\nLook at the ears: the lamps behind shine through them.",
@@ -1003,6 +1005,17 @@ def build_yard(yard):
             "sv_gravity",
             "sv_slope_degrees_max",
             "sv_crouch_tap_height",
+        ),
+    )
+    yard.panel(
+        "Crouching",
+        "CS 1.6 takes 0.4 seconds to crouch, and so does Agon. Try a quicker one, here and through the tunnel.",
+        (-11, 21, 0),
+        cvars=("sv_crouch_down_seconds", "sv_crouch_up_seconds", "sv_crouch_speed_multiplier", "sv_crouch_speed_blend"),
+        presets=(
+            ("As CS 1.6", "sv_crouch_down_seconds 0.4"),
+            ("Quicker", "sv_crouch_down_seconds 0.25"),
+            ("Quickest", "sv_crouch_down_seconds 0.12"),
         ),
     )
 

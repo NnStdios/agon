@@ -1,0 +1,20 @@
+// An empty hand in the fifth slot, to look at things with nothing in the way.
+.{
+    .version = 1,
+    .weapons = .{
+        .{
+            .name = "empty hand",
+            .stats = .{
+                .slot = 4,
+                .damage = 0,
+                .deploy_seconds = 0,
+                .magazine = 0,
+                .reserve = 0,
+                .spread_degrees = 0,
+                .spread_moving_degrees = 0,
+                .spread_airborne_degrees = 0,
+                .recoil_per_shot_degrees = 0,
+            },
+        },
+    },
+}
