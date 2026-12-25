@@ -798,6 +798,12 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Done when: the human can chain them on the playground and says they feel right; `tick_rate_tests` still pass.
   - Built: crouch in the air takes 0.05 s (`sv_crouch_air_down_seconds`), so crouch held into a landing adds about 90 ms in the air a tap, as in CS 1.6; a crouch tap is as high however long it was held. Checked against a frame by frame model of CS's `PM_Duck` and `PM_UnDuck`. Waiting: the human tries it.
 
+- [ ] **10.2B Import Counter-Strike maps** `PLAN FIRST`
+  - Files (Ousia): `tools/assetc/`, `doc/MAPS.md`.
+  - Do: read a CS 1.6 map (`.bsp` version 30, and the `.wad` files its textures are in) straight into a packed map, in Agon's units: geometry, textures, player spawns, ladders, doors, and lights. Its glass (brush entities drawn see-through) becomes our glass on its own. Then Source's maps (CS:S, CS:GO), then CS2's, each a step of its own. A map is converted from the human's own copy of the game: never commit Valve's maps, textures, or sounds.
+  - Do: movement is checked on one: the same jumps and gaps are possible as in CS 1.6.
+  - Done when: `de_dust2` from CS 1.6 loads and plays with one command and no Blender; its frame cost is reported.
+
 - [ ] **10.3 Main menu**
   - Files: `src/client/menu/MainMenu.zig`.
   - Do: connect by address (using `connect` from 9.4A), start singleplayer, settings (4B.4), quit, built from the 4B.2 widgets.
@@ -1075,7 +1081,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
   - Do: volumetric fog that players and bodies push aside (https://www.youtube.com/watch?v=Sm8x4lOGOYE), placed per map. Client only, so it never affects the simulation. Server operators can turn it off.
   - Done when: walking and throwing through fog stirs it; frame cost reported.
   - Built and measured (`doc/research/12.10-ground-fog.md`, section 10), off by default; the playground has a booth of it. Waiting: the human looks at it and answers section 8 of that file; the Ousia pin.
-  - More work on the fog is step 12.30.
+  - More work on the fog is step 12.30. The human likes how the sequel to that video looks (https://www.youtube.com/watch?v=iYIrg6ML2a8): compare ours with it, above all its layers, its fix for murkiness, and its trail through snow.
 
 - [x] **12.11 Reflection bounces and flash lights**
   - Files: `src/renderer/`, `src/client/`, `doc/CVARS.md`.
@@ -1254,6 +1260,16 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Do: find why 100000 particles in the middle of the map triple what transparent things cost, and why simulating a million takes 0.6 to 1.9 ms.
   - Done when: the same views are measured again and reported beside the old numbers, and look the same.
 
+- [ ] **12.35 Reflex** `PLAN FIRST`
+  - Files (Ousia): `src/renderer/vulkan/`, `src/app/`.
+  - Do: NVIDIA Reflex through `VK_NV_low_latency2`, which needs no library: the driver says when to start a frame, so input is read as late as possible, and reports the latency. The human's driver has it on Linux (620.85). Elsewhere, pace frames with `VK_KHR_present_wait2`. Off, on, and on with boost, as a cvar. Show the latency beside the frame profile.
+  - Done when: latency with it off and on is measured and reported, with the GPU as the limit and with a frame cap.
+
+- [ ] **12.36 DLSS** `PLAN FIRST`
+  - Files (Ousia): `src/renderer/`, `shaders/`.
+  - Do: first motion vectors for everything that moves, a jittered camera, and drawing the scene at another size than the screen, which any upscaler or temporal antialiasing needs. Then upscalers behind one interface: DLSS, and one for other GPUs. DLSS is a closed library of NVIDIA's: ask the human before adding it, with its licence read. Never on by default: it blurs motion and adds to frames that take 2 to 6 ms.
+  - Done when: quality and frame cost are compared at 1440p and 4K.
+
 ---
 
 ## Phase 13: Particles and snow
@@ -1283,6 +1299,11 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - Files: `src/client/ParticleEffects.zig`, `doc/HOST_API.md`, the grenades' effect files.
   - Do: fields for `ParticleEmitter.collision`, which the engine already does; agree the names with the human first (suggested: `collide`, `bounce`, `friction`), as mods will write them. Turn it on for the explosion's sparks, not for smoke or flashes.
   - Done when: an explosion's sparks bounce off the floor and walls.
+
+- [ ] **13.3b Particles that fit their picture**
+  - Files (Ousia): `shaders/particle_sprite.slang`, `src/renderer/vulkan/`.
+  - Do: sprites are squares, so the empty corners of round smoke are drawn too. Draw an octagon (17% less area), or a shape cut to each texture when it is packed, and measure both on smoke that fills the view. Compare with drawing big soft particles at half resolution.
+  - Done when: the cost before and after is reported, and effects look the same.
 
 - [ ] **13.4 Effect graphs** `PLAN FIRST`
   - Files: `src/client/ParticleEffects.zig`, `tools/`.

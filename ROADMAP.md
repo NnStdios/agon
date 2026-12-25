@@ -132,6 +132,8 @@ Sections:
 - Maps that define their own sky stack (layers, images, suns) in Blender, beside the map's one sun and atmosphere today.
 - Sky images sent smaller: JPEG XL (section 11) or a packed format for `.hdr` skies, so modules and servers can ship 4k skies cheaply; clients download a sky they lack with the module.
 - Haze over distance (aerial perspective, Hillaire 2020's 3D table) with TODO 12.10's fog.
+- Reflections that know an object's states (the human's idea): a probe is baked once with a window whole and once with it broken, and the game switches when it breaks. As cheap as a baked probe. Only the probes that see the object need a second bake, but several breakable things in one probe's view multiply the bakes, so store each object as its own patch over the probe, or recapture the probe when something breaks.
+- Reflex 2's Frame Warp (the finished frame shifted to the newest mouse position), once NVIDIA gives out the SDK: in December 2026 only The Finals has it.
 - Planar reflections for flat mirrors and calm water, on GPUs without ray tracing: the camera mirrored in the plane draws only the moving things, laid over the probe where they are nearer than its static wall (the probe stores its distance). Exact and cheap for flat surfaces; waves and curved surfaces still need TODO 12.12's rays.
 - Screen-space reflections as a fallback for GPUs without ray tracing, never the main layer: they cannot show what is off screen.
 - Glass layers caught in one pass instead of peeled one at a time: a k-buffer (Salvi and Vaidyanathan, "Multi-Layer Alpha Blending", I3D 2014, with fragment shader interlock) or per-pixel lists (Yang et al., EGSR 2010) store each pixel's nearest few glass surfaces in one draw, and one pass bends light through them all. Removes the per-layer render pass breaks and copies TODO 12.6c measured at about 0.1 ms a layer, but glass behind glass then sees the copy of the scene, not the glass already drawn, so it needs its own way to show glass through glass.
@@ -231,6 +233,7 @@ How far each system is from that (2026-12-01): `ecs` needs nothing. `physics` ne
 ## 15. Physics extras
 
 - **Good ragdolls,** with ideas from the human's "Ragdoll Physics" notes.
+- **Physics on the GPU** (the human's idea): thousands of detailed objects thrown about, and sand of real grains, for looks only on each client. What players collide with stays on the CPU, where the server and prediction need it to come out the same.
 
 ---
 
