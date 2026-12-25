@@ -147,14 +147,10 @@ fn edgebugs(rate: f32, height: f32) !bool {
     return slowdown == 0 and run.state.on_ground and run.state.position.y < 0.01;
 }
 
-test "some heights let a player clip a ledge's edge and drop on without a hard landing" {
-    // Not at 1000 Hz: the fall must pass `ground.probe_distance` in one tick.
-    for ([_]f32{ 64, 128 }) |rate| {
-        const found = for (0..12) |i| {
-            if (try edgebugs(rate, 3.5 + 0.05 * @as(f32, @floatFromInt(i)))) break true;
-        } else false;
-        try testing.expect(found);
-    }
+test "a player who brakes to the right spot clips a ledge's edge from any height" {
+    for ([_]f32{ 64, 128 }) |rate| for (0..12) |i| {
+        try testing.expect(try edgebugs(rate, 3.5 + 0.1 * @as(f32, @floatFromInt(i))));
+    };
 }
 
 test "surfing holds height and speed on a steep slope, and gains speed looking a little down it" {

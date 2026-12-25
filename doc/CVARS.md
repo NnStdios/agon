@@ -71,6 +71,7 @@ with them, never its own.
 | `sv_landing_slowdown_fall_speed_max` | 15 | Falling speed that gives the max slowdown, m/s (a 5.6 m drop) |
 | `sv_landing_slowdown_recovery_seconds` | 1.3 | Time for the max landing slowdown to fade; smaller ones fade sooner |
 | `sv_landing_grace_seconds` | 0.024 | Time after landing a jump or crouch tap keeps full speed, before friction and the landing slowdown start, s (3 ticks at 128 Hz) |
+| `sv_edge_soft_landing_window_seconds` | 0.016 | Touching a ledge this long before running off its edge costs no landing, s (CS's edgebug); at 6.4 m/s that is the last 10 cm; 0 turns it off |
 | `sv_crouch_down_seconds` | 0.2 | Time from standing to fully crouched; 0 is instant |
 | `sv_crouch_air_down_seconds` | 0.05 | The same in the air, where crouching pulls the feet up; short enough that crouch held into a landing adds to the fall (standup ground strafing); 0 is CS 1.6's |
 | `sv_crouch_up_seconds` | 0.1 | Time from fully crouched to standing; 0 is instant |

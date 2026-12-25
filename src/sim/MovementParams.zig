@@ -79,6 +79,10 @@ landing_slowdown_recovery_seconds: f32 = 1.3,
 /// friction and the landing slowdown wait until then. The landing tick
 /// always counts: 3 ticks at 128 Hz.
 landing_grace_seconds: f32 = 0.024,
+/// A fast fall onto a ledge whose edge the player is past this soon after touching
+/// it stops without a landing (CS's edgebug), s: no landing slowdown and no fall
+/// damage. At 6.4 m/s the default is the last 10 cm. 0 turns it off.
+edge_soft_landing_window_seconds: f32 = 0.016,
 /// Holding jump jumps again on the landing tick.
 auto_bunnyhop: bool = false,
 /// How long before landing a jump press still fires on landing, s; 0 fires
@@ -191,6 +195,7 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .landing_slowdown_fall_speed_max = .{ .description = "Falling speed that gives the max landing slowdown (m/s)", .max = 100, .step = 0.5 },
     .landing_slowdown_recovery_seconds = .{ .description = "Time for the max landing slowdown to fade (s)", .max = 10, .step = 0.05 },
     .landing_grace_seconds = .{ .description = "Time after landing a jump or crouch tap keeps full speed, before friction and the landing slowdown start (s)", .max = window_seconds_max, .step = window_seconds_step },
+    .edge_soft_landing_window_seconds = .{ .description = "Touching a ledge this long before running off its edge costs no landing (s), as CS's edgebug; 0 = off", .max = window_seconds_max, .step = window_seconds_step },
     .auto_bunnyhop = .{ .description = "Holding jump jumps again on landing" },
     .jump_early_window_seconds = .{ .description = "Time before landing a jump press still fires on landing (s)", .max = window_seconds_max, .step = window_seconds_step },
     .jump_off_edge_window_seconds = .{ .description = "Time after walking off an edge a jump still fires (s)", .max = window_seconds_max, .step = window_seconds_step },

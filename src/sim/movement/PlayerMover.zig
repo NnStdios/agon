@@ -14,6 +14,7 @@ const geometry = @import("test_geometry.zig");
 const v = geometry.v;
 const ground = @import("ground.zig");
 const jump = @import("jump.zig");
+const landing = @import("landing.zig");
 const PlayerState = @import("PlayerState.zig").PlayerState;
 const Movers = @import("../Movers.zig");
 const riding = @import("riding.zig");
@@ -42,7 +43,7 @@ weapons: ?*const WeaponSet = null,
 /// and the landing slowdown; so does a crouch tap. A jump also fires within
 /// `jump_off_edge_window_seconds` of walking off an edge. A landing within
 /// `crouch_soft_landing_window_seconds` of standing up in the air counts as landing at zero
-/// falling speed. On the ground the player accelerates toward the wished velocity after friction;
+/// falling speed, and so does clipping the edge of a ledge (`landing.isPastEdgeSoon`). On the ground the player accelerates toward the wished velocity after friction;
 /// in the air under gravity with air acceleration. Ground moves step up
 /// and down ledges up to `step_height_max` and treat too-steep slopes as walls.
 /// Before all that, movers carry and push the player over `cmd.tick`.
@@ -102,10 +103,11 @@ fn advance(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerStat
     velocity = clampComponents(velocity, params.velocity_max);
 
     const box = crouch.box(params, next.crouch_amount);
+    const start = next.position;
     const move = if (next.on_ground)
-        step_up.move(mover.collision, box, next.position, velocity, seconds, params)
+        step_up.move(mover.collision, box, start, velocity, seconds, params)
     else
-        slide.move(mover.collision, box, next.position, velocity, seconds, false, params);
+        slide.move(mover.collision, box, start, velocity, seconds, false, params);
     next.position = move.position;
     next.velocity = move.velocity;
     next.landing_slowdown = jump.recoverLanding(params, next.landing_slowdown, seconds);
@@ -113,18 +115,42 @@ fn advance(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerStat
     const airborne = !next.on_ground;
     next.on_ground = false;
     next.ground_mover = 0;
+    // The rest of a tick in which the feet reach the ground is a run on it, as if the tick had ended there.
+    const touched = airborne and velocity.y < 0 and touchesGround(move, params);
+    var touch = if (touched) landing.findTouch(mover.collision, box, start, velocity, seconds, params) else null;
+    if (touch) |at| {
+        const onward = step_up.move(mover.collision, box, at.position, at.velocity, @max(seconds - at.seconds, 0), params);
+        next.position = onward.position;
+        next.velocity = onward.velocity;
+    }
     if (airborne) next.velocity.y -= half_gravity;
     if (!airborne or next.velocity.y <= 0) {
         // Walking off a step lowers the player onto the one below, as CS:GO and CS2 do, instead of falling.
-        const reach = if (airborne) ground.probe_distance else ground.probe_distance + params.step_height_max;
-        if (ground.findWithin(mover.collision, box, next.position, reach, params)) |found| {
-            next.position = found.position;
-            next.velocity.y = 0;
-            next.on_ground = true;
-            next.ground_mover = riding.moverSlot(found.body);
+        const steps_down = !airborne or touched;
+        const reach = if (steps_down) ground.probe_distance + params.step_height_max else ground.probe_distance;
+        var found = ground.findWithin(mover.collision, box, next.position, reach, params);
+        if (airborne and (found != null or steps_down)) {
             // The move clips velocity against the floor it lands on, so the unclipped velocity is the impact speed.
             const falling_speed = if (next.crouch_soft_landing_ticks_left > 0) 0 else half_gravity - velocity.y;
-            if (airborne) land(&next, params, falling_speed, seconds);
+            land(&next, params, falling_speed, seconds);
+            if (next.landing_slowdown_pending > 0) {
+                if (!touched) touch = landing.findTouch(mover.collision, box, start, velocity, seconds, params);
+                if (touch) |at| {
+                    if (landing.isPastEdgeSoon(mover.collision, box, at, params)) landSoftly(&next, params, falling_speed, seconds);
+                } else {
+                    skipLanding(&next);
+                    found = null;
+                }
+            }
+        }
+        if (found) |floor| {
+            next.position = floor.position;
+            next.velocity.y = 0;
+            next.on_ground = true;
+            next.ground_mover = riding.moverSlot(floor.body);
+        } else if (steps_down) {
+            // Off an edge later than a soft landing allows: the player still pays for the landing.
+            next.velocity = applyPendingLanding(&next, next.velocity);
         }
     }
     if (!airborne and !next.on_ground) next.jump_off_edge_ticks_left = MovementParams.ticks(params.jump_off_edge_window_seconds, seconds);
@@ -160,6 +186,13 @@ fn signedAngle(radians: f32) f32 {
     return if (radians >= std.math.pi) radians - std.math.tau else radians;
 }
 
+/// Whether `move` ran into ground a player can stand on.
+fn touchesGround(move: CollisionWorld.Move, params: *const MovementParams) bool {
+    return for (move.touching()) |normal| {
+        if (normal.y >= ground.walkableNormalY(params)) break true;
+    } else false;
+}
+
 /// Holds back the slowdown of a landing at `falling_speed` (m/s, down)
 /// for `landing_grace_seconds`, counting the first ground tick, which comes next.
 fn land(state: *PlayerState, params: *const MovementParams, falling_speed: f32, tick_seconds: f32) void {
@@ -167,6 +200,14 @@ fn land(state: *PlayerState, params: *const MovementParams, falling_speed: f32, 
     state.crouch_soft_landing_ticks_left = 0;
     state.landing_slowdown_pending = jump.landingSlowdown(params, falling_speed);
     state.landing_grace_ticks_left = MovementParams.windowTicks(params.landing_grace_seconds, tick_seconds) - 1;
+}
+
+/// Drops the slowdown of the landing that just began at `falling_speed`, m/s, and
+/// holds friction back until the player is off the edge they clipped.
+fn landSoftly(state: *PlayerState, params: *const MovementParams, falling_speed: f32, tick_seconds: f32) void {
+    state.landing_slowdown_pending = 0;
+    const until_off = params.edge_soft_landing_window_seconds + ground.probe_distance / falling_speed;
+    state.landing_grace_ticks_left = @max(state.landing_grace_ticks_left, MovementParams.ticks(until_off, tick_seconds) + 1);
 }
 
 /// Leaving the ground in time drops the last landing's slowdown.
@@ -693,11 +734,11 @@ test "standing up within the soft landing window lands with no slowdown, and ear
         var params = instant_up_params;
         params.crouch_soft_landing_window_seconds = @as(f32, @floatFromInt(window + 1)) * seconds_per_tick;
         const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
-        const landing = try standingLandingTick(mover);
-        try testing.expectEqual(0, try slowdownReleasingCrouchAt(mover, landing));
-        try testing.expectEqual(0, try slowdownReleasingCrouchAt(mover, landing - window));
-        try testing.expect(try slowdownReleasingCrouchAt(mover, landing - window - 1) > 0);
-        try testing.expect(try slowdownReleasingCrouchAt(mover, landing + 4) > 0);
+        const landing_tick = try standingLandingTick(mover);
+        try testing.expectEqual(0, try slowdownReleasingCrouchAt(mover, landing_tick));
+        try testing.expectEqual(0, try slowdownReleasingCrouchAt(mover, landing_tick - window));
+        try testing.expect(try slowdownReleasingCrouchAt(mover, landing_tick - window - 1) > 0);
+        try testing.expect(try slowdownReleasingCrouchAt(mover, landing_tick + 4) > 0);
     }
     var disabled = instant_up_params;
     disabled.crouch_soft_landing = false;
@@ -710,16 +751,16 @@ test "standing up slowly just before landing lands softly too" {
     defer world.deinit();
     const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
     try testing.expect(default_params.crouch_up_seconds > 0);
-    var landing: usize = 0;
+    var landing_tick: usize = 0;
     var state: PlayerState = .{ .position = v(0, soft_landing_drop_height, 0), .crouch_amount = 1, .crouch_held = true };
     var wait = waitLimit(mover);
-    while (!state.on_ground) : (landing += 1) {
+    while (!state.on_ground) : (landing_tick += 1) {
         try wait.spend();
         state = mover.step(state, crouch_held);
     }
-    try testing.expectEqual(0, try slowdownReleasingCrouchAt(mover, landing - 2));
-    try testing.expect(try slowdownReleasingCrouchAt(mover, landing + 4) > 0);
-    try testing.expect(try slowdownReleasingCrouchAt(mover, landing - 20) > 0);
+    try testing.expectEqual(0, try slowdownReleasingCrouchAt(mover, landing_tick - 2));
+    try testing.expect(try slowdownReleasingCrouchAt(mover, landing_tick + 4) > 0);
+    try testing.expect(try slowdownReleasingCrouchAt(mover, landing_tick - 20) > 0);
 }
 
 const forward_run: InputCommand = .{ .forward = 127 };

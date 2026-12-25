@@ -55,7 +55,7 @@ pub const Kind = enum {
     /// costs nothing (CS's crouchbug).
     soft_landing,
     /// Running off a height and clipping the edge of a ledge below, which stops the
-    /// fall without a landing. Only some heights allow it, as in CS.
+    /// fall without a landing.
     edgebug,
     /// Holding `side` into a slope too steep to stand on, looking along it.
     surf,
@@ -202,8 +202,7 @@ fn clipsEdge(mover: PlayerMover, state: PlayerState) bool {
     while (left > 0) : (left -= mover.tick_seconds) {
         const falling_speed = -ahead.velocity.y;
         ahead = coast(mover, ahead);
-        if (ahead.on_ground) return false;
-        if (falling_speed > edgebug_falling_speed_min and -ahead.velocity.y < falling_speed / 2) return true;
+        if (falling_speed > edgebug_falling_speed_min and -ahead.velocity.y < falling_speed / 2) return ahead.landing_slowdown_pending == 0;
     }
     return false;
 }

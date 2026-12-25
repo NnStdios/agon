@@ -806,7 +806,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 - [ ] **10.2D Watch every movement technique on the playground** `PLAN FIRST`
   - Files: `src/client/`, `src/sim/root.zig`, `modules/playground/`, `assets/dev/playground.py`, `doc/CVARS.md`, `doc/MOVEMENT.md`.
   - Do: a place in the yard for each technique, with a button that plays it: `sim.Technique` presses the keys instead of the player, who sees it from their own eyes. Show the keys held, the speed, and the length and height of each hop, live. Slow motion, as the timing of an SGS is 40 ms. Any key of the player's stops it.
-  - Do: each place sets the cvars its technique needs (SGS: `sv_air_acceleration 100`) and puts them back after. Pick the edgebug's drop from heights that work at 128 Hz.
+  - Do: each place sets the cvars its technique needs (SGS: `sv_air_acceleration 100`) and puts them back after.
   - Done when: every technique plays from its button and gives what `doc/MOVEMENT.md` says; the human has watched them.
 
 - [ ] **10.2B Import Counter-Strike maps** `PLAN FIRST`

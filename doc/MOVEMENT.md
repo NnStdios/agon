@@ -19,7 +19,7 @@ Agon aims to be better than CS 1.6, not the same. Where a value differs on purpo
 | Count jump (CJ) | A long jump on the landing of a crouch notch, strafing in both | More distance |
 | Crouch jump | Jump, then hold Ctrl | Height: the legs come up 0.45 m |
 | Soft landing (CS's crouchbug) | Fall holding Ctrl, let go just before landing | No landing slowdown, and no fall damage |
-| Edgebug | Fall so that the feet clip a ledge's edge while moving off it | The fall stops with no landing |
+| Edgebug | Fall so that the feet touch the last centimetres of a ledge while moving off it | The fall stops with no landing |
 | Surf | On a slope too steep to stand on, hold the strafe key into it and look along it | Height kept; speed gained looking a little down it |
 
 Why some of them work:
@@ -50,7 +50,26 @@ By script at 128 Hz with default movement. Speeds are after 3 s from 6.4 m/s. Th
 - A plain jump gets onto a 1.15 m box, a crouch jump onto a 1.6 m one.
 - **SGS needs high air acceleration**, as every CS tutorial says: crouched, the keys ask for a third of the speed, and air acceleration scales with that.
 - **SGS is weaker at 64 Hz**: 9.8 m/s instead of 16.1. Letting go of crouch, pressing it again, and letting go again take three ticks, which is longer than `sv_landing_grace_seconds` at 64 Hz, so each landing costs friction. With `sv_crouch_early_window_seconds` on it takes two, and 64 Hz gives 16.1 too.
-- **An edgebug depends on the height and the tick rate**, as in CS: the fall must pass the 5 cm ground probe within one tick. Of 24 heights tried, 12 worked at 64 Hz, 5 at 128 Hz, and none at 1000 Hz.
+- **An edgebug depends only on where the feet come down**, see below.
+
+## Edges and ramps without luck
+
+In CS, whether an edge or a ramp does what the player meant depends on where the tick happens to end. So it did here. Falls started all through a tick, with the same path:
+
+| At 128 Hz | Before | Now |
+|---|---|---|
+| Feet touch the ledge 2 to 10 ms before running off it | always an edgebug | always |
+| 0 to 2 ms, just clipping it | about half the time | always |
+| 12 to 16 ms | 90% down to 40% | always |
+| 16 to 20 ms | 40% down to never | never |
+| Falling past, up to 3 ms beyond the edge | up to a third still caught it | never |
+| Hop landing up a 30 deg ramp at 6.4 m/s | keeps 0.1 to 6.4 m/s | 6.4 |
+| Hop landing down a 30 deg ramp at 6.4 m/s | leaves with 6.4 to 7.7 m/s | 6.4 |
+
+- **What decides now** is the path within the tick (`src/sim/movement/landing.zig`): the moment the feet touch, and where the player is `sv_edge_soft_landing_window_seconds` later. The spot to hit is 10 cm deep at running speed and deeper the faster the player goes, the same at 64, 128, and 1000 Hz, on level ground and on ramps. It is still hard: 16 ms.
+- **An edgebug never takes a jump away.** The player counts as landed until over the edge, so a hop on the last centimetres of a block still works. In CS it does not.
+- **A step low enough to walk down is no edge**, so stairs are not edgebugs by chance.
+- Community servers fix the same luck with plugins, such as [Momentum Mod's uphill slopes](https://docs.momentum-mod.org/var/mom_mv_fix_uphill_slopes).
 
 ## Lessons from CS2's subtick
 
@@ -79,4 +98,4 @@ What went wrong there, as rules for here:
 
 Not decided; it changes how the game plays.
 
-- **Edgebugs that do not depend on the tick**: decide from the path within the tick whether the feet left the edge, so the same drop always works or never does.
+- **Speed from landing down a ramp.** In CS a lucky tick turns part of the fall into speed down the ramp (up to 7.7 m/s from 6.4 at a jump's falling speed, 10 from a 3.6 m drop). Now nobody gets it. An option could give it to everyone, every time.
