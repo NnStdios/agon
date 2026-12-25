@@ -181,7 +181,7 @@ fn movementGroup(comptime title: []const u8, comptime fields: []const sim.Moveme
     return group;
 }
 
-const movement = movementGroup("Speed", &.{ .ground_speed, .move_speed_max, .velocity_max, .walk_speed_multiplier, .crouch_speed_multiplier }) ++
+const movement = movementGroup("Speed", &.{ .ground_speed, .move_speed_max, .velocity_max, .walk_speed_multiplier, .crouch_speed_multiplier, .crouch_air_speed_multiplier }) ++
     movementGroup("Acceleration and friction", &.{ .ground_acceleration, .air_acceleration, .air_input_speed_max, .ground_friction, .ground_friction_speed_min, .edge_friction_multiplier, .edge_friction_drop_min }) ++
     movementGroup("Movers", &.{ .mover_carry_multiplier, .mover_velocity_kept_multiplier, .mover_use_distance_max }) ++
     movementGroup("Jumping and bunnyhop", &.{ .gravity, .jump_speed, .auto_bunnyhop, .bunnyhop_cap_multiplier, .bunnyhop_cap_kept_multiplier, .jump_early_window_seconds, .jump_off_edge_window_seconds }) ++

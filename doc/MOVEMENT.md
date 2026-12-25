@@ -47,15 +47,16 @@ By script at 128 Hz with default movement. Speeds are after 3 s from 6.4 m/s. Th
 |---|---|---|
 | Bunnyhop | 10.7 m/s | 17.2 |
 | Ground strafe | 10.3 | 16.8 |
-| Standup ground strafe | 6.3 | 16.1 |
-| Bunnyhop ground strafe | 8.7 | 16.7 |
+| Standup ground strafe | 10.1 | 16.6 |
+| Bunnyhop ground strafe | 10.4 | 16.9 |
 | Long jump | 5.2 m | 5.9 m |
 | Count jump | 5.3 m | 6.4 m |
 
 - A running jump with no strafe and no crouch goes 4.29 m.
 - A plain jump gets onto a 1.1 m box, a crouch jump onto a 1.55 m one. Neither gets onto 1.6 m, 64 CS units, which CS's maps count on.
-- **SGS needs high air acceleration**, as every CS tutorial says: crouched, the keys ask for a third of the speed, and air acceleration scales with that.
-- **SGS is weaker at 64 Hz**: 9.8 m/s instead of 16.1. Letting go of crouch, pressing it again, and letting go again take three ticks, which is longer than `sv_landing_grace_seconds` at 64 Hz, so each landing costs friction. With `sv_crouch_early_window_seconds` on it takes two, and 64 Hz gives 16.1 too.
+- **Crouch held in the air costs no air control** (`sv_crouch_air_speed_multiplier` 1), as in CS:GO. In CS 1.6 the keys push a third as hard, on the ground and in the air alike: bunnyhopping with crouch held then gains nothing (6.6 m/s instead of 10.7), and an SGS needs high air acceleration, as every CS tutorial says (6.3 m/s at 10). The human found that this feels wrong, 2026-12-25; 0.333 brings it back.
+- **No jump goes higher than another.** In CS:GO one begun crouched rises about 2 units more, as only a standing jump loses half a tick of gravity, and landings make the next jump lower, but for a jumpbug's.
+- **SGS is weaker at 64 Hz**: 10.4 m/s instead of 16.6. Letting go of crouch, pressing it again, and letting go again take three ticks, which is longer than `sv_landing_grace_seconds` at 64 Hz, so each landing costs friction. With `sv_crouch_early_window_seconds` at 0.05 it takes two, and 64 Hz gives 16.5.
 - **An edgebug depends only on where the feet come down**, see below.
 
 ## Edges and ramps without luck

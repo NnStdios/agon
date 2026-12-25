@@ -28,11 +28,12 @@ pub fn box(params: *const MovementParams, amount: f32) CollisionWorld.Box {
     };
 }
 
-/// Ground speed multiplier at `amount` crouched: blended toward
-/// `crouch_speed_multiplier`, or only once fully crouched without `crouch_speed_blend`.
-pub fn speedScale(params: *const MovementParams, amount: f32) f32 {
-    if (params.crouch_speed_blend) return blend(1, params.crouch_speed_multiplier, amount);
-    return if (amount >= 1) params.crouch_speed_multiplier else 1;
+/// Multiplier of the speed the movement keys ask for at `amount` crouched: blended toward
+/// the one for the ground or the air, or only once fully crouched without `crouch_speed_blend`.
+pub fn speedScale(params: *const MovementParams, amount: f32, on_ground: bool) f32 {
+    const crouched = if (on_ground) params.crouch_speed_multiplier else params.crouch_air_speed_multiplier;
+    if (params.crouch_speed_blend) return blend(1, crouched, amount);
+    return if (amount >= 1) crouched else 1;
 }
 
 /// `update` with the crouch keys of `cmd`. A press while crouch is still held is
@@ -330,11 +331,11 @@ test "a crouch notch before letting go of crouch taps within crouch_early_window
 
 test "crouch speed blends with the crouch amount, or applies only fully crouched" {
     const p = default_params;
-    try testing.expectEqual(1, speedScale(&p, 0));
-    try testing.expectApproxEqAbs((1 + p.crouch_speed_multiplier) / 2, speedScale(&p, 0.5), 1e-6);
-    try testing.expectEqual(p.crouch_speed_multiplier, speedScale(&p, 1));
+    try testing.expectEqual(1, speedScale(&p, 0, true));
+    try testing.expectApproxEqAbs((1 + p.crouch_speed_multiplier) / 2, speedScale(&p, 0.5, true), 1e-6);
+    try testing.expectEqual(p.crouch_speed_multiplier, speedScale(&p, 1, true));
     var snap = p;
     snap.crouch_speed_blend = false;
-    try testing.expectEqual(1, speedScale(&snap, 0.99));
-    try testing.expectEqual(p.crouch_speed_multiplier, speedScale(&snap, 1));
+    try testing.expectEqual(1, speedScale(&snap, 0.99, true));
+    try testing.expectEqual(p.crouch_speed_multiplier, speedScale(&snap, 1, true));
 }

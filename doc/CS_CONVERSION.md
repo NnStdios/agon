@@ -89,6 +89,7 @@ Agon's cvars are the `MovementParams` fields with an `sv_` prefix (see
 | jump speed (fixed 268.3) | `sv_jump_speed` | * 0.025 | 268.3 -> 6.71 |
 | bunnyhop cap (fixed 1.2 * maxspeed, keeps 0.65) | `sv_bunnyhop_cap_multiplier`, `sv_bunnyhop_cap_kept_multiplier` | unchanged | 1.2, 0.65 (Agon: off by default, as in CS:S) |
 | jump stamina (fixed; also lowers repeated jumps) | `sv_landing_slowdown_min`, `sv_landing_slowdown_max`, `sv_landing_slowdown_fall_speed_min`, `sv_landing_slowdown_fall_speed_max`, `sv_landing_slowdown_recovery_seconds` | - | 0.19, 0.19, -, -, 1.315 (Agon scales with the fall instead and never lowers jumps) |
+| duck speed (fixed 0.333, also in the air) | `sv_crouch_speed_multiplier`, `sv_crouch_air_speed_multiplier` | unchanged | 0.333, 0.333 (Agon: 0.333, 1) |
 | duck time (fixed 0.4 s) | `sv_crouch_down_seconds` | unchanged | 0.4 (Agon: 0.2) |
 | duck time in the air (instant) | `sv_crouch_air_down_seconds` | - | 0 (Agon: 0.05) |
 | unduck time (instant) | `sv_crouch_up_seconds` | - | 0 (Agon: 0.1) |

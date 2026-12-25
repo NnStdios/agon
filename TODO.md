@@ -796,7 +796,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Files: `src/sim/movement/crouch.zig`, `PlayerMover.zig`, `src/sim/MovementParams.zig`.
   - Do: chained crouch taps do not work as in CS 1.6: they feel wrong even with `sv_air_acceleration 100`. Compare frame by frame with GoldSrc's `PM_Duck`/`PM_UnDuck` (instant duck in the air, the one ground frame a ducktap needs) and close the gap. The defaults of 0.2 s down and 0.1 s up stay: standing up slowly also changes a tap in the air, which CS's instant one does not.
   - Done when: the human can chain them on the playground and says they feel right; `tick_rate_tests` still pass.
-  - Built: crouch in the air takes 0.05 s (`sv_crouch_air_down_seconds`), so crouch held into a landing adds about 90 ms in the air a tap, as in CS 1.6; a crouch tap is as high however long it was held. Checked against a frame by frame model of CS's `PM_Duck` and `PM_UnDuck`. The human tried it, 2026-12-25: much better, and the 0.2 s and 0.1 s stay for good. Waiting: the human says it feels right.
+  - Built: crouch in the air takes 0.05 s (`sv_crouch_air_down_seconds`), so crouch held into a landing adds about 90 ms in the air a tap, as in CS 1.6; a crouch tap is as high however long it was held. Checked against a frame by frame model of CS's `PM_Duck` and `PM_UnDuck`. The human tried it, 2026-12-25: much better, and the 0.2 s and 0.1 s stay for good. Since then crouch keeps its air control (`sv_crouch_air_speed_multiplier`), which makes SGS gain speed at air acceleration 10 too. Waiting: the human says it feels right.
 
 - [x] **10.2C Every movement technique, tested**
   - Files: `src/sim/movement/Technique.zig`, `technique_tests.zig`, `doc/MOVEMENT.md`.
@@ -814,6 +814,11 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Files: `src/sim/movement/PlayerMover.zig`, `landing.zig`, `src/sim/MovementParams.zig`, `doc/MOVEMENT.md`.
   - Do: in CS, falling onto a ramp sometimes only saves from fall damage and sometimes launches the player the way the ramp points, by which tick the landing falls on. Agon never launches. Ask the human whether to add it; it must depend only on how the player lands (slope, fall speed, direction), never on the tick.
   - Done when: the same landing gives the same speed at 64, 128, and 1000 Hz; the human says it feels right.
+
+- [ ] **10.2J A jump begun crouched goes a little higher** `ASK`
+  - Files: `src/sim/movement/jump.zig`, `src/sim/MovementParams.zig`, `doc/MOVEMENT.md`.
+  - Do: the human remembers from CS:GO that a bunnyhop with crouch held sometimes launches higher. In its code a jump begun crouched sets the speed up, while a standing one adds it to half a tick of gravity: about 57 units instead of 54.7. Its landings also tire the player, which lowers the next jump, and a jumpbug has no landing. Agon and CS 1.6 have neither: every jump is 1.12 m. Ask the human whether to add a cvar for it and its default. With 2 units more a crouch jump gets onto walls of 64 units, which it must not on CS 1.6's maps.
+  - Done when: the height is the same at 64, 128, and 1000 Hz; the human says it feels right.
 
 - [ ] **10.2F A player can hang in the air against a ledge**
   - Files: `src/sim/movement/` (`step.zig`, `slide.zig`, `mover_tests.zig`).

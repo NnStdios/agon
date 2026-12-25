@@ -26,6 +26,9 @@ velocity_max: f32 = 50,
 walk_speed_multiplier: f32 = 0.5,
 /// Multiplies ground speed while crouched.
 crouch_speed_multiplier: f32 = 0.333,
+/// The same in the air, where it scales how hard the movement keys push. 1 steers
+/// and strafes alike crouched or not, as in CS:GO; 0.333 is CS 1.6's.
+crouch_air_speed_multiplier: f32 = 1,
 
 /// Ground acceleration, in wish speeds per second (the speed the keys ask for).
 ground_acceleration: f32 = 5,
@@ -181,6 +184,7 @@ pub const info: std.enums.EnumFieldStruct(Field, Info, null) = .{
     .mover_use_distance_max = .{ .description = "Farthest a player reaches to use a door or elevator (m)", .max = 20, .step = 0.1 },
     .walk_speed_multiplier = .{ .description = "Multiplies ground speed while walking", .max = 1, .step = 0.01 },
     .crouch_speed_multiplier = .{ .description = "Multiplies ground speed while crouched", .max = 1, .step = 0.001 },
+    .crouch_air_speed_multiplier = .{ .description = "Multiplies how hard the keys push in the air while crouched; 1 = full air control, 0.333 = CS 1.6", .max = 1, .step = 0.001 },
     .ground_acceleration = .{ .description = "Ground acceleration (wish speeds per second)", .max = 100, .step = 0.5 },
     .air_acceleration = .{ .description = "Air acceleration (wish speeds per second)", .max = 1000, .step = 1 },
     .air_input_speed_max = .{ .description = "Speed the movement keys push up to in the air (m/s); low makes air strafing gain speed", .max = 50, .step = 0.05 },

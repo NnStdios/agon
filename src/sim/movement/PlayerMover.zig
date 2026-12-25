@@ -70,7 +70,6 @@ fn advance(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerStat
     }
     crouch.apply(&next, cmd, mover.collision, params, seconds);
     if (state.on_ground and !next.on_ground) skipLanding(&next);
-    const wish = wishVelocity(cmd, params, crouch.speedScale(params, next.crouch_amount));
     if (cmd.presses.jump > 0) next.jump_buffer.press(MovementParams.ticks(params.jump_early_window_seconds, seconds));
     var velocity = state.velocity;
     const can_jump = next.on_ground or next.jump_off_edge_ticks_left > 0;
@@ -83,6 +82,7 @@ fn advance(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerStat
         next.jump_off_edge_ticks_left = 0;
         next.crouch_soft_landing_ticks_left = 0;
     }
+    const wish = wishVelocity(cmd, params, crouch.speedScale(params, next.crouch_amount, next.on_ground));
     if (next.on_ground) {
         if (next.landing_grace_ticks_left > 0) {
             next.landing_grace_ticks_left -= 1;

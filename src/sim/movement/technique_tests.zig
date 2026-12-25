@@ -70,6 +70,33 @@ test "bunnyhopping and every kind of ground strafing gain speed at every tick ra
     };
 }
 
+test "strafing with crouch held in the air gains as much as without, and less only when told so" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    var as_cs = default_params;
+    as_cs.crouch_air_speed_multiplier = default_params.crouch_speed_multiplier;
+    for (rates) |rate| {
+        const standing = try bunnyhopSpeed(&default_params, &world, rate, false);
+        const crouched = try bunnyhopSpeed(&default_params, &world, rate, true);
+        try testing.expect(standing > 1.3 * run_speed);
+        try testing.expect(crouched > 0.95 * standing);
+        try testing.expect(try bunnyhopSpeed(&as_cs, &world, rate, true) < 0.8 * standing);
+    }
+}
+
+/// How fast a player bunnyhops after 3 s from a run, m/s, `crouching` in all of the air but its end.
+fn bunnyhopSpeed(params: *const MovementParams, world: *const CollisionWorld, rate: f32, crouching: bool) TickLimit.Error!f32 {
+    const start: PlayerState = .{ .position = v(0, 0, -40), .velocity = v(0, 0, run_speed), .on_ground = true };
+    var run: Run = .init(params, world, rate, start, .{ .kind = .bunnyhop, .turn_speed = std.math.degreesToRadians(200) });
+    while (run.technique.seconds < 3) {
+        try run.limit.spend();
+        var command = run.technique.next(run.mover, run.state);
+        command.buttons.crouch = crouching and !run.state.on_ground and run.state.velocity.y > -0.6 * params.jump_speed;
+        run.state = run.mover.step(run.state, command);
+    }
+    return run.speed();
+}
+
 /// How far a `kind` jumps after its run-up, m, and how fast it takes off, m/s.
 fn jumpFrom(world: *const CollisionWorld, rate: f32, technique: Technique) TickLimit.Error!struct { distance: f32, speed: f32 } {
     const jump_take_off: u32 = if (technique.kind == .count_jump) 2 else 1;

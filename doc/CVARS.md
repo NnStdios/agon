@@ -52,6 +52,7 @@ with them, never its own.
 | `sv_mover_use_distance_max` | 1.6 | Farthest a player reaches to use a door or elevator, m |
 | `sv_walk_speed_multiplier` | 0.5 | Multiplies ground speed while walking |
 | `sv_crouch_speed_multiplier` | 0.333 | Multiplies ground speed while crouched |
+| `sv_crouch_air_speed_multiplier` | 1 | Multiplies how hard the keys push in the air while crouched: 1 steers and strafes as well crouched as standing, as in CS:GO; 0.333 is CS 1.6's |
 | `sv_ground_acceleration` | 5 | Ground acceleration, in wish speeds per second |
 | `sv_air_acceleration` | 10 | Air acceleration, in wish speeds per second |
 | `sv_air_input_speed_max` | 0.75 | Speed the keys push up to in the air, m/s; low makes air strafing gain speed, high gives full air control |
