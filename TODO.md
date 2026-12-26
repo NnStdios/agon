@@ -1469,8 +1469,18 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - The proposal, with what was tried: `doc/research/13.20-snow-surface.md`. The human agreed to a. on 2026-12-26; b. onward waits until they have seen it. If it works it comes before 13.12 and replaces the raised floors of 13.9 and 13.11; 13.12 to 13.14, 13.17, and 13.19 then build on it.
   - Do, a session each:
     - a. What it costs: a flat test area on the playground with the surface drawn and settling on the GPU. Go on only if 20 cm stays near 0.5 ms at 1440p on the human's PC. It has to look right up close, too: a fine patch of about 1 cm cells around the player, grain and glints, its own shadow in dents; the cost of each is reported on its own, and each can be turned off.
-    - b. Floors of a map in tiles, with every storey, linked where snow can pass; falling in by the wind; settling. Trees, ramps, bridges, roofs, and slanted rims without teeth. `SnowFloors` and the skirts go.
+      Done 2026-12-26, on the playground's snow field: adds 0.32 ms at 20 cm and at 45 cm, where the raised snow of 13.9 adds 0.44 and 0.45; 0.85 with all of it trampled. The table is in `doc/research/13.20-snow-surface.md`.
+    - b. Floors of a map in tiles, with every storey, linked where snow can pass; falling in by the wind; settling. Trees, ramps, bridges, roofs, and slanted rims without teeth. Prints keep the shape they slid into while more snow falls, which now presses and slides them anew every few millimetres. `SnowFloors` and the skirts go.
+      From the human's look at the raised snow on 2026-12-26, which this has to put right everywhere on the playground, not on the snow field only:
+      - No line or flicker where the path meets the snow booth, also with a crater across it. Cones of trees neither split into shells nor get a spike. Things lower than the snow, such as the marks of the bunnyhop strip, are under it.
+      - Where snow ends by shelter or warmth it thins out over some distance, never at a hard edge: under the bench, in the house's doorway. Frost, too: warmth spreads from where it is warm, not by material.
+      - Direct sun melts it sooner, by how warm the air is; what lies in the shade stays longer.
+      - While the pipelines are made, the snow is drawn as before instead of not at all.
     - c. Pressing: feet, balls, any body by its underside. Part is packed, part goes to the rim. The first step into deep snow does not reach the ground. Climbing a ladder knocks the snow off its rungs. Snow thrown up flies as particles and is added back where it lands.
+      - How much is pushed aside goes by speed and weight: a walk, a run, a bunnyhop slide, and a fall from high up look different. Legs plough a trail through deep snow, with the lines of 13.12.
+      - A crater is a ragged hollow with snow thrown out, not a flat disc of bare ground with a round edge.
+      - A hole fills with snowfall evenly: bare ground gets specks first, then more, and never jumps to white.
+      - Surfers scrape the ramp. A print is no grey stamp: it is a hole as deep as the foot went.
     - d. In reflections, and on what moves.
   - Done when: the places in the human's second set of pictures are right (trees, ledges, seams, heaps from near and far, ladders, balls); the cost is reported for painted, 20 cm, and 45 cm.
 
