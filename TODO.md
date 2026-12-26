@@ -1470,7 +1470,13 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
 
 - [ ] **13.21 Weather as a part of Ousia** `PLAN FIRST`
   - Do: the human wants weather at the core of the engine, as sound, light, particles, and the game all depend on it, yet as a part a game can leave out. One plain state, stepped at a fixed rate: wind with gusts, temperature, what falls and how much, wetness. Whoever needs it reads it, and it knows none of them. Snow's rules, now in Agon's `src/sim/snow/`, move there with it; what is Agon's own, such as how much snow slows, stays. Best after 13.20 and before most of 13.18, which then builds on it.
+  - Do: wetness is kept by place and not by object, so a dripping icicle wets one streak of a wall. Looks, steps, and hits read it at the exact spot. Steam Audio only needs it coarsely: cut large surfaces into patches of a metre or so, each with a material of its own, and change those that are mostly wet.
   - Done when: a small example of Ousia's has weather without Agon, one without weather pays nothing for it, and Agon behaves as before.
+
+- [ ] **13.22 Colours in one cvar**
+  - Files (Ousia): `src/core/Cvar.zig`, the console and settings; Agon: `src/game_server/`, `src/client/`, `doc/CVARS.md`.
+  - Do: cvars hold a boolean, a number, or text, so each colour is three of them (`_red`, `_green`, `_blue`). Add a colour type, written as `0.86 0.89 0.94` or `#rrggbb`, with one picker in the settings, and turn all such threes into one: snow, sky, and the debug light. Say in `doc/CVARS.md` whether the numbers are linear and that `#rrggbb` is sRGB.
+  - Done when: `sv_snow_color #dde6f2` works in the console and a config, and no cvar ends in `_red`.
 
 - [ ] **13.20 Snow as a surface of its own** `PLAN FIRST` `ASK`
   - The proposal, with what was tried: `doc/research/13.20-snow-surface.md`. The human agreed to a. on 2026-12-26; b. onward waits until they have seen it. If it works it comes before 13.12 and replaces the raised floors of 13.9 and 13.11; 13.12 to 13.14, 13.17, and 13.19 then build on it.
@@ -1486,7 +1492,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - What is pressed keeps how deep the snow was then (`SnowPrint.depth`) in Ousia's `LooseGround.Press`, too.
       Built 2026-12-26: snow has its surface on every floor of a map, with straight rims, over thin things, and with pipelines made while the map loads; raised floors are gone. After the human's walk on `de_inferno_snow`: soft, round edges that stay in place, dusting past them, snow that creeps to the foot of slopes, no leaks indoors, and clean stairs and ledges. Waits for another look. Still to do:
       - Sun melts snow, and frost thins out softly where it is warm, as above; both end hard at another material now. The bare square under the ladder's tower.
-      After the human's second walk, 2026-12-27, the causes and the new way are in `doc/research/13.20-snow-surface.md`, "After the second walk". In this order:
+      After the human's second walk, 2026-12-27, the causes and the new way are in `doc/research/13.20-snow-surface.md`, "After the second walk". In this order, each a small step of its own that the human looks at in the game before the next:
       - A prototype first: where snow lands comes from depth maps of the world along the directions it falls in, no longer from the lightmap's texels. Report its cost and memory before the rest is built on it. If it holds, it replaces `openness.ouop` for snow and frost, moving things included, and the two points on `assetc` below fall away.
       - Rims are strips of their own along a floor's real end, the same at every distance: the rims flicker on stairs and walls, and snow on crates has holes at corners.
       - Thin and thick snow share one look and one light, and blend where they meet; there are sharp patches on long A, in T's apartments, and in B's tunnel.
@@ -1504,6 +1510,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - No limit one can notice on how many prints stay: near the view they live in the cells' heights only, and the list is for who joins late and for ground made anew. Now the graphics card is given 4096, the server keeps 8192, and the painted ones are the nearest 2048.
       - A crater is a ragged hollow with snow thrown out, not a flat disc of bare ground with a round edge.
       - A hole fills with snowfall evenly: bare ground gets specks first, then more, and never jumps to white.
+      - Too much snow on a steep roof, a ledge, or a branch comes down (the human's idea): once what lies there is deeper than its slope holds, or it is shot, shaken by a blast, or warmed, a slab breaks off, falls as clumps, and is added to the snow below. Where it breaks is the server's to say, so all see the same.
       - Surfers scrape the ramp. A print is no grey stamp: it is a hole as deep as the foot went.
     - d. In reflections, and on what moves.
   - Done when: the places in the human's second set of pictures are right (trees, ledges, seams, heaps from near and far, ladders, balls); the cost is reported for painted, 20 cm, and 45 cm.
