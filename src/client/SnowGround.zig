@@ -99,6 +99,8 @@ data: ?*Data = null,
 prints_version: u32 = 0,
 prints_fallen: f32 = 0,
 prints_eye: Vec3 = .zero,
+/// The map's surface whose snow is drawn by a `SnowField` instead.
+left_out: ?u32 = null,
 /// Per surface of the map, whether any of them is on it. Empty while there are none.
 pressed: std.ArrayList(bool) = .empty,
 
@@ -220,8 +222,14 @@ pub fn overlay(ground: *const SnowGround) Overlay {
     return result;
 }
 
+/// How deep it is where all of the open sky reaches a surface of `heat_class`, m.
+pub fn openDepth(ground: *const SnowGround, heat_class: u8) f32 {
+    return ground.params.depths[heat_class];
+}
+
 /// Whether any snow can be seen on the map's surface `index`.
 fn shows(ground: *const SnowGround, index: u32) bool {
+    if (index == ground.left_out) return false;
     if (ground.deepestOn(index) > depth_seen) return true;
     if (ground.most_frost.len == 0 or ground.image == null) return false;
     const reach = &(ground.reach orelse return false);
@@ -230,7 +238,7 @@ fn shows(ground: *const SnowGround, index: u32) bool {
 
 /// How deep it is where the map's surface `index` has most, m; 0 until that is known.
 fn deepestOn(ground: *const SnowGround, index: u32) f32 {
-    if (ground.most.len == 0 or ground.image == null) return 0;
+    if (index == ground.left_out or ground.most.len == 0 or ground.image == null) return 0;
     const reach = &(ground.reach orelse return 0);
     return ground.most[index] * ground.params.depths[reach.classes[index]];
 }

@@ -28,6 +28,7 @@ Its entities keep their names. Of those, Agon knows `info_player_start` and `inf
 | `player_spawn` | Where players spawn. Players take them in turn, skipping any a living player stands on. A map with none spawns players at the origin. |
 | `ladder` | A ladder, as the box its `size` gives, like an area's (below). Players climb what they touch of it, so make it stand out from the wall, 2 to 10 cm, and draw the ladder with meshes that have `no_collision` |
 | `ground_fog` | Fog lying on the ground; see below |
+| `snow_field` | Snow with a surface of its own, which is pressed in and slides (`render_snow_surface`). Its Float Array property `size`, `[48, 40]`, is its width along X and depth along Y, m, at most 64 each; the Empty stands in its middle, on a level floor with a material nothing else uses. One a map |
 | `weather` | The weather the map starts with; see below |
 | `panel` | A sign with controls, standing in the world; see below |
 | `model` | A model drawn there, solid to nothing; see below |
@@ -163,7 +164,7 @@ With `delay`, seconds, the target is set off that much later. `killtarget` names
 
 ## The playground
 
-The game starts on `maps/playground.blend`: a street of booths, each showing one feature beside a panel that changes it, and a yard at its end for movement. `assets/dev/playground.py` builds the map and `assets/dev/playground_models.py` the models in its booths; both write their files over, so change the scripts, not the maps:
+The game starts on `maps/playground.blend`: a street of booths, each showing one feature beside a panel that changes it, a yard at its end for movement, and behind that a field of snow with a surface of its own. `assets/dev/playground.py` builds the map and `assets/dev/playground_models.py` the models in its booths; both write their files over, so change the scripts, not the maps:
 
 ```sh
 blender --background --factory-startup --python assets/dev/playground.py

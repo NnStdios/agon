@@ -36,6 +36,8 @@ FIRST_BOOTH = -30
 STREET_START = -48
 STREET_END = 35
 YARD_END = 86
+# Behind the yard, the snow field.
+FIELD_END = 126
 # The wall round everything, X.
 EDGE = 24
 EDGE_HEIGHT = 4.2
@@ -785,13 +787,14 @@ def snow(booth):
     booth.controls(
         "Falling snow",
         "It snows all over. Go into the house and under the shelter: no flake comes in but by the door and window.\nMore particles make thicker snow.",
-        ["render_weather", "render_particles_max"],
+        ["render_weather", "render_particles_max", "sv_weather_temperature", "sv_weather_precipitation_amount", "sv_weather_wind_speed", "sv_weather_wind_azimuth_degrees"],
         [("Light", "render_weather true; render_particles_max 4096"), ("Thick", "render_weather true; render_particles_max 16384"), ("None", "render_weather false")],
     )
     booth.panel(
         "Snow on the ground",
-        "Snow lies where the sky and the wind bring it: it blows in at the door, slides off what is steep and piles up below, and melts first where it is warm. Frost comes on walls and grass when it is cold. Deep snow raises the ground, for looks only. Walk, run, jump, and throw grenades in it. The same for all players.\nThe buttons change it on the whole map.",
-        (-booth.half + 1.6, 0.6, 0),
+        "Blows in at the door, slides off what is steep, melts first where it is warm. Walk, run, jump, and throw grenades in it.\nThe buttons change the whole map, for all players.",
+        # Behind the beam, which it is too tall to stand under.
+        (-booth.half + 1.6, 1.1, 0),
         0.35,
         [
             "sv_snow_depth_min",
@@ -803,10 +806,6 @@ def snow(booth):
             "sv_snow_print_fill",
             "sv_snow_frost",
             "sv_snow_bare_share",
-            "sv_weather_temperature",
-            "sv_weather_precipitation_amount",
-            "sv_weather_wind_speed",
-            "sv_weather_wind_azimuth_degrees",
             "render_snow",
             "render_snow_raised",
         ],
@@ -972,7 +971,7 @@ def build_street(street):
     street.box("Road", (-STREET_HALF_WIDTH, STREET_START, -0.5), (STREET_HALF_WIDTH, STREET_END, 0), paint.street)
     # A little lower than the floors on it, which hide it.
     street.box("Grass", (-EDGE, STREET_START, -1), (EDGE, STREET_END, -0.02), paint.grass)
-    for low, high in (((-EDGE - WALL, STREET_START), (-EDGE, YARD_END)), ((EDGE, STREET_START), (EDGE + WALL, YARD_END)), ((-EDGE, STREET_START - WALL), (EDGE, STREET_START)), ((-EDGE, YARD_END), (EDGE, YARD_END + WALL))):
+    for low, high in (((-EDGE - WALL, STREET_START), (-EDGE, FIELD_END)), ((EDGE, STREET_START), (EDGE + WALL, FIELD_END)), ((-EDGE, STREET_START - WALL), (EDGE, STREET_START)), ((-EDGE, FIELD_END), (EDGE, FIELD_END + WALL))):
         street.box("Edge", (*low, -1), (*high, EDGE_HEIGHT), paint.edge)
     for x in (-1.8, -0.6, 0.6, 1.8):
         street.entity("Spawn", "player_spawn", (x, STREET_START + 4, 0.01), turn=math.pi)
@@ -1161,6 +1160,48 @@ def build_yard(yard):
     )
 
 
+def build_snow_field(field):
+    """Level ground for snow with a surface of its own; X as the game's, Y from the end of the yard."""
+    paint = field.materials
+    length = FIELD_END - YARD_END
+    # Its own material, as what is under the field is told by it.
+    field.box("Ground", (-EDGE, WALL, -0.5), (EDGE, length, 0), paint.paint((0.16, 0.2, 0.09), 0.95))
+    field.box("Doorstep", (-EDGE, 0, -0.5), (EDGE, WALL, 0), paint.floor)
+    for low, high in ((-EDGE, -FIELD_DOOR), (FIELD_DOOR, EDGE)):
+        field.box("Wall", (low, 0, 0), (high, WALL, EDGE_HEIGHT), paint.edge)
+    field.entity("Snow", "snow_field", (0, (WALL + length) / 2, 0), size=[2 * EDGE, length - WALL])
+    for x, y in ((-12, 12), (12, 12), (-12, 30), (12, 30)):
+        field.cylinder("LampPost", (x, y + 0.5, 0), 0.06, 4.7, paint.metal, sides=10)
+        field.night_lamp(x, y, 4.5, 150)
+    field.panel(
+        "Snow with a surface of its own",
+        "On this field the snow is not painted on the ground: every centimetre near you has its own height. Feet press it down, and what is too steep slides.\nWalk, run, jump, and throw grenades. Look at a print from close up, with the sun low or a torch from the side. Each switch takes one part of it away.",
+        (2.4, 5.5, 0),
+        turn=-0.35,
+        cvars=(
+            "render_snow_surface",
+            "render_snow_surface_fine",
+            "render_snow_surface_cell_centimeters",
+            "render_snow_surface_slides",
+            "render_snow_surface_shadows",
+            "render_snow_surface_grain",
+        ),
+        presets=(
+            ("20 cm", f"{COLD}; sv_snow_depth_max 0.2; sv_snow_depth_min 0.2"),
+            ("45 cm", f"{COLD}; sv_snow_depth_max 0.45; sv_snow_depth_min 0.45"),
+            ("No snow", f"{COLD}; sv_snow_depth_min 0; sv_snow_depth_max 0"),
+            ("Its own surface", "render_snow_surface true"),
+            ("As elsewhere", "render_snow_surface false"),
+            ("Map's own", "sv_weather_override false; sv_snow_override false"),
+        ),
+    )
+
+
+# How wide the way into the snow field is to each side, m.
+FIELD_DOOR = 2.5
+COLD = "sv_weather_override true; sv_weather_temperature -5; sv_snow_override true; sv_snow_fill_seconds 1"
+
+
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     paint = Materials()
@@ -1169,6 +1210,7 @@ def main():
     build_street(street)
     build_booths(paint)
     build_yard(Place("Yard", street.matrix @ Matrix.Translation((0, STREET_END, 0)), paint))
+    build_snow_field(Place("SnowField", street.matrix @ Matrix.Translation((0, YARD_END, 0)), paint))
     scene = bpy.context.scene
     scene["lightmap_texel_size"] = 0.08
     scene["light_probe_spacing"] = 2.0

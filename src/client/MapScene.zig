@@ -15,6 +15,7 @@ const MapSky = @import("MapSky.zig");
 const MapView = @import("MapView.zig");
 const MirrorWalls = @import("MirrorWalls.zig");
 const ParticleCollisions = @import("ParticleCollisions.zig");
+const SnowField = @import("SnowField.zig");
 const SnowGround = @import("SnowGround.zig");
 const WorldPanels = @import("WorldPanels.zig");
 
@@ -38,6 +39,7 @@ settings: MapSettings,
 panels: WorldPanels,
 particle_collisions: ParticleCollisions,
 snow: SnowGround,
+snow_field: SnowField,
 /// What lies over the surfaces, in the order of `overlays` in build.zig. Filled in each frame.
 overlays: [2]renderer.Overlay,
 
@@ -72,6 +74,8 @@ pub fn init(scene: *MapScene, app: *App, map: sim.Map) !void {
     errdefer scene.panels.deinit();
     try scene.particle_collisions.init(gpa, io, data);
     scene.snow = .init(gpa, io, vfs, data, scene.map.name);
+    errdefer scene.snow.deinit(gfx);
+    scene.snow_field = try .init(gpa, data);
     scene.overlays = @splat(.{});
     scene.is_loaded = true;
 }
@@ -81,6 +85,7 @@ pub fn deinit(scene: *MapScene, app: *App) void {
     if (!scene.is_loaded) return;
     scene.is_loaded = false;
     const gfx = &app.gfx;
+    scene.snow_field.deinit(gfx);
     scene.snow.deinit(gfx);
     scene.particle_collisions.deinit();
     scene.panels.deinit();

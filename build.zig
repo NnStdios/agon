@@ -95,7 +95,9 @@ pub fn build(b: *std.Build) void {
     addSharedImports(client_mod, engine, &layer_mods);
     for (client_engine_layers) |name| client_mod.addImport(name, engine.module(name));
     const content = ousia.contentTools(b, engine);
-    client_mod.addImport("overlays", content.addOverlays("shaders/overlays", &overlays).module);
+    const overlay_shaders = content.addOverlays("shaders/overlays", &overlays);
+    client_mod.addImport("overlays", overlay_shaders.module);
+    client_mod.addImport("surface_shaders", content.addSurfaceShaders(&.{"shaders/surfaces/loose_snow.slang"}, overlay_shaders));
 
     const server_mod = b.createModule(.{
         .root_source_file = b.path("src/server/main.zig"),
