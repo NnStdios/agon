@@ -26,19 +26,19 @@ pub fn step(state: *WeaponState, cmd: InputCommand, set: *const WeaponSet, tick_
     const definition = set.get(state.inHand().weapon -% 1) orelse return;
     const stats = definition.stats;
     state.recoil_degrees = @max(0, state.recoil_degrees - stats.recoil_recovery_degrees_per_second * tick_seconds);
-    if (state.reloading and state.action_ticks_left == 0) finishReload(state.inHand(), stats.magazine, &state.reloading);
+    if (state.reloading and state.action_ticks_left == 0) finishReload(state, stats.magazine, set.infinite_ammo);
     if (state.action_ticks_left > 0) return;
 
     const held = state.inHand();
     const empty = held.magazine == 0 and stats.magazine > 0;
-    if ((cmd.buttons.reload or empty) and held.magazine < stats.magazine and held.reserve > 0) {
+    if ((cmd.buttons.reload or empty) and held.magazine < stats.magazine and (held.reserve > 0 or set.infinite_ammo != .off)) {
         state.reloading = true;
         state.action_ticks_left = MovementParams.ticks(stats.reload_seconds, tick_seconds);
         return;
     }
     if (!cmd.buttons.attack or empty or state.cooldown_ticks_left > 0) return;
     if (stats.trigger == .single and trigger_was_down) return;
-    if (stats.magazine > 0) held.magazine -= 1;
+    if (stats.magazine > 0 and set.infinite_ammo != .magazine) held.magazine -= 1;
     state.shots_fired +%= 1;
     state.cooldown_ticks_left = MovementParams.ticks(stats.fire_interval_seconds, tick_seconds);
     state.recoil_degrees = @min(stats.recoil_max_degrees, state.recoil_degrees + stats.recoil_per_shot_degrees);
@@ -72,11 +72,13 @@ fn switchTo(state: *WeaponState, slot: u8, set: *const WeaponSet, tick_seconds: 
     state.action_ticks_left = MovementParams.ticks(definition.stats.deploy_seconds, tick_seconds);
 }
 
-fn finishReload(held: anytype, magazine_size: u32, reloading: *bool) void {
-    const taken = @min(held.reserve, @as(u16, @intCast(magazine_size)) - held.magazine);
+fn finishReload(state: *WeaponState, magazine_size: u32, infinite_ammo: WeaponSet.InfiniteAmmo) void {
+    const held = state.inHand();
+    state.reloading = false;
+    const missing = @as(u16, @intCast(magazine_size)) - held.magazine;
+    const taken = if (infinite_ammo == .off) @min(held.reserve, missing) else missing;
     held.magazine += taken;
-    held.reserve -= taken;
-    reloading.* = false;
+    if (infinite_ammo == .off) held.reserve -= taken;
 }
 
 /// Half-angle of the shot cone, deg, for a player at `speed_share` of full
@@ -162,6 +164,38 @@ test "an empty magazine reloads by itself, taking only what the reserve holds" {
     try testing.expect(!state.reloading);
     try testing.expectEqual(2, state.first.magazine);
     try testing.expectEqual(0, state.first.reserve);
+}
+
+test "with an infinite reserve every weapon still reloads, but never runs out" {
+    var set = test_set;
+    set.infinite_ammo = .reserve;
+    var state = armed();
+    state.held = 1;
+    state.second.magazine = 1;
+    step(&state, .{ .buttons = .{ .attack = true } }, &set, test_tick_seconds);
+    try testing.expectEqual(0, state.second.magazine);
+    step(&state, .{}, &set, test_tick_seconds);
+    try testing.expect(state.reloading);
+    for (0..512) |_| step(&state, .{}, &set, test_tick_seconds);
+    try testing.expectEqual(12, state.second.magazine);
+    try testing.expectEqual(0, state.second.reserve);
+
+    state.held = 0;
+    for (0..1024) |_| step(&state, .{ .buttons = .{ .attack = true } }, &set, test_tick_seconds);
+    try testing.expect(state.shots_fired > 10);
+    try testing.expectEqual(4, state.first.reserve);
+}
+
+test "with an infinite magazine nothing is ever reloaded" {
+    var set = test_set;
+    set.infinite_ammo = .magazine;
+    var state = armed();
+    for (0..1024) |_| {
+        step(&state, .{ .buttons = .{ .attack = true } }, &set, test_tick_seconds);
+        try testing.expect(!state.reloading);
+    }
+    try testing.expect(state.shots_fired > 50);
+    try testing.expectEqual(3, state.first.magazine);
 }
 
 test "a weapon cannot fire until the reload ends" {

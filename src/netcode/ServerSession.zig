@@ -286,6 +286,7 @@ fn takeMessages(session: *ServerSession) std.mem.Allocator.Error!void {
             .snow => |snow| session.snow = snow,
             .snow_prints => |prints| try session.snow_prints.take(session.gpa, &prints),
             .ground_fog => |allowed| session.ground_fog = allowed,
+            .infinite_ammo => |infinite_ammo| session.weapons.infinite_ammo = infinite_ammo,
             .weapon => |weapon| {
                 session.weapons.definitions[weapon.index] = weapon.definition;
                 session.weapons.count = @max(session.weapons.count, weapon.index + 1);

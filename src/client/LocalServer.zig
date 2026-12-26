@@ -164,6 +164,7 @@ test "singleplayer connects over the loopback network, walks, and follows a chan
 
     try cvars.setFromString("sv_gravity", "12");
     try cvars.setFromString("sv_ground_fog", "false");
+    try cvars.setFromString("sv_infinite_ammo", "2");
     try local.applyCvars(&cvars);
     for (0..16) |_| {
         const now: Timestamp = .{ .nanoseconds = now_ns };
@@ -174,4 +175,5 @@ test "singleplayer connects over the loopback network, walks, and follows a chan
     }
     try testing.expectEqual(12, session.movement.gravity);
     try testing.expect(!session.ground_fog);
+    try testing.expectEqual(.reserve, session.weapons.infinite_ammo);
 }

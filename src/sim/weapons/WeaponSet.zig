@@ -10,6 +10,16 @@ pub const WeaponSet = @This();
 
 definitions: [count_max]WeaponDefinition = @splat(.{}),
 count: u8 = 0,
+infinite_ammo: InfiniteAmmo = .off,
+
+/// What of a weapon's rounds never runs out.
+pub const InfiniteAmmo = enum(u8) {
+    off,
+    /// The magazine, so nothing is ever reloaded.
+    magazine,
+    /// What reloads are taken from, also of weapons that carry none.
+    reserve,
+};
 
 /// Most weapons on one server.
 pub const count_max = 32;

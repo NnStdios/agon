@@ -15,6 +15,7 @@ pub const Kind = enum(u8) {
     weather = 6,
     snow = 7,
     snow_prints = 8,
+    infinite_ammo = 9,
     _,
 };
 
@@ -31,6 +32,9 @@ pub const Message = union(enum) {
     /// Whether the client may draw the map's ground fog, sent to each client
     /// as it joins and to all when it changes.
     ground_fog: bool,
+    /// What of the weapons' rounds never runs out, sent to each client as it
+    /// joins and to all when it changes; predict with it.
+    infinite_ammo: sim.WeaponSet.InfiniteAmmo,
     /// The weather, sent to each client as it joins and to all when it changes.
     weather: sim.Weather,
     /// The snow on the ground, sent to each client as it joins and to all
@@ -98,6 +102,11 @@ pub fn encode(message: Message, out: *[size_max]u8) []u8 {
             out[1] = @intFromBool(allowed);
             return out[0..2];
         },
+        .infinite_ammo => |infinite_ammo| {
+            out[0] = @backingInt(Kind.infinite_ammo);
+            out[1] = @backingInt(infinite_ammo);
+            return out[0..2];
+        },
         .weather => |weather| {
             out[0] = @backingInt(Kind.weather);
             @memcpy(out[1..][0..weather_size], std.mem.asBytes(&weather));
@@ -150,6 +159,10 @@ pub fn decode(bytes: []const u8) DecodeError!Message {
         .ground_fog => {
             if (bytes.len != 2 or bytes[1] > 1) return error.Malformed;
             return .{ .ground_fog = bytes[1] == 1 };
+        },
+        .infinite_ammo => {
+            if (bytes.len != 2) return error.Malformed;
+            return .{ .infinite_ammo = std.enums.fromInt(sim.WeaponSet.InfiniteAmmo, bytes[1]) orelse return error.Malformed };
         },
         .weather => {
             if (bytes.len != 1 + weather_size) return error.Malformed;
@@ -231,6 +244,17 @@ test "a ground fog message survives encoding and decoding, and anything but a ye
     }
     const bytes = encode(.{ .ground_fog = true }, &buffer);
     bytes[1] = 2;
+    try testing.expectError(error.Malformed, decode(bytes));
+    try testing.expectError(error.Malformed, decode(bytes[0..1]));
+}
+
+test "an infinite ammo message survives encoding and decoding, and an unknown kind of it is refused" {
+    var buffer: [size_max]u8 = undefined;
+    for (std.enums.values(sim.WeaponSet.InfiniteAmmo)) |infinite_ammo| {
+        try testing.expectEqual(infinite_ammo, (try decode(encode(.{ .infinite_ammo = infinite_ammo }, &buffer))).infinite_ammo);
+    }
+    const bytes = encode(.{ .infinite_ammo = .reserve }, &buffer);
+    bytes[1] = 3;
     try testing.expectError(error.Malformed, decode(bytes));
     try testing.expectError(error.Malformed, decode(bytes[0..1]));
 }

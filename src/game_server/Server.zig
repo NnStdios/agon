@@ -378,6 +378,17 @@ pub fn setGroundFog(server: *Server, allowed: bool) error{OutOfMemory}!void {
     }
 }
 
+/// Sets what of the weapons' rounds never runs out from the next tick, and
+/// tells every client so their prediction follows. Does nothing when unchanged.
+pub fn setInfiniteAmmo(server: *Server, infinite_ammo: sim.WeaponSet.InfiniteAmmo) error{OutOfMemory}!void {
+    if (server.world.weapons.infinite_ammo == infinite_ammo) return;
+    server.world.weapons.infinite_ammo = infinite_ammo;
+    for (server.clients) |*slot| {
+        const client = &(slot.* orelse continue);
+        try send(client, .{ .infinite_ammo = infinite_ammo });
+    }
+}
+
 /// Runs the world under `movement` from the next tick, and sends it to
 /// every client so their prediction follows. Does nothing when unchanged.
 pub fn setMovement(server: *Server, movement: sim.MovementParams) error{OutOfMemory}!void {
@@ -469,6 +480,7 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
     // What the others have, which is a little behind the world's.
     try send(client, .{ .snow = server.sent_snow });
     try send(client, .{ .ground_fog = server.ground_fog });
+    try send(client, .{ .infinite_ammo = server.world.weapons.infinite_ammo });
     log.info(.server, "player {d} connected from {f}", .{ id, accepted.address });
     try receiveFrom(client, id, now, first_datagram);
 }
