@@ -221,8 +221,8 @@ test "surfing holds height and speed on a steep slope, and gains speed looking a
 
 /// Speed after a hop landed at 7 m/s, scrolling jump one notch every `gap` s from
 /// `first` on, with a strafe key going up and down all the while.
-fn scrolledHopSpeed(world: *const CollisionWorld, gap: f32, first: f32) TickLimit.Error!f32 {
-    const mover: PlayerMover = .{ .params = &default_params, .collision = world, .tick_seconds = 1.0 / 128.0 };
+fn scrolledHopSpeed(params: *const MovementParams, world: *const CollisionWorld, gap: f32, first: f32) TickLimit.Error!f32 {
+    const mover: PlayerMover = .{ .params = params, .collision = world, .tick_seconds = 1.0 / 128.0 };
     var limit: TickLimit = .init(run_seconds_max, mover.tick_seconds);
     var state: PlayerState = .{ .position = v(0, 0.5, -40), .velocity = v(0, 0, 7) };
     var notch = first;
@@ -242,15 +242,22 @@ fn scrolledHopSpeed(world: *const CollisionWorld, gap: f32, first: f32) TickLimi
     return state.velocity.z;
 }
 
-test "a scrolled bunnyhop keeps its speed however fast the wheel turns and whatever else is pressed" {
+test "a scrolled bunnyhop keeps its speed when a notch falls within landing_grace_seconds, whatever else is pressed" {
     var world = try geometry.floorAndWall(testing.allocator);
     defer world.deinit();
+    var forgiving = default_params;
+    forgiving.landing_grace_seconds = 0.024;
     const phases = 16;
     for ([_]f32{ 0.003, 0.0078125, 0.0156, 0.023 }) |gap| {
+        var kept: usize = 0;
         for (0..phases) |phase| {
             const first = gap * @as(f32, @floatFromInt(phase)) / phases;
-            try testing.expectApproxEqAbs(7, try scrolledHopSpeed(&world, gap, first), 1e-3);
+            try testing.expectApproxEqAbs(7, try scrolledHopSpeed(&forgiving, &world, gap, first), 1e-3);
+            if (try scrolledHopSpeed(&default_params, &world, gap, first) > 7 - 1e-3) kept += 1;
         }
+        // A wheel slower than the ticks hits the landing tick only some of the time.
+        try testing.expectEqual(gap <= default_params.landing_grace_seconds, kept == phases);
+        try testing.expect(kept > 0);
     }
 }
 

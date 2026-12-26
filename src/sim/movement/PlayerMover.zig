@@ -44,7 +44,7 @@ ladders: []const EntityBox = &.{},
 
 /// `state` one tick later under `cmd`. A jump fires first, so a jump on
 /// the landing tick, or within `landing_grace_seconds` of landing, skips friction
-/// and the landing slowdown; so does a crouch tap. A jump also fires within
+/// and the landing slowdown; so does a crouch tap within `crouch_tap_grace_seconds`. A jump also fires within
 /// `jump_off_edge_window_seconds` of walking off an edge. A landing within
 /// `crouch_soft_landing_window_seconds` of standing up in the air counts as landing at zero
 /// falling speed, and so does clipping the edge of a ledge (`landing.isPastEdgeSoon`). On the ground the player accelerates toward the wished velocity after friction;
@@ -92,6 +92,7 @@ fn advance(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerStat
     const can_jump = next.on_ground or next.jump_off_edge_ticks_left > 0;
     next.jump_off_edge_ticks_left -|= 1;
     if (can_jump and jump.isWanted(next.jump_buffer, cmd, params)) {
+        if (mover.ticksLate(next) > 0) velocity = mover.payLanding(&next, velocity);
         velocity = jump.takeOff(velocity, next.crouch_amount, params);
         next.jump_buffer.consume();
         next.on_ground = false;
@@ -101,10 +102,10 @@ fn advance(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerStat
     }
     const wish = wishVelocity(cmd, params, crouch.speedScale(params, next.crouch_amount, next.on_ground));
     if (next.on_ground) {
-        if (next.landing_grace_ticks_left > 0) {
+        if (next.landing_grace_ticks_left > 1) {
             next.landing_grace_ticks_left -= 1;
         } else {
-            velocity = applyPendingLanding(&next, velocity);
+            velocity = mover.payLanding(&next, velocity);
             const edge_scale = ground.edgeFrictionScale(mover.collision, next.position, velocity, params);
             velocity = ground.applyFriction(velocity, params, edge_scale, seconds);
         }
@@ -248,12 +249,13 @@ fn runsIntoGround(move: CollisionWorld.Move, velocity: Vec3, params: *const Move
 }
 
 /// Holds back the slowdown of a landing at `falling_speed` (m/s, down)
-/// for `landing_grace_seconds`, counting the first ground tick, which comes next.
+/// for as long as a jump or crouch tap may still skip it, counting the first ground
+/// tick, which comes next.
 fn land(state: *PlayerState, params: *const MovementParams, falling_speed: f32, tick_seconds: f32) void {
     state.jump_off_edge_ticks_left = 0;
     state.crouch_soft_landing_ticks_left = 0;
     state.landing_slowdown_pending = jump.landingSlowdown(params, falling_speed);
-    state.landing_grace_ticks_left = MovementParams.windowTicks(params.landing_grace_seconds, tick_seconds) - 1;
+    state.landing_grace_ticks_left = landingWindow(params, tick_seconds);
 }
 
 /// Drops the slowdown of the landing that just began at `falling_speed`, m/s, and
@@ -261,7 +263,38 @@ fn land(state: *PlayerState, params: *const MovementParams, falling_speed: f32, 
 fn landSoftly(state: *PlayerState, params: *const MovementParams, falling_speed: f32, tick_seconds: f32) void {
     state.landing_slowdown_pending = 0;
     const until_off = params.edge_soft_landing_window_seconds + ground.probe_distance / falling_speed;
-    state.landing_grace_ticks_left = @max(state.landing_grace_ticks_left, MovementParams.ticks(until_off, tick_seconds) + 1);
+    state.landing_grace_ticks_left = @max(state.landing_grace_ticks_left, MovementParams.ticks(until_off, tick_seconds) + 2);
+}
+
+/// Letting go of crouch, pressing it, and letting go again, one tick each: the fastest
+/// crouch tap of a standup ground strafe, so every tick rate allows it.
+const standup_tap_ticks = 3;
+
+/// The ground ticks after a landing before it is paid for: the longer of the windows
+/// a jump and a crouch tap have.
+fn landingWindow(params: *const MovementParams, tick_seconds: f32) u16 {
+    const for_jump = MovementParams.windowTicks(params.landing_grace_seconds, tick_seconds);
+    if (params.crouch_tap_grace_seconds == 0) return for_jump;
+    return @max(for_jump, MovementParams.ticks(params.crouch_tap_grace_seconds, tick_seconds), standup_tap_ticks);
+}
+
+/// How many ground ticks past the last a jump could skip the landing on, or 0 when
+/// still in time or already paid for.
+fn ticksLate(mover: PlayerMover, state: PlayerState) u16 {
+    if (state.landing_grace_ticks_left == 0) return 0;
+    const ground_ticks = landingWindow(mover.params, mover.tick_seconds) -| state.landing_grace_ticks_left;
+    return (ground_ticks + 1) -| MovementParams.windowTicks(mover.params.landing_grace_seconds, mover.tick_seconds);
+}
+
+/// `velocity` less what the last landing costs, unless already paid: the landing
+/// slowdown, and the friction held back since a jump became too late.
+fn payLanding(mover: PlayerMover, state: *PlayerState, velocity: Vec3) Vec3 {
+    const seconds_late = @as(f32, @floatFromInt(mover.ticksLate(state.*))) * mover.tick_seconds;
+    state.landing_grace_ticks_left = 0;
+    const slowed = applyPendingLanding(state, velocity);
+    if (seconds_late == 0) return slowed;
+    const edge_scale = ground.edgeFrictionScale(mover.collision, state.position, slowed, mover.params);
+    return ground.applyFriction(slowed, mover.params, edge_scale, seconds_late);
 }
 
 /// Leaving the ground in time drops the last landing's slowdown.
@@ -518,13 +551,15 @@ test "staying on the ground after landing cuts horizontal speed once the grace t
     while (!state.on_ground) : (try wait.spend()) state = mover.step(state, .{});
     const slowdown = state.landing_slowdown_pending;
     try testing.expect(slowdown > default_params.landing_slowdown_min);
-    for (0..MovementParams.windowTicks(default_params.landing_grace_seconds, seconds_per_tick) - 1) |_| {
+    const window = landingWindow(&default_params, seconds_per_tick);
+    for (0..window - 1) |_| {
         state = mover.step(state, .{});
         try testing.expectApproxEqAbs(5, state.velocity.z, 1e-4);
     }
 
     const cut = mover.step(state, .{});
-    const expected = ground.applyFriction(v(0, 0, 5 * (1 - slowdown)), &default_params, 1, seconds_per_tick);
+    const ticks_owed: f32 = @floatFromInt(window + 1 - MovementParams.windowTicks(default_params.landing_grace_seconds, seconds_per_tick));
+    const expected = ground.applyFriction(v(0, 0, 5 * (1 - slowdown)), &default_params, 1, ticks_owed * seconds_per_tick);
     try testing.expectApproxEqAbs(expected.z, cut.velocity.z, 1e-4);
     try testing.expectEqual(0, cut.landing_slowdown_pending);
     const after = mover.step(cut, .{});
@@ -610,6 +645,27 @@ test "a jump within landing_grace_seconds keeps full speed and one tick later do
         const mover: PlayerMover = .{ .params = &params, .collision = &world, .tick_seconds = seconds_per_tick };
         try testing.expectApproxEqAbs(6, try takeOffSpeedJumpingLate(mover, late), 1e-4);
         try testing.expect(try takeOffSpeedJumpingLate(mover, late + 1) < 6 * (1 - params.landing_slowdown_min));
+    }
+}
+
+test "the window for a crouch tap lasts the same time at any tick rate, and long enough for a standup ground strafe" {
+    try testing.expectEqual(3, landingWindow(&default_params, 1.0 / 64.0));
+    try testing.expectEqual(3, landingWindow(&default_params, 1.0 / 128.0));
+    try testing.expectEqual(24, landingWindow(&default_params, 1.0 / 1000.0));
+    var as_for_jumps = default_params;
+    as_for_jumps.crouch_tap_grace_seconds = 0;
+    try testing.expectEqual(1, landingWindow(&as_for_jumps, 1.0 / 128.0));
+}
+
+test "waiting for a crouch tap costs a jump nothing and saves it nothing" {
+    var world = try geometry.floorAndWall(testing.allocator);
+    defer world.deinit();
+    var no_wait = default_params;
+    no_wait.crouch_tap_grace_seconds = 0;
+    const waiting: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = seconds_per_tick };
+    const plain: PlayerMover = .{ .params = &no_wait, .collision = &world, .tick_seconds = seconds_per_tick };
+    for (0..6) |late| {
+        try testing.expectApproxEqAbs(try takeOffSpeedJumpingLate(plain, late), try takeOffSpeedJumpingLate(waiting, late), 1e-4);
     }
 }
 

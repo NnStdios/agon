@@ -850,10 +850,11 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Do: water (`func_water`, 68 of the human's maps, and water in the world itself) slows, floats, and lets players swim up, down, and out onto a ledge, as in CS. Wanted for zombie maps (9.9), not urgent: no competitive map uses it.
   - Done when: a player swims, dives, and climbs out the same at 64, 128, and 1000 Hz.
 
-- [ ] **10.2L Make scrolled bunnyhops harder, as a setting** `ASK`
-  - Files: `src/sim/movement/jump.zig`, `src/sim/MovementParams.zig`, `doc/MOVEMENT.md`.
-  - Do: the human finds scrolled hops very easy, and is not sure that is bad. Ideas: a shorter `sv_landing_grace_seconds` (one tick is 0.008); losing some speed for scrolling long before the landing (the human's); not every other notch, which feels like luck. Whatever is chosen must be the same at every tick rate, off by default, and tried on the playground first.
-  - Done when: the human picks one, or none.
+- [x] **10.2L Make scrolled bunnyhops harder** `ASK`
+  - Files: `src/sim/movement/PlayerMover.zig`, `src/sim/MovementParams.zig`, `doc/MOVEMENT.md`.
+  - Do: the human finds scrolled hops very easy. Whatever is chosen must be the same at every tick rate.
+  - Done when: the human picks a way, or none.
+  - Built: `sv_landing_grace_seconds` is 0.008, one tick, picked by the human after playing with it, 2026-12-26: "so much more rewarding because you actually have to hit it". Crouch taps, which take two or three ticks, keep their 0.024 in `sv_crouch_tap_grace_seconds`.
 
 - [ ] **10.2H Counter-Strike's jumps on its own maps**
   - Files: `src/sim/movement/`, `src/client/`.

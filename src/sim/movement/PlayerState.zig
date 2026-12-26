@@ -17,10 +17,11 @@ pub const PlayerState = extern struct {
     /// is relative to it.
     ground_mover: u16 = 0,
     /// Share of speed the last landing will take off, 0..1, waiting out
-    /// `landing_grace_ticks_left`; a jump or crouch tap first drops it.
+    /// `landing_grace_ticks_left`; a jump or crouch tap in time drops it.
     landing_slowdown_pending: f32 = 0,
-    /// Ground ticks left in which friction and the landing slowdown wait,
-    /// so a late jump or crouch tap keeps full speed.
+    /// Ground ticks until the last landing is paid for, the one that pays
+    /// included; friction and the landing slowdown wait until then, so a jump or
+    /// crouch tap in time keeps full speed. 0 once paid.
     landing_grace_ticks_left: u16 = 0,
     /// Airborne ticks left in which a jump still fires after walking off
     /// an edge.

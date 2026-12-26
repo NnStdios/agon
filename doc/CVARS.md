@@ -74,13 +74,14 @@ with them, never its own.
 | `sv_landing_slowdown_fall_speed_min` | 6.2 | Falling speed below which landing costs nothing, m/s; crouch taps and small drops stay free |
 | `sv_landing_slowdown_fall_speed_max` | 15 | Falling speed that gives the max slowdown, m/s (a 5.6 m drop) |
 | `sv_landing_slowdown_recovery_seconds` | 1.3 | Time for the max landing slowdown to fade; smaller ones fade sooner |
-| `sv_landing_grace_seconds` | 0.024 | Time after landing a jump or crouch tap keeps full speed, before friction and the landing slowdown start, s (3 ticks at 128 Hz) |
+| `sv_landing_grace_seconds` | 0.008 | Time after landing a jump keeps full speed, s; a later one pays the landing slowdown and the friction since. The landing tick always counts (1 tick at 128 Hz) |
 | `sv_edge_soft_landing_window_seconds` | 0.016 | Touching a ledge this long before running off its edge costs no landing, s (CS's edgebug); at 6.4 m/s that is the last 10 cm; 0 turns it off |
 | `sv_crouch_down_seconds` | 0.2 | Time from standing to fully crouched; 0 is instant |
 | `sv_crouch_air_down_seconds` | 0.05 | The same in the air, where crouching pulls the feet up; short enough that crouch held into a landing adds to the fall (standup ground strafing); 0 is CS 1.6's |
 | `sv_crouch_up_seconds` | 0.1 | Time from fully crouched to standing; 0 is instant |
 | `sv_crouch_speed_blend` | on | Speed blends toward crouch speed while crouching; off applies it only once fully crouched |
 | `sv_crouch_tap_height` | 0.45 | Pop-up when releasing crouch before fully crouched, m; chained, this is ground strafing; 0 is off |
+| `sv_crouch_tap_grace_seconds` | 0.024 | Time after landing a crouch tap keeps full speed, s; at least 3 ticks, which a standup ground strafe takes. 0 gives it only a jump's time, so every tap pays some friction, as in CS 1.6 |
 | `sv_crouch_cooldown_seconds` | 0 | Time after a crouch starts in which a new crouch press is ignored, s |
 | `sv_crouch_early_window_seconds` | 0 | Time before letting go of crouch a new crouch press (a wheel notch) still counts, s: it then takes effect as crouch is let go on the ground, which makes standup ground strafing more forgiving; 0 loses it, as CS does |
 | `sv_crouch_soft_landing` | on | Standing up in the air just before landing lands as if at zero falling speed (CS's crouchbug) |

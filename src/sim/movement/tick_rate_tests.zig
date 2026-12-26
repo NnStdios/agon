@@ -198,8 +198,8 @@ test "a bunnyhop pressed within landing_grace_seconds keeps full speed at every 
     defer world.deinit();
     for (rates) |rate| {
         try testing.expectApproxEqAbs(7, try bunnyhopSpeed(&world, rate, 0, 5), 1e-4);
-        try testing.expectApproxEqAbs(7, try bunnyhopSpeed(&world, rate, 0.02, 5), 1e-4);
-        try testing.expect(try bunnyhopSpeed(&world, rate, 0.04, 5) < 5);
+        try testing.expectApproxEqAbs(7, try bunnyhopSpeed(&world, rate, 0.005, 5), 1e-4);
+        try testing.expect(try bunnyhopSpeed(&world, rate, 0.02, 5) < 5);
     }
 }
 
