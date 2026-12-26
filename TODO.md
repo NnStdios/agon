@@ -1475,7 +1475,8 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - No line or flicker where the path meets the snow booth, also with a crater across it. Cones of trees neither split into shells nor get a spike. Things lower than the snow, such as the marks of the bunnyhop strip, are under it.
       - Where snow ends by shelter or warmth it thins out over some distance, never at a hard edge: under the bench, in the house's doorway. Frost, too: warmth spreads from where it is warm, not by material.
       - Direct sun melts it sooner, by how warm the air is; what lies in the shade stays longer.
-      - While the pipelines are made, the snow is drawn as before instead of not at all.
+      - Snow never pops in: its pipelines are made while the map loads, also where none lies yet, and until they are ready it is drawn painted. In 13.20a's field they are made the first time it is seen.
+      - What is pressed keeps how deep the snow was then (`SnowPrint.depth`) in Ousia's `LooseGround.Press`, too, so `SnowField.pressNew` need not press all of it in anew as it gets deeper.
     - c. Pressing: feet, balls, any body by its underside. Part is packed, part goes to the rim. The first step into deep snow does not reach the ground. Climbing a ladder knocks the snow off its rungs. Snow thrown up flies as particles and is added back where it lands.
       - How much is pushed aside goes by speed and weight: a walk, a run, a bunnyhop slide, and a fall from high up look different. Legs plough a trail through deep snow, with the lines of 13.12.
       - A crater is a ragged hollow with snow thrown out, not a flat disc of bare ground with a round edge.
