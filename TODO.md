@@ -1380,7 +1380,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - Do: easy ways to meet water: a splash and a float where a particle touches it, once there is water (10.2K).
   - Done when: every existing effect is a graph, and a new one needs no Zig.
 
-- [ ] **13.5 Overlays: layers over any surface shader**
+- [x] **13.5 Overlays: layers over any surface shader**
   - Files (Ousia): `shaders/`, `src/renderer/vulkan/`, `tools/ContentTools.zig`, `doc/ARCHITECTURE.md`.
   - The plan for 13.5 to 13.10, agreed 2026-12-26: `doc/research/13.5-snow-cover.md`.
   - Do: small shader files that change what a surface shader returned before it is lit, on the world, meshes, and skinned meshes. Several stack in a set order; a surface's shader has only those that reach it. A surface shader may give its own reaction. Tried with a wet look.
