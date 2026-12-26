@@ -12,9 +12,9 @@ const riding = @import("movement/riding.zig");
 pub fn target(collision: *const CollisionWorld, movers: *const Movers, eye: Vec3, reach: Vec3, ground_mover: u16) ?usize {
     if (collision.castRay(eye, reach)) |hit| {
         if (hit.body) |body| {
-            if (body.index() < movers.states.len and movers.canActivate(body.index())) return body.index();
+            if (body.index() < movers.states.len and movers.opensOnUse(body.index())) return body.index();
         }
     }
     const underfoot = riding.moverIndex(movers, ground_mover) orelse return null;
-    return if (movers.canActivate(underfoot)) underfoot else null;
+    return if (movers.opensOnUse(underfoot)) underfoot else null;
 }

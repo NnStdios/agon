@@ -10,9 +10,15 @@ const format = core.map_format;
 /// Where the counter-terrorists and the terrorists start.
 const player_spawn_classes = [_][]const u8{ "info_player_start", "info_player_deathmatch" };
 
+/// The module that lets a thing of the map set off others by name.
+pub const triggers_module = "map_triggers";
+
 /// Classes a module of ours does the work of.
 const module_classes = [_]struct { class: []const u8, module: []const u8 }{
     .{ .class = "env_snow", .module = "snow" },
+    .{ .class = "trigger_auto", .module = triggers_module },
+    .{ .class = "trigger_multiple", .module = triggers_module },
+    .{ .class = "trigger_once", .module = triggers_module },
 };
 
 /// The entity that is the map itself, whose `skyname` names its sky's image.

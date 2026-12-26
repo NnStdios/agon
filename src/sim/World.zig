@@ -12,11 +12,14 @@ const BodyId = CollisionWorld.BodyId;
 const MovementParams = @import("MovementParams.zig");
 const Sky = @import("Sky.zig").Sky;
 const Map = @import("Map.zig");
+const Areas = @import("Areas.zig");
+const MapEntities = @import("MapEntities.zig");
 const Movers = @import("Movers.zig");
 const crouch = @import("movement/crouch.zig");
 const riding = @import("movement/riding.zig");
 const use_target = @import("use.zig");
 const core = @import("core");
+const Vec3 = core.math.Vec3;
 const PlayerMover = @import("movement/PlayerMover.zig");
 const PlayerState = @import("movement/PlayerState.zig").PlayerState;
 const WeaponSet = @import("weapons/WeaponSet.zig");
@@ -49,6 +52,8 @@ pub const Config = struct {
     sky: Sky = .{},
     /// The map's movers, or null when it has none.
     movers: ?Movers.Source = null,
+    /// What is placed in the map, which must outlive the world.
+    map_entities: MapEntities = .{},
     /// Where players start and respawn; not empty, and must outlive the world.
     spawns: []const Map.Spawn = &Map.origin_spawn,
     /// The map geometry physics bodies collide with, which must outlive the
@@ -94,6 +99,10 @@ players: []?Player,
 movers: ?Movers = null,
 /// The entity replicating each mover's state, indexed like `Movers.states`.
 mover_entities: []Entity = &.{},
+/// What is placed in the map. Borrowed.
+map_entities: MapEntities,
+/// The boxes of `map_entities`, and who is in them.
+areas: Areas,
 /// What happened since the last `clearEvents`, oldest first. Its capacity
 /// always covers one `player_left` per player present, so `removePlayer`
 /// cannot fail.
@@ -121,6 +130,8 @@ fn initPlayers(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!W
     std.debug.assert(config.tick_rate_hz > 0);
     std.debug.assert(config.max_players > 0 and config.max_players <= max_player_limit);
     std.debug.assert(config.spawns.len > 0);
+    var areas: Areas = try .init(gpa, config.map_entities, config.max_players);
+    errdefer areas.deinit();
     const players = try gpa.alloc(?Player, config.max_players);
     @memset(players, null);
     return .{
@@ -130,6 +141,8 @@ fn initPlayers(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!W
         .movement = config.movement,
         .sky = config.sky,
         .spawns = config.spawns,
+        .map_entities = config.map_entities,
+        .areas = areas,
         .players = players,
     };
 }
@@ -138,6 +151,7 @@ pub fn deinit(world: *World) void {
     if (world.bodies) |*bodies| bodies.deinit();
     if (world.movers) |*movers| movers.deinit();
     world.gpa.free(world.mover_entities);
+    world.areas.deinit();
     world.ecs.deinit();
     world.gpa.free(world.players);
     world.events.deinit(world.gpa);
@@ -174,6 +188,7 @@ pub fn addPlayer(world: *World) (Ecs.AddError || std.mem.Allocator.Error || erro
 /// nothing happens for a free slot.
 pub fn removePlayer(world: *World, id: PlayerId) void {
     const player = world.players[id] orelse return;
+    world.noticeIn(id, null, .zero);
     world.ecs.destroy(player.entity);
     world.players[id] = null;
     world.record(.{ .player_left = .{ .player = id } });
@@ -251,6 +266,14 @@ fn spawnTaken(world: *World, spawn: Map.Spawn) bool {
     return false;
 }
 
+/// Takes mover `index` out of the world until `restoreMover`.
+pub fn breakMover(world: *World, index: usize) void {
+    const movers = &world.movers.?; // `index` is of one
+    if (movers.states[index].broken) return;
+    movers.breakMover(index);
+    world.recordExtra(.{ .mover_broken = .{ .mover = @intCast(index) } });
+}
+
 /// Brings the broken mover `index` back whole, at rest where it broke. Returns
 /// false, leaving it broken, while a living player is in its place.
 pub fn restoreMover(world: *World, index: usize) bool {
@@ -290,6 +313,10 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
         .weapons = &world.weapons,
     };
     if (world.movers) |*movers| {
+        for (0..movers.states.len) |i| {
+            const at_far_end = movers.arrivedAt(i, world.tick_count) orelse continue;
+            world.recordExtra(.{ .mover_arrived = .{ .mover = @intCast(i), .at_far_end = at_far_end } });
+        }
         movers.advance(world.tick_count);
         movers.place(world.tick_count);
     }
@@ -311,6 +338,8 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
             const shots_before = state.weapon.shots_fired;
             state.* = mover.step(state.*, player.input);
             if (state.weapon.shots_fired != shots_before) world.recordExtra(.{ .player_fired = .{ .player = id } });
+            const box = crouch.box(&world.movement, state.crouch_amount);
+            world.noticeIn(id, if (state.dead) null else state.position.add(box.center), box.half_extents);
         }
     }
     world.syncMovers();
@@ -361,6 +390,18 @@ fn blockMovers(world: *World, mover: PlayerMover) void {
     }
 }
 
+/// Records the areas `player`, whose box is `half_extents` round `middle` or
+/// who is nowhere when that is null, came into and left.
+fn noticeIn(world: *World, player: PlayerId, middle: ?Vec3, half_extents: Vec3) void {
+    for (0..world.areas.areas.len) |i| {
+        const area = world.areas.entityOf(i);
+        switch (world.areas.update(i, player, middle, half_extents) orelse continue) {
+            .entered => world.recordExtra(.{ .area_entered = .{ .area = area, .player = player } }),
+            .left => world.recordExtra(.{ .area_left = .{ .area = area, .player = player } }),
+        }
+    }
+}
+
 /// Copies changed mover states to their replicated components.
 fn syncMovers(world: *World) void {
     const movers = if (world.movers) |*movers| movers else return;
@@ -395,6 +436,53 @@ test "the world advances one tick per call and applies each player's command" {
     try testing.expectEqual(999 % 128, world.players[a].?.input.forward);
     try testing.expectEqual(998, world.players[b].?.input.yaw);
     try testing.expectEqual(999, world.players[b].?.input.tick);
+}
+
+test "an area notices each living player who comes in, goes, dies, or leaves the game" {
+    const entities = [_]core.map_format.Entity{
+        .{ .class = .{ .offset = 0, .len = 4 }, .position = .zero },
+        .{ .class = .{ .offset = 0, .len = 4 }, .position = .{ .x = 10, .y = 1, .z = 0 }, .properties = .{ .offset = 4, .len = 16 } },
+    };
+    var world = try World.init(testing.allocator, .{ .max_players = 2, .map_entities = .{ .items = &entities, .strings = "here{\"size\":[4,2,1]}" } });
+    defer world.deinit();
+    var collision: CollisionWorld = .init(testing.allocator);
+    defer collision.deinit();
+    const id = try world.addPlayer();
+    _ = try world.addPlayer();
+    const inputs: [2]?InputCommand = @splat(null);
+    const half_width = world.movement.player_width / 2;
+    // Below its floor by more than a head, beside it, and just in at each side.
+    const cases = [_]struct { at: Vec3, inside: bool }{
+        .{ .at = .{ .x = 10, .y = -1, .z = 0 }, .inside = false },
+        .{ .at = .{ .x = 10, .y = 1.5, .z = 0 }, .inside = true },
+        .{ .at = .{ .x = 10, .y = 2.2, .z = 0 }, .inside = false },
+        .{ .at = .{ .x = 12 + half_width - 0.01, .y = 1.5, .z = 0 }, .inside = true },
+        .{ .at = .{ .x = 10, .y = 1.5, .z = 1 + half_width + 0.01 }, .inside = false },
+        .{ .at = .{ .x = 10, .y = 1.5, .z = -1 - half_width + 0.01 }, .inside = true },
+    };
+    var was_inside = false;
+    for (cases) |case| {
+        world.playerState(id).?.* = .{ .position = case.at };
+        world.clearEvents();
+        world.tick(&inputs, &collision);
+        try testing.expectEqual(@intFromBool(case.inside != was_inside), world.events.items.len);
+        if (case.inside != was_inside) switch (world.events.items[0].event) {
+            .area_entered => |entered| try testing.expect(case.inside and entered.area == 1 and entered.player == id),
+            .area_left => |left| try testing.expect(!case.inside and left.area == 1 and left.player == id),
+            else => return error.TestUnexpectedEvent,
+        };
+        was_inside = case.inside;
+    }
+    world.clearEvents();
+    world.playerState(id).?.dead = true;
+    world.tick(&inputs, &collision);
+    try testing.expectEqual(.area_left, std.meta.activeTag(world.events.items[0].event));
+    world.playerState(id).?.* = .{ .position = cases[1].at };
+    world.tick(&inputs, &collision);
+    world.clearEvents();
+    world.removePlayer(id);
+    try testing.expectEqual(.area_left, std.meta.activeTag(world.events.items[0].event));
+    try testing.expectEqual(.player_left, std.meta.activeTag(world.events.items[1].event));
 }
 
 test "a missing command repeats held input but not presses" {

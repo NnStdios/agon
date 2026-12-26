@@ -64,6 +64,7 @@ pub fn init(
         .movement = try sim.MovementParams.fromCvars(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),
         .movers = map.moverSource(),
+        .map_entities = map.mapEntities(),
     });
     errdefer local.server.deinit();
     local.server.setCvarSky(try sky_cvars.read(cvars));

@@ -840,8 +840,8 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 - [ ] **10.2G The rest of a Counter-Strike map** `PLAN FIRST`
   - Files: `../counter-strike-to-ousia`, Ousia's `tools/assetc/`, `src/sim/`, `src/client/`.
-  - Done so far: the sky's pictures, breakables that shots break, doors that open when walked into or used and swing away from the player.
-  - Do: buttons and triggers, with what only they break or open; see-through brush entities as glass; invisible walls (`clip` brushes, only in the map's collision tree); buy zones, bomb sites, and other areas as boxes for 9.7 and 9.8; decals. Ladders and water are drawn but nothing more until a step of their own.
+  - Done so far: the sky's pictures, breakables that shots break, doors that open when walked into or used and swing away from the player, buttons and triggers with what only they break or open, buy zones, bomb sites, and other areas as boxes scripts are told about (`area_entered`) for 9.7 and 9.8.
+  - Do: see-through brush entities as glass; invisible walls (`clip` brushes, only in the map's collision tree); what areas do besides setting things off (`trigger_hurt`, `trigger_teleport`, `trigger_push`); walls that a trigger shows and hides (`func_wall_toggle`); what a bomb site blows up, its `target`, once there is a bomb (`isSetOff` in the converter leaves it a wall until then); decals. Ladders and water are drawn but nothing more until a step of their own.
   - Done when: a door, a breakable, glass, the sky, and an invisible wall work on maps of the game.
 
 - [ ] **10.2H Counter-Strike's jumps on its own maps**

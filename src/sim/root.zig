@@ -39,6 +39,12 @@ pub const jump = @import("movement/jump.zig");
 /// The map's moving geometry: where each mover is at any tick.
 pub const Movers = @import("Movers.zig");
 
+/// What is placed in the map besides its geometry.
+pub const MapEntities = @import("MapEntities.zig");
+
+/// The boxes of the map that notice who is in them.
+pub const Areas = @import("Areas.zig");
+
 /// What a player's use sets going.
 pub const use = @import("use.zig");
 

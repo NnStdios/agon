@@ -823,11 +823,18 @@ def movers(booth):
     for x, z in ((1.6, 0.0), (2.6, 0.0), (3.6, 0.0), (2.1, 0.81), (3.1, 0.81)):
         booth.box("Crate", (x, 6.6, z), (x + 0.8, 7.4, z + 0.8), paint.wood, **{"class": "breakable", "health": 60.0, "restore_seconds": 5.0})
     booth.plaque("Shoot these", (3, 8, 2.2), 0.22)
+    # A gate before the crates, which only the button and, from inside, the mat open.
+    booth.box("ButtonPost", (1.25, 5.4, 0), (1.6, 5.6, 1.2), paint.concrete)
+    booth.box("Button", (1.34, 5.34, 0.98), (1.51, 5.4, 1.12), paint.glow((1, 0.1, 0.05), 1.5), **{"class": "door", "move": booth.direction(0, 0.04, 0), "travel_seconds": 0.1, "wait_seconds": 0.5, "use_text": "Open the gate", "target": "crates_gate"})
+    booth.box("Gate", (1.62, 5.5, 0.02), (4.6, 5.58, 1.1), paint.stripes, **{"class": "door", "move": [0.0, 0.0, -1.06], "travel_seconds": 0.6, "wait_seconds": 4.0, "targetname": "crates_gate", "opens_on_use": False})
+    booth.box("Mat", (1.65, 5.65, 0), (4.6, 6.55, 0.01), paint.carpet)
+    # Sizes follow the map's axes, and booths face across them.
+    booth.entity("MatArea", "trigger_multiple", (3.12, 6.1, 0), size=[0.9, 2.95, 2.0], target="crates_gate", wait=1.0)
     for i in range(4):
         booth.box("BallStep", (3.4, 4.7 - 0.45 * i, 0), (4.6, 5.15 - 0.45 * i, 1.4 - 0.35 * i), paint.concrete)
     booth.controls(
         "Doors, lifts and balls",
-        "Walk into the door from either side: it swings away from you. Use the striped lift while standing on it: a hint names the key. Ride the orange platforms: they take you along by the share painted beside them.\nBalls drop down the steps by themselves; shoot the crates to break them; they come back.",
+        "Walk into the door from either side: it swings away from you. Use the striped lift while standing on it: a hint names the key. The red button opens the gate to the crates, and the mat behind it lets you out again. Ride the orange platforms: they take you along by the share painted beside them.\nBalls drop down the steps by themselves; shoot the crates to break them; they come back.",
         ["sv_mover_use_distance_max", "sv_mover_carry_multiplier", "sv_mover_velocity_kept_multiplier", "sv_gravity"],
     )
 

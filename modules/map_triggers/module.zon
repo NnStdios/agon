@@ -1,0 +1,7 @@
+.{
+    .manifest_version = 1,
+    .id = "map_triggers",
+    .version = "0.1.0",
+    .engine_api_version = 1,
+    .entry = "scripts/server.lua",
+}

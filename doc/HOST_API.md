@@ -31,6 +31,11 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `log_warn` | both | `message: string` | - | Logs a warning, tagged with the module id. |
 | `cvar_get` | both | `name: string` | `any` | The current value of the named cvar, as the side the script runs on has it. An unknown name is an error. |
 | `mover_find` | server | `name: string` | `integer` or nil | The mover with this object name in the map; nil if there is none. |
+| `mover_count` | server | - | `integer` | How many movers the map has. They are numbered from 0. |
+| `map_entity_count` | server | - | `integer` | How many entities the map has (`doc/MAPS.md`, "Entity classes"). They are numbered from 0, and are not the `entity` values of the functions below. |
+| `map_entity_class` | server | `map_entity: integer` | `string` | The entity's class. An unknown one is an error, as for every `map_entity_` function. |
+| `map_entity_property` | server | `map_entity: integer`, `name: string` | `any` or nil | The entity's custom property of this name, as `mover_property` gives a mover's. |
+| `map_entity_property_name` | server | `map_entity: integer`, `index: integer` | `string` or nil | The name of the entity's custom property number `index`, from 0; nil past the last one. For going through all of them. |
 | `mover_activate` | server | `mover: integer` | `boolean` | Sets a door or elevator going, as a player's use does; returns whether it started. An unknown mover is an error. |
 | `mover_property` | server | `mover: integer`, `name: string` | `any` or nil | The mover's custom property of this name in the map (`doc/MAPS.md`); nil if it has none, or one that is not a boolean, number, or string. An unknown mover is an error. |
 | `player_weapon` | server | `player: integer` | `string` or nil | The name of the weapon the player has in hand; nil with empty hands. |
@@ -101,6 +106,10 @@ agon.sky_add_atmosphere(white, 4, { x = 0.2, y = 0.2, z = 0.2 })
 | `player_joined` | server | `player: integer`, `entity: entity` | A player took slot `player`; `entity` is theirs and already stands at a spawn point. |
 | `player_left` | server | `player: integer` | The player in slot `player` left; their entity is already destroyed. |
 | `mover_blocked` | server | `mover: integer`, `player: integer` | The player in slot `player` stopped `mover` moving; a game mode can hurt them. |
+| `mover_arrived` | server | `mover: integer`, `at_far_end: boolean` | A door or elevator got to its far end, or back to its start. |
+| `mover_broken` | server | `mover: integer` | A mover was broken with `mover_break`. |
+| `area_entered` | server | `area: integer`, `player: integer` | A living player came into an area of the map: the box of the entity numbered `area`, one with a `size` (`doc/MAPS.md`, "Areas"). |
+| `area_left` | server | `area: integer`, `player: integer` | That player went out of it, died in it, or left the game. |
 | `player_fired` | server | `player: integer` | The player's weapon went off. |
 | `player_shot` | server | `attacker: integer`, `victim: integer`, `damage: integer`, `head: boolean` | A shot hit a player. The engine changes no health; a module decides what damage does. |
 | `mover_shot` | server | `mover: integer`, `player: integer`, `damage: integer` | A shot hit a mover. |

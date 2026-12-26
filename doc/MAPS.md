@@ -17,9 +17,9 @@ cd ../agon
 zig build map -Dmap=../counter-strike-to-ousia/converted/de_dust2.glb
 ```
 
-This also adds the skies in the folder `skies` beside the map. A map converted by an older counter-strike-to-ousia has no sky, doors, or breakables until you convert it again with `--overwrite`.
+This also adds the skies in the folder `skies` beside the map. A map converted by an older counter-strike-to-ousia has no sky, doors, breakables, or buttons until you convert it again with `--overwrite`.
 
-Its entities keep their names. Of those, Agon knows `info_player_start` and `info_player_deathmatch`, which are spawns like `player_spawn`, `env_snow`, which brings the `snow` module, and `worldspawn`, whose `skyname` names the image in `skies` drawn as the sky (`src/sim/counter_strike.zig`). `sv_sky_override` still replaces that sky, and without the image the map has the sky every other map has. Breakables and doors are Ousia's movers: shots break them, and `E` opens them. Never commit such a map: it is Valve's, or its maker's.
+Its entities keep their names. Of those, Agon knows `info_player_start` and `info_player_deathmatch`, which are spawns like `player_spawn`, `env_snow`, which brings the `snow` module, and `worldspawn`, whose `skyname` names the image in `skies` drawn as the sky (`src/sim/counter_strike.zig`). `sv_sky_override` still replaces that sky, and without the image the map has the sky every other map has. Breakables, doors, and buttons are Ousia's movers, linked to each other and to areas as below ("Buttons and triggers"). Never commit such a map: it is Valve's, or its maker's.
 
 ## Entity classes
 
@@ -88,11 +88,36 @@ Snow is not part of a map: the `snow` module makes it, on whatever map is played
 
 A mover with a Float property `carry_multiplier`, 0 to 1, gives who stands on it only that share of its sideways motion: at 0.5 it slides along under them at half its speed. Without one it is 1. `sv_mover_carry_multiplier` scales it for every mover.
 
+With `opens_on_use` set to false a use does nothing: only touch, scripts, and what is linked to it set it off. A `door` whose `wait_seconds` is negative opens once and stays open.
+
 A String property `use_text` says what using a door or elevator does, such as `Call the lift`; the `use_hint` module shows it with the key under the crosshair. Without one a door says `Open` and an elevator `Use`.
 
 Two Boolean properties make a door open as Counter-Strike's do. With `opens_on_touch` it also opens when a player moves into it; one that stays open is closed with a use. With `swings_away`, a door that turns goes the other way when that is away from the player who opened it.
 
-A mover keeps every custom property it has, for scripts to read with `mover_property`, so a module can add its own and the importer does not warn about unknown ones. `modules/health` reads `health`, the damage that breaks a `breakable`, 100 if it has none (shots break no other mover); `restore_seconds`, after which a broken one comes back whole, never if it has none; and `blocked_damage`, what a mover does to a player who stops it, rounded down and at most once a second, 10 if it has none. Scripts break a `breakable` with `mover_break`, bring it back with `mover_restore`, and find a mover by its object's name with `mover_find`.
+A mover keeps every custom property it has, for scripts to read with `mover_property`, so a module can add its own and the importer does not warn about unknown ones. `modules/health` reads `health`, the damage that breaks a `breakable`, 100 if it has none (shots break no other mover, nor one with `breaks_on_shots` set to false); `restore_seconds`, after which a broken one comes back whole, never if it has none; and `blocked_damage`, what a mover does to a player who stops it, rounded down and at most once a second, 10 if it has none. Scripts break a `breakable` with `mover_break`, bring it back with `mover_restore`, and find a mover by its object's name with `mover_find`.
+
+## Areas
+
+An entity with a `size` is an area: a box that notices the players in it, for modules through the events `area_entered` and `area_left` ([HOST_API.md](HOST_API.md)). `size` is a Float Array of 3: width along X, depth along Y, and height, m, in Blender's axes. The Empty stands in the middle of the box's floor, and turning or scaling it does nothing.
+
+## Buttons and triggers
+
+`modules/map_triggers` lets one thing on the map set off others by name, as in Counter-Strike 1.6. A map with any of this brings the module by itself.
+
+A mover or entity with a String property `target` sets off everything whose `targetname` is the same: a door or elevator goes as if used, and a breakable breaks. It does so:
+
+- a mover, when it gets to its far end (an `elevator` at both ends) or is broken. So a button is a `door` with a `target` and a short or no `move`, and one with a negative `wait_seconds` works once;
+- an entity, as its class says:
+
+| Class | Sets off its target |
+|---|---|
+| `trigger_multiple` | When a player comes into its box (`size`, as for every area), then every `wait` seconds while one is in it, 0.2 without; only once if `wait` is negative |
+| `trigger_once` | The first time a player comes into its box |
+| `trigger_auto` | When the map starts |
+| `trigger_relay` | When it is set off itself |
+| `multi_manager` | It has no `target`: each of its other properties is a `targetname`, with the seconds until that is set off. `gate#1` and `gate#2` both mean `gate`. Set off again before it is done it does nothing, unless `spawnflags` is 1 |
+
+With `delay`, seconds, the target is set off that much later. `killtarget` names what is taken off the map at that moment instead: movers break, and entities do nothing any more. A door only its button should open also needs `opens_on_use` set to false.
 
 ## The playground
 

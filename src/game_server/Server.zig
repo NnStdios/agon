@@ -84,6 +84,8 @@ pub const Config = struct {
     interest: netcode.LineOfSight.Params = .{},
     /// The map's movers, or null when it has none.
     movers: ?sim.Movers.Source = null,
+    /// What is placed in the map, which must outlive the server.
+    map_entities: sim.MapEntities = .{},
 };
 
 /// A connected client and the player it controls.
@@ -122,7 +124,7 @@ pub fn init(
     const map_name = try gpa.dupe(u8, config.map_name);
     errdefer gpa.free(map_name);
 
-    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .sky = config.sky, .movers = config.movers, .spawns = config.spawns, .body_collision = collision };
+    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .sky = config.sky, .movers = config.movers, .map_entities = config.map_entities, .spawns = config.spawns, .body_collision = collision };
     var world: sim.World = try .init(gpa, world_config);
     errdefer world.deinit();
     std.debug.assert(config.lag_compensation_max_milliseconds <= sim.HitboxHistory.rewind_max_milliseconds_limit);

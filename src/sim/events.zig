@@ -12,6 +12,13 @@ pub const Event = union(enum) {
     player_left: struct { player: PlayerId },
     /// A player stopped a mover, whose index in the map is `mover`, moving.
     mover_blocked: struct { mover: u16, player: PlayerId },
+    /// A door or elevator came to its far end, or back to where it starts.
+    mover_arrived: struct { mover: u16, at_far_end: bool },
+    /// A mover was broken.
+    mover_broken: struct { mover: u16 },
+    /// A living player came into the box of the map's entity `area`, or left it, died in it, or left the game.
+    area_entered: struct { area: u32, player: PlayerId },
+    area_left: struct { area: u32, player: PlayerId },
     /// A player's weapon went off.
     player_fired: struct { player: PlayerId },
     /// A shot from `attacker` hit `victim` for `damage`, already scaled for

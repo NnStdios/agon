@@ -30,7 +30,7 @@ fn valueOf(field: anytype) host_api.Value {
     return switch (@TypeOf(field)) {
         sim.Entity => .{ .entity = field },
         sim.PlayerId => .{ .integer = field },
-        i32 => .{ .integer = field },
+        i32, u32 => .{ .integer = field },
         bool => .{ .boolean = field },
         else => @compileError("no host value for " ++ @typeName(@TypeOf(field))),
     };

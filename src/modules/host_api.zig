@@ -93,6 +93,16 @@ pub const Event = enum {
     /// A player stopped a mover moving; arguments: the mover (`integer`) and
     /// the player's slot (`integer`).
     mover_blocked,
+    /// A door or elevator got to an end; arguments: the mover (`integer`) and
+    /// whether it is the far one (`boolean`).
+    mover_arrived,
+    /// A mover was broken; argument: the mover (`integer`).
+    mover_broken,
+    /// A living player came into the box of an entity of the map; arguments:
+    /// the entity (`integer`, as for `map_entity_class`) and the player's slot (`integer`).
+    area_entered,
+    /// That player went out of it, died, or left the game; the same arguments.
+    area_left,
     /// A player's weapon went off; argument: the slot (`integer`).
     player_fired,
     /// A shot hit a player; arguments: the attacker's and the victim's slots
@@ -136,6 +146,7 @@ pub const Error = error{
     /// `Host.event_depth_max` raises are already running inside each other.
     EventsTooDeep,
     UnknownMover,
+    UnknownMapEntity,
     UnknownPlayer,
     UnknownWeapon,
     UnknownBody,
@@ -174,6 +185,7 @@ pub fn errorMessage(err: Error) []const u8 {
         error.ForeignEvent => "a module can only raise events named after its own id, as <id>.<name>",
         error.EventsTooDeep => "events are raised too deep inside each other",
         error.UnknownMover => "the map has no such mover",
+        error.UnknownMapEntity => "the map has no such entity",
         error.UnknownPlayer => "no player is in that slot",
         error.UnknownWeapon => "the server has no such weapon",
         error.UnknownBody => "the server has no such kind of body",
@@ -262,6 +274,46 @@ pub const functions = [_]Function{
         .params = &.{.{ .name = "name", .type = .string }},
         .result = .integer,
         .impl = moverFind,
+    },
+    .{
+        .name = "mover_count",
+        .doc = "How many movers the map has; they are numbered from 0.",
+        .sides = .server,
+        .params = &.{},
+        .result = .integer,
+        .impl = moverCount,
+    },
+    .{
+        .name = "map_entity_count",
+        .doc = "How many entities the map has; they are numbered from 0.",
+        .sides = .server,
+        .params = &.{},
+        .result = .integer,
+        .impl = mapEntityCount,
+    },
+    .{
+        .name = "map_entity_class",
+        .doc = "The class of an entity of the map.",
+        .sides = .server,
+        .params = &.{.{ .name = "map_entity", .type = .integer }},
+        .result = .string,
+        .impl = mapEntityClass,
+    },
+    .{
+        .name = "map_entity_property",
+        .doc = "The map entity's custom property of this name; nil if it has none, or one that is not a boolean, number, or string.",
+        .sides = .server,
+        .params = &.{ .{ .name = "map_entity", .type = .integer }, .{ .name = "name", .type = .string } },
+        .result = .any,
+        .impl = mapEntityProperty,
+    },
+    .{
+        .name = "map_entity_property_name",
+        .doc = "The name of the map entity's custom property number `index`, from 0; nil past the last one.",
+        .sides = .server,
+        .params = &.{ .{ .name = "map_entity", .type = .integer }, .{ .name = "index", .type = .integer } },
+        .result = .string,
+        .impl = mapEntityPropertyName,
     },
     .{
         .name = "mover_activate",
@@ -741,15 +793,62 @@ fn moverProperty(host: *Host, caller: Caller, args: []const Value) Error!?Value 
     _ = caller;
     const mover = try moverArgument(host, args[0]);
     const str = mover.movers.definitions[mover.index].properties;
-    if (str.len == 0) return null;
-    const json = mover.movers.strings[str.offset..][0..str.len];
+    return mapProperty(host, mover.movers.strings[str.offset..][0..str.len], args[1].string);
+}
+
+fn moverCount(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    _ = args;
+    return .{ .integer = if (host.world().movers) |movers| @intCast(movers.states.len) else 0 };
+}
+
+fn mapEntityArgument(host: *Host, argument: Value) Error!usize {
+    const index = std.math.cast(usize, argument.integer) orelse return error.UnknownMapEntity;
+    return if (index < host.world().map_entities.items.len) index else error.UnknownMapEntity;
+}
+
+fn mapEntityCount(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    _ = args;
+    return .{ .integer = @intCast(host.world().map_entities.items.len) };
+}
+
+fn mapEntityClass(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    return .{ .string = host.world().map_entities.class(try mapEntityArgument(host, args[0])) };
+}
+
+fn mapEntityProperty(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    return mapProperty(host, host.world().map_entities.properties(try mapEntityArgument(host, args[0])), args[1].string);
+}
+
+fn mapEntityPropertyName(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const parsed = try parseProperties(host, host.world().map_entities.properties(try mapEntityArgument(host, args[0]))) orelse return null;
+    defer parsed.deinit();
+    const index = std.math.cast(usize, args[1].integer) orelse return null;
+    const names = parsed.value.object.keys();
+    return if (index < names.len) .{ .string = try host.keepResultText(names[index]) } else null;
+}
+
+/// Something in the map's custom properties, a JSON object; null when there are none. Free with `deinit`.
+fn parseProperties(host: *Host, json: []const u8) Error!?std.json.Parsed(std.json.Value) {
+    if (json.len == 0) return null;
     const parsed = std.json.parseFromSlice(std.json.Value, host.gpa, json, .{}) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return null,
     };
+    if (parsed.value == .object) return parsed;
+    parsed.deinit();
+    return null;
+}
+
+/// The property `name` among custom properties, if it is a boolean, number, or string.
+fn mapProperty(host: *Host, json: []const u8, name: []const u8) Error!?Value {
+    const parsed = try parseProperties(host, json) orelse return null;
     defer parsed.deinit();
-    if (parsed.value != .object) return null;
-    return switch (parsed.value.object.get(args[1].string) orelse return null) {
+    return switch (parsed.value.object.get(name) orelse return null) {
         .bool => |b| .{ .boolean = b },
         .integer => |i| .{ .integer = i },
         .float => |f| .{ .number = f },
@@ -828,7 +927,7 @@ fn playerViewDirection(host: *Host, caller: Caller, args: []const Value) Error!?
 fn moverBreak(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     const mover = try moverArgument(host, args[0]);
-    mover.movers.breakMover(mover.index);
+    host.world().breakMover(mover.index);
     return null;
 }
 

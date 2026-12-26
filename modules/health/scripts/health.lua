@@ -49,7 +49,7 @@ local function restore(mover)
 end
 
 agon.event_subscribe("mover_shot", function(mover, _, damage)
-    if agon.mover_property(mover, "class") ~= "breakable" then return end
+    if agon.mover_property(mover, "class") ~= "breakable" or agon.mover_property(mover, "breaks_on_shots") == false then return end
     mover_damage[mover] = (mover_damage[mover] or 0) + damage
     if mover_damage[mover] >= (agon.mover_property(mover, "health") or default_mover_health) then
         agon.mover_break(mover)

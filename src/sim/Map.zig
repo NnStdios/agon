@@ -1,6 +1,7 @@
 const std = @import("std");
 const core = @import("core");
 const physics = @import("physics");
+const MapEntities = @import("MapEntities.zig");
 const Movers = @import("Movers.zig");
 const Sky = @import("Sky.zig").Sky;
 const counter_strike = @import("counter_strike.zig");
@@ -47,7 +48,7 @@ collision: physics.CollisionWorld,
 /// are none; never empty. Owned.
 spawns: []const Spawn = &.{},
 /// Ids of the modules the map comes with, separated by spaces: what its
-/// `map_modules` entity names, or a Counter-Strike map's entities need. Owned.
+/// `map_modules` entity names, and what its entities and movers need. Owned.
 modules: []const u8 = "",
 /// The sky it was lit for, or behind a Counter-Strike map's own picture of one.
 sky: Sky = .{},
@@ -146,6 +147,8 @@ fn findSpawns(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}![]con
 }
 
 fn findModules(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}![]const u8 {
+    var ids: std.ArrayList(u8) = .empty;
+    errdefer ids.deinit(gpa);
     for (data.entities) |entity| {
         if (!std.mem.eql(u8, data.string(entity.class), modules_class)) continue;
         const Properties = struct { modules: []const u8 };
@@ -157,12 +160,24 @@ fn findModules(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}![]co
             },
         };
         defer parsed.deinit();
-        return gpa.dupe(u8, parsed.value.modules);
+        try ids.appendSlice(gpa, parsed.value.modules);
+        break;
     }
     for (data.entities) |entity| {
-        if (counter_strike.moduleFor(data.string(entity.class))) |id| return gpa.dupe(u8, id);
+        if (counter_strike.moduleFor(data.string(entity.class))) |id| try addModule(gpa, &ids, id);
     }
-    return "";
+    for (data.movers) |mover| {
+        if (std.mem.find(u8, data.string(mover.properties), "\"target\"") != null) try addModule(gpa, &ids, counter_strike.triggers_module);
+    }
+    return ids.toOwnedSlice(gpa);
+}
+
+/// Adds `id` to the ids separated by spaces in `ids`, unless it is there.
+fn addModule(gpa: std.mem.Allocator, ids: *std.ArrayList(u8), id: []const u8) error{OutOfMemory}!void {
+    var known = std.mem.tokenizeScalar(u8, ids.items, ' ');
+    while (known.next()) |other| if (std.mem.eql(u8, other, id)) return;
+    if (ids.items.len > 0) try ids.append(gpa, ' ');
+    try ids.appendSlice(gpa, id);
 }
 
 fn skyOf(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}!Sky {
@@ -178,6 +193,11 @@ fn skyOf(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}!Sky {
 /// What a `Movers` needs of this map; valid while the map is.
 pub fn moverSource(map: *Map) Movers.Source {
     return .{ .collision = &map.collision, .definitions = map.data.movers, .strings = map.data.strings, .collision_vertices = map.data.mover_collision_vertices };
+}
+
+/// What a `World` needs of this map's entities; valid while the map is.
+pub fn mapEntities(map: *const Map) MapEntities {
+    return .{ .items = map.data.entities, .strings = map.data.strings };
 }
 
 /// A flat square floor reaching `half_size` m from the origin each way,
@@ -307,8 +327,8 @@ test "a map without a collision mesh is refused without leaking" {
     try testing.expectError(error.BadMap, fromData(testing.allocator, data));
 }
 
-test "a Counter-Strike map's spawns are spawns, and its snow brings the snow module" {
-    const classes = "info_player_startinfo_player_deathmatchenv_snow";
+test "a Counter-Strike map's spawns are spawns, and its snow and areas bring their modules once" {
+    const classes = "info_player_startinfo_player_deathmatchenv_snowtrigger_once";
     var data = try testData(testing.allocator, .{ .x = 0, .y = 0, .z = 0, .w = 1 });
     testing.allocator.free(data.strings);
     data.strings = try testing.allocator.dupe(u8, classes);
@@ -317,12 +337,14 @@ test "a Counter-Strike map's spawns are spawns, and its snow brings the snow mod
         .{ .class = .{ .offset = 0, .len = 17 }, .position = .{ .x = 1, .y = 0, .z = 0 } },
         .{ .class = .{ .offset = 17, .len = 22 }, .position = .{ .x = 2, .y = 0, .z = 0 } },
         .{ .class = .{ .offset = 39, .len = 8 }, .position = .{ .x = 3, .y = 0, .z = 0 } },
+        .{ .class = .{ .offset = 47, .len = 12 }, .position = .{ .x = 4, .y = 0, .z = 0 } },
+        .{ .class = .{ .offset = 47, .len = 12 }, .position = .{ .x = 5, .y = 0, .z = 0 } },
     });
     var map = try fromData(testing.allocator, data);
     defer map.deinit();
     try testing.expectEqual(2, map.spawns.len);
     try testing.expectEqual(2, map.spawns[1].position.x);
-    try testing.expectEqualStrings("snow", map.modules);
+    try testing.expectEqualStrings("snow map_triggers", map.modules);
 }
 
 test "a map that is not there gives way to the one the game comes with" {

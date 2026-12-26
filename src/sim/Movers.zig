@@ -48,6 +48,8 @@ pub const Traits = struct {
     carry_multiplier: f32 = 1,
     /// What using it does, for the HUD; null for its kind's own word.
     use_text: ?[]const u8 = null,
+    /// A player's use sets it off; without, only touch, scripts, and what the map links to it do.
+    opens_on_use: bool = true,
     /// Goes to its end when a player moves into it.
     opens_on_touch: bool = false,
     /// Turns the other way when that is away from the player who sets it off.
@@ -117,7 +119,7 @@ fn readTraits(arena: std.mem.Allocator, strings: []const u8, definition: format.
         error.OutOfMemory => return error.OutOfMemory,
         else => {
             const name = strings[definition.name.offset..][0..definition.name.len];
-            core.log.warn(.sim, "the mover {s} has a carry_multiplier that is no number, a use_text that is no text, or an opens_on_touch or swings_away that is neither true nor false", .{name});
+            core.log.warn(.sim, "the mover {s} has a carry_multiplier that is no number, a use_text that is no text, or an opens_on_use, opens_on_touch, or swings_away that is neither true nor false", .{name});
             return .{};
         },
     };
@@ -218,6 +220,17 @@ pub fn anyRunning(movers: *const Movers) bool {
     return false;
 }
 
+/// The end door or elevator `index` gets to on `tick`: true for its far end,
+/// false for its start, and null when it gets to neither. Ask before `advance`.
+pub fn arrivedAt(movers: *const Movers, index: usize, tick: u32) ?bool {
+    const state = movers.states[index];
+    const timing = movers.timings[index];
+    if (!state.running or timing.loops) return null;
+    const since = sinceAnchor(state, tick);
+    if (since == timing.travel) return !state.at_end;
+    return if (timing.returns and since == 2 * timing.travel + timing.wait) false else null;
+}
+
 /// Brings to rest the movers that have finished by `tick`.
 pub fn advance(movers: *Movers, tick: u32) void {
     for (movers.states, movers.timings) |*state, timing| {
@@ -240,11 +253,20 @@ pub fn find(movers: *const Movers, name: []const u8) ?usize {
 }
 
 /// Whether `activate` would start mover `index`: a mover already moving, a
-/// platform, a breakable, and a broken mover do not.
+/// door that opened for good, a platform, a breakable, and a broken mover do not.
 pub fn canActivate(movers: *const Movers, index: usize) bool {
     const state = movers.states[index];
-    const kind = movers.definitions[index].kind;
-    return !state.running and !state.broken and kind != .platform and kind != .breakable;
+    if (state.running or state.broken) return false;
+    return switch (movers.definitions[index].kind) {
+        .door => !state.at_end,
+        .elevator => true,
+        .platform, .breakable => false,
+    };
+}
+
+/// Whether a player's use sets off mover `index` now.
+pub fn opensOnUse(movers: *const Movers, index: usize) bool {
+    return movers.traits[index].opens_on_use and movers.canActivate(index);
 }
 
 /// What using mover `index` does, for the HUD; valid as long as `movers`.
@@ -408,6 +430,32 @@ test "an elevator stays at the far end, and the next use brings it back" {
     movers.advance(108);
     try testing.expectEqual(0, movers.pose(lift, 108).position.y);
     try testing.expect(!movers.states[lift].at_end);
+}
+
+test "doors and elevators tell when they get to an end, and a door that stays open does so once" {
+    var collision: CollisionWorld = .init(testing.allocator);
+    defer collision.deinit();
+    var definitions = test_definitions;
+    definitions[3] = test_definitions[0];
+    definitions[3].wait_seconds = -1;
+    var movers = try init(testing.allocator, .{ .collision = &collision, .definitions = &definitions }, 0.25);
+    defer movers.deinit();
+    const ends = [_][]const ?bool{ &.{ true, false }, &.{true}, &.{}, &.{true} };
+    for (ends, 0..) |expected, i| {
+        _ = movers.activate(i, 5);
+        var seen: usize = 0;
+        for (5..40) |tick| {
+            if (movers.arrivedAt(i, @intCast(tick))) |far| {
+                try testing.expectEqual(expected[seen], far);
+                seen += 1;
+            }
+            movers.advance(@intCast(tick));
+        }
+        try testing.expectEqual(expected.len, seen);
+    }
+    try testing.expect(movers.activate(1, 50));
+    try testing.expectEqual(false, movers.arrivedAt(1, 58));
+    try testing.expect(!movers.activate(3, 50));
 }
 
 test "a platform runs from the start and repeats its cycle" {

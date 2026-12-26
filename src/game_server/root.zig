@@ -24,4 +24,5 @@ test {
     _ = @import("lag_compensation_tests.zig");
     _ = @import("module_tests.zig");
     _ = @import("mover_tests.zig");
+    _ = @import("map_trigger_tests.zig");
 }
