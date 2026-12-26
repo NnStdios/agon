@@ -85,7 +85,7 @@ fn solidTriangles(gpa: std.mem.Allocator, map: core.map_format.Map) std.mem.Allo
     try solid.ensureTotalCapacity(gpa, map.collision_triangles.len);
     for (map.collision_triangles, 0..) |triangle, i| {
         const material = if (map.collision_materials.len == 0) core.map_format.none else map.collision_materials[i];
-        if (material != core.map_format.none and map.materials[material].acoustic.blocks_sound == 0) continue;
+        if (material != core.map_format.none and map.materials[material].substance.sound.blocks_sound == 0) continue;
         solid.appendAssumeCapacity(triangle);
     }
     return solid.toOwnedSlice(gpa);
@@ -176,7 +176,7 @@ test "a player's box stands on their feet, crouched or not" {
 
 test "particles pass what sound passes" {
     const map: core.map_format.Map = .{
-        .materials = &.{ .{}, .{ .acoustic = .{ .blocks_sound = 0 } } },
+        .materials = &.{ .{}, .{ .substance = .{ .sound = .{ .blocks_sound = 0 } } } },
         .collision_triangles = &.{ .{ 0, 1, 2 }, .{ 3, 4, 5 }, .{ 6, 7, 8 } },
         .collision_materials = &.{ 0, 1, core.map_format.none },
     };

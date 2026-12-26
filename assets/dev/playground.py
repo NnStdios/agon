@@ -80,9 +80,9 @@ class Materials:
         self.sign = self.glow((0.9, 0.9, 0.9), 0.8)
 
     @staticmethod
-    def make(name, acoustic, **looks):
+    def make(name, substance, **looks):
         material = make_material(name, **looks)
-        material["acoustic"] = acoustic
+        material["substance"] = substance
         if "base" in looks and "color" in looks:
             _tint(material, looks["color"])
         return material

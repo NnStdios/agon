@@ -1386,7 +1386,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - Do: small shader files that change what a surface shader returned before it is lit, on the world, meshes, and skinned meshes. Several stack in a set order; a surface's shader has only those that reach it. A surface shader may give its own reaction. Tried with a wet look.
   - Done when: none, one, two, and three are measured; none costs nothing; a game adds one of its own.
 
-- [ ] **13.6 Substances: what things are made of**
+- [x] **13.6 Substances: what things are made of**
   - Files (Ousia): `tools/assetc/`, `src/core/`, `doc/MAPS.md`; the converter's `SoundMaterials.zig`.
   - Do: one list the engine owns in place of the acoustic materials: sound and heat now, footsteps, friction, and bullets later. The property `acoustic` becomes `substance`; nothing reads the old name.
   - Done when: sound is as before, and the renderer and the game can ask what a surface is made of.
