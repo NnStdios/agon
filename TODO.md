@@ -763,6 +763,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 - [ ] **9.13 Player collision and collision rules** `PLAN FIRST`
   - Files: `src/physics/CollisionWorld.zig`, `src/sim/movement/PlayerMover.zig`, a host API addition for collision rules (documented).
   - Do: players collide with each other as in CS: each player's box is in the sweep, at its pose for the tick being simulated (the client predicts against interpolated others).
+  - Do: a setting for how many players may stand on each other's heads (boosting), 0 for none and no limit as another choice (the human's idea); agree its name.
   - Do: a per-server rule for who a player collides with, set by the game mode. Build it as a general collision filter of module-defined groups (players, grenades, rockets, props, movers, and any group a mode invents), not a special case for players; "enemies" and "teammates" are groups a mode sets up, unknown to the engine. Agree the cvar names with the human (`doc/CVARS.md`).
   - Do: add map collision kinds as Boolean custom properties beside `no_collision`/`no_render` (e.g. `player_collision`: solid to players only, not drawn), carried per triangle in `map_format` so the filter and a later debug renderer can tell them apart; agree the names with the human and document them in `doc/MAPS.md`.
   - Done when: tests for each rule (enemies only, teammates only, both, neither), two players stopping each other head-on, and standing on another player's head.
@@ -1120,7 +1121,7 @@ OpenPBR (v1.1) is the engine's material; every source format is converted into i
 - [ ] **12.7c Live bounced light** `PLAN FIRST`
   - Files (Ousia): `tools/assetc/`, `src/renderer/vulkan/`, `shaders/`.
   - Needs: 12.7b.
-  - Do: bounced light solved live when the light changes, so moving the sun moves its bounces and dynamic lights bounce too: Enlighten-style radiosity between surface patches whose links are baked, or the bounce solved on the light probe grid (the human's idea; bounced light is blurry anyway); weigh both when planning. Deterministic: solved in full when the light changes, nothing smeared over frames.
+  - Do: bounced light solved live when the light changes, so moving the sun moves its bounces and dynamic lights bounce too: Enlighten-style radiosity between surface patches whose links are baked, or the bounce solved on the light probe grid (the human's idea; bounced light is blurry anyway); weigh both when planning. Weigh the human's idea too: the paths light takes are baked and listed by the block of space they pass through, so a thing that moves makes only the paths through its blocks be traced again, which suits large maps where little moves (akin to Drettakis and Sillion 1997, who update only the links a moving object crosses). Deterministic: solved in full when the light changes, nothing smeared over frames.
   - Done when: a sun moving across a room's window moves the bounced light on its walls; cost while the light changes and while still reported.
 
 - [x] **12.8 Horizon mapping** `PLAN FIRST`
@@ -1288,6 +1289,7 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
 - [ ] **12.30 Fog of any shape** `PLAN FIRST`
   - Files (Ousia): `src/renderer/`, `src/renderer/vulkan/`, `shaders/`; Agon: `src/client/`, `doc/MAPS.md`.
   - Not urgent: the human wants the feel of the game right first.
+  - Do: light that shines into fog is dimmed by the fog on its way there, its optical density, and not only by the fog between it and the eye, as now; look up how others do it cheaply (the human's idea, for volumetric lighting).
   - Do: one fog system of Ousia's, a part a game can leave out, in place of ground fog alone: fog in a box, a sphere, and other simple shapes, even or thinning with height, and over the whole map. Still fog by a closed form along the view ray; being stirred is an option of a volume, as today's flat fluid only suits fog on the ground. Agon keeps only its map entities and cvars.
   - Done when: a box, a sphere, and stirred ground fog show together, seen from inside and outside; frame cost of each reported.
 
@@ -1374,6 +1376,8 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
 - [ ] **13.4 Effect graphs** `PLAN FIRST`
   - Files: `src/client/ParticleEffects.zig`, `tools/`.
   - Do: a versioned graph format for effects (spawn, forces, curves, collision, events, sub-effects), compiled for the GPU at build time, with a plain-text form so no editor is needed; agree how mods' graphs compile without a shader compiler at run time. The node editor is ROADMAP.
+  - Do: an effect can start as if it had already run for a while (pre-warming), and be played ahead to any moment, for smoke that already hangs in the air (the human's idea).
+  - Do: easy ways to meet water: a splash and a float where a particle touches it, once there is water (10.2K).
   - Done when: every existing effect is a graph, and a new one needs no Zig.
 
 ---

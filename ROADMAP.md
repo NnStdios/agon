@@ -152,6 +152,10 @@ Sections:
 - Geometry Nodes, first as plain geometry applied at export; evaluating them in the game is a much bigger job.
 - Snow that builds up where flakes really land, after TODO 13.3 (the human's idea). Any object can opt in, whatever its material: each landing flake adds a little "snowiness" at that spot, which the surface shader draws over the material, thicker with time. So how a map looks depends on the match: how long it ran, the wind, and what stood where. It melts with a temperature setting, and heat and cold sources placed in the map speed or stop that. Keeps footprints. To work out: where the amount is stored (the lightmap's layout for the map, a texture or per vertex for models and movers), writing to it from the particle pass on the GPU, whether all players must see the same snow (then the server decides it, or it follows from the match time and a seed), and cost.
 - A node editor for effect graphs (TODO 13.4).
+- Mesh blending (the human's idea): where two objects meet, such as a rock and the ground, their surfaces fade into each other instead of ending in a hard line. Compare blending in screen space near the seam with baking which surface is near.
+- Textures that never show their repeat (the human's "stochastic texture sampling"): the shader picks random offsets of a tiling texture per cell and blends them so its contrast is kept (Heitz and Neyret 2018; Mikkelsen's hex tiling, 2022). A choice per material, as it reads each texture three times. Not to be mixed up with stochastic texture filtering (Pharr et al. 2024), which reads fewer texels at the price of noise.
+- Panini projection for a high field of view (the human's idea, https://www.youtube.com/watch?v=LE9kxUQ-l14): things at the sides of the screen are no longer stretched, and upright lines stay straight. A fullscreen pass over the finished scene, with a strength from 0 to 1, off by default. To work out: the middle gets blurrier unless the scene is drawn larger; shots must still land on the crosshair, which stays in the middle; and it shows more to the sides, so a server may want a say.
+- The video of 50 optimizations the human sent (https://www.youtube.com/watch?v=YdXi1kcQLDE), looked through 2026-12-26: a tour of the usual ones. Ousia has those that fit it, such as clustered lights, baked light and probes, shadow cascades, compressed textures, reversed depth, and particles in compute. Missing are hiding what is behind walls and levels of detail, both TODO 12.37, and streaming textures, worth it once maps outgrow the graphics card's memory. Drawing depth first would gain little: `de_dust2` shades 1.28 pixels for each on screen.
 - Runtime mod-supplied JPEG XL (would put a decoder into the client; decide deliberately)
 
 ---
@@ -188,6 +192,8 @@ Dump new ideas here. When one grows, give it its own section above.
 - OAC (AOMedia's Open Audio Codec, the intended Opus successor) as another sound format beside Opus: revisit once it has a frozen bitstream, a published specification, and a stable file format. As of 2026-10 it is a work in progress based on libopus, its only tag is v0.0.0, and its README warns against distributing files made with its tools.
 - zgpu/Dawn evaluated: not planned. A WebGPU backend, if ever wanted, goes behind the renderer interface.
 - Localization system
+- Loading screens with something to do, such as clicking dots (the human's idea). Loads are short today, a few milliseconds for a map and longer only while shaders compile the first time, so it matters once servers send maps and modules (section 3). It must never make a load longer.
+- Maps of newer Counter-Strike games in the converter, after 1.6's: Source, CS:GO, then CS2 (the human's order). CS2's would show how the engine copes with a real, heavy map.
 - System fonts kept fresh: font lists are read again each time a dropdown opens, and a change of the system font reaches the running game, if watching for it costs nothing measurable
 - Always works offline: singleplayer and hosting never need an account, a service, or the internet (true today; keep it so)
 - Server browser and master list (the list can also vouch for each server's identity key, so even a first join cannot be intercepted)
@@ -224,6 +230,7 @@ How far each system is from that (2026-12-01): `ecs` needs nothing. `physics` ne
 - **Wallbangs:** a balance of the CS games, but logical first. Damage depends on the thickness of the wall the bullet passes through, its material, and the bullet. Needs per-surface materials (section 10) and the hitscan from TODO 5.13.
 - **Throw strength:** press and hold G to throw a weapon harder or softer. The strengths are configurable per server.
 - **Rocket launcher:** possibly with rockets a player can ride. Not decided; TODO 7.10 keeps riding moving things possible.
+- **Hits that depend on speed** (the human's idea): what a thrown thing does when it hits something depends on how fast. A molotov thrown hard at a wall breaks, and one that only grazes it bounces on like a grenade. Data of the body (`bodies.zon`), with a speed to break at, or an event with the hit's speed for scripts, so any projectile can use it.
 - **Mover paths:** multi-stop elevators and curved paths for moving platforms; movers run between two poses today.
 - **Lag-compensated doors:** shots are judged against movers where they are on the server, not where the shooter saw them.
 
