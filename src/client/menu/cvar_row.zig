@@ -137,7 +137,7 @@ pub fn set(cvars: *CvarRegistry, name: []const u8, value: Cvar.Value) void {
 }
 
 /// Groups of cvars that do something only with their `override` on.
-const overridden_prefixes = [_][]const u8{ "sv_sky_", "sv_weather_" };
+const overridden_prefixes = [_][]const u8{ "sv_sky_", "sv_weather_", "sv_snow_" };
 const override_suffix = "override";
 
 fn control(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar, id: Ui.Id) void {

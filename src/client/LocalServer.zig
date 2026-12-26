@@ -61,6 +61,8 @@ pub fn init(
         .spawns = map.spawns,
         .sky = map.sky,
         .weather = map.weather,
+        .snow = map.snow,
+        .heat_classes = .of(map.data),
         .movement = try sim.MovementParams.fromCvars(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),
         .movers = map.moverSource(),

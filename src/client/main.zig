@@ -37,6 +37,7 @@ const PauseMenu = @import("menu/PauseMenu.zig");
 const Settings = @import("menu/Settings.zig");
 const settings_tabs = @import("menu/settings_tabs.zig");
 const MapScene = @import("MapScene.zig");
+const overlay_shaders = @import("overlays");
 const MapView = @import("MapView.zig");
 const LightProbes = @import("LightProbes.zig");
 const MapReflections = @import("MapReflections.zig");
@@ -128,6 +129,7 @@ pub fn main(init: std.process.Init) u8 {
         core.log.err(.client, "loading the map failed: {t}", .{err});
         return 1;
     };
+    gfx.setOverlays(.{ .spirv = &overlay_shaders.material_surface, .traced_spirv = &overlay_shaders.material_surface_traced }) catch return 1; // logged
     var scene: MapScene = undefined;
     scene.init(&app, first_map) catch |err| return cannotShowMap(err);
     defer scene.deinit(&app);
@@ -294,6 +296,10 @@ pub fn main(init: std.process.Init) u8 {
         script_presentation.usable = usableText(session, &scene.map, own_player, eye, camera.forward());
         if (debug_light.carried(cvars, eye, camera.forward())) |light| draw_list.addLight(light) catch return outOfMemory();
         scene.view.update(gfx);
+        const no_snow: sim.SnowCover = .{};
+        scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, frame.dt);
+        scene.overlays = .{scene.snow.overlay()};
+        draw_list.overlays = &scene.overlays;
         var world = scene.view.world();
         world.blocker = scene.mirror_walls.forFrame(gpa, gfx, scene.map.data, scene.view.materials.materials) catch |err| switch (err) {
             error.OutOfMemory => return outOfMemory(),
@@ -549,6 +555,12 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .boolean = true },
     });
     _ = try cvars.register(.{
+        .name = "render_snow",
+        .description = "Draw the snow lying on the ground",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = true },
+    });
+    _ = try cvars.register(.{
         .name = "render_ground_fog",
         .description = "Draw the map's ground fog, which players and bodies stir; a server can turn it off for everyone",
         .flags = .initOne(.client),
@@ -666,6 +678,8 @@ test {
     _ = SkyImages;
     _ = @import("LightProbes.zig");
     _ = @import("ParticleCollisions.zig");
+    _ = @import("SnowReach.zig");
+    _ = @import("SnowGround.zig");
     _ = @import("MaterialTextures.zig");
     _ = @import("part_pieces.zig");
     _ = @import("TextureLoader.zig");

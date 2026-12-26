@@ -1,0 +1,84 @@
+//! The `sv_snow_` cvars: how the snow on the ground behaves and looks, which
+//! the server operator sets in place of the map's, live.
+
+const std = @import("std");
+const core = @import("core");
+const sim = @import("sim");
+
+const CvarRegistry = core.CvarRegistry;
+const Params = sim.Snow.Params;
+
+/// Turns the other `sv_snow_` cvars on.
+pub const override_name = "sv_snow_override";
+
+const server_only = core.Cvar.Flags.initOne(.server);
+const defaults: Params = .{};
+const depth_limit = sim.SnowCover.depth_limit;
+const look_limit = sim.SnowCover.look_limit;
+
+const Slider = struct { name: []const u8, description: []const u8, default: f64, min: f64, max: f64 };
+
+/// Every `sv_snow_` number.
+pub const sliders = [_]Slider{
+    .{ .name = "sv_snow_depth_start", .description = "How deep snow lies when a map starts, m", .default = defaults.depth_start, .min = 0, .max = depth_limit },
+    .{ .name = "sv_snow_depth_min", .description = "Snow never melts below this depth, m, but on warm surfaces; raising it lays that much at once", .default = defaults.depth_min, .min = 0, .max = depth_limit },
+    .{ .name = "sv_snow_depth_max", .description = "Snow never gets deeper than this, m; 0 for none on the ground", .default = defaults.depth_max, .min = 0, .max = depth_limit },
+    .{ .name = "sv_snow_fill_seconds", .description = "How long the heaviest snowfall takes to reach sv_snow_depth_max, s", .default = defaults.fill_seconds, .min = Params.seconds_min, .max = 3600 },
+    .{ .name = "sv_snow_melt_seconds", .description = "How long sv_snow_depth_max takes to melt at 10 degrees Celsius, s", .default = defaults.melt_seconds, .min = Params.seconds_min, .max = 3600 },
+    .{ .name = "sv_snow_temperature_follow_seconds", .description = "How long surfaces take to get about as warm or cold as the air, s; metal takes less, stone more", .default = defaults.temperature_follow_seconds, .min = Params.seconds_min, .max = 600 },
+    .{ .name = "sv_snow_bumpiness", .description = "How uneven snow lies: 0 is flat, 1 as snow is", .default = defaults.look.bumpiness, .min = 0, .max = look_limit },
+    .{ .name = "sv_snow_sparkle", .description = "How much snow glints: 0 is not at all", .default = defaults.look.sparkle, .min = 0, .max = look_limit },
+    .{ .name = "sv_snow_color_red", .description = "Red of the snow, linear", .default = defaults.look.color[0], .min = 0, .max = 1 },
+    .{ .name = "sv_snow_color_green", .description = "Green of the snow, linear", .default = defaults.look.color[1], .min = 0, .max = 1 },
+    .{ .name = "sv_snow_color_blue", .description = "Blue of the snow, linear", .default = defaults.look.color[2], .min = 0, .max = 1 },
+};
+
+/// Registers every `sv_snow_` cvar.
+pub fn register(cvars: *CvarRegistry) CvarRegistry.Error!void {
+    _ = try cvars.register(.{
+        .name = override_name,
+        .description = "Set the snow on the ground from the sv_snow_ cvars instead of the map's own; off goes back to the map's. Changing one in the settings or on a panel turns it on",
+        .flags = server_only,
+        .default = .{ .boolean = false },
+    });
+    for (sliders) |slider| {
+        _ = try cvars.register(.{ .name = slider.name, .description = slider.description, .flags = server_only, .default = .{ .floating = slider.default }, .min = slider.min, .max = slider.max });
+    }
+}
+
+/// What the cvars set, or null while `sv_snow_override` is off.
+/// `UnknownName` means `register` was not called.
+pub fn read(cvars: *const CvarRegistry) error{UnknownName}!?Params {
+    if (!(try value(cvars, override_name)).boolean) return null;
+    return (Params{
+        .depth_start = try float(cvars, "sv_snow_depth_start"),
+        .depth_min = try float(cvars, "sv_snow_depth_min"),
+        .depth_max = try float(cvars, "sv_snow_depth_max"),
+        .fill_seconds = try float(cvars, "sv_snow_fill_seconds"),
+        .melt_seconds = try float(cvars, "sv_snow_melt_seconds"),
+        .temperature_follow_seconds = try float(cvars, "sv_snow_temperature_follow_seconds"),
+        .look = .{
+            .color = .{ try float(cvars, "sv_snow_color_red"), try float(cvars, "sv_snow_color_green"), try float(cvars, "sv_snow_color_blue") },
+            .bumpiness = try float(cvars, "sv_snow_bumpiness"),
+            .sparkle = try float(cvars, "sv_snow_sparkle"),
+        },
+    }).clamped();
+}
+
+fn value(cvars: *const CvarRegistry, name: []const u8) error{UnknownName}!core.Cvar.Value {
+    return (cvars.get(name) orelse return error.UnknownName).value;
+}
+
+fn float(cvars: *const CvarRegistry, name: []const u8) error{UnknownName}!f32 {
+    return @floatCast((try value(cvars, name)).floating);
+}
+
+test "the snow cvars set nothing until the override is on, then their defaults are the map's" {
+    const testing = std.testing;
+    var cvars = CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try register(&cvars);
+    try testing.expectEqual(null, try read(&cvars));
+    try cvars.setFromString(override_name, "1");
+    try testing.expectEqual(defaults, (try read(&cvars)).?);
+}

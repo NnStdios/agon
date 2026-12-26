@@ -8,7 +8,7 @@ pub const Server = @import("Server.zig");
 /// One player's queue of commands by tick.
 pub const InputReceiver = @import("InputReceiver.zig");
 
-/// The cvars that set the sky, the weather, and the ground fog.
+/// The cvars that set the sky, the weather, the snow, and the ground fog.
 pub const world_cvars = @import("world_cvars.zig");
 
 test {
@@ -16,6 +16,7 @@ test {
     _ = @import("InputReceiver.zig");
     _ = @import("sky_cvars.zig");
     _ = @import("weather_cvars.zig");
+    _ = @import("snow_cvars.zig");
     _ = @import("ground_fog_cvar.zig");
     _ = @import("prediction_tests.zig");
     _ = @import("interpolation_tests.zig");

@@ -581,3 +581,35 @@ test "clients follow the server's weather, and the operator's stands in for a sc
     try game.runTicks(8);
     try testing.expectEqual(snow, game.clients[0].session.weather);
 }
+
+test "the operator's starting depth lies from the first tick on" {
+    var game: TestGame = undefined;
+    try game.init(128, 1, .{});
+    defer game.deinit();
+    game.server.world.weather = .{ .temperature = -5 };
+    game.server.world.snow_params_override = .{ .depth_start = 0.05 };
+    try game.runTicks(64);
+    try testing.expectEqual(0.05, game.clients[0].session.snow.deepest());
+}
+
+test "snow builds up the same for a client that joins late, and thaws for both" {
+    var game: TestGame = undefined;
+    try game.init(128, 1, .{});
+    defer game.deinit();
+    game.server.world.snow_params.fill_seconds = 8;
+    game.server.world.snow_params.melt_seconds = 1;
+    game.server.world.snow_params.temperature_follow_seconds = 1;
+    game.server.world.weather = .{ .temperature = -5, .precipitation_amount = 1, .precipitation = sim.Weather.paddedPrecipitationName("snow") };
+    try game.runTicks(6 * 128);
+    const late = try game.addClient(.{});
+    // Between two steps of the snow, so none is still on its way to one of them.
+    try game.runTicks(64 + 16);
+    const first = &game.clients[0].session;
+    try testing.expect(first.snow.deepest() > 0.02);
+    try testing.expectEqual(first.snow, late.session.snow);
+
+    game.server.world.weather = .{ .temperature = 30 };
+    try game.runTicks(6 * 128);
+    try testing.expectEqual(0, first.snow.deepest());
+    try testing.expectEqual(0, late.session.snow.deepest());
+}

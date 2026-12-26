@@ -1,16 +1,18 @@
 //! The cvars a server operator sets the world around the players with, live:
-//! its sky, weather, and ground fog.
+//! its sky, weather, the snow on its ground, and its ground fog.
 
 const core = @import("core");
 const Server = @import("Server.zig");
 const ground_fog_cvar = @import("ground_fog_cvar.zig");
 const sky_cvars = @import("sky_cvars.zig");
+const snow_cvars = @import("snow_cvars.zig");
 const weather_cvars = @import("weather_cvars.zig");
 
 /// Registers them all, on the dedicated server and, for singleplayer, the client.
 pub fn register(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try sky_cvars.register(cvars);
     try weather_cvars.register(cvars);
+    try snow_cvars.register(cvars);
     try ground_fog_cvar.register(cvars);
 }
 
@@ -18,5 +20,6 @@ pub fn register(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
 pub fn apply(server: *Server, cvars: *const core.CvarRegistry) error{ OutOfMemory, UnknownName }!void {
     server.setCvarSky(try sky_cvars.read(cvars));
     server.world.weather_override = try weather_cvars.read(cvars);
+    server.world.snow_params_override = try snow_cvars.read(cvars);
     try server.setGroundFog(ground_fog_cvar.read(cvars));
 }

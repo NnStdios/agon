@@ -56,6 +56,8 @@ scripts: ?*modules.Host = null,
 sent_sky: sim.Sky = .{},
 /// The weather clients were last sent; a change is sent on.
 sent_weather: sim.Weather = .{},
+/// The snow clients were last sent, all the same; one that looks different is sent on.
+sent_snow: sim.SnowCover,
 /// The sky the map started with, gone back to when `setCvarSky` stops overriding it.
 map_sky: sim.Sky = .{},
 /// The sky last set by `setCvarSky`, or null while the map's is kept.
@@ -79,6 +81,10 @@ pub const Config = struct {
     sky: sim.Sky = .{},
     /// The weather at the start; see `sim.Weather.fromMap`.
     weather: sim.Weather = .{},
+    /// How snow lies; see `sim.Snow.Params.fromMap`.
+    snow: sim.Snow.Params = .{},
+    /// See `sim.HeatClasses.of`.
+    heat_classes: sim.HeatClasses = .{},
     listener: net.Listener.Params = .{},
     connection: net.Connection.Params = .{},
     interpolation: netcode.Interpolation.Bounds = .{},
@@ -130,7 +136,7 @@ pub fn init(
     const map_name = try gpa.dupe(u8, config.map_name);
     errdefer gpa.free(map_name);
 
-    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .sky = config.sky, .weather = config.weather, .movers = config.movers, .map_entities = config.map_entities, .ladders = config.ladders, .spawns = config.spawns, .body_collision = collision };
+    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .sky = config.sky, .weather = config.weather, .snow = config.snow, .heat_classes = config.heat_classes, .movers = config.movers, .map_entities = config.map_entities, .ladders = config.ladders, .spawns = config.spawns, .body_collision = collision };
     var world: sim.World = try .init(gpa, world_config);
     errdefer world.deinit();
     std.debug.assert(config.lag_compensation_max_milliseconds <= sim.HitboxHistory.rewind_max_milliseconds_limit);
@@ -162,6 +168,7 @@ pub fn init(
         .welcome_buffer = welcome_buffer,
         .sent_sky = config.sky,
         .sent_weather = config.weather,
+        .sent_snow = world.snow.cover,
         .map_sky = config.sky,
     };
 }
@@ -234,6 +241,7 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
     if (server.scripts) |host| host.tick();
     try server.sendSkyIfChanged();
     try server.sendWeatherIfChanged();
+    try server.sendSnowIfChanged();
     server.world.clearEvents();
     try server.snapshot.capture(server.gpa, &server.world);
     server.hitboxes.record(&server.world);
@@ -305,6 +313,16 @@ fn sendSkyIfChanged(server: *Server) error{OutOfMemory}!void {
     for (server.clients) |*slot| {
         const client = &(slot.* orelse continue);
         try send(client, .{ .sky = server.sent_sky });
+    }
+}
+
+fn sendSnowIfChanged(server: *Server) error{OutOfMemory}!void {
+    const cover = &server.world.snow.cover;
+    if (cover.looksLike(&server.sent_snow)) return;
+    server.sent_snow = cover.*;
+    for (server.clients) |*slot| {
+        const client = &(slot.* orelse continue);
+        try send(client, .{ .snow = cover.* });
     }
 }
 
@@ -435,6 +453,8 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
     const client = &server.clients[id].?;
     try send(client, .{ .sky = server.world.sky });
     try send(client, .{ .weather = server.world.currentWeather() });
+    // What the others have, which is a little behind the world's.
+    try send(client, .{ .snow = server.sent_snow });
     try send(client, .{ .ground_fog = server.ground_fog });
     log.info(.server, "player {d} connected from {f}", .{ id, accepted.address });
     try receiveFrom(client, id, now, first_datagram);

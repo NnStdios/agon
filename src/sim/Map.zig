@@ -6,6 +6,7 @@ const MapEntities = @import("MapEntities.zig");
 const Movers = @import("Movers.zig");
 const Sky = @import("Sky.zig").Sky;
 const Weather = @import("Weather.zig").Weather;
+const Snow = @import("snow/Snow.zig");
 const counter_strike = @import("counter_strike.zig");
 
 const format = core.map_format;
@@ -61,6 +62,8 @@ modules: []const u8 = "",
 sky: Sky = .{},
 /// The weather it starts with.
 weather: Weather = .{},
+/// How snow lies on it.
+snow: Snow.Params = .{},
 
 /// Registers `sv_map`.
 pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
@@ -128,6 +131,7 @@ fn fromNamedData(gpa: std.mem.Allocator, name: []const u8, data: format.Map) err
     map.modules = try findModules(gpa, data);
     map.sky = try skyOf(gpa, data);
     map.weather = try .fromMap(gpa, data);
+    map.snow = try .fromMap(gpa, data);
     // One mesh: `CollisionWorld.castBox` checks each mesh shape in turn, with no bounds tree across them.
     map.collision.addMesh(data.collision_vertices, data.collision_triangles) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,

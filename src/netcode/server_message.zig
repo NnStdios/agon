@@ -12,6 +12,7 @@ pub const Kind = enum(u8) {
     sky = 4,
     ground_fog = 5,
     weather = 6,
+    snow = 7,
     _,
 };
 
@@ -30,6 +31,9 @@ pub const Message = union(enum) {
     ground_fog: bool,
     /// The weather, sent to each client as it joins and to all when it changes.
     weather: sim.Weather,
+    /// The snow on the ground, sent to each client as it joins and to all
+    /// when it has changed enough to be seen.
+    snow: sim.SnowCover,
 
     pub const Weapon = struct { index: u8, definition: sim.WeaponDefinition };
     pub const Body = struct { index: u8, definition: sim.BodyDefinition };
@@ -39,9 +43,10 @@ const weapon_size = 1 + @sizeOf(sim.WeaponDefinition);
 const body_size = 1 + @sizeOf(sim.BodyDefinition);
 const sky_size = @sizeOf(sim.Sky);
 const weather_size = @sizeOf(sim.Weather);
+const snow_size = @sizeOf(sim.SnowCover);
 
 /// Largest encoded message, bytes.
-pub const size_max = 1 + @max(movement_wire.size, weapon_size, body_size, sky_size, weather_size);
+pub const size_max = 1 + @max(movement_wire.size, weapon_size, body_size, sky_size, weather_size, snow_size);
 
 pub const DecodeError = error{
     /// An unknown kind, a wrong length, or a value `movement_wire` refuses; drop the server.
@@ -83,6 +88,11 @@ pub fn encode(message: Message, out: *[size_max]u8) []u8 {
             @memcpy(out[1..][0..weather_size], std.mem.asBytes(&weather));
             return out[0 .. 1 + weather_size];
         },
+        .snow => |snow| {
+            out[0] = @backingInt(Kind.snow);
+            @memcpy(out[1..][0..snow_size], std.mem.asBytes(&snow));
+            return out[0 .. 1 + snow_size];
+        },
     }
 }
 
@@ -121,6 +131,12 @@ pub fn decode(bytes: []const u8) DecodeError!Message {
             const weather = std.mem.bytesToValue(sim.Weather, bytes[1..]);
             weather.validate() catch return error.Malformed;
             return .{ .weather = weather };
+        },
+        .snow => {
+            if (bytes.len != 1 + snow_size) return error.Malformed;
+            const snow = std.mem.bytesToValue(sim.SnowCover, bytes[1..]);
+            snow.validate() catch return error.Malformed;
+            return .{ .snow = snow };
         },
         _ => return error.Malformed,
     }
@@ -181,6 +197,15 @@ test "a ground fog message survives encoding and decoding, and anything but a ye
     bytes[1] = 2;
     try testing.expectError(error.Malformed, decode(bytes));
     try testing.expectError(error.Malformed, decode(bytes[0..1]));
+}
+
+test "a snow message survives encoding and decoding, and snow that is no number is refused" {
+    var buffer: [size_max]u8 = undefined;
+    var snow: sim.SnowCover = .{ .wind = .{ .x = -2, .y = 0, .z = 1 } };
+    snow.depths[3] = 0.05;
+    try testing.expectEqual(snow, (try decode(encode(.{ .snow = snow }, &buffer))).snow);
+    snow.depths[0] = std.math.nan(f32);
+    try testing.expectError(error.Malformed, decode(encode(.{ .snow = snow }, &buffer)));
 }
 
 test "a weather message survives encoding and decoding, and a bad weather is refused" {

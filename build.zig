@@ -46,6 +46,10 @@ const sound_sources = [_][]const u8{ "assets/dev/test_tone.flac", "assets/dev/te
 /// Pink noise for hearing placement with `audio_play_orbit`: a tone has no highs to place by.
 const test_noise_source = "assets/dev/test_noise.flac";
 
+/// What the game lays over any surface, `shaders/overlays/<name>.slang`, the
+/// first at the bottom. Must match `MapScene.overlays`.
+const overlays = [_][]const u8{"snow"};
+
 /// The map `zig build bench` measures on.
 const test_map_source = "maps/test_level.glb";
 
@@ -90,6 +94,8 @@ pub fn build(b: *std.Build) void {
     });
     addSharedImports(client_mod, engine, &layer_mods);
     for (client_engine_layers) |name| client_mod.addImport(name, engine.module(name));
+    const content = ousia.contentTools(b, engine);
+    client_mod.addImport("overlays", content.addOverlays("shaders/overlays", &overlays).module);
 
     const server_mod = b.createModule(.{
         .root_source_file = b.path("src/server/main.zig"),
@@ -121,7 +127,6 @@ pub fn build(b: *std.Build) void {
     const server_tests = b.addTest(.{ .root_module = server_mod });
     test_step.dependOn(&b.addRunArtifact(server_tests).step);
 
-    const content = ousia.contentTools(b, engine);
     for (model_sources) |source| content.installAsset(.model, source);
     for (map_sources) |source| content.installAsset(.map, source);
     for (texture_sources) |source| content.installAsset(.texture, source);

@@ -126,6 +126,7 @@ const video = [_]Item{
     .{ .cvar = "render_light_shadow_filter" },
     .{ .cvar = "render_particles_max" },
     .{ .cvar = "render_weather" },
+    .{ .cvar = "render_snow" },
     .{ .cvar = "render_tone_mapping" },
     .{ .cvar = "render_bloom" },
     .{ .cvar = "render_bloom_strength" },
@@ -247,6 +248,19 @@ const sky = [_]Item{
     .{ .cvar = "sv_weather_precipitation_amount" },
     .{ .cvar = "sv_weather_wind_speed" },
     .{ .cvar = "sv_weather_wind_azimuth_degrees" },
+    .{ .heading = "Snow on the ground" },
+    .{ .cvar = "sv_snow_override" },
+    .{ .cvar = "sv_snow_depth_start" },
+    .{ .cvar = "sv_snow_depth_min" },
+    .{ .cvar = "sv_snow_depth_max" },
+    .{ .cvar = "sv_snow_fill_seconds" },
+    .{ .cvar = "sv_snow_melt_seconds" },
+    .{ .cvar = "sv_snow_temperature_follow_seconds" },
+    .{ .cvar = "sv_snow_bumpiness" },
+    .{ .cvar = "sv_snow_sparkle" },
+    .{ .cvar = "sv_snow_color_red" },
+    .{ .cvar = "sv_snow_color_green" },
+    .{ .cvar = "sv_snow_color_blue" },
 };
 
 const other = [_]Item{

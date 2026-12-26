@@ -137,6 +137,8 @@ fn run(
         .spawns = map.spawns,
         .sky = map.sky,
         .weather = map.weather,
+        .snow = map.snow,
+        .heat_classes = .of(map.data),
         .movement = try sim.MovementParams.fromCvars(cvars),
         .listener = try net.net_cvars.listenerParams(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),

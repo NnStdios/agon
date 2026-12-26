@@ -31,6 +31,8 @@ surfaces: []World.Surface,
 arena: std.heap.ArenaAllocator,
 /// Per surface, its lightmap's images' indices in `lightmapPaths`' result.
 surface_lightmaps: []LightmapPaths.Images,
+/// Per surface, which of the map's it is, or is a piece of.
+map_surfaces: []u32,
 materials: MaterialTextures,
 /// The map's lights drawn live each frame.
 lights: []Light,
@@ -52,6 +54,7 @@ pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, 
         .surfaces = &.{},
         .arena = .init(gpa),
         .surface_lightmaps = &.{},
+        .map_surfaces = &.{},
         .materials = undefined,
         .lights = lights,
         .probes = probes,
@@ -62,7 +65,7 @@ pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, 
     const indices = try gpa.dupe(u32, map.indices);
     defer gpa.free(indices);
     const built = try buildSurfaces(gpa, view.arena.allocator(), map, view.materials.materials, indices);
-    defer gpa.free(built.from);
+    errdefer gpa.free(built.from);
     errdefer gpa.free(built.surfaces);
     const surface_lightmaps = try gpa.alloc(LightmapPaths.Images, built.from.len);
     errdefer gpa.free(surface_lightmaps);
@@ -73,6 +76,7 @@ pub fn init(view: *MapView, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, 
     view.mesh = try createMesh(gpa, gfx, map, indices);
     view.surfaces = built.surfaces;
     view.surface_lightmaps = surface_lightmaps;
+    view.map_surfaces = built.from;
 }
 
 /// Stops loading and frees the mesh, textures, and lists.
@@ -80,6 +84,7 @@ pub fn deinit(view: *MapView, gfx: *renderer.Renderer) void {
     view.materials.deinit(gfx);
     gfx.destroyMesh(view.mesh);
     view.gpa.free(view.surface_lightmaps);
+    view.gpa.free(view.map_surfaces);
     view.gpa.free(view.surfaces);
     view.arena.deinit();
     view.gpa.free(view.lights);

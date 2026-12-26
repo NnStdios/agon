@@ -5,6 +5,7 @@ const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
 const App = @import("app").App;
+const renderer = @import("renderer");
 const MapFog = @import("MapFog.zig");
 const MapModels = @import("MapModels.zig");
 const MapMovers = @import("MapMovers.zig");
@@ -14,6 +15,7 @@ const MapSky = @import("MapSky.zig");
 const MapView = @import("MapView.zig");
 const MirrorWalls = @import("MirrorWalls.zig");
 const ParticleCollisions = @import("ParticleCollisions.zig");
+const SnowGround = @import("SnowGround.zig");
 const WorldPanels = @import("WorldPanels.zig");
 
 const log = core.log;
@@ -35,6 +37,9 @@ models: MapModels,
 settings: MapSettings,
 panels: WorldPanels,
 particle_collisions: ParticleCollisions,
+snow: SnowGround,
+/// What lies over the surfaces, in the order of `overlays` in build.zig. Filled in each frame.
+overlays: [1]renderer.Overlay,
 
 /// Takes ownership of `map`, also on failure. Its images load in the
 /// background. Call once the player's settings are in effect, and again only
@@ -66,6 +71,8 @@ pub fn init(scene: *MapScene, app: *App, map: sim.Map) !void {
     try scene.panels.init(app, data);
     errdefer scene.panels.deinit();
     try scene.particle_collisions.init(gpa, io, data);
+    scene.snow = .init(gpa, io, vfs, data, scene.map.name);
+    scene.overlays = .{.{}};
     scene.is_loaded = true;
 }
 
@@ -74,6 +81,7 @@ pub fn deinit(scene: *MapScene, app: *App) void {
     if (!scene.is_loaded) return;
     scene.is_loaded = false;
     const gfx = &app.gfx;
+    scene.snow.deinit(gfx);
     scene.particle_collisions.deinit();
     scene.panels.deinit();
     scene.settings.undo(&app.cvars);

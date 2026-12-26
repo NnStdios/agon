@@ -101,15 +101,20 @@ fn initGame(game: *TestGame, tick_rate: u16, client_count: usize, network: net.L
         .spawns = &sim.TestLevel.spawns,
         .movers = movers,
     });
-    for (game.clients[0..client_count], 0..) |*client, i| {
-        var client_network = network;
-        client_network.seed +%= 2 + i;
-        const end = try game.loopback.open();
-        client.* = .{ .end = end, .lossy = try .init(testing.allocator, end.transport(), client_network), .session = undefined };
-        client.session = try .init(testing.allocator, testing.io, client.lossy.transport(), game.server_end.address, game.server.listener.identity.public_key, &game.level.collision, .zero, .{});
-        client.session.mover_source = movers;
-        game.client_count += 1;
-    }
+    for (0..client_count) |_| (try game.addClient(network)).session.mover_source = movers;
+}
+
+/// Has one more client join, over `network`. The game must have been started
+/// with fewer than `clients_max`.
+pub fn addClient(game: *TestGame, network: net.LossyTransport.Options) !*Client {
+    const client = &game.clients[game.client_count];
+    var client_network = network;
+    client_network.seed +%= 2 + game.client_count;
+    const end = try game.loopback.open();
+    client.* = .{ .end = end, .lossy = try .init(testing.allocator, end.transport(), client_network), .session = undefined };
+    client.session = try .init(testing.allocator, testing.io, client.lossy.transport(), game.server_end.address, game.server.listener.identity.public_key, &game.level.collision, .{ .nanoseconds = game.now_ns }, .{});
+    game.client_count += 1;
+    return client;
 }
 
 fn addLift(game: *TestGame) !sim.Movers.Source {

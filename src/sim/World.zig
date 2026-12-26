@@ -12,6 +12,8 @@ const BodyId = CollisionWorld.BodyId;
 const MovementParams = @import("MovementParams.zig");
 const Sky = @import("Sky.zig").Sky;
 const Weather = @import("Weather.zig").Weather;
+const Snow = @import("snow/Snow.zig");
+const HeatClasses = @import("snow/HeatClasses.zig");
 const Map = @import("Map.zig");
 const Areas = @import("Areas.zig");
 const EntityBox = @import("EntityBox.zig");
@@ -54,6 +56,10 @@ pub const Config = struct {
     sky: Sky = .{},
     /// The weather at the start.
     weather: Weather = .{},
+    /// How snow lies on the ground.
+    snow: Snow.Params = .{},
+    /// What the map's surfaces are like, for the snow on them; see `HeatClasses.of`.
+    heat_classes: HeatClasses = .{},
     /// The map's movers, or null when it has none.
     movers: ?Movers.Source = null,
     /// What is placed in the map, which must outlive the world.
@@ -92,6 +98,14 @@ sky: Sky,
 weather: Weather,
 /// What the server operator has in place of `weather`, or null.
 weather_override: ?Weather = null,
+/// The snow on the ground, by the weather there is. The first tick lays what
+/// lies when the map starts, as until then the operator can say how much.
+snow: Snow,
+snow_started: bool = false,
+/// How it behaves; the map's.
+snow_params: Snow.Params,
+/// What the server operator has in place of `snow_params`, or null.
+snow_params_override: ?Snow.Params = null,
 /// Every weapon on this server; empty until a module brings a `weapons.zon`.
 weapons: WeaponSet = .{},
 /// Every kind of physics body on this server; empty until a module brings
@@ -158,6 +172,8 @@ fn initPlayers(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!W
         .movement = config.movement,
         .sky = config.sky,
         .weather = config.weather,
+        .snow = .init(config.heat_classes, config.snow, config.weather),
+        .snow_params = config.snow,
         .spawns = config.spawns,
         .map_entities = config.map_entities,
         .ladders = config.ladders,
@@ -366,7 +382,21 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
     if (world.bodies) |*bodies| {
         bodies.step(&world.ecs, if (world.movers) |*movers| movers else null, world.tick_count, world.tickSeconds(), world.movement.gravity);
     }
+    world.letSnow();
     world.tick_count +%= 1;
+}
+
+/// Lets the weather work on the snow, on the few ticks a second it needs.
+fn letSnow(world: *World) void {
+    const interval = @max(world.tick_rate_hz / Snow.steps_per_second, 1);
+    if (world.tick_count % interval != 0) return;
+    const params = world.snow_params_override orelse world.snow_params;
+    if (!world.snow_started) {
+        world.snow = .init(world.snow.classes, params, world.currentWeather());
+        world.snow_started = true;
+        return;
+    }
+    world.snow.step(params, world.currentWeather(), @as(f32, @floatFromInt(interval)) * world.tickSeconds());
 }
 
 /// Sets off the mover `player` looks at within reach, or else the one underfoot.

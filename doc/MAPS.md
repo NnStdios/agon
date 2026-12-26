@@ -100,6 +100,27 @@ A `model` draws a packed model at the Empty, turned as it is, lit by the light p
 
 Snow is not part of a map: the `snow` module makes it, on whatever map is played. Add `snow` to the server's `sv_modules`, to the map's `map_modules`, or to the `dependencies` of a module your map comes with ("Weather" in `HOST_API.md`). It snows wherever nothing with collision is above, so a roof, an awning, or a lift keeps it out with nothing to place, and it blows in at open doors with the wind. An invisible collision lid over a map keeps all of it out, and a roof without collision lets it through.
 
+What falls while the air is under 0 degrees stays on the ground, and melts above that, sooner on what warms up fast, such as metal, and at once on what is warm itself (a material's `warmth`). Where it lies follows the map's lightmap: each spot gets what the wind brings through the openings above and beside it, so it thins out behind a door instead of stopping at it. Doors and lifts count as open, and walls keep hardly any. This needs nothing from the map, but an Empty with the class `snow_cover` changes how it goes; server operators can too (`sv_snow_` in `CVARS.md`).
+
+| Property | Type | Default | Meaning |
+|---|---|---|---|
+| `class` | String | | `snow_cover` |
+| `depth_start` | Float | 0 | How deep it lies when the map starts, m, at most 0.5 as all the depths |
+| `depth_min` | Float | 0 | It never melts below this depth, m, but on warm surfaces |
+| `depth_max` | Float | 0.08 | It never gets deeper than this, m; 0 for none |
+| `fill_seconds` | Float | 300 | How long the heaviest snowfall takes to reach `depth_max`, s |
+| `melt_seconds` | Float | 120 | How long `depth_max` takes to melt at 10 degrees Celsius, s |
+| `temperature_follow_seconds` | Float | 30 | How long surfaces take to get about as warm or cold as the air, s |
+| `color` | Float Array of 3 | 0.86, 0.89, 0.94 | Linear |
+| `bumpiness`, `sparkle` | Float | 1 | How uneven it lies and how much it glints; 0 is not at all, at most 4 |
+
+Two more kinds of Empty, as many as a map needs, keep it off places:
+
+- `warm_spot`, with `radius` (Float, m): nothing lies within half of it, and more and more from there to all of it, as round a fire.
+- `snow_free_area`, with `size` (Float Array of 3, m, along the map's axes): nothing lies in this box, for where snow would blow in but should not.
+
+Neither changes what falls. A material with the checkbox `no_overlays` never has snow on it, such as a sign that must be read.
+
 ## Movers
 
 A mover with a Float property `carry_multiplier`, 0 to 1, gives who stands on it only that share of its sideways motion: at 0.5 it slides along under them at half its speed. Without one it is 1. `sv_mover_carry_multiplier` scales it for every mover.

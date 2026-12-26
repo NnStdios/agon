@@ -67,7 +67,6 @@ class Materials:
         self.wood = self.make("Wood", "wood", base=planks, roughness=0.7)
         self.metal = self.make("Metal", "metal", color=(0.6, 0.62, 0.65, 1), metallic=1, roughness=0.35)
         self.brass = self.make("Brass", "metal", color=(0.9, 0.62, 0.25, 1), metallic=1, roughness=0.2)
-        self.snow = self.make("Snow", "carpet", color=(0.82, 0.86, 0.92, 1), roughness=0.9)
         self.leaves = self.make("Leaves", "none", color=(0.07, 0.2, 0.09, 1), roughness=0.95)
         self.checks = self.make("Checks", "plaster", base=checks, roughness=0.8)
         self.stripes = self.make("Stripes", "metal", base=stripes, roughness=0.6)
@@ -750,8 +749,8 @@ def snow(booth):
     booth.box("HouseFloor", (left + thick, front + thick, 0), (right - thick, back - thick, 0.03), paint.concrete)
     ridge, eave, over, slab = 4, height - 0.25, 0.45, 0.18
     depth = (front - over, back + 0.1)
-    booth.prism("RoofLeft", [(left - over, eave - slab), (middle, ridge - slab), (middle, ridge), (left - over, eave)], depth, paint.snow)
-    booth.prism("RoofRight", [(middle, ridge - slab), (right + over, eave - slab), (right + over, eave), (middle, ridge)], depth, paint.snow)
+    booth.prism("RoofLeft", [(left - over, eave - slab), (middle, ridge - slab), (middle, ridge), (left - over, eave)], depth, paint.edge)
+    booth.prism("RoofRight", [(middle, ridge - slab), (right + over, eave - slab), (right + over, eave), (middle, ridge)], depth, paint.edge)
     for y in (front, back - thick):
         booth.prism("Gable", [(left, height), (right, height), (middle, ridge - slab)], (y, y + thick), paint.wood)
     booth.box("Table", (-2.2, 6.6, 0.03), (-1.3, 7.6, 0.75), paint.wood)
@@ -761,17 +760,47 @@ def snow(booth):
     for x in (2, 5):
         for y in (4.6, 7.4):
             booth.box("ShelterPost", (x - 0.07, y - 0.07, 0), (x + 0.07, y + 0.07, 2.4), paint.wood)
-    booth.box("ShelterRoof", (1.6, 4.2, 2.4), (5.4, 7.8, 2.52), paint.snow)
+    booth.box("ShelterRoof", (1.6, 4.2, 2.4), (5.4, 7.8, 2.52), paint.wood)
     booth.box("Bench", (2.4, 6.4, 0), (4.6, 6.9, 0.45), paint.wood)
     for x, y, size in ((-8, 6.8, 1.2), (-6.9, 3, 0.8), (7.3, 7.6, 1.3), (8.6, 5.2, 0.9)):
         booth.cylinder("Trunk", (x, y, 0), 0.12 * size, 0.6 * size, paint.wood, sides=10)
         for part in range(3):
             booth.cylinder("Tree", (x, y, (0.5 + 0.65 * part) * size), (0.95 - 0.25 * part) * size, size, paint.leaves, top_radius=0.02, sides=14)
+    # Nothing lies near a fire, however cold it is.
+    fire = (-7.2, 5)
+    booth.cylinder("FireRing", (*fire, 0), 0.5, 0.15, paint.concrete, sides=14)
+    booth.ball("Fire", (*fire, 0.2), 0.3, paint.glow((1, 0.4, 0.1), 5), no_collision=True)
+    booth.lamp("FireLight", (*fire, 0.7), 40, color=(1, 0.5, 0.2))
+    booth.entity("FireHeat", "warm_spot", (*fire, 0), radius=2.0)
     booth.controls(
-        "Snow",
+        "Falling snow",
         "It snows while you are in this yard. Go into the house and under the shelter: no flake comes in but by the door and window.\nMore particles make thicker snow.",
         ["render_weather", "render_particles_max"],
         [("Light", "render_weather true; render_particles_max 4096"), ("Thick", "render_weather true; render_particles_max 16384"), ("None", "render_weather false")],
+    )
+    booth.panel(
+        "Snow on the ground",
+        "Snow lies where the sky and the wind bring it: it blows in at the door, stays off walls, and melts first where it is warm. The same for all players.\nThe buttons change it on the whole map.",
+        (-booth.half + 1.6, 0.6, 0),
+        0.35,
+        [
+            "sv_snow_depth_min",
+            "sv_snow_depth_max",
+            "sv_snow_fill_seconds",
+            "sv_snow_melt_seconds",
+            "sv_weather_temperature",
+            "sv_weather_precipitation_amount",
+            "sv_weather_wind_speed",
+            "sv_weather_wind_azimuth_degrees",
+            "render_snow",
+        ],
+        [
+            ("Dusting", "sv_snow_override true; sv_snow_depth_min 0.006"),
+            ("Deep", "sv_snow_override true; sv_snow_depth_min 0.06"),
+            ("Snowfall", "sv_weather_override true; sv_weather_temperature -5; sv_weather_precipitation_amount 1; sv_snow_override true; sv_snow_depth_min 0; sv_snow_fill_seconds 30"),
+            ("Thaw", "sv_weather_override true; sv_weather_temperature 10; sv_weather_precipitation_amount 0; sv_snow_override true; sv_snow_depth_min 0; sv_snow_melt_seconds 20"),
+            ("Map's own", "sv_weather_override false; sv_snow_override false"),
+        ],
     )
 
 
@@ -896,7 +925,7 @@ BOOTHS = {
         (particles, "Particles", (1, 0.4, 0.15), {"floor": "dark_floor", "wall": "dark_wall"}),
         (look, "Bright light", (1, 0.2, 0.5), {"roof": True, "floor": "dark_floor", "wall": "dark_wall"}),
         (lights, "Lights", (1, 0.9, 0.5), {"roof": True}),
-        (snow, "Snow", (0.75, 0.9, 1), {"slots": 2, "depth": 9.0, "floor": "snow", "back": 2.2}),
+        (snow, "Snow", (0.75, 0.9, 1), {"slots": 2, "depth": 9.0, "floor": "grass", "back": 2.2}),
     ],
     "right": [
         (materials, "Materials", (0.95, 0.6, 0.25), {"roof": True}),

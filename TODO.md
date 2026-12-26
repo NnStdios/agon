@@ -1396,12 +1396,13 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - Do: air temperature, wind, what falls and how hard, set by map, server, or script and sent as the sky is. It knows nothing of snow on the ground.
   - Done when: the falling snow follows it, late joiners too.
 
-- [ ] **13.8 Snow that lies**
+- [x] **13.8 Snow that lies**
   - Needs: 13.5 to 13.7.
   - Do: from which directions snow reaches each spot, the wind's share of each, so that it blows in at doors; the level per heat class, the same for all players; melting; painted as an overlay; sliders on the playground.
   - Done when: two clients show the same snow, one of them joined late; no snow deep inside; the cost is reported.
 
 - [ ] **13.9 Raised snow**
+  - Do: the image of how much snow each spot gets is sent whole when the wind turns, 25 MB on the playground; send it in parts if that shows as a stutter.
   - Do: a finer copy of the floors under the open sky, lifted by the snow, for looks only. Its height limit is a setting; the human picks the default on the playground.
   - Done when: edges and bumps are real; the cost is reported.
 

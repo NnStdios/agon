@@ -155,6 +155,23 @@ Registered by `game_server.weather_cvars`, on the dedicated server and the clien
 | `sv_weather_wind_speed` | 1 | Wind speed, 0 to 30 m/s |
 | `sv_weather_wind_azimuth_degrees` | 70 | Compass direction the wind blows to, 0 to 360 degrees: 0 is toward +Z, 90 toward +X |
 
+## Snow on the ground (`sv_snow_`)
+
+Registered by `game_server.snow_cvars`, on the dedicated server and the client (for singleplayer, where the settings' Sky tab shows them). They apply live, in place of the map's own `snow_cover` (`doc/MAPS.md`, "Snow"). All players see the same snow.
+
+| Cvar | Default | Meaning |
+|---|---|---|
+| `sv_snow_override` | false | Set the snow on the ground from the `sv_snow_` cvars instead of the map's own; off goes back to the map's. Changing one of them in the settings or on a panel turns it on |
+| `sv_snow_depth_start` | 0 | How deep snow lies when a map starts, m, at most 0.5 as all the depths |
+| `sv_snow_depth_min` | 0 | Snow never melts below this depth, m, but on warm surfaces; raising it lays that much at once |
+| `sv_snow_depth_max` | 0.08 | Snow never gets deeper than this, m; 0 for none on the ground |
+| `sv_snow_fill_seconds` | 300 | How long the heaviest snowfall takes to reach `sv_snow_depth_max`, s |
+| `sv_snow_melt_seconds` | 120 | How long `sv_snow_depth_max` takes to melt at 10 degrees Celsius, s |
+| `sv_snow_temperature_follow_seconds` | 30 | How long surfaces take to get about as warm or cold as the air, s; metal takes less, stone more |
+| `sv_snow_bumpiness` | 1 | How uneven snow lies: 0 is flat, 1 as snow is |
+| `sv_snow_sparkle` | 1 | How much snow glints: 0 is not at all |
+| `sv_snow_color_red`, `_green`, `_blue` | 0.86, 0.89, 0.94 | Its colour, linear, 0 to 1 each |
+
 ## Network
 
 Defined in `src/netcode/netcode_cvars.zig`, beside those of Ousia's `net`.
@@ -181,6 +198,7 @@ read the same ones, so they apply both ways.
 | `render_particles_max` | 65536 | Most particles alive at once (0 to 4000000, or the build option `-Dparticles_limit`); new ones are dropped past it. About 76 bytes of graphics memory each |
 | `render_effect_lights` | on | Let muzzle flashes, explosions, and other effects light what is near them for a moment (an effect file's `light`); only with `render_light_shadows` on, as the light would show players through walls |
 | `render_weather` | on | Draw what falls in the server's weather, such as snow ("Weather" in `doc/HOST_API.md`). It takes up to half of `render_particles_max` and about 0.3 ms a frame |
+| `render_snow` | on | Draw the snow on the ground. It costs about 0.2 ms a frame at 2560x1440 while there is some |
 | `render_ground_fog` | off | Draw the map's ground fog, which players and bodies stir (`doc/MAPS.md`). Off by default as it costs up to a few tenths of a millisecond a frame, only on maps that have fog. `render_ground_fog_steps` and `render_ground_fog_half_resolution` are Ousia's |
 | `render_debug_light` | off | Carry a light, for testing how things look lit |
 | `render_debug_light_shape` | 1 | 0 a lamp just ahead that shines all round, 1 a torch held just below the view that shines where the player looks |

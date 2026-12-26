@@ -61,6 +61,8 @@ movement: sim.MovementParams = .{},
 sky: ?sim.Sky = null,
 /// The server's weather, the default until it is told.
 weather: sim.Weather = .{},
+/// The snow on the ground, none until it is told.
+snow: sim.SnowCover = .{},
 /// Whether the server lets clients draw the map's ground fog.
 ground_fog: bool = false,
 /// The server's weapons, as received.
@@ -277,6 +279,7 @@ fn takeMessages(session: *ServerSession) std.mem.Allocator.Error!void {
             .movement => |params| session.movement = params,
             .sky => |sky| session.sky = sky,
             .weather => |weather| session.weather = weather,
+            .snow => |snow| session.snow = snow,
             .ground_fog => |allowed| session.ground_fog = allowed,
             .weapon => |weapon| {
                 session.weapons.definitions[weapon.index] = weapon.definition;

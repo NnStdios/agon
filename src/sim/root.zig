@@ -11,6 +11,12 @@ pub const World = @import("World.zig").World;
 pub const Sky = @import("Sky.zig").Sky;
 /// The weather over the map, as the server sets it and clients follow it.
 pub const Weather = @import("Weather.zig").Weather;
+/// The snow lying on the map, as the server works it out from the weather.
+pub const Snow = @import("snow/Snow.zig");
+/// What clients are told of it.
+pub const SnowCover = @import("snow/SnowCover.zig").SnowCover;
+/// The kinds of surfaces a map has as far as heat goes.
+pub const HeatClasses = @import("snow/HeatClasses.zig");
 
 /// One player's input for one tick, with its wire form.
 pub const InputCommand = @import("InputCommand.zig").InputCommand;
@@ -99,6 +105,9 @@ test {
     _ = @import("World.zig");
     _ = @import("Sky.zig");
     _ = @import("Weather.zig");
+    _ = Snow;
+    _ = SnowCover;
+    _ = HeatClasses;
     _ = @import("TestLevel.zig");
     _ = @import("Map.zig");
     _ = @import("counter_strike.zig");
