@@ -382,7 +382,7 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
             state.* = mover.step(state.*, player.input);
             if (state.weapon.shots_fired != shots_before) world.recordExtra(.{ .player_fired = .{ .player = id } });
             const box = crouch.box(&world.movement, state.crouch_amount);
-            world.leavePrints(id, state);
+            world.leavePrints(id, state, collision);
             world.noticeIn(id, if (state.dead) null else state.position.add(box.center), box.half_extents);
         }
     }
@@ -412,6 +412,9 @@ fn currentSnowParams(world: *const World) Snow.Params {
     return world.snow_params_override orelse world.snow_params;
 }
 
+/// Feet rest a little above or in what they stand on, m.
+const ground_margin = 0.05;
+
 /// Presses `print` into the snow for all players to see, or takes snow away
 /// or throws it up, whatever made it: the one way in for all that changes
 /// snow in a place. Where there is no snow it does nothing, and it lasts
@@ -425,13 +428,14 @@ pub fn pressSnow(world: *World, print: SnowPrint) SnowPrint.Error!void {
     world.snow_prints.add(world.gpa, made);
 }
 
-fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState) void {
+fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState, collision: *const CollisionWorld) void {
     const player = &world.players[id].?; // the caller has it
     if (state.dead) {
         player.footsteps = .{};
         return;
     }
-    const prints = player.footsteps.step(state, InputCommand.yawToRadians(player.input.yaw), world.tickSeconds());
+    const ground = if (world.snow.cover.deepest() > 0 and state.on_ground) world.groundUnder(state.position, collision) else state.position.y;
+    const prints = player.footsteps.step(state, InputCommand.yawToRadians(player.input.yaw), ground, world.tickSeconds());
     // What moves keeps no snow, so it takes no prints.
     if (prints.count == 0 or world.snow.cover.deepest() == 0 or state.ground_mover != 0) return;
     const params = world.currentSnowParams();
@@ -441,6 +445,13 @@ fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState) void {
         print.share = @min(foot.share * params.footprint_depth, 1);
         world.pressSnow(print) catch |err| core.log.warn(.sim, "a footprint is left out: {t}", .{err});
     }
+}
+
+/// Height, m, of what is right under `feet`, or theirs where that is farther than a step.
+fn groundUnder(world: *const World, feet: Vec3, collision: *const CollisionWorld) f32 {
+    const reach = world.movement.step_height_max + ground_margin;
+    const hit = collision.castRay(feet.add(.{ .x = 0, .y = ground_margin, .z = 0 }), .{ .x = 0, .y = -ground_margin - reach, .z = 0 }) orelse return feet.y;
+    return hit.point.y;
 }
 
 /// Sets off the mover `player` looks at within reach, or else the one underfoot.

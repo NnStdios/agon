@@ -1,6 +1,6 @@
 //! When a player's feet touch the ground, and how hard, for the prints they
-//! leave: a step each time they have come far enough, and both feet where
-//! they land.
+//! leave: a step each time they have come far enough and on every tread of a
+//! stair, and both feet where they land.
 
 const std = @import("std");
 const core = @import("core");
@@ -22,6 +22,12 @@ const foot_half_length = 0.15;
 /// Slower than this is a walk, faster than the other a run, m/s.
 const walk_speed = 3.5;
 const run_speed = 5.5;
+/// A tread is at least this much higher or lower than the last, m, and by this
+/// much steeper than any slope that is walked on.
+const tread_rise_least = 0.08;
+const tread_slope_least = 1.5;
+/// How far past the edge of a tread a foot is set down, m.
+const tread_edge_apart = 0.02;
 /// How much of the snow's depth each presses down.
 const crouch_share = 0.3;
 const walk_share = 0.4;
@@ -34,6 +40,8 @@ const land_speed_most = 9.0;
 walked: f32 = 0,
 left_next: bool = false,
 was_on_ground: bool = true,
+/// Height of the ground under their middle on the last tick, m, or null in the air.
+ground_before: ?f32 = null,
 /// How fast they fell on the last tick, m/s.
 falling: f32 = 0,
 
@@ -53,8 +61,9 @@ pub const Prints = struct {
 };
 
 /// What a player, now in `state` and looking toward `yaw` radians, pressed
-/// down in the last `seconds`.
-pub fn step(steps: *Footsteps, state: *const PlayerState, yaw: f32, seconds: f32) Prints {
+/// down in the last `seconds`. `ground` is the height, m, of what is under their
+/// middle: on stairs their feet are already up on the next tread before it is.
+pub fn step(steps: *Footsteps, state: *const PlayerState, yaw: f32, ground: f32, seconds: f32) Prints {
     var prints: Prints = .{};
     // One that jumps on the tick it lands is never seen on the ground.
     const landed = !steps.was_on_ground and (state.on_ground or state.velocity.y > 0) and steps.falling > land_speed_least;
@@ -65,15 +74,28 @@ pub fn step(steps: *Footsteps, state: *const PlayerState, yaw: f32, seconds: f32
         steps.walked = 0;
     } else if (state.on_ground) {
         steps.walked += speed * seconds;
-        if (steps.walked >= stride_least + stride_per_speed * speed) {
+        const on_new_tread = if (steps.ground_before) |before| @abs(ground - before) > @max(tread_rise_least, tread_slope_least * speed * seconds) else false;
+        if (on_new_tread or steps.walked >= stride_least + stride_per_speed * speed) {
             steps.walked = 0;
-            prints.append(foot(state.position, yaw, steps.left_next, shareAt(speed, state.crouch_amount)));
+            var print = foot(state.position, yaw, steps.left_next, shareAt(speed, state.crouch_amount));
+            if (on_new_tread and speed > 0) print.position = print.position.add(ontoTread(state.velocity.scale(1 / speed), yaw));
+            print.position.y = ground;
+            prints.append(print);
             steps.left_next = !steps.left_next;
         }
     }
     steps.was_on_ground = state.on_ground;
+    steps.ground_before = if (state.on_ground) ground else null;
     steps.falling = @max(-state.velocity.y, 0);
     return prints;
+}
+
+/// From the edge of a tread crossed along `way`, unit length, to where either foot is all on it.
+fn ontoTread(way: Vec3, yaw: f32) Vec3 {
+    const ahead = @abs(way.x * @sin(yaw) + way.z * @cos(yaw));
+    const aside = @abs(way.x * @cos(yaw) - way.z * @sin(yaw));
+    const reach = ahead * foot_half_length + aside * (foot_half_width + foot_apart) + tread_edge_apart;
+    return .{ .x = way.x * reach, .y = 0, .z = way.z * reach };
 }
 
 fn shareAt(speed: f32, crouched: f32) f32 {
@@ -104,7 +126,7 @@ fn printsOver(steps: *Footsteps, state: PlayerState, ticks: usize) struct { coun
     var count: usize = 0;
     var share: f32 = 0;
     for (0..ticks) |_| {
-        const prints = steps.step(&state, 0, tick);
+        const prints = steps.step(&state, 0, 0, tick);
         count += prints.count;
         for (prints.slice()) |print| share = print.share;
     }
@@ -125,10 +147,39 @@ test "running steps deeper than walking, walking than crouching, and standing no
 test "a hard landing presses both feet all the way, also when the next jump is on the same tick" {
     var steps: Footsteps = .{};
     const falling: PlayerState = .{ .velocity = .{ .x = 0, .y = -10, .z = 0 } };
-    try testing.expectEqual(0, steps.step(&falling, 0, tick).count);
-    const landed = steps.step(&.{ .on_ground = true }, 0, tick);
+    try testing.expectEqual(0, steps.step(&falling, 0, 0, tick).count);
+    const landed = steps.step(&.{ .on_ground = true }, 0, 0, tick);
     try testing.expectEqual(2, landed.count);
     try testing.expectEqual(1, landed.feet[0].share);
-    _ = steps.step(&falling, 0, tick);
-    try testing.expectEqual(2, steps.step(&.{ .velocity = .{ .x = 0, .y = 6, .z = 0 } }, 0, tick).count);
+    _ = steps.step(&falling, 0, 0, tick);
+    try testing.expectEqual(2, steps.step(&.{ .velocity = .{ .x = 0, .y = 6, .z = 0 } }, 0, 0, tick).count);
+}
+
+test "every tread of a stair is stepped on, all of the foot on it, and a slope is no stair" {
+    const speed = 6.3;
+    const depth = 0.4;
+    for ([_]f32{ 0.17, -0.17 }) |rise| {
+        var steps: Footsteps = .{};
+        var seen: [8]usize = @splat(0);
+        var z: f32 = 0.1;
+        while (z < 7.9 * depth) : (z += speed * tick) {
+            const state: PlayerState = .{ .on_ground = true, .position = .{ .x = 0, .y = 0, .z = z }, .velocity = .{ .x = 0, .y = 0, .z = speed } };
+            const prints = steps.step(&state, 0, @floor(z / depth) * rise, tick);
+            for (prints.slice()) |print| {
+                const tread = @floor(print.position.z / depth);
+                try testing.expectApproxEqAbs(tread * rise, print.position.y, 1e-5);
+                try testing.expect(print.position.z - foot_half_length >= tread * depth);
+                try testing.expect(print.position.z + foot_half_length <= (tread + 1) * depth);
+                seen[@intFromFloat(tread)] += 1;
+            }
+        }
+        for (seen[1..]) |count| try testing.expectEqual(1, count);
+    }
+    var steps: Footsteps = .{};
+    var count: usize = 0;
+    for (0..64) |i| {
+        const state: PlayerState = .{ .on_ground = true, .velocity = .{ .x = 0, .y = 0, .z = speed } };
+        count += steps.step(&state, 0, @as(f32, @floatFromInt(i)) * speed * (1.0 / 64.0), 1.0 / 64.0).count;
+    }
+    try testing.expectEqual(4, count);
 }
