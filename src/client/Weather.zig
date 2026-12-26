@@ -160,11 +160,11 @@ test "setting the weather keeps its own copy of the path, and none forgets it" {
 }
 
 test "weather is lit as it is outdoors, seen from a dark or a lamplit room" {
-    const face = [4]f32{ 0.5, 0.25, 0.125, 0 };
+    const face = [3]f32{ 0.5, 0.25, 0.125 };
     const outdoors: LightProbes.Light = .{ .ambient = @splat(face), .sky = @splat(.{ .color = @splat(1) }) };
     const lamplit: LightProbes.Light = .{ .ambient = @splat(@splat(9)), .sky = @splat(.{}) };
     const light = outdoorLight(&.{ lamplit, outdoors, lamplit });
-    for (light, face[0..3]) |got, wanted| try testing.expectApproxEqAbs(wanted, got, 0.02);
+    for (light, face) |got, wanted| try testing.expectApproxEqAbs(wanted, got, 0.02);
     try testing.expectApproxEqAbs(9, outdoorLight(&.{lamplit})[0], 1e-4);
 }
 
