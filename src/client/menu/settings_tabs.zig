@@ -240,6 +240,13 @@ const sky = [_]Item{
     .{ .cvar = "sv_sky_ground_color_red" },
     .{ .cvar = "sv_sky_ground_color_green" },
     .{ .cvar = "sv_sky_ground_color_blue" },
+    .{ .heading = "Weather" },
+    .{ .cvar = "sv_weather_override" },
+    .{ .cvar = "sv_weather_temperature" },
+    .{ .cvar = "sv_weather_precipitation" },
+    .{ .cvar = "sv_weather_precipitation_amount" },
+    .{ .cvar = "sv_weather_wind_speed" },
+    .{ .cvar = "sv_weather_wind_azimuth_degrees" },
 };
 
 const other = [_]Item{

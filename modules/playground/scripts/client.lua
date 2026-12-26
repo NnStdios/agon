@@ -50,12 +50,10 @@ agon.event_subscribe("frame", function(seconds)
     local yard = distanceToYard(eye)
     if not snowing and yard < near then
         snowing = true
-        agon.weather_set("/effects/snow.zon", snow_wind)
+        agon.weather_show("/effects/snow.zon", snow_wind)
     elseif snowing and yard > far then
         snowing = false
-        agon.weather_clear()
+        agon.weather_show_end()
     end
 end)
 
--- The `snow` module starts it everywhere.
-agon.weather_clear()

@@ -124,16 +124,21 @@ pub fn apply(result: CvarRegistry.Error!void, name: []const u8) void {
     result catch |err| core.log.warn(.client, "setting {s} from the menu failed: {t}", .{ name, err });
 }
 
-/// Sets the cvar `name` for the player. One of the sky's also shows that
-/// sky, as they do nothing while the map's own is kept.
+/// Sets the cvar `name` for the player. One of a group with an override, such
+/// as the sky's, also turns that on, as they do nothing while the map's own is kept.
 pub fn set(cvars: *CvarRegistry, name: []const u8, value: Cvar.Value) void {
     apply(cvars.set(name, value), name);
-    if (!std.mem.startsWith(u8, name, sky_prefix) or std.mem.eql(u8, name, sky_override_name)) return;
-    apply(cvars.set(sky_override_name, .{ .boolean = true }), sky_override_name);
+    for (overridden_prefixes) |prefix| {
+        if (!std.mem.startsWith(u8, name, prefix) or std.mem.eql(u8, name[prefix.len..], override_suffix)) continue;
+        var buffer: [64]u8 = undefined;
+        const override_name = std.fmt.bufPrint(&buffer, "{s}{s}", .{ prefix, override_suffix }) catch unreachable; // both are short
+        return apply(cvars.set(override_name, .{ .boolean = true }), override_name);
+    }
 }
 
-const sky_prefix = "sv_sky_";
-const sky_override_name = "sv_sky_override";
+/// Groups of cvars that do something only with their `override` on.
+const overridden_prefixes = [_][]const u8{ "sv_sky_", "sv_weather_" };
+const override_suffix = "override";
 
 fn control(layout: *Ui, cvars: *CvarRegistry, cvar: *const Cvar, id: Ui.Id) void {
     if (cvar.flags.contains(.readonly)) return w.label(layout, valueText(layout, cvar, cvar.value), .body);
@@ -210,12 +215,12 @@ fn valueText(layout: *Ui, cvar: *const Cvar, value: Cvar.Value) []const u8 {
 test "choosing a sky setting shows that sky, and going back to the map's stays" {
     var cvars: CvarRegistry = .init(std.testing.allocator);
     defer cvars.deinit();
-    try @import("game_server").sky_cvars.register(&cvars);
+    try @import("game_server").world_cvars.register(&cvars);
     set(&cvars, "sv_sky_image", .{ .string = "dusk" });
-    try std.testing.expect(cvars.boolean(sky_override_name));
+    try std.testing.expect(cvars.boolean("sv_sky_override"));
     try std.testing.expectEqualStrings("dusk", cvars.get("sv_sky_image").?.value.string);
-    set(&cvars, sky_override_name, .{ .boolean = false });
-    try std.testing.expect(!cvars.boolean(sky_override_name));
+    set(&cvars, "sv_sky_override", .{ .boolean = false });
+    try std.testing.expect(!cvars.boolean("sv_sky_override"));
 }
 
 test "slider numbers become whole integers, saturating at the ends of i64" {

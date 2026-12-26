@@ -5,6 +5,7 @@ const EntityBox = @import("EntityBox.zig");
 const MapEntities = @import("MapEntities.zig");
 const Movers = @import("Movers.zig");
 const Sky = @import("Sky.zig").Sky;
+const Weather = @import("Weather.zig").Weather;
 const counter_strike = @import("counter_strike.zig");
 
 const format = core.map_format;
@@ -58,6 +59,8 @@ ladders: []const EntityBox = &.{},
 modules: []const u8 = "",
 /// The sky it was lit for, or behind a Counter-Strike map's own picture of one.
 sky: Sky = .{},
+/// The weather it starts with.
+weather: Weather = .{},
 
 /// Registers `sv_map`.
 pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
@@ -124,6 +127,7 @@ fn fromNamedData(gpa: std.mem.Allocator, name: []const u8, data: format.Map) err
     map.ladders = try findLadders(gpa, map.mapEntities());
     map.modules = try findModules(gpa, data);
     map.sky = try skyOf(gpa, data);
+    map.weather = try .fromMap(gpa, data);
     // One mesh: `CollisionWorld.castBox` checks each mesh shape in turn, with no bounds tree across them.
     map.collision.addMesh(data.collision_vertices, data.collision_triangles) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,

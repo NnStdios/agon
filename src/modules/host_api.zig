@@ -167,6 +167,8 @@ pub const Error = error{
     /// A sky value that is negative, not a finite number, or past its
     /// limit, a bad image name, or a second atmosphere.
     InvalidSky,
+    /// A weather value that is not finite or past its limit, or a name that is no file name.
+    InvalidWeather,
     /// The sky already holds `sim.Sky.layers_max` layers.
     SkyFull,
     /// The sky has no layer of the kind the function changes there.
@@ -197,6 +199,7 @@ pub fn errorMessage(err: Error) []const u8 {
         error.EventOnOtherSide => "that event only happens on the other side (server or client)",
         error.NotInFrame => "HUD functions only work inside a frame handler",
         error.UnknownAnchor => "an anchor is left, center, or right, then _top, _center, or _bottom",
+        error.InvalidWeather => "a weather value must be a finite number inside its limits, and a name only letters, digits, _, and -",
         error.InvalidSky => "a sky value must be a finite number from 0 to its limit, the sun direction not zero, an image name a file name, and the sky may hold one atmosphere",
         error.SkyFull => "a sky holds at most 8 layers",
         error.UnknownSkyLayer => "the sky has no layer of that kind there",
@@ -580,6 +583,38 @@ pub const functions = [_]Function{
         .impl = skySetSunShadows,
     },
     .{
+        .name = "weather_temperature",
+        .doc = "The temperature of the air, degrees Celsius.",
+        .sides = .server,
+        .params = &.{},
+        .result = .number,
+        .impl = weatherTemperature,
+    },
+    .{
+        .name = "weather_set_temperature",
+        .doc = "Sets the temperature of the air, degrees Celsius, -100 to 100: what falls lies as snow below 0 and melts above.",
+        .sides = .server,
+        .params = &.{.{ .name = "degrees", .type = .number }},
+        .result = null,
+        .impl = weatherSetTemperature,
+    },
+    .{
+        .name = "weather_set_wind",
+        .doc = "Sets the wind, m/s, by where it blows to.",
+        .sides = .server,
+        .params = &.{.{ .name = "velocity", .type = .vec3 }},
+        .result = null,
+        .impl = weatherSetWind,
+    },
+    .{
+        .name = "weather_set_precipitation",
+        .doc = "Has something fall everywhere: the name of a particle effect file in a module's effects folder, without .zon, and how much from 0 to 1. An empty name is nothing.",
+        .sides = .server,
+        .params = &.{ .{ .name = "name", .type = .string }, .{ .name = "amount", .type = .number } },
+        .result = null,
+        .impl = weatherSetPrecipitation,
+    },
+    .{
         .name = "event_subscribe",
         .doc = "Calls the handler every time the named event happens, from the next one on.",
         .sides = .both,
@@ -629,20 +664,20 @@ pub const functions = [_]Function{
         .impl = effectPlay,
     },
     .{
-        .name = "weather_set",
-        .doc = "Fills the open air round the view with a particle effect file's particles, blown by a wind in m/s, in place of the weather before.",
+        .name = "weather_show",
+        .doc = "Fills the open air round this player's view with a particle effect file's particles, blown by a wind in m/s, in place of what the server's weather has falling.",
         .sides = .client,
         .params = &.{ .{ .name = "path", .type = .string }, .{ .name = "wind", .type = .vec3 } },
         .result = null,
-        .impl = weatherSet,
+        .impl = weatherShow,
     },
     .{
-        .name = "weather_clear",
-        .doc = "Ends the weather: what is in the air fades out.",
+        .name = "weather_show_end",
+        .doc = "Ends what `weather_show` shows, back to the server's weather.",
         .sides = .client,
         .params = &.{},
         .result = null,
-        .impl = weatherClear,
+        .impl = weatherShowEnd,
     },
     .{
         .name = "sound_play",
@@ -1129,6 +1164,42 @@ fn setSky(host: *Host, sky: sim.Sky) Error!?Value {
     return null;
 }
 
+fn weatherTemperature(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    _ = args;
+    return .{ .number = host.world().currentWeather().temperature };
+}
+
+fn weatherSetTemperature(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    var weather = host.world().weather;
+    weather.temperature = @floatCast(args[0].number);
+    return setWeather(host, weather);
+}
+
+fn weatherSetWind(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    var weather = host.world().weather;
+    weather.wind = args[0].vec3;
+    return setWeather(host, weather);
+}
+
+fn weatherSetPrecipitation(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    if (!sim.Weather.isPrecipitationName(args[0].string)) return error.InvalidWeather;
+    var weather = host.world().weather;
+    weather.precipitation = sim.Weather.paddedPrecipitationName(args[0].string);
+    weather.precipitation_amount = @floatCast(args[1].number);
+    return setWeather(host, weather);
+}
+
+/// Makes `weather` the world's when it is valid; the server sends it on after the tick.
+fn setWeather(host: *Host, weather: sim.Weather) Error!?Value {
+    weather.validate() catch return error.InvalidWeather;
+    host.world().weather = weather;
+    return null;
+}
+
 fn finite(vector: Vec3) Error!Vec3 {
     if (!std.math.isFinite(vector.x) or !std.math.isFinite(vector.y) or !std.math.isFinite(vector.z)) return error.NotFinite;
     return vector;
@@ -1194,18 +1265,18 @@ fn effectPlay(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     return null;
 }
 
-fn weatherSet(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+fn weatherShow(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     const wind = args[1].vec3;
     if (!std.math.isFinite(wind.x) or !std.math.isFinite(wind.y) or !std.math.isFinite(wind.z)) return error.NotFinite;
-    host.side.client.presentation.weatherSet(.{ .path = args[0].string, .wind = wind });
+    host.side.client.presentation.weatherShow(.{ .path = args[0].string, .wind = wind });
     return null;
 }
 
-fn weatherClear(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+fn weatherShowEnd(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     _ = args;
-    host.side.client.presentation.weatherSet(null);
+    host.side.client.presentation.weatherShow(null);
     return null;
 }
 

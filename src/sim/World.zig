@@ -11,6 +11,7 @@ const CollisionWorld = @import("physics").CollisionWorld;
 const BodyId = CollisionWorld.BodyId;
 const MovementParams = @import("MovementParams.zig");
 const Sky = @import("Sky.zig").Sky;
+const Weather = @import("Weather.zig").Weather;
 const Map = @import("Map.zig");
 const Areas = @import("Areas.zig");
 const EntityBox = @import("EntityBox.zig");
@@ -51,6 +52,8 @@ pub const Config = struct {
     movement: MovementParams = .{},
     /// The sky at the start.
     sky: Sky = .{},
+    /// The weather at the start.
+    weather: Weather = .{},
     /// The map's movers, or null when it has none.
     movers: ?Movers.Source = null,
     /// What is placed in the map, which must outlive the world.
@@ -85,6 +88,10 @@ tick_rate_hz: u32,
 movement: MovementParams,
 /// The sky over the map; game modes change it, and the server sends it on.
 sky: Sky,
+/// The weather over the map; game modes change it. Read it with `currentWeather`.
+weather: Weather,
+/// What the server operator has in place of `weather`, or null.
+weather_override: ?Weather = null,
 /// Every weapon on this server; empty until a module brings a `weapons.zon`.
 weapons: WeaponSet = .{},
 /// Every kind of physics body on this server; empty until a module brings
@@ -131,6 +138,11 @@ pub fn init(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!Worl
     return world;
 }
 
+/// The weather there is, which the server sends to its clients.
+pub fn currentWeather(world: *const World) Weather {
+    return world.weather_override orelse world.weather;
+}
+
 fn initPlayers(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!World {
     std.debug.assert(config.tick_rate_hz > 0);
     std.debug.assert(config.max_players > 0 and config.max_players <= max_player_limit);
@@ -145,6 +157,7 @@ fn initPlayers(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!W
         .tick_rate_hz = config.tick_rate_hz,
         .movement = config.movement,
         .sky = config.sky,
+        .weather = config.weather,
         .spawns = config.spawns,
         .map_entities = config.map_entities,
         .ladders = config.ladders,

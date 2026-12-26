@@ -67,7 +67,7 @@ pub fn load(scripts: *ClientScripts, manifest: *const Manifest) void {
 pub fn unload(scripts: *ClientScripts) void {
     const side = scripts.host.side;
     const cvars = scripts.host.cvars;
-    side.client.presentation.weatherSet(null);
+    side.client.presentation.weatherShow(null);
     scripts.deinit();
     scripts.lua_runtime = .init(scripts.gpa, scripts.vfs, limits);
     scripts.host = .init(scripts.gpa, side, cvars);
@@ -94,7 +94,7 @@ const FakePresentation = struct {
     usable_text: ?[]const u8 = null,
 
     fn presentation(fake: *FakePresentation) Presentation {
-        return .{ .ptr = fake, .vtable = &.{ .hudText = hudText, .effectPlay = effectPlay, .weatherSet = weatherSet, .soundPlay = soundPlay, .view = view, .usable = usable, .boundKey = boundKey } };
+        return .{ .ptr = fake, .vtable = &.{ .hudText = hudText, .effectPlay = effectPlay, .weatherShow = weatherShow, .soundPlay = soundPlay, .view = view, .usable = usable, .boundKey = boundKey } };
     }
 
     fn hudText(ptr: *anyopaque, item: Presentation.HudText) void {
@@ -112,7 +112,7 @@ const FakePresentation = struct {
         fake.effect_position = position;
     }
 
-    fn weatherSet(ptr: *anyopaque, weather: ?Presentation.Weather) void {
+    fn weatherShow(ptr: *anyopaque, weather: ?Presentation.Weather) void {
         const fake: *FakePresentation = @ptrCast(@alignCast(ptr));
         const new = weather orelse {
             fake.weather_len = null;
@@ -229,10 +229,10 @@ test "a client script draws HUD text in frames and plays an effect and a sound" 
 test "a client script sets and clears the weather, a bad wind changes nothing, and unloading clears it" {
     var setup: TestSetup = undefined;
     try setup.init(
-        \\agon.weather_set("/effects/rain.zon", { x = 1, y = 0, z = -2 })
-        \\agon.timer_start(1, function() agon.weather_clear() end)
-        \\agon.timer_start(2, function() agon.weather_set("/effects/ash.zon", { x = 0, y = 0, z = 0 }) end)
-        \\agon.timer_start(3, function() agon.weather_set("/effects/rain.zon", { x = 0 / 0, y = 0, z = 0 }) end)
+        \\agon.weather_show("/effects/rain.zon", { x = 1, y = 0, z = -2 })
+        \\agon.timer_start(1, function() agon.weather_show_end() end)
+        \\agon.timer_start(2, function() agon.weather_show("/effects/ash.zon", { x = 0, y = 0, z = 0 }) end)
+        \\agon.timer_start(3, function() agon.weather_show("/effects/rain.zon", { x = 0 / 0, y = 0, z = 0 }) end)
     );
     defer setup.deinit();
 

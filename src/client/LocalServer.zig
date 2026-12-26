@@ -11,8 +11,7 @@ const net = @import("net");
 const netcode = @import("netcode");
 const modules = @import("modules");
 const Server = @import("game_server").Server;
-const sky_cvars = @import("game_server").sky_cvars;
-const ground_fog_cvar = @import("game_server").ground_fog_cvar;
+const world_cvars = @import("game_server").world_cvars;
 const Timestamp = std.Io.Timestamp;
 
 /// Owns the network, the server, its world, and the modules it runs.
@@ -61,6 +60,7 @@ pub fn init(
         .map_name = map.name,
         .spawns = map.spawns,
         .sky = map.sky,
+        .weather = map.weather,
         .movement = try sim.MovementParams.fromCvars(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),
         .movers = map.moverSource(),
@@ -68,8 +68,7 @@ pub fn init(
         .ladders = map.ladders,
     });
     errdefer local.server.deinit();
-    local.server.setCvarSky(try sky_cvars.read(cvars));
-    try local.server.setGroundFog(ground_fog_cvar.read(cvars));
+    try world_cvars.apply(&local.server, cvars);
     local.vfs = .init(gpa);
     errdefer local.vfs.deinit();
     try local.scripts.init(gpa, io, module_folders, &local.vfs, &local.server.world, cvars, map.modules);
@@ -101,8 +100,8 @@ pub fn placePlayer(local: *LocalServer, id: sim.PlayerId, position: core.math.Ve
     state.* = .{ .position = position, .weapon = state.weapon };
 }
 
-/// Puts changed cvars into effect: the movement rules, the sky, and whether ground
-/// fog is allowed (sent on to the client), the fake network, and connection params for the next connection.
+/// Puts changed cvars into effect: the movement rules and the world's
+/// (`world_cvars`), which are sent on to the client, the fake network, and connection params for the next connection.
 /// The tick rate applies when the next local server starts.
 pub fn applyCvars(local: *LocalServer, cvars: *const core.CvarRegistry) !void {
     var movement = try sim.MovementParams.fromCvars(cvars);
@@ -110,8 +109,7 @@ pub fn applyCvars(local: *LocalServer, cvars: *const core.CvarRegistry) !void {
     try local.server.setMovement(movement);
     try net.net_cvars.readFakeNetwork(cvars, &local.fake_network.options);
     local.server.connection_params = try net.net_cvars.connectionParams(cvars);
-    local.server.setCvarSky(try sky_cvars.read(cvars));
-    try local.server.setGroundFog(ground_fog_cvar.read(cvars));
+    try world_cvars.apply(&local.server, cvars);
 }
 
 /// A seed for the fake networks' randomness.
@@ -132,8 +130,7 @@ test "singleplayer connects over the loopback network, walks, and follows a chan
     try net.net_cvars.registerClient(&cvars);
     try netcode.netcode_cvars.registerClient(&cvars);
     try modules.ServerScripts.registerCvars(&cvars);
-    try sky_cvars.register(&cvars);
-    try ground_fog_cvar.register(&cvars);
+    try world_cvars.register(&cvars);
     var map = try sim.Map.flatFloor(testing.allocator, 16);
     defer map.deinit();
     var local: LocalServer = undefined;

@@ -560,3 +560,24 @@ test "the sky cvars replace the map's sky until a game mode changes it, and off 
     try game.runTicks(8);
     try testing.expectEqual(map_sky, game.clients[0].session.sky.?);
 }
+
+test "clients follow the server's weather, and the operator's stands in for a script's until it is off" {
+    var game: TestGame = undefined;
+    try game.init(128, 1, .{});
+    defer game.deinit();
+    try game.runTicks(32);
+    try testing.expectEqual(sim.Weather{}, game.clients[0].session.weather);
+
+    const snow: sim.Weather = .{ .temperature = -3, .precipitation_amount = 1, .precipitation = sim.Weather.paddedPrecipitationName("snow") };
+    game.server.world.weather = snow;
+    try game.runTicks(8);
+    try testing.expectEqual(snow, game.clients[0].session.weather);
+
+    const thaw: sim.Weather = .{ .temperature = 8 };
+    game.server.world.weather_override = thaw;
+    try game.runTicks(8);
+    try testing.expectEqual(thaw, game.clients[0].session.weather);
+    game.server.world.weather_override = null;
+    try game.runTicks(8);
+    try testing.expectEqual(snow, game.clients[0].session.weather);
+}

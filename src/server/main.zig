@@ -6,8 +6,7 @@ const net = @import("net");
 const netcode = @import("netcode");
 const modules = @import("modules");
 const Server = @import("game_server").Server;
-const sky_cvars = @import("game_server").sky_cvars;
-const ground_fog_cvar = @import("game_server").ground_fog_cvar;
+const world_cvars = @import("game_server").world_cvars;
 const ConsoleInput = @import("ConsoleInput.zig");
 const TickClock = @import("TickClock.zig");
 const identity_file = @import("identity_file.zig");
@@ -137,6 +136,7 @@ fn run(
         .map_name = map.name,
         .spawns = map.spawns,
         .sky = map.sky,
+        .weather = map.weather,
         .movement = try sim.MovementParams.fromCvars(cvars),
         .listener = try net.net_cvars.listenerParams(cvars),
         .connection = try net.net_cvars.connectionParams(cvars),
@@ -148,8 +148,7 @@ fn run(
         .ladders = map.ladders,
     });
     defer server.deinit();
-    server.setCvarSky(try sky_cvars.read(cvars));
-    try server.setGroundFog(ground_fog_cvar.read(cvars));
+    try world_cvars.apply(&server, cvars);
     var scripts: modules.ServerScripts = undefined;
     scripts.init(gpa, io, module_folders, vfs, &server.world, cvars, map.modules) catch |err| {
         core.log.err(.server, "cannot start the modules sv_modules names: {t}", .{err});
@@ -209,8 +208,7 @@ fn applyCvars(cvars: *const core.CvarRegistry, server: *Server, fake_network: *n
     server.listener.params = try net.net_cvars.listenerParams(cvars);
     server.connection_params = try net.net_cvars.connectionParams(cvars);
     try net.net_cvars.readFakeNetwork(cvars, &fake_network.options);
-    server.setCvarSky(try sky_cvars.read(cvars));
-    try server.setGroundFog(ground_fog_cvar.read(cvars));
+    try world_cvars.apply(server, cvars);
 }
 
 fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
@@ -221,8 +219,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try netcode.netcode_cvars.registerServer(cvars);
     try sim.Map.registerCvars(cvars);
     try modules.ServerScripts.registerCvars(cvars);
-    try sky_cvars.register(cvars);
-    try ground_fog_cvar.register(cvars);
+    try world_cvars.register(cvars);
     _ = try cvars.register(.{
         .name = "sv_port",
         .description = "UDP port the server listens on, over IPv4 and IPv6; read at start-up",

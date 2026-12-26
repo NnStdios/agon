@@ -69,14 +69,18 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `sky_set_sun_follow_image` | server | `layer: integer`, `on: boolean` | - | Whether the sun layer takes its direction, light, and size from the sun found in the nearest image layer behind it, turned and tinted with the image. While the image has no sun, the layer is its own. |
 | `sky_set_sun_size` | server | `layer: integer`, `degrees: number` | - | Sets the sun layer's disc, degrees across (the real sun's is about 0.53, the default). |
 | `sky_set_sun_shadows` | server | `layer: integer`, `on: boolean` | - | Whether the sun layer lights and shadows the whole map live (off by default for a sun a script adds). This is the costly part of a sun: every one has shadow maps of its own, and up to 4 of a sky cast at once. It does nothing on a map with a sun baked into its lightmap, which it would light twice. Moving the sun with `sky_set_sun` moves its shadows and leaves this as it is. |
+| `weather_temperature` | server | - | `number` | The temperature of the air, degrees Celsius. |
+| `weather_set_temperature` | server | `degrees: number` | - | Sets the temperature of the air, -100 to 100 degrees Celsius. Snow lies below 0 and melts above. |
+| `weather_set_wind` | server | `velocity: vec3` | - | Sets the wind by where it blows to, at most 100 m/s along each axis. |
+| `weather_set_precipitation` | server | `name: string`, `amount: number` | - | Has something fall everywhere: `name` is a particle effect file of a loaded module, `/effects/<name>.zon`, and `amount`, 0 to 1, how much of it there is. An empty name is nothing. |
 | `event_subscribe` | both | `event: string`, `handler: callback` | - | Calls the handler every time the named event happens, from the next one on. A name with a `.` is a module event and may be raised by a module loaded later; any other name must be in the table below, and an unknown one, or one of the other side, is an error. |
 | `event_raise` | both | `event: string`, then up to 8 `any` | `any` or nil | Runs the handlers of the module event `<this module's id>.<name>` now, before it returns. See "Module events". Any other name is an error. |
 | `timer_start` | both | `delay_seconds: number`, `handler: callback` | `integer` | Calls the handler once, on the first tick at least `delay_seconds` from now (and never on the current tick); returns the timer's id. The delay must be from 0 to 86400 (a day). Timers on a client are dropped when it leaves the server. |
 | `timer_cancel` | both | `timer: integer` | - | Stops one of this module's timers before it fires. A fired or cancelled timer, or another module's, is left alone. |
 | `hud_text` | client | `anchor: string`, `x: number`, `y: number`, `text: string` | - | Draws one line of text on the HUD for this frame, on a dark backing. `anchor` is the screen point it is pinned to, by the same point of its own: `left`, `center`, or `right`, then `_top`, `_center`, or `_bottom` (`right_top` sits in the top right corner). `x`, `y` move it from there in UI pixels, right and down. Only inside a `frame` handler; anywhere else is an error. |
 | `effect_play` | client | `path: string`, `position: vec3` | - | Starts a particle effect file (see "Particle effects") at a point in the world. The first call for a path loads the file and shows nothing; a bad file is logged and never shows. |
-| `weather_set` | client | `path: string`, `wind: vec3` | - | Fills the open air round the view with a particle effect file's particles, blown by `wind` in m/s, in place of the weather before; see "Weather". A wind that is not a finite number is an error. |
-| `weather_clear` | client | - | - | Ends the weather: what is in the air fades out. |
+| `weather_show` | client | `path: string`, `wind: vec3` | - | Fills the open air round this player's view with a particle effect file's particles, blown by `wind` in m/s, in place of what the server's weather has falling; see "Weather". A wind that is not a finite number is an error. |
+| `weather_show_end` | client | - | - | Ends what `weather_show` shows: it fades out, and the server's weather is back. |
 | `sound_play` | client | `path: string` | - | Plays a sound, named by its path without the extension (`/assets/dev/shot_rifle`), in the center of the stereo field. A missing sound is logged. |
 | `view_position` | client | - | `vec3` | Where the local player's eye was in the last frame drawn. |
 | `view_direction` | client | - | `vec3` | The unit direction the local player looked in the last frame drawn. |
@@ -124,7 +128,7 @@ Each server tick runs scripts after the world has moved: first the events since 
 
 A module's `client_entry` names a script every client runs while it plays on a server that requires the module, singleplayer included. It starts when the client has checked and mounted the server's modules, in the server's load order, and it is dropped, with its handlers and timers, when the client leaves. It runs in the same sandbox and under the same rules as a server script, with its own state: nothing is shared with the module's server script, and each side has only the functions and events marked for it in the tables above.
 
-Client scripts present: they draw HUD text, start particle effects, set the weather, and play sounds. They cannot read or change the game: no function or event on the client reaches players, entities, or movers, so a client script cannot cheat or drift from the server. What a HUD needs to know (health, ammo) will come as read-only functions.
+Client scripts present: they draw HUD text, start particle effects, show weather, and play sounds. They cannot read or change the game: no function or event on the client reaches players, entities, or movers, so a client script cannot cheat or drift from the server. What a HUD needs to know (health, ammo) will come as read-only functions.
 
 A client runs `tick` handlers and timers once per client tick, at the server's tick rate, and `frame` handlers once per frame drawn. Draw the HUD in `frame`, every frame: nothing drawn stays for the next one.
 
@@ -170,21 +174,27 @@ A particle effect is a file in a module, version 1: `.{ .version = 1, .emitters 
 
 ## Weather
 
-`weather_set` keeps a particle effect file's particles in the air all round the view, as snow, rain, dust, or ash:
+The server has one weather for the whole map: how warm the air is, the wind, and what falls and how much. Every client follows it from the next tick, also one that joins later. It starts as the map says (the `weather` entity in `doc/MAPS.md`), and a server's scripts change it:
 
 ```lua
-agon.weather_set("/effects/snow.zon", { x = 0.8, y = 0, z = 0.3 })
+agon.weather_set_precipitation("snow", 0.5)
+agon.weather_set_temperature(-5)
+agon.weather_set_wind({ x = 0.8, y = 0, z = 0.3 })
 ```
 
-They stay where they are in the world while players move and turn, are as thick wherever a player goes, do not come under roofs, not even blown at an angle, and lie still where they land, then fade: over `landed_seconds`, or at the end of their life without it. There is one weather at a time: a later call, from any module, replaces it, and it ends when the server's modules are unloaded. Setting it is for the client that runs the script only, and the server knows nothing of it.
+A server operator's `sv_weather_` cvars are used in its place while `sv_weather_override` is on.
+
+What falls is a particle effect file of a loaded module, kept in the air all round each player's view: snow, rain, dust, or ash. The flakes stay where they are in the world while players move and turn, are as thick wherever a player goes, do not come under roofs, not even blown at an angle, and lie still where they land, then fade: over `landed_seconds`, or at the end of their life without it.
 
 The file is an ordinary one, read a little differently:
 
-- `count` is how many are in the air at once, and `start_radius.max`, which must be over 0, how far round the view they go, in metres. All of an effect's emitters together get at most half of the player's `render_particles_max`, so 32768 at its default; if they ask for more they are all thinned alike.
+- `count` is how many are in the air at once at an amount of 1, and `start_radius.max`, which must be over 0, how far round the view they go, in metres. All of an effect's emitters together get at most half of the player's `render_particles_max`, so 32768 at its default; if they ask for more they are all thinned alike.
 - They fall at `gravity / drag` m/s, and the larger `drag` is, the sooner they follow the wind. Those with `spin` sway sideways as they fall, as flakes do; those without fall straight, as rain does. `speed` and the file's `light` are not used.
 - Those blending with `.alpha` are lit by the sky and the lamps baked round the view, so white is as bright as white things there. `.additive` ones glow.
 
-The `snow` module is an effect file and that one line. To have it snow on a server, add `snow` to `sv_modules`; to have it snow with your own module, list `snow` in its `dependencies`, or call `weather_set("/effects/snow.zon", ...)` with your own wind. Players can turn all weather off with `render_weather`.
+The `snow` module is such a file and a script that has it fall in freezing air. To have it snow on a server, add `snow` to `sv_modules`; to have it snow with your own module, list `snow` in its `dependencies`, and change the weather after. Players can turn all of it off with `render_weather`.
+
+A client script can show one player another weather, such as in one corner of a map, with `weather_show`. It changes nothing but the picture.
 
 ## Loading
 

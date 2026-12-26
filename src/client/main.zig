@@ -336,7 +336,7 @@ pub fn main(init: std.process.Init) u8 {
         particle_effects.update(gfx);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, eye, kicked_camera.forward());
         scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
-        script_presentation.weather.update(&particles, &particle_effects, &scene.particle_collisions, &scene.view, eye, cvars.boolean("render_weather"), frame.dt);
+        script_presentation.weather.update(&particles, &particle_effects, &scene.particle_collisions, &scene.view, session.weather, eye, cvars.boolean("render_weather"), frame.dt);
         particles.update(frame.dt);
         particles.draw(draw_list);
         effect_lights.update(frame.dt);
@@ -520,8 +520,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try TechniqueDemo.registerCvars(cvars);
     try sim.Map.registerCvars(cvars);
     try modules.ServerScripts.registerCvars(cvars);
-    try @import("game_server").sky_cvars.register(cvars);
-    try @import("game_server").ground_fog_cvar.register(cvars);
+    try @import("game_server").world_cvars.register(cvars);
     _ = try cvars.register(.{
         .name = "mouse_capture",
         .description = "Hide the cursor and turn the view with raw mouse motion while the console is closed",

@@ -110,8 +110,7 @@ fn joinWith(tmp: std.Io.Dir, client_folder: []const u8, vfs: *core.Vfs, close_me
     try net.net_cvars.registerClient(&cvars);
     try netcode.netcode_cvars.registerClient(&cvars);
     try modules.ServerScripts.registerCvars(&cvars);
-    try @import("game_server").sky_cvars.register(&cvars);
-    try @import("game_server").ground_fog_cvar.register(&cvars);
+    try @import("game_server").world_cvars.register(&cvars);
     try cvars.setFromString("sv_modules", "maps");
     var test_map = try sim.Map.flatFloor(testing.allocator, 16);
     defer test_map.deinit();
@@ -182,14 +181,14 @@ const SoundCounter = struct {
     sounds: usize = 0,
 
     fn presentation(counter: *SoundCounter) modules.Presentation {
-        return .{ .ptr = counter, .vtable = &.{ .hudText = hudText, .effectPlay = effectPlay, .weatherSet = weatherSet, .soundPlay = soundPlay, .view = view, .usable = usable, .boundKey = boundKey } };
+        return .{ .ptr = counter, .vtable = &.{ .hudText = hudText, .effectPlay = effectPlay, .weatherShow = weatherShow, .soundPlay = soundPlay, .view = view, .usable = usable, .boundKey = boundKey } };
     }
 
     fn hudText(_: *anyopaque, _: modules.Presentation.HudText) void {}
 
     fn effectPlay(_: *anyopaque, _: []const u8, _: core.math.Vec3) void {}
 
-    fn weatherSet(_: *anyopaque, _: ?modules.Presentation.Weather) void {}
+    fn weatherShow(_: *anyopaque, _: ?modules.Presentation.Weather) void {}
 
     fn soundPlay(ptr: *anyopaque, _: []const u8) void {
         const counter: *SoundCounter = @ptrCast(@alignCast(ptr));

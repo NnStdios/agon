@@ -1391,7 +1391,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - Do: one list the engine owns in place of the acoustic materials: sound and heat now, footsteps, friction, and bullets later. The property `acoustic` becomes `substance`; nothing reads the old name.
   - Done when: sound is as before, and the renderer and the game can ask what a surface is made of.
 
-- [ ] **13.7 Weather the server owns**
+- [x] **13.7 Weather the server owns**
   - Files: `src/sim/`, `src/game_server/`, `src/netcode/`, `src/client/Weather.zig`, `modules/snow/`, `doc/HOST_API.md`, `doc/CVARS.md`.
   - Do: air temperature, wind, what falls and how hard, set by map, server, or script and sent as the sky is. It knows nothing of snow on the ground.
   - Done when: the falling snow follows it, late joiners too.

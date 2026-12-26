@@ -46,7 +46,7 @@ pub fn presentation(target: *ScriptPresentation) Presentation {
     return .{ .ptr = target, .vtable = &.{
         .hudText = hudText,
         .effectPlay = effectPlay,
-        .weatherSet = weatherSet,
+        .weatherShow = weatherShow,
         .soundPlay = soundPlay,
         .view = currentView,
         .usable = currentUsable,
@@ -85,7 +85,7 @@ fn effectPlay(ptr: *anyopaque, path: []const u8, position: Vec3) void {
     target.effects.play(path, target.particles, target.lights, position);
 }
 
-fn weatherSet(ptr: *anyopaque, weather: ?Presentation.Weather) void {
+fn weatherShow(ptr: *anyopaque, weather: ?Presentation.Weather) void {
     const target: *ScriptPresentation = @ptrCast(@alignCast(ptr));
     target.weather.set(weather);
 }

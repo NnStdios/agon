@@ -28,6 +28,7 @@ Its entities keep their names. Of those, Agon knows `info_player_start` and `inf
 | `player_spawn` | Where players spawn. Players take them in turn, skipping any a living player stands on. A map with none spawns players at the origin. |
 | `ladder` | A ladder, as the box its `size` gives, like an area's (below). Players climb what they touch of it, so make it stand out from the wall, 2 to 10 cm, and draw the ladder with meshes that have `no_collision` |
 | `ground_fog` | Fog lying on the ground; see below |
+| `weather` | The weather the map starts with; see below |
 | `panel` | A sign with controls, standing in the world; see below |
 | `model` | A model drawn there, solid to nothing; see below |
 | `map_modules` | Its String property `modules` names the modules the map comes with, separated by spaces: a server playing the map loads them on top of its `sv_modules`, and does not start without them. One per map. |
@@ -51,6 +52,20 @@ An Empty with these custom properties, standing on the floor in the middle of th
 - It is lit by the baked light probes, dynamic lights, and the sky.
 - At most 4 fogs on a map. Two that overlap show as one behind the other, a little wrong. Up to 64 m a side a fog is worked out in cells of 12.5 cm, and in coarser ones beyond. Keep one near thin walls under 128 m: in a wider one, players stir the fog up to 0.9 m beside them, also behind a wall. The first time a player turns fog on, big ones take a moment to appear: one or two seconds for one of 64 m a side, four times that for four.
 - One with a bad value is left out, with a line in the console saying where it stands.
+
+### Weather
+
+An Empty, anywhere, with these custom properties. The wind blows where it faces, as a player spawn faces.
+
+| Property | Type | Default | Meaning |
+|---|---|---|---|
+| `class` | String | | `weather` |
+| `temperature` | Float | 15 | Of the air, degrees Celsius, -100 to 100; snow lies below 0 |
+| `wind_speed` | Float | 0.85, toward +X | m/s |
+| `precipitation` | String | none | What falls: a particle effect file of a module, such as `snow`, which the map must bring along with `map_modules` |
+| `precipitation_amount` | Float | 1 | How much, 0 to 1 |
+
+Without one it is a mild day with nothing falling. Server scripts and the `sv_weather_` cvars change it (`doc/HOST_API.md`, "Weather").
 
 ### Panels
 

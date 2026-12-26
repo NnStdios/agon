@@ -431,8 +431,7 @@ const TestGame = struct {
         try net.net_cvars.registerClient(&game.cvars);
         try netcode.netcode_cvars.registerClient(&game.cvars);
         try @import("modules").ServerScripts.registerCvars(&game.cvars);
-        try @import("game_server").sky_cvars.register(&game.cvars);
-        try @import("game_server").ground_fog_cvar.register(&game.cvars);
+        try @import("game_server").world_cvars.register(&game.cvars);
         try registerCvars(&game.cvars);
         game.commands = .init(gpa, &game.cvars);
         errdefer game.commands.deinit();

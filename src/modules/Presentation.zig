@@ -41,7 +41,7 @@ pub const View = struct {
     direction: Vec3,
 };
 
-/// What is in the air all round the view.
+/// What a script has in the air all round the view.
 pub const Weather = struct {
     /// Of a particle effect file, an absolute VFS path; valid for the call only.
     path: []const u8,
@@ -54,7 +54,7 @@ pub const VTable = struct {
     hudText: *const fn (ptr: *anyopaque, item: HudText) void,
     effectPlay: *const fn (ptr: *anyopaque, path: []const u8, position: Vec3) void,
     /// Null for none.
-    weatherSet: *const fn (ptr: *anyopaque, weather: ?Weather) void,
+    weatherShow: *const fn (ptr: *anyopaque, weather: ?Weather) void,
     soundPlay: *const fn (ptr: *anyopaque, path: []const u8) void,
     view: *const fn (ptr: *anyopaque) View,
     usable: *const fn (ptr: *anyopaque) ?[]const u8,
@@ -73,9 +73,9 @@ pub fn effectPlay(presentation: Presentation, path: []const u8, position: Vec3) 
     presentation.vtable.effectPlay(presentation.ptr, path, position);
 }
 
-/// Has `weather` be in the air from now on, in place of what was; null for none.
-pub fn weatherSet(presentation: Presentation, weather: ?Weather) void {
-    presentation.vtable.weatherSet(presentation.ptr, weather);
+/// Has `weather` be in the air from now on, in place of what was; null for what the server has falling.
+pub fn weatherShow(presentation: Presentation, weather: ?Weather) void {
+    presentation.vtable.weatherShow(presentation.ptr, weather);
 }
 
 /// Plays the sound at absolute VFS `path`, given without its extension, in

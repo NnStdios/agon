@@ -142,6 +142,19 @@ Registered by `game_server.sky_cvars`, on the dedicated server and the client (f
 | `sv_sky_haze` | 1 | Multiplies the atmosphere's haze, 0 to 50: 1 is a clear day, more is hazier |
 | `sv_sky_ground_color_red`, `_green`, `_blue` | 0.3 | Linear colour of the ground below the horizon, 0 to 1 |
 
+## Server weather (`sv_weather_`)
+
+Registered by `game_server.weather_cvars`, on the dedicated server and the client (for singleplayer, where the settings' Sky tab shows them). They apply live, in place of the weather the map and the modules set.
+
+| Cvar | Default | Meaning |
+|---|---|---|
+| `sv_weather_override` | false | Set the weather from the `sv_weather_` cvars instead of the map's and the modules' own; off goes back to theirs. Changing one of them in the settings or on a panel turns it on |
+| `sv_weather_temperature` | -5 | Temperature of the air, -40 to 40 degrees Celsius. Snow lies below 0 and melts above |
+| `sv_weather_precipitation` | snow | What falls: the name of a particle effect file of a loaded module, `/effects/<name>.zon`; empty for nothing. `snow` needs the `snow` module |
+| `sv_weather_precipitation_amount` | 1 | How much falls, 0 to 1 of what the effect file has |
+| `sv_weather_wind_speed` | 1 | Wind speed, 0 to 30 m/s |
+| `sv_weather_wind_azimuth_degrees` | 70 | Compass direction the wind blows to, 0 to 360 degrees: 0 is toward +Z, 90 toward +X |
+
 ## Network
 
 Defined in `src/netcode/netcode_cvars.zig`, beside those of Ousia's `net`.
@@ -167,7 +180,7 @@ read the same ones, so they apply both ways.
 | `mouse_capture` | on | Hide the cursor and turn with raw mouse motion while the console is closed |
 | `render_particles_max` | 65536 | Most particles alive at once (0 to 4000000, or the build option `-Dparticles_limit`); new ones are dropped past it. About 76 bytes of graphics memory each |
 | `render_effect_lights` | on | Let muzzle flashes, explosions, and other effects light what is near them for a moment (an effect file's `light`); only with `render_light_shadows` on, as the light would show players through walls |
-| `render_weather` | on | Draw weather that the server's modules put in the air, such as the `snow` module's ("Weather" in `doc/HOST_API.md`). It takes up to half of `render_particles_max` and about 0.3 ms a frame |
+| `render_weather` | on | Draw what falls in the server's weather, such as snow ("Weather" in `doc/HOST_API.md`). It takes up to half of `render_particles_max` and about 0.3 ms a frame |
 | `render_ground_fog` | off | Draw the map's ground fog, which players and bodies stir (`doc/MAPS.md`). Off by default as it costs up to a few tenths of a millisecond a frame, only on maps that have fog. `render_ground_fog_steps` and `render_ground_fog_half_resolution` are Ousia's |
 | `render_debug_light` | off | Carry a light, for testing how things look lit |
 | `render_debug_light_shape` | 1 | 0 a lamp just ahead that shines all round, 1 a torch held just below the view that shines where the player looks |

@@ -293,8 +293,7 @@ fn testCvars(cvars: *core.CvarRegistry) !void {
     try net.net_cvars.registerClient(cvars);
     try netcode.netcode_cvars.registerClient(cvars);
     try modules.ServerScripts.registerCvars(cvars);
-    try @import("game_server").sky_cvars.register(cvars);
-    try @import("game_server").ground_fog_cvar.register(cvars);
+    try @import("game_server").world_cvars.register(cvars);
     try cvars.setFromString("sv_modules", "weapons health");
 }
 

@@ -54,6 +54,8 @@ welcome_buffer: *[netcode.Welcome.size_max]u8,
 scripts: ?*modules.Host = null,
 /// The sky clients were last sent; a change of `world.sky` is sent on.
 sent_sky: sim.Sky = .{},
+/// The weather clients were last sent; a change is sent on.
+sent_weather: sim.Weather = .{},
 /// The sky the map started with, gone back to when `setCvarSky` stops overriding it.
 map_sky: sim.Sky = .{},
 /// The sky last set by `setCvarSky`, or null while the map's is kept.
@@ -75,6 +77,8 @@ pub const Config = struct {
     movement: sim.MovementParams = .{},
     /// The sky at the start; see `sim.Sky.fromMap`.
     sky: sim.Sky = .{},
+    /// The weather at the start; see `sim.Weather.fromMap`.
+    weather: sim.Weather = .{},
     listener: net.Listener.Params = .{},
     connection: net.Connection.Params = .{},
     interpolation: netcode.Interpolation.Bounds = .{},
@@ -126,7 +130,7 @@ pub fn init(
     const map_name = try gpa.dupe(u8, config.map_name);
     errdefer gpa.free(map_name);
 
-    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .sky = config.sky, .movers = config.movers, .map_entities = config.map_entities, .ladders = config.ladders, .spawns = config.spawns, .body_collision = collision };
+    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .sky = config.sky, .weather = config.weather, .movers = config.movers, .map_entities = config.map_entities, .ladders = config.ladders, .spawns = config.spawns, .body_collision = collision };
     var world: sim.World = try .init(gpa, world_config);
     errdefer world.deinit();
     std.debug.assert(config.lag_compensation_max_milliseconds <= sim.HitboxHistory.rewind_max_milliseconds_limit);
@@ -157,6 +161,7 @@ pub fn init(
         .interpolation = config.interpolation,
         .welcome_buffer = welcome_buffer,
         .sent_sky = config.sky,
+        .sent_weather = config.weather,
         .map_sky = config.sky,
     };
 }
@@ -228,6 +233,7 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
     server.resolveShots();
     if (server.scripts) |host| host.tick();
     try server.sendSkyIfChanged();
+    try server.sendWeatherIfChanged();
     server.world.clearEvents();
     try server.snapshot.capture(server.gpa, &server.world);
     server.hitboxes.record(&server.world);
@@ -281,24 +287,14 @@ fn resolveShot(server: *Server, shooter: sim.PlayerId) void {
 fn sendWeapons(server: *Server, client: *Client) error{OutOfMemory}!void {
     const weapons = &server.world.weapons;
     for (weapons.definitions[0..weapons.count], 0..) |definition, i| {
-        var buffer: [netcode.server_message.size_max]u8 = undefined;
-        const message = netcode.server_message.encode(.{ .weapon = .{ .index = @intCast(i), .definition = definition } }, &buffer);
-        client.connection().enqueue(message) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
-        };
+        try send(client, .{ .weapon = .{ .index = @intCast(i), .definition = definition } });
     }
 }
 
 fn sendBodyKinds(server: *Server, client: *Client) error{OutOfMemory}!void {
     const kinds = &server.world.body_kinds;
     for (kinds.definitions[0..kinds.count], 0..) |definition, i| {
-        var buffer: [netcode.server_message.size_max]u8 = undefined;
-        const message = netcode.server_message.encode(.{ .body = .{ .index = @intCast(i), .definition = definition } }, &buffer);
-        client.connection().enqueue(message) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
-        };
+        try send(client, .{ .body = .{ .index = @intCast(i), .definition = definition } });
     }
 }
 
@@ -308,14 +304,24 @@ fn sendSkyIfChanged(server: *Server) error{OutOfMemory}!void {
     server.sent_sky = server.world.sky;
     for (server.clients) |*slot| {
         const client = &(slot.* orelse continue);
-        try server.sendSky(client);
+        try send(client, .{ .sky = server.sent_sky });
     }
 }
 
-fn sendSky(server: *Server, client: *Client) error{OutOfMemory}!void {
+fn sendWeatherIfChanged(server: *Server) error{OutOfMemory}!void {
+    const weather = server.world.currentWeather();
+    if (std.meta.eql(weather, server.sent_weather)) return;
+    server.sent_weather = weather;
+    for (server.clients) |*slot| {
+        const client = &(slot.* orelse continue);
+        try send(client, .{ .weather = weather });
+    }
+}
+
+/// Sends `message` so that it arrives, in order with the others.
+fn send(client: *Client, message: netcode.server_message.Message) error{OutOfMemory}!void {
     var buffer: [netcode.server_message.size_max]u8 = undefined;
-    const message = netcode.server_message.encode(.{ .sky = server.world.sky }, &buffer);
-    client.connection().enqueue(message) catch |err| switch (err) {
+    client.connection().enqueue(netcode.server_message.encode(message, &buffer)) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
     };
@@ -337,17 +343,8 @@ pub fn setGroundFog(server: *Server, allowed: bool) error{OutOfMemory}!void {
     server.ground_fog = allowed;
     for (server.clients) |*slot| {
         const client = &(slot.* orelse continue);
-        try server.sendGroundFog(client);
+        try send(client, .{ .ground_fog = allowed });
     }
-}
-
-fn sendGroundFog(server: *Server, client: *Client) error{OutOfMemory}!void {
-    var buffer: [netcode.server_message.size_max]u8 = undefined;
-    const message = netcode.server_message.encode(.{ .ground_fog = server.ground_fog }, &buffer);
-    client.connection().enqueue(message) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
-    };
 }
 
 /// Runs the world under `movement` from the next tick, and sends it to
@@ -355,14 +352,9 @@ fn sendGroundFog(server: *Server, client: *Client) error{OutOfMemory}!void {
 pub fn setMovement(server: *Server, movement: sim.MovementParams) error{OutOfMemory}!void {
     if (std.meta.eql(server.world.movement, movement)) return;
     server.world.movement = movement;
-    var buffer: [netcode.server_message.size_max]u8 = undefined;
-    const message = netcode.server_message.encode(.{ .movement = movement }, &buffer);
     for (server.clients) |*slot| {
         const client = &(slot.* orelse continue);
-        client.connection().enqueue(message) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.MessageTooLarge => unreachable, // `server_message.size_max` fits a reliable message
-        };
+        try send(client, .{ .movement = movement });
     }
 }
 
@@ -440,10 +432,12 @@ fn accept(server: *Server, now: Timestamp, accepted: net.Listener.Accepted, firs
     server.clients[id] = .{ .server_connection = server_connection, .deltas = deltas, .inputs = inputs };
     try server.sendWeapons(&server.clients[id].?);
     try server.sendBodyKinds(&server.clients[id].?);
-    try server.sendSky(&server.clients[id].?);
-    try server.sendGroundFog(&server.clients[id].?);
+    const client = &server.clients[id].?;
+    try send(client, .{ .sky = server.world.sky });
+    try send(client, .{ .weather = server.world.currentWeather() });
+    try send(client, .{ .ground_fog = server.ground_fog });
     log.info(.server, "player {d} connected from {f}", .{ id, accepted.address });
-    try receiveFrom(&server.clients[id].?, id, now, first_datagram);
+    try receiveFrom(client, id, now, first_datagram);
 }
 
 /// Takes in a datagram the client's connection `owns`: its input and its

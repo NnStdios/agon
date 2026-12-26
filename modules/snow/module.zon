@@ -3,5 +3,5 @@
     .id = "snow",
     .version = "0.1.0",
     .engine_api_version = 1,
-    .client_entry = "scripts/client.lua",
+    .entry = "scripts/server.lua",
 }
