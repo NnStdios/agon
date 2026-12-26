@@ -11,6 +11,7 @@ Written while the human was away; `REVIEW.md` lists what was built and what to l
 | `13-particles.md` | 13.1, 13.2 | Both built, need the next pin; collision in effect files waits on a decision |
 | `13.3-snow.md` | 13.3 | Built (section 7), needs the next pin. Waits on you: look at it on the playground, and section 5's questions, the names before other modules use them |
 | `13.5-snow-cover.md` | 13.5 to 13.10 | The plan, agreed 2026-12-26 |
+| `13.20-snow-surface.md` | 13.20 | A proposal, waiting for the human |
 | `12.12-ray-traced-reflections.md` | 12.12 | Built, needs the next pin; off by default |
 | `12.10-ground-fog.md` | 12.10 | Built (section 10), needs the next pin. Waits on you: look at it on the playground, and section 8's questions, 1 and 3 before a map ships with fog |
 | `12.8-surface-relief.md` | 12.8, 12.9 | 12.8: built (section 13), needs the next pin. 12.9 is advised against |
