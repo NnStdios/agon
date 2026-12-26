@@ -116,7 +116,7 @@ fn advance(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerStat
     next.on_ground = false;
     next.ground_mover = 0;
     // The rest of a tick in which the feet reach the ground is a run on it, as if the tick had ended there.
-    const touched = airborne and velocity.y < 0 and touchesGround(move, params);
+    const touched = airborne and runsIntoGround(move, velocity, params);
     var touch = if (touched) landing.findTouch(mover.collision, box, start, velocity, seconds, params) else null;
     if (touch) |at| {
         const onward = step_up.move(mover.collision, box, at.position, at.velocity, @max(seconds - at.seconds, 0), params);
@@ -186,10 +186,11 @@ fn signedAngle(radians: f32) f32 {
     return if (radians >= std.math.pi) radians - std.math.tau else radians;
 }
 
-/// Whether `move` ran into ground a player can stand on.
-fn touchesGround(move: CollisionWorld.Move, params: *const MovementParams) bool {
+/// Whether `move`, at `velocity`, ran into ground a player can stand on: from above,
+/// or into a slope rising faster than they do.
+fn runsIntoGround(move: CollisionWorld.Move, velocity: Vec3, params: *const MovementParams) bool {
     return for (move.touching()) |normal| {
-        if (normal.y >= ground.walkableNormalY(params)) break true;
+        if (normal.y >= ground.walkableNormalY(params) and velocity.dot(normal) < 0) break true;
     } else false;
 }
 

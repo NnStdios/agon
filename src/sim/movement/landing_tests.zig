@@ -167,3 +167,30 @@ test "a hop on a ramp keeps its speed up it, down it, and across it" {
         };
     }
 }
+
+test "a jump into a rising ramp lands on it at once, and does not slide up it out of control" {
+    for ([_]f32{ 20, 30, 44 }) |degrees| {
+        var world = try geometry.ramp(testing.allocator, degrees);
+        defer world.deinit();
+        for (rates) |rate| for ([_]f32{ 1, 1.5, 2 }) |speeds| for (0..phases) |phase| {
+            const mover: PlayerMover = .{ .params = &default_params, .collision = &world, .tick_seconds = 1 / rate };
+            const speed = run_speed * speeds;
+            // Near enough to meet the ramp while still going up.
+            const before = 0.05 + @as(f32, @floatFromInt(phase)) / phases / rate;
+            var state = mover.step(.{ .position = v(0, 0, -half_width - speed * before), .velocity = v(0, 0, speed), .on_ground = true }, jump_press);
+            var touching: f32 = 0;
+            while (state.position.z < 0.5 and !state.on_ground) state = mover.step(state, .{});
+            // Its box touches the ramp with its front edge.
+            while (state.position.y < geometry.ramp_height - 0.5 and touching < 0.3) {
+                const surface = (state.position.z + half_width) * @tan(std.math.degreesToRadians(degrees));
+                if (state.on_ground) break;
+                if (state.position.y - surface < 0.01) touching += mover.tick_seconds;
+                state = mover.step(state, .{});
+            }
+            testing.expect(touching < 0.02) catch |err| {
+                std.debug.print("slope {d}, {d} m/s, {d} Hz, phase {d}: {d} s on it in the air\n", .{ degrees, speed, rate, phase, touching });
+                return err;
+            };
+        };
+    }
+}

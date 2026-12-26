@@ -22,8 +22,8 @@ pub const Touch = struct {
 /// The most walls a fall is followed along on its way to the ground.
 const walls_max = 4;
 
-/// Follows a player in `box` who falls from `start` (its feet) at `velocity`, which
-/// must point down, for `seconds` and as long as the ground probe looks ahead. Null
+/// Follows a player in `box` who flies from `start` (its feet) at `velocity` for
+/// `seconds` and, when falling, as long as the ground probe looks ahead. Null
 /// when the path meets no walkable ground, such as when it passes a ledge's edge.
 pub fn findTouch(
     collision: *const CollisionWorld,
@@ -36,7 +36,7 @@ pub fn findTouch(
     var position = start;
     var along = velocity;
     var passed: f32 = 0;
-    const seconds_max = seconds + ground.probe_distance / -velocity.y;
+    const seconds_max = seconds + if (velocity.y < 0) ground.probe_distance / -velocity.y else 0;
     for (0..walls_max) |_| {
         const left = seconds_max - passed;
         const hit = collision.castBox(box, position, along.scale(left)) orelse return null;
