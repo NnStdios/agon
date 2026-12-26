@@ -1291,7 +1291,7 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
 - [ ] **12.30 Fog of any shape** `PLAN FIRST`
   - Files (Ousia): `src/renderer/`, `src/renderer/vulkan/`, `shaders/`; Agon: `src/client/`, `doc/MAPS.md`.
   - Not urgent: the human wants the feel of the game right first.
-  - Do: light that shines into fog is dimmed by the fog on its way there, its optical density, and not only by the fog between it and the eye, as now; look up how others do it cheaply (the human's idea, for volumetric lighting).
+  - Do: light that shines into fog is dimmed by the fog on its way there, its optical density, and not only by the fog between it and the eye, as now; look up how others do it cheaply (the human's idea, for volumetric lighting). Try stochastic texture filtering for whatever is read from a volume (`ROADMAP.md`, section 9).
   - Do: one fog system of Ousia's, a part a game can leave out, in place of ground fog alone: fog in a box, a sphere, and other simple shapes, even or thinning with height, and over the whole map. Still fog by a closed form along the view ray; being stirred is an option of a volume, as today's flat fluid only suits fog on the ground. Agon keeps only its map entities and cvars.
   - Done when: a box, a sphere, and stirred ground fog show together, seen from inside and outside; frame cost of each reported.
 
@@ -1456,15 +1456,21 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
 
 - [ ] **13.17 Snow and rain are heard** `PLAN FIRST`
   - Do: fresh snow soaks up most of the sound that hits it, from 0.45 at 125 Hz to 0.95 from 1 kHz on at 10 cm; packed snow much less. Rain and flakes in the air take next to nothing: rain drowns out sounds instead. Steam Audio can change a mesh's materials while it runs, but baked reverb does not follow, so blend a room's reverb toward a shorter one by how much of it has snow, or bake it twice. Steps in snow sound like it.
+  - Do: the same for what is wet, by 13.21's state of the weather: `iplStaticMeshSetMaterial` changes a material of a mesh while it runs. Wind is heard louder where it reaches, by the same openness that snow uses, and howls through narrow gaps; rain sounds like what it lands on.
   - Done when: a snowed-in yard sounds duller than a dry one; the human likes it; enemies are as easy to hear.
 
 - [ ] **13.18 More weather** `PLAN FIRST`
   - Do: go through what Unreal's Ultra Dynamic Weather has, and pick with the human: presets that change by themselves with chances by season, wetness and puddles, drops and icicles at eaves, drops on glass, leaves and drifting snow on the wind, lightning with thunder that comes later, places with weather of their own. Snowstorms: bursts of wind that drive flakes and whole clumps of snow, and take loose snow off roofs and the ground.
     From the human's notes, 2026-12-26: the wind picks up what lies loose, with small drifts blown along the ground. Snow glints in the light, by grains that catch it as one moves. Surfaces have an absorption: what they soak up changes their sound, grip, and how much they stop, freezes in the cold, and drips in the heat. Icicles grow under what points down, crack off when hit and fall into the snow, melt on what is warm, and drip, which wets what they hang from and what is below. Flakes that land may shrink or be cropped away, not only fade. Look at Red Dead Redemption 2 and Skyrim.
+    From Ultra Dynamic Sky 10's video, 2026-12-27: how long the ground takes to turn white, wet, and dry are settings of their own; the temperature follows season, time of day, and weather; the wind's direction and gusts wander by themselves; storms cross the map and are seen from afar; frost grows at the edges of the screen (off by default, as it hides enemies).
 
 - [ ] **13.19 Deep snow slows** `PLAN FIRST`
   - Do: a movement parameter for how much deep snow slows walking, and from what depth on; off or slight by default, the human picks. It is Agon's, not Ousia's. The server and the client's prediction must agree on how deep it is at a player's feet, which only the client works out now (`SnowReach`): move that to where both have it, prints included or left out on purpose.
   - Done when: no corrections of the player's position in deep snow at 100 ms; costs nothing when off.
+
+- [ ] **13.21 Weather as a part of Ousia** `PLAN FIRST`
+  - Do: the human wants weather at the core of the engine, as sound, light, particles, and the game all depend on it, yet as a part a game can leave out. One plain state, stepped at a fixed rate: wind with gusts, temperature, what falls and how much, wetness. Whoever needs it reads it, and it knows none of them. Snow's rules, now in Agon's `src/sim/snow/`, move there with it; what is Agon's own, such as how much snow slows, stays. Best after 13.20 and before most of 13.18, which then builds on it.
+  - Done when: a small example of Ousia's has weather without Agon, one without weather pays nothing for it, and Agon behaves as before.
 
 - [ ] **13.20 Snow as a surface of its own** `PLAN FIRST` `ASK`
   - The proposal, with what was tried: `doc/research/13.20-snow-surface.md`. The human agreed to a. on 2026-12-26; b. onward waits until they have seen it. If it works it comes before 13.12 and replaces the raised floors of 13.9 and 13.11; 13.12 to 13.14, 13.17, and 13.19 then build on it.
@@ -1480,12 +1486,22 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - What is pressed keeps how deep the snow was then (`SnowPrint.depth`) in Ousia's `LooseGround.Press`, too.
       Built 2026-12-26: snow has its surface on every floor of a map, with straight rims, over thin things, and with pipelines made while the map loads; raised floors are gone. After the human's walk on `de_inferno_snow`: soft, round edges that stay in place, dusting past them, snow that creeps to the foot of slopes, no leaks indoors, and clean stairs and ledges. Waits for another look. Still to do:
       - Sun melts snow, and frost thins out softly where it is warm, as above; both end hard at another material now. The bare square under the ladder's tower.
+      After the human's second walk, 2026-12-27, the causes and the new way are in `doc/research/13.20-snow-surface.md`, "After the second walk". In this order:
+      - A prototype first: where snow lands comes from depth maps of the world along the directions it falls in, no longer from the lightmap's texels. Report its cost and memory before the rest is built on it. If it holds, it replaces `openness.ouop` for snow and frost, moving things included, and the two points on `assetc` below fall away.
+      - Rims are strips of their own along a floor's real end, the same at every distance: the rims flicker on stairs and walls, and snow on crates has holes at corners.
+      - Thin and thick snow share one look and one light, and blend where they meet; there are sharp patches on long A, in T's apartments, and in B's tunnel.
+      - Holes fill smoothly, specks first, and as fast as snow reaches that spot: under half a roof slower than in the open. Now all fill at the same rate, in steps of 0.5 to 1 mm that are seen.
+      - A blast clears a ball and not a disc, on floors and walls alike, and not behind what is in its way.
+      - Wind plasters snow on the walls it blows at, and frost on upright walls is stronger.
+      - Frost's colour is a setting, as snow's is (`sv_snow_color_`); it is fixed in `snow.slang` now.
+      - Check all of it up close and while moving, not only in stills.
       - `assetc` leaves out faces narrower than a texel (`lightmap_bake.rasterize` takes only texels whose middle is on one), so rails have neither light nor openness of their own. `SnowReach.knows` gets around it for what has nothing above it.
       - `assetc`'s openness: a texel where a floor ends in a wall sees the open air behind the wall, which has to go there and not only in `SnowSheets.dropIslands`, as frost has it too.
       - Snow behind the house's door sill is ragged.
       - The cost over the whole map at 20 and 45 cm, for the rows of `render_snow_surface*` in `doc/CVARS.md`, with the memory it takes. Near 0.5 ms.
     - c. Pressing: feet, balls, any body by its underside. Part is packed, part goes to the rim. The first step into deep snow does not reach the ground. Climbing a ladder knocks the snow off its rungs. Snow thrown up flies as particles and is added back where it lands.
       - How much is pushed aside goes by speed and weight: a walk, a run, a bunnyhop slide, and a fall from high up look different. Legs plough a trail through deep snow, with the lines of 13.12.
+      - No limit one can notice on how many prints stay: near the view they live in the cells' heights only, and the list is for who joins late and for ground made anew. Now the graphics card is given 4096, the server keeps 8192, and the painted ones are the nearest 2048.
       - A crater is a ragged hollow with snow thrown out, not a flat disc of bare ground with a round edge.
       - A hole fills with snowfall evenly: bare ground gets specks first, then more, and never jumps to white.
       - Surfers scrape the ramp. A print is no grey stamp: it is a hole as deep as the foot went.
