@@ -1332,6 +1332,7 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
 - [ ] **12.37 Draw only what can be seen** `PLAN FIRST`
   - Files: Ousia's `src/renderer/` and `tools/assetc/`.
   - Do: today only what is outside the view is skipped; what is behind walls is drawn, though maps so far run at hundreds of frames a second. Measure the heaviest maps first, then compare culling on the GPU against last frame's depth with a baked visible set, and levels of detail for models.
+  - Do: weigh it against what it can gain: standing in `de_dust2`'s counter-terrorist spawn, 1.28 pixels are shaded per pixel of the screen, so little there goes to what is hidden (2026-12-26). Count this on the heaviest views of `cs_siege` and `de_inferno` first.
   - Do: on `de_dust2` the unfinished tops of buildings at the terrorists' spawn show from places where Counter-Strike never drew them (the human, 2026-12-26). There the map's baked visible set hides them, which the converter could bring over, or the map's sky surfaces could hide what is behind them.
   - Done when: the frame rate gained on the heaviest maps is reported, nothing visible ever goes missing, and those tops do not show.
 
