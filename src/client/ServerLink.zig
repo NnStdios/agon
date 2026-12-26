@@ -224,6 +224,7 @@ fn startSession(link: *ServerLink, now: Timestamp, transport: net.Transport, ser
     link.session = try .init(context.gpa, context.io, link.network.transport(), server, identity, &context.map.collision, now, sessionParams(context.cvars));
     link.session.module_check = context.module_loader.check();
     link.session.mover_source = context.map.moverSource();
+    link.session.ladders = context.map.ladders;
     link.close_reported = false;
     link.running = true;
 }

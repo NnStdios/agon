@@ -62,6 +62,8 @@ with them, never its own.
 | `sv_edge_friction_drop_min` | 0.85 | Drop beyond a ledge deeper than which edge friction applies, m |
 | `sv_jump_speed` | 6.7 | Upward take-off speed, m/s (1.12 m jumps, 1.57 m with crouch: just short of a 1.6 m wall, as in CS) |
 | `sv_jump_crouched_extra_height` | 0.06 | How much higher a jump begun fully crouched goes, m, and in proportion when less crouched, as in Source; it helps bunnyhops with crouch held. 0 is CS 1.6. No jump gets onto a higher wall for it, as the legs are up already |
+| `sv_ladder_speed` | 5 | Climbing speed on a ladder along each key held, m/s: CS's 200 units. Looking up and to the side with two keys held climbs faster, as in CS |
+| `sv_ladder_jump_speed` | 6.75 | Speed a jump leaves a ladder with, straight away from it, m/s: CS's 270 units |
 | `sv_auto_bunnyhop` | off | Holding jump jumps again on landing |
 | `sv_bunnyhop_cap_multiplier` | 0 | Take-off speed above this many ground speeds triggers the bunnyhop cap; 0 is off (CS 1.6: 1.2) |
 | `sv_bunnyhop_cap_kept_multiplier` | 0.65 | Speed kept when the cap triggers, times the cap |

@@ -86,6 +86,8 @@ pub const Config = struct {
     movers: ?sim.Movers.Source = null,
     /// What is placed in the map, which must outlive the server.
     map_entities: sim.MapEntities = .{},
+    /// The map's ladders, which must outlive the server.
+    ladders: []const sim.EntityBox = &.{},
 };
 
 /// A connected client and the player it controls.
@@ -124,7 +126,7 @@ pub fn init(
     const map_name = try gpa.dupe(u8, config.map_name);
     errdefer gpa.free(map_name);
 
-    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .sky = config.sky, .movers = config.movers, .map_entities = config.map_entities, .spawns = config.spawns, .body_collision = collision };
+    const world_config: sim.World.Config = .{ .tick_rate_hz = config.tick_rate_hz, .max_players = config.players_max, .movement = config.movement, .sky = config.sky, .movers = config.movers, .map_entities = config.map_entities, .ladders = config.ladders, .spawns = config.spawns, .body_collision = collision };
     var world: sim.World = try .init(gpa, world_config);
     errdefer world.deinit();
     std.debug.assert(config.lag_compensation_max_milliseconds <= sim.HitboxHistory.rewind_max_milliseconds_limit);

@@ -10,6 +10,8 @@ const format = core.map_format;
 /// Where the counter-terrorists and the terrorists start.
 const player_spawn_classes = [_][]const u8{ "info_player_start", "info_player_deathmatch" };
 
+const ladder_class = "func_ladder";
+
 /// The module that lets a thing of the map set off others by name.
 pub const triggers_module = "map_triggers";
 
@@ -27,6 +29,10 @@ const world_class = "worldspawn";
 pub fn isPlayerSpawn(class: []const u8) bool {
     for (player_spawn_classes) |spawn| if (std.mem.eql(u8, class, spawn)) return true;
     return false;
+}
+
+pub fn isLadder(class: []const u8) bool {
+    return std.mem.eql(u8, class, ladder_class);
 }
 
 /// The id of the module that does what entities of `class` do, if there is one.

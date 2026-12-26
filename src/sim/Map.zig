@@ -1,6 +1,7 @@
 const std = @import("std");
 const core = @import("core");
 const physics = @import("physics");
+const EntityBox = @import("EntityBox.zig");
 const MapEntities = @import("MapEntities.zig");
 const Movers = @import("Movers.zig");
 const Sky = @import("Sky.zig").Sky;
@@ -22,6 +23,9 @@ pub const default_name = "playground";
 
 /// Class of the entities players spawn at.
 pub const player_spawn_class = "player_spawn";
+
+/// Class of the entities whose box (`size`) is a ladder.
+pub const ladder_class = "ladder";
 
 /// Class of the entity whose `modules` property names the modules the map comes with.
 pub const modules_class = "map_modules";
@@ -47,6 +51,8 @@ collision: physics.CollisionWorld,
 /// Every `player_spawn` entity, or a Counter-Strike map's own, in map order, or `origin_spawn` when there
 /// are none; never empty. Owned.
 spawns: []const Spawn = &.{},
+/// Every `ladder` entity, or a Counter-Strike map's own. Owned.
+ladders: []const EntityBox = &.{},
 /// Ids of the modules the map comes with, separated by spaces: what its
 /// `map_modules` entity names, and what its entities and movers need. Owned.
 modules: []const u8 = "",
@@ -115,6 +121,7 @@ fn fromNamedData(gpa: std.mem.Allocator, name: []const u8, data: format.Map) err
     errdefer map.deinit();
     map.name = try gpa.dupe(u8, name);
     map.spawns = try findSpawns(gpa, data);
+    map.ladders = try findLadders(gpa, map.mapEntities());
     map.modules = try findModules(gpa, data);
     map.sky = try skyOf(gpa, data);
     // One mesh: `CollisionWorld.castBox` checks each mesh shape in turn, with no bounds tree across them.
@@ -143,6 +150,21 @@ fn findSpawns(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}![]con
         try found.append(gpa, .{ .position = entity.position, .yaw = std.math.atan2(facing.x, facing.z) });
     }
     if (found.items.len == 0) try found.appendSlice(gpa, &origin_spawn);
+    return found.toOwnedSlice(gpa);
+}
+
+fn findLadders(gpa: std.mem.Allocator, entities: MapEntities) error{OutOfMemory}![]const EntityBox {
+    var found: std.ArrayList(EntityBox) = .empty;
+    errdefer found.deinit(gpa);
+    for (0..entities.items.len) |i| {
+        const class = entities.class(i);
+        if (!std.mem.eql(u8, class, ladder_class) and !counter_strike.isLadder(class)) continue;
+        if (try EntityBox.of(gpa, entities, i)) |box| {
+            try found.append(gpa, box);
+        } else {
+            core.log.warn(.sim, "a {s} of the map has no size, so nobody can climb it", .{class});
+        }
+    }
     return found.toOwnedSlice(gpa);
 }
 
@@ -221,6 +243,7 @@ pub fn deinit(map: *Map) void {
     map.collision.deinit();
     map.data.deinit(map.gpa);
     map.gpa.free(map.spawns);
+    map.gpa.free(map.ladders);
     map.gpa.free(map.modules);
     map.gpa.free(map.name);
     map.* = undefined;

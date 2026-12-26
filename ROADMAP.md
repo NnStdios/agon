@@ -159,7 +159,7 @@ Sections:
 ## 10. Movement extras
 
 - More parameters and alternative movement rule sets selectable per server
-- Surf ramps and special surfaces, ladders, water
+- Surf ramps and special surfaces
 - Per-surface friction and sound material system
 - Movement presets (classic, modern, custom) shipped as modules/config
 - Optional input-timing assists as server-configurable rules

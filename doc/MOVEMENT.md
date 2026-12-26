@@ -78,6 +78,12 @@ In CS, whether an edge or a ramp does what the player meant depends on where the
 - **A step low enough to walk down is no edge**, so stairs are not edgebugs by chance.
 - Community servers fix the same luck with plugins, such as [Momentum Mod's uphill slopes](https://docs.momentum-mod.org/var/mom_mv_fix_uphill_slopes).
 
+## Ladders
+
+As in Counter-Strike: a ladder catches whoever touches it in the air, and a key held moves the player along the view at `sv_ladder_speed`, with what goes into the ladder going up it. Two keys held while looking up and to the side add up, so that climbs faster. A jump leaves straight out at `sv_ladder_jump_speed`.
+
+Unlike there, a player standing on the ground only climbs by walking into the ladder: walking past one or jumping beside it is as anywhere else. Reaching the floor costs no landing.
+
 ## Lessons from CS2's subtick
 
 CS2's movement is the example of what not to do: it feels awful to play (the human's verdict, 2026-12-25). Agon also ignores no press for coming right after another, as CS:GO does with every other one, and has no option for it.

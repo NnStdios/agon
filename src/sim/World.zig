@@ -13,6 +13,7 @@ const MovementParams = @import("MovementParams.zig");
 const Sky = @import("Sky.zig").Sky;
 const Map = @import("Map.zig");
 const Areas = @import("Areas.zig");
+const EntityBox = @import("EntityBox.zig");
 const MapEntities = @import("MapEntities.zig");
 const Movers = @import("Movers.zig");
 const crouch = @import("movement/crouch.zig");
@@ -54,6 +55,8 @@ pub const Config = struct {
     movers: ?Movers.Source = null,
     /// What is placed in the map, which must outlive the world.
     map_entities: MapEntities = .{},
+    /// The map's ladders, which must outlive the world.
+    ladders: []const EntityBox = &.{},
     /// Where players start and respawn; not empty, and must outlive the world.
     spawns: []const Map.Spawn = &Map.origin_spawn,
     /// The map geometry physics bodies collide with, which must outlive the
@@ -101,6 +104,8 @@ movers: ?Movers = null,
 mover_entities: []Entity = &.{},
 /// What is placed in the map. Borrowed.
 map_entities: MapEntities,
+/// The map's ladders. Borrowed.
+ladders: []const EntityBox,
 /// The boxes of `map_entities`, and who is in them.
 areas: Areas,
 /// What happened since the last `clearEvents`, oldest first. Its capacity
@@ -142,6 +147,7 @@ fn initPlayers(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!W
         .sky = config.sky,
         .spawns = config.spawns,
         .map_entities = config.map_entities,
+        .ladders = config.ladders,
         .areas = areas,
         .players = players,
     };
@@ -311,6 +317,7 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
         .tick_seconds = world.tickSeconds(),
         .movers = if (world.movers) |*movers| movers else null,
         .weapons = &world.weapons,
+        .ladders = world.ladders,
     };
     if (world.movers) |*movers| {
         for (0..movers.states.len) |i| {

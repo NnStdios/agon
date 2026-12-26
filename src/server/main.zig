@@ -145,6 +145,7 @@ fn run(
         .interest = try netcode.netcode_cvars.interestParams(cvars),
         .movers = map.moverSource(),
         .map_entities = map.mapEntities(),
+        .ladders = map.ladders,
     });
     defer server.deinit();
     server.setCvarSky(try sky_cvars.read(cvars));

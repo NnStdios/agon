@@ -17,15 +17,16 @@ cd ../agon
 zig build map -Dmap=../counter-strike-to-ousia/converted/de_dust2.glb
 ```
 
-This also adds the skies in the folder `skies` beside the map. A map converted by an older counter-strike-to-ousia has no sky, doors, breakables, or buttons until you convert it again with `--overwrite`.
+This also adds the skies in the folder `skies` beside the map. A map converted by an older counter-strike-to-ousia has no sky, doors, breakables, buttons, ladders, glass, invisible walls, or sounds of its surfaces until you convert it again with `--overwrite`.
 
-Its entities keep their names. Of those, Agon knows `info_player_start` and `info_player_deathmatch`, which are spawns like `player_spawn`, `env_snow`, which brings the `snow` module, and `worldspawn`, whose `skyname` names the image in `skies` drawn as the sky (`src/sim/counter_strike.zig`). `sv_sky_override` still replaces that sky, and without the image the map has the sky every other map has. Breakables, doors, and buttons are Ousia's movers, linked to each other and to areas as below ("Buttons and triggers"). Never commit such a map: it is Valve's, or its maker's.
+Its entities keep their names. Of those, Agon knows `info_player_start` and `info_player_deathmatch`, which are spawns like `player_spawn`, `env_snow`, which brings the `snow` module, and `worldspawn`, whose `skyname` names the image in `skies` drawn as the sky (`src/sim/counter_strike.zig`). `sv_sky_override` still replaces that sky, and without the image the map has the sky every other map has. `func_ladder` is a `ladder`. Breakables, doors, and buttons are Ousia's movers, linked to each other and to areas as below ("Buttons and triggers"). Never commit such a map: it is Valve's, or its maker's.
 
 ## Entity classes
 
 | Class | Meaning |
 |---|---|
 | `player_spawn` | Where players spawn. Players take them in turn, skipping any a living player stands on. A map with none spawns players at the origin. |
+| `ladder` | A ladder, as the box its `size` gives, like an area's (below). Players climb what they touch of it, so make it stand out from the wall, 2 to 10 cm, and draw the ladder with meshes that have `no_collision` |
 | `ground_fog` | Fog lying on the ground; see below |
 | `panel` | A sign with controls, standing in the world; see below |
 | `model` | A model drawn there, solid to nothing; see below |

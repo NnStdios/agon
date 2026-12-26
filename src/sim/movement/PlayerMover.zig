@@ -14,8 +14,10 @@ const geometry = @import("test_geometry.zig");
 const v = geometry.v;
 const ground = @import("ground.zig");
 const jump = @import("jump.zig");
+const ladder = @import("ladder.zig");
 const landing = @import("landing.zig");
 const PlayerState = @import("PlayerState.zig").PlayerState;
+const EntityBox = @import("../EntityBox.zig");
 const Movers = @import("../Movers.zig");
 const riding = @import("riding.zig");
 const slide = @import("slide.zig");
@@ -37,6 +39,8 @@ tick_seconds: f32,
 movers: ?*const Movers = null,
 /// The server's weapons, or null for a world without them.
 weapons: ?*const WeaponSet = null,
+/// The map's ladders.
+ladders: []const EntityBox = &.{},
 
 /// `state` one tick later under `cmd`. A jump fires first, so a jump on
 /// the landing tick, or within `landing_grace_seconds` of landing, skips friction
@@ -46,6 +50,7 @@ weapons: ?*const WeaponSet = null,
 /// falling speed, and so does clipping the edge of a ledge (`landing.isPastEdgeSoon`). On the ground the player accelerates toward the wished velocity after friction;
 /// in the air under gravity with air acceleration. Ground moves step up
 /// and down ledges up to `step_height_max` and treat too-steep slopes as walls.
+/// Touching a ladder in the air, or walking into one, climbs instead, with neither gravity nor friction.
 /// Before all that, movers carry and push the player over `cmd.tick`.
 pub fn step(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerState {
     if (state.dead) return mover.advance(state, deadInput(cmd));
@@ -72,6 +77,18 @@ fn advance(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerStat
     if (state.on_ground and !next.on_ground) skipLanding(&next);
     if (cmd.presses.jump > 0) next.jump_buffer.press(MovementParams.ticks(params.jump_early_window_seconds, seconds));
     var velocity = state.velocity;
+    if (mover.ladderHolding(&next)) |out| {
+        const climb_velocity = ladder.climbVelocity(cmd, out, params, crouch.speedScale(params, next.crouch_amount, true));
+        const walks_up_it = climb_velocity.y > 0 and wishVelocity(cmd, params, 1).dir.dot(out) < 0;
+        if (!next.on_ground and jump.isWanted(next.jump_buffer, cmd, params)) {
+            velocity = out.scale(params.ladder_jump_speed);
+            next.jump_buffer.consume();
+            next.ladder_let_go = true;
+            next.jump_off_edge_ticks_left = 0;
+        } else if (!next.on_ground or walks_up_it) {
+            return mover.climb(next, climb_velocity, cmd);
+        }
+    }
     const can_jump = next.on_ground or next.jump_off_edge_ticks_left > 0;
     next.jump_off_edge_ticks_left -|= 1;
     if (can_jump and jump.isWanted(next.jump_buffer, cmd, params)) {
@@ -158,6 +175,42 @@ fn advance(mover: PlayerMover, state: PlayerState, cmd: InputCommand) PlayerStat
     next.jump_buffer.advance();
     next.crouch_buffer.advance();
     next.crouch_soft_landing_ticks_left -|= 1;
+    next.last_yaw = cmd.yaw;
+    return next;
+}
+
+/// The way out from the ladder that holds `state`, or null when none does.
+fn ladderHolding(mover: PlayerMover, state: *PlayerState) ?Vec3 {
+    const out = ladder.touched(mover.ladders, crouch.box(mover.params, state.crouch_amount), state.position);
+    if (out == null) state.ladder_let_go = false;
+    return if (state.ladder_let_go) null else out;
+}
+
+/// The rest of a tick on a ladder, at `velocity`, ending on the ground when that is
+/// where it leads.
+fn climb(mover: PlayerMover, state: PlayerState, velocity: Vec3, cmd: InputCommand) PlayerState {
+    const params = mover.params;
+    const box = crouch.box(params, state.crouch_amount);
+    const move = slide.move(mover.collision, box, state.position, clampComponents(velocity, params.velocity_max), mover.tick_seconds, false, params);
+    var next = state;
+    skipLanding(&next);
+    next.landing_slowdown = jump.recoverLanding(params, next.landing_slowdown, mover.tick_seconds);
+    next.jump_off_edge_ticks_left = 0;
+    next.crouch_soft_landing_ticks_left = 0;
+    next.position = move.position;
+    next.velocity = move.velocity;
+    next.on_ground = false;
+    next.ground_mover = 0;
+    if (velocity.y <= 0) {
+        if (ground.findWithin(mover.collision, box, next.position, ground.probe_distance, params)) |floor| {
+            next.position = floor.position;
+            next.velocity.y = 0;
+            next.on_ground = true;
+            next.ground_mover = riding.moverSlot(floor.body);
+        }
+    }
+    next.jump_buffer.advance();
+    next.crouch_buffer.advance();
     next.last_yaw = cmd.yaw;
     return next;
 }

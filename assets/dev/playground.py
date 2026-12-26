@@ -1029,6 +1029,17 @@ def build_yard(yard):
     yard.box("CrouchJumpBox", (-4, 36, 0), (-1, 38.5, 1.55), tan)
     yard.text("Crouch jump 1.55", (-2.5, 35.994, 1.3), 0.28, paint.ink)
 
+    # A wall with a ladder up it.
+    left, right, front, top = 2, 6, 35, 5.0
+    yard.box("LadderTower", (left, front, 0), (right, front + 3, top), rust)
+    middle, half, out = (left + right) / 2, 0.4, 0.08
+    for x in (middle - half, middle + half):
+        yard.box("LadderRail", (x - 0.03, front - out, 0), (x + 0.03, front, top), paint.metal, no_collision=True)
+    for i in range(round(top / 0.3) - 1):
+        yard.box("LadderRung", (middle - half, front - out, 0.3 * (i + 1) - 0.02), (middle + half, front - out + 0.04, 0.3 * (i + 1) + 0.02), paint.metal, no_collision=True)
+    yard.entity("Ladder", "ladder", (middle, front - out / 2, 0), size=[2 * half + 0.06, out, top])
+    yard.text("Ladder", (middle + 1.2, front - 0.006, 1.8), 0.4, paint.ink)
+
     # Where the techniques start. Turned by pi, a place faces down the yard.
     ahead = math.pi
     for location, turn, techniques in (
@@ -1094,6 +1105,13 @@ def build_yard(yard):
             ("As CS 1.6", "sv_crouch_down_seconds 0.4; sv_crouch_up_seconds 0; sv_crouch_air_speed_multiplier 0.333; sv_jump_crouched_extra_height 0"),
             ("Easier SGS", "sv_crouch_early_window_seconds 0.05"),
         ),
+    )
+    yard.panel(
+        "Ladders",
+        "Walk into it to climb: forward goes up, and down when you look down or away. No key holds you there, and a jump throws you off backwards.\nLook up and to the side with W and A or D held to climb faster, as in CS.",
+        (7.9, 34, 0),
+        turn=-0.3,
+        cvars=("sv_ladder_speed", "sv_ladder_jump_speed"),
     )
 
 

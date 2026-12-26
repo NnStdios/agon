@@ -42,6 +42,9 @@ pub const Movers = @import("Movers.zig");
 /// What is placed in the map besides its geometry.
 pub const MapEntities = @import("MapEntities.zig");
 
+/// The box round an entity of the map with a `size`.
+pub const EntityBox = @import("EntityBox.zig");
+
 /// The boxes of the map that notice who is in them.
 pub const Areas = @import("Areas.zig");
 
@@ -115,6 +118,8 @@ test {
     _ = @import("movement/riding.zig");
     _ = @import("movement/mover_tests.zig");
     _ = @import("movement/tick_rate_tests.zig");
+    _ = @import("movement/ladder.zig");
+    _ = @import("movement/ladder_tests.zig");
     _ = @import("movement/landing_tests.zig");
     _ = @import("movement/technique_tests.zig");
     _ = @import("movement/TickLimit.zig");

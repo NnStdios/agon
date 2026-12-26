@@ -825,6 +825,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Files: `src/sim/movement/` (`step.zig`, `slide.zig`, `mover_tests.zig`).
   - Do: bunnyhopping into the platform after the 4.4 m gap in the playground's yard left the human stuck in the air, 2026-12-25: feet at -18.82 0.77 63.70, not on the ground, 1.06 m/s shown, 128 Hz. The box (half width 0.4) touches the platform's front face at z 64.10 exactly, and the platform's top, at 1.2, is 0.43 above the feet, just under `sv_step_height_max` (0.46): look first at stepping up while in the air. Find it with a test that flies players into a ledge at many heights and speeds.
   - Done when: that test fails before the fix, and passes after it at 64, 128, and 1000 Hz: nobody hangs, they land on top or fall.
+  - Found 2026-12-26: Ousia's box moves could catch on angled walls, in gaps exactly a player wide, and in corners of many walls, and are fixed there; this may be the same bug. Check it with the test above. A few sharp corners of `cs_siege` still hold a player who keeps pushing into them, 8 of 6000 random flights, at 23.20 1.00 -44.00, -10.40 1.80 -3.20, and 22.40 1.60 -86.00.
 
 - [x] **10.2B Walk around a Counter-Strike map** `PLAN FIRST`
   - Files: `../counter-strike-to-ousia` (a project of its own), `build.zig`, `src/sim/Map.zig`, `src/sim/counter_strike.zig`, `doc/MAPS.md`, `doc/CVARS.md`.
@@ -840,9 +841,20 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 - [ ] **10.2G The rest of a Counter-Strike map** `PLAN FIRST`
   - Files: `../counter-strike-to-ousia`, Ousia's `tools/assetc/`, `src/sim/`, `src/client/`.
-  - Done so far: the sky's pictures, breakables that shots break, doors that open when walked into or used and swing away from the player, buttons and triggers with what only they break or open, buy zones, bomb sites, and other areas as boxes scripts are told about (`area_entered`) for 9.7 and 9.8.
-  - Do: see-through brush entities as glass; invisible walls (`clip` brushes, only in the map's collision tree); what areas do besides setting things off (`trigger_hurt`, `trigger_teleport`, `trigger_push`); walls that a trigger shows and hides (`func_wall_toggle`); what a bomb site blows up, its `target`, once there is a bomb (`isSetOff` in the converter leaves it a wall until then); decals. Ladders and water are drawn but nothing more until a step of their own.
+  - Done so far: the sky's pictures, breakables that shots break, doors that open when walked into or used and swing away from the player, buttons and triggers with what only they break or open, buy zones, bomb sites, and other areas as boxes scripts are told about (`area_entered`) for 9.7 and 9.8, glass and other see-through things, what surfaces sound like, and ladders (`src/sim/movement/ladder.zig`), all climbed by script on six maps.
+  - Do: use the invisible walls (`clip`) the converter and Ousia now have, once Ousia's pin has them.
+  - Do: what areas do besides setting things off (`trigger_hurt`, `trigger_teleport`, `trigger_push`); walls that a trigger shows and hides (`func_wall_toggle`); what a bomb site blows up, its `target`, once there is a bomb (`isSetOff` in the converter leaves it a wall until then); decals. Water is drawn but nothing more until 10.2K.
   - Done when: a door, a breakable, glass, the sky, and an invisible wall work on maps of the game.
+
+- [ ] **10.2K Swimming** `PLAN FIRST`
+  - Files: `src/sim/movement/`, `src/sim/EntityBox.zig`, `../counter-strike-to-ousia`.
+  - Do: water (`func_water`, 68 of the human's maps, and water in the world itself) slows, floats, and lets players swim up, down, and out onto a ledge, as in CS. Wanted for zombie maps (9.9), not urgent: no competitive map uses it.
+  - Done when: a player swims, dives, and climbs out the same at 64, 128, and 1000 Hz.
+
+- [ ] **10.2L Make scrolled bunnyhops harder, as a setting** `ASK`
+  - Files: `src/sim/movement/jump.zig`, `src/sim/MovementParams.zig`, `doc/MOVEMENT.md`.
+  - Do: the human finds scrolled hops very easy, and is not sure that is bad. Ideas: a shorter `sv_landing_grace_seconds` (one tick is 0.008); losing some speed for scrolling long before the landing (the human's); not every other notch, which feels like luck. Whatever is chosen must be the same at every tick rate, off by default, and tried on the playground first.
+  - Done when: the human picks one, or none.
 
 - [ ] **10.2H Counter-Strike's jumps on its own maps**
   - Files: `src/sim/movement/`, `src/client/`.
@@ -1316,6 +1328,12 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
   - Files (Ousia): `src/renderer/`, `shaders/`.
   - Do: first motion vectors for everything that moves, a jittered camera, and drawing the scene at another size than the screen, which any upscaler or temporal antialiasing needs. Then upscalers behind one interface: DLSS, and one for other GPUs. DLSS is a closed library of NVIDIA's: ask the human before adding it, with its licence read. Never on by default: it blurs motion and adds to frames that take 2 to 6 ms.
   - Done when: quality and frame cost are compared at 1440p and 4K.
+
+- [ ] **12.37 Draw only what can be seen** `PLAN FIRST`
+  - Files: Ousia's `src/renderer/` and `tools/assetc/`.
+  - Do: today only what is outside the view is skipped; what is behind walls is drawn, though maps so far run at hundreds of frames a second. Measure the heaviest maps first, then compare culling on the GPU against last frame's depth with a baked visible set, and levels of detail for models.
+  - Do: on `de_dust2` the unfinished tops of buildings at the terrorists' spawn show from places where Counter-Strike never drew them (the human, 2026-12-26). There the map's baked visible set hides them, which the converter could bring over, or the map's sky surfaces could hide what is behind them.
+  - Done when: the frame rate gained on the heaviest maps is reported, nothing visible ever goes missing, and those tops do not show.
 
 ---
 

@@ -65,6 +65,7 @@ pub fn init(
         .connection = try net.net_cvars.connectionParams(cvars),
         .movers = map.moverSource(),
         .map_entities = map.mapEntities(),
+        .ladders = map.ladders,
     });
     errdefer local.server.deinit();
     local.server.setCvarSky(try sky_cvars.read(cvars));

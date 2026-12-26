@@ -71,6 +71,8 @@ body_kinds: sim.BodySet = .{},
 module_check: ?module_sync.Check = null,
 /// The map's movers to predict with; set before connecting, null for none.
 mover_source: ?sim.Movers.Source = null,
+/// The map's ladders to predict with, which must outlive the session.
+ladders: []const sim.EntityBox = &.{},
 /// Created from the welcome, which gives the tick rate; each snapshot updates
 /// their states.
 movers: ?sim.Movers = null,
@@ -249,6 +251,7 @@ pub fn mover(session: *const ServerSession) sim.PlayerMover {
         .tick_seconds = session.tickSeconds().?,
         .movers = if (session.movers) |*movers| movers else null,
         .weapons = &session.weapons,
+        .ladders = session.ladders,
     };
 }
 
