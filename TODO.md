@@ -841,8 +841,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 - [ ] **10.2G The rest of a Counter-Strike map** `PLAN FIRST`
   - Files: `../counter-strike-to-ousia`, Ousia's `tools/assetc/`, `src/sim/`, `src/client/`.
-  - Done so far: the sky's pictures, breakables that shots break, doors that open when walked into or used and swing away from the player, buttons and triggers with what only they break or open, buy zones, bomb sites, and other areas as boxes scripts are told about (`area_entered`) for 9.7 and 9.8, glass and other see-through things, what surfaces sound like, and ladders (`src/sim/movement/ladder.zig`), all climbed by script on six maps.
-  - Do: use the invisible walls (`clip`) the converter and Ousia now have, once Ousia's pin has them.
+  - Done so far: the sky's pictures, breakables that shots break, doors that open when walked into or used and swing away from the player, buttons and triggers with what only they break or open, buy zones, bomb sites, and other areas as boxes scripts are told about (`area_entered`) for 9.7 and 9.8, glass and other see-through things, what surfaces sound like, invisible walls that stop players alone, and ladders (`src/sim/movement/ladder.zig`), all climbed by script on six maps.
   - Do: what areas do besides setting things off (`trigger_hurt`, `trigger_teleport`, `trigger_push`); walls that a trigger shows and hides (`func_wall_toggle`); what a bomb site blows up, its `target`, once there is a bomb (`isSetOff` in the converter leaves it a wall until then); decals. Water is drawn but nothing more until 10.2K.
   - Done when: a door, a breakable, glass, the sky, and an invisible wall work on maps of the game.
 

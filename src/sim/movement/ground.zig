@@ -84,8 +84,15 @@ pub fn find(collision: *const CollisionWorld, box: CollisionWorld.Box, position:
 /// Like `find`, but looks `distance` (m) below the feet.
 pub fn findWithin(collision: *const CollisionWorld, box: CollisionWorld.Box, position: Vec3, distance: f32, params: *const MovementParams) ?Ground {
     const drop: Vec3 = .{ .x = 0, .y = -distance, .z = 0 };
-    const hit = collision.castBox(box, position, drop) orelse return null;
-    if (hit.normal.y < walkableNormalY(params)) return null;
+    var hit = collision.castBox(box, position, drop) orelse return null;
+    if (hit.normal.y < walkableNormalY(params)) {
+        // A steep slope the box leans on is met before the floor at its foot.
+        const away = (Vec3{ .x = hit.normal.x, .y = 0, .z = hit.normal.z }).normalized().scale(skin);
+        const beside = position.add(away);
+        if (hit.normal.y <= 0 or collision.overlaps(box, beside)) return null;
+        hit = collision.castBox(box, beside, drop) orelse return null;
+        if (hit.normal.y < walkableNormalY(params)) return null;
+    }
     return .{ .position = position.add(drop.scale(hit.fraction)), .normal = hit.normal, .contact = hit.point, .body = hit.body };
 }
 
@@ -167,6 +174,22 @@ test "ground is found under a box resting on the floor and against a wall" {
 
     const hovering = find(&world, box, v(0, 0.04, 0), &default_params).?;
     try testing.expectApproxEqAbs(0, hovering.position.y, 0.006);
+}
+
+test "the floor at the foot of a slope too steep to stand on is ground, leaning on the slope or not" {
+    for ([_]f32{ 50, 60, 75, 85 }) |degrees| {
+        var world = try geometry.ramp(testing.allocator, degrees);
+        defer world.deinit();
+        const box = testBox();
+        const run_up = world.castBox(box, v(0, 0.004, -2), v(0, 0, 4)).?;
+        const leaning = v(0, 0.004, -2 + 4 * run_up.fraction);
+        for ([_]f32{ 0, 0.0005, 0.002, 0.02 }) |gap| {
+            const found = find(&world, box, leaning.sub(v(0, 0, gap)), &default_params) orelse return error.TestUnexpectedResult;
+            try testing.expectApproxEqAbs(1, found.normal.y, 1e-3);
+        }
+        // On the slope itself there is still none.
+        try testing.expectEqual(null, find(&world, box, dropOnto(&world, v(0, 2, 0.2)), &default_params));
+    }
 }
 
 test "ground is not found beyond the probe distance" {

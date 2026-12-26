@@ -129,6 +129,12 @@ fn fromNamedData(gpa: std.mem.Allocator, name: []const u8, data: format.Map) err
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidMesh => return error.BadMap,
     };
+    if (data.player_collision_triangles.len != 0) {
+        map.collision.addBoxesOnlyMesh(data.player_collision_vertices, data.player_collision_triangles) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.InvalidMesh => return error.BadMap,
+        };
+    }
     for (data.movers) |mover| {
         const vertices = data.mover_collision_vertices[mover.first_collision_vertex..][0..mover.collision_vertex_count];
         const triangles = data.mover_collision_triangles[mover.first_collision_triangle..][0..mover.collision_triangle_count];
