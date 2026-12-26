@@ -80,6 +80,14 @@ pub fn isOpenAt(reach: *const SnowReach, uv: Vec2, surface: u16) bool {
     return false;
 }
 
+/// Whether the file says anything about the spot at `uv` on the map's
+/// `surface`; it leaves out those narrower than a texel, such as the top of a rail.
+pub fn knows(reach: *const SnowReach, uv: Vec2, surface: u16) bool {
+    const spot: Filtered = .at(reach, uv);
+    for (spot.texels) |texel| if (reach.file.surfaces[texel] == surface) return true;
+    return false;
+}
+
 /// The share that `shaded` has at `uv` on the map's `surface`, 0 to 1, without what is beside it on the image but not on the map.
 pub fn shareAt(reach: *const SnowReach, shaded: *const Shaded, uv: Vec2, surface: u16) f32 {
     const spot: Filtered = .at(reach, uv);
@@ -91,6 +99,21 @@ pub fn shareAt(reach: *const SnowReach, shaded: *const Shaded, uv: Vec2, surface
         weights += weight;
     }
     return if (weights > 1e-4) sum / weights / 255 else 0;
+}
+
+/// The texel at `uv` on the map's `surface`, or null where the image has another there.
+pub fn texelOf(reach: *const SnowReach, uv: Vec2, surface: u16) ?usize {
+    const width, const height = reach.size();
+    const texel = texelAt(uv.y * @as(f32, @floatFromInt(height)), height) * width + texelAt(uv.x * @as(f32, @floatFromInt(width)), width);
+    return if (reach.file.surfaces[texel] == surface) texel else null;
+}
+
+/// Works out `shaded.most` anew from its texels.
+pub fn findMost(reach: *const SnowReach, shaded: *Shaded) void {
+    @memset(shaded.most, 0);
+    for (shaded.texels, reach.file.surfaces) |texel, surface| if (surface != openness.no_surface) {
+        shaded.most[surface] = @max(shaded.most[surface], @as(f32, @floatFromInt(texel[0])) / 255);
+    };
 }
 
 /// What `shade` makes. Free with `deinit`.
@@ -332,7 +355,7 @@ fn takesSnow(material: core.material_format.Material) bool {
     return material.no_overlays == 0;
 }
 
-fn steepnessHolds(up: f32) f32 {
+pub fn steepnessHolds(up: f32) f32 {
     return smoothstep(holds_none, holds_all, up);
 }
 

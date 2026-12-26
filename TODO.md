@@ -1460,6 +1460,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
 
 - [ ] **13.18 More weather** `PLAN FIRST`
   - Do: go through what Unreal's Ultra Dynamic Weather has, and pick with the human: presets that change by themselves with chances by season, wetness and puddles, drops and icicles at eaves, drops on glass, leaves and drifting snow on the wind, lightning with thunder that comes later, places with weather of their own. Snowstorms: bursts of wind that drive flakes and whole clumps of snow, and take loose snow off roofs and the ground.
+    From the human's notes, 2026-12-26: the wind picks up what lies loose, with small drifts blown along the ground. Snow glints in the light, by grains that catch it as one moves. Surfaces have an absorption: what they soak up changes their sound, grip, and how much they stop, freezes in the cold, and drips in the heat. Icicles grow under what points down, crack off when hit and fall into the snow, melt on what is warm, and drip, which wets what they hang from and what is below. Flakes that land may shrink or be cropped away, not only fade. Look at Red Dead Redemption 2 and Skyrim.
 
 - [ ] **13.19 Deep snow slows** `PLAN FIRST`
   - Do: a movement parameter for how much deep snow slows walking, and from what depth on; off or slight by default, the human picks. It is Agon's, not Ousia's. The server and the client's prediction must agree on how deep it is at a player's feet, which only the client works out now (`SnowReach`): move that to where both have it, prints included or left out on purpose.
@@ -1477,8 +1478,10 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - Direct sun melts it sooner, by how warm the air is; what lies in the shade stays longer.
       - Snow never pops in: its pipelines are made while the map loads, also where none lies yet, and until they are ready it is drawn painted. In 13.20a's field they are made the first time it is seen.
       - What is pressed keeps how deep the snow was then (`SnowPrint.depth`) in Ousia's `LooseGround.Press`, too.
-      Built 2026-12-26: snow has its surface on every floor of a map, with straight rims, over thin things, and with pipelines made while the map loads; raised floors are gone. Waits for the human's look. Still to do:
-      - Snow and frost thin out by shelter and warmth, and sun melts them, as above. Edges under eaves in thin snow, and the bare square under the ladder's tower, are hard now.
+      Built 2026-12-26: snow has its surface on every floor of a map, with straight rims, over thin things, and with pipelines made while the map loads; raised floors are gone. After the human's walk on `de_inferno_snow`: soft, round edges that stay in place, dusting past them, snow that creeps to the foot of slopes, no leaks indoors, and clean stairs and ledges. Waits for another look. Still to do:
+      - Sun melts snow, and frost thins out softly where it is warm, as above; both end hard at another material now. The bare square under the ladder's tower.
+      - `assetc` leaves out faces narrower than a texel (`lightmap_bake.rasterize` takes only texels whose middle is on one), so rails have neither light nor openness of their own. `SnowReach.knows` gets around it for what has nothing above it.
+      - `assetc`'s openness: a texel where a floor ends in a wall sees the open air behind the wall, which has to go there and not only in `SnowSheets.dropIslands`, as frost has it too.
       - Snow behind the house's door sill is ragged.
       - The cost over the whole map at 20 and 45 cm, for the rows of `render_snow_surface*` in `doc/CVARS.md`, with the memory it takes. Near 0.5 ms.
     - c. Pressing: feet, balls, any body by its underside. Part is packed, part goes to the rim. The first step into deep snow does not reach the ground. Climbing a ladder knocks the snow off its rungs. Snow thrown up flies as particles and is added back where it lands.

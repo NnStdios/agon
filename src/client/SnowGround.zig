@@ -83,7 +83,7 @@ shaded: ?SnowReach.Shaded = null,
 sheets: ?SnowSheets = null,
 /// What it made of `sheets` last, until that is taken.
 next_shares: ?[]u8 = null,
-/// By sample of `sheets`, how much of the deepest snow each has, as `SnowSheets.shares` makes it.
+/// By sample of `sheets`, how much of the deepest snow each has, as `SnowSheets.Shares` has it.
 shares: []u8 = &.{},
 /// Goes up when `shares` changes.
 shares_version: u32 = 0,
@@ -266,8 +266,17 @@ fn work(ground: *SnowGround) void {
     const reach = &(ground.reach orelse return);
     const shading = std.Io.Timestamp.now(ground.io, .awake);
     ground.shaded = reach.shade(ground.wind) catch |err| return noneWorkedOut(err);
-    if (ground.sheets) |*sheets| ground.next_shares = sheets.shares(ground.gpa, reach, &ground.shaded.?, &ground.kept) catch |err| return noneWorkedOut(err);
+    if (ground.sheets) |*sheets| ground.shareOut(sheets, reach) catch |err| return noneWorkedOut(err);
     log.debug(.client, "where snow lies was worked out in {d:.1} ms", .{millisecondsSince(ground.io, shading)});
+}
+
+/// Works out how much lies on each of `sheets`, and has what is painted agree.
+fn shareOut(ground: *SnowGround, sheets: *const SnowSheets, reach: *const SnowReach) error{OutOfMemory}!void {
+    const shares = try sheets.shares(ground.gpa, reach, &ground.shaded.?, &ground.kept);
+    defer ground.gpa.free(shares.floors);
+    errdefer ground.gpa.free(shares.samples);
+    try sheets.paint(ground.gpa, reach, &shares, &ground.kept, &ground.shaded.?);
+    ground.next_shares = shares.samples;
 }
 
 fn noneWorkedOut(err: anyerror) void {

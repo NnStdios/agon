@@ -727,6 +727,7 @@ test {
     _ = @import("ParticleCollisions.zig");
     _ = @import("SnowReach.zig");
     _ = @import("SnowGround.zig");
+    _ = @import("SnowSheets.zig");
     _ = @import("SnowPrintTable.zig");
     _ = @import("MaterialTextures.zig");
     _ = @import("part_pieces.zig");
