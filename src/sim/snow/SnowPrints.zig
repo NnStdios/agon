@@ -75,6 +75,13 @@ test "a print takes over one it hides, but not one beside it or on another floor
     try testing.expectEqualSlices(u32, &.{ 1, 4, 3 }, all.serials.items);
 }
 
+test "a crater leaves the one beside it that it only partly covers" {
+    var all: SnowPrints = .{};
+    defer all.deinit(testing.allocator);
+    for ([_]f32{ 0, 0.6, 0.62 }) |x| all.add(testing.allocator, .{ .position = .{ .x = x, .y = 0, .z = 0 }, .half_width = 1.2, .half_length = 1.2, .share = 1 });
+    try testing.expectEqual(2, all.prints.items.len);
+}
+
 test "past the limit the oldest goes, and clearing them says so" {
     var all: SnowPrints = .{};
     defer all.deinit(testing.allocator);

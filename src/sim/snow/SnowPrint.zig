@@ -68,12 +68,15 @@ pub const SnowPrint = extern struct {
         if (@abs(offset.y) > floor_apart) return false;
         const reach = @min(print.half_width, print.half_length);
         const other_reach = @max(other.half_width, other.half_length);
+        const apart = std.math.hypot(offset.x, offset.z);
         return other_reach <= @max(print.half_width, print.half_length) * 1.05 and
-            offset.x * offset.x + offset.z * offset.z < reach * reach * hidden_share * hidden_share;
+            apart < @min(reach * hidden_share, hidden_apart_max);
     }
 
     /// Farther apart than this in height, m, two are on different floors.
     pub const floor_apart = 0.5;
     /// Of a print's reach, how near its middle another must be to be taken over.
     const hidden_share = 0.8;
+    /// However wide it is, one farther from its middle than this, m, still sticks out.
+    const hidden_apart_max = 0.1;
 };
