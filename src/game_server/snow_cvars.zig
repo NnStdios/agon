@@ -29,6 +29,8 @@ pub const sliders = [_]Slider{
     .{ .name = "sv_snow_temperature_follow_seconds", .description = "How long surfaces take to get about as warm or cold as the air, s; metal takes less, stone more", .default = defaults.temperature_follow_seconds, .min = Params.seconds_min, .max = 600 },
     .{ .name = "sv_snow_footprint_depth", .description = "Multiplies how deep footprints in the snow are; running and landing press deeper than walking and crouching", .default = defaults.footprint_depth, .min = 0, .max = Params.footprint_depth_max },
     .{ .name = "sv_snow_print_fill", .description = "Multiplies how fast falling snow fills in footprints and craters; 0 keeps them until the snow melts", .default = defaults.print_fill, .min = 0, .max = Params.print_fill_max },
+    .{ .name = "sv_snow_frost", .description = "Multiplies how much frost the cold brings on what is outdoors, such as walls and grass; 0 for none", .default = defaults.frost, .min = 0, .max = Params.frost_max },
+    .{ .name = "sv_snow_bare_share", .description = "How much of the ground, in patches, starts a map without snow, 0 to 1", .default = defaults.bare_share, .min = 0, .max = 1 },
     .{ .name = "sv_snow_bumpiness", .description = "How uneven snow lies: 0 is flat, 1 as snow is", .default = defaults.look.bumpiness, .min = 0, .max = look_limit },
     .{ .name = "sv_snow_sparkle", .description = "How much snow glints: 0 is not at all", .default = defaults.look.sparkle, .min = 0, .max = look_limit },
     .{ .name = "sv_snow_color_red", .description = "Red of the snow, linear", .default = defaults.look.color[0], .min = 0, .max = 1 },
@@ -69,6 +71,8 @@ pub fn read(cvars: *const CvarRegistry) error{UnknownName}!?Params {
         .footprints = (try value(cvars, footprints_name)).boolean,
         .footprint_depth = try float(cvars, "sv_snow_footprint_depth"),
         .print_fill = try float(cvars, "sv_snow_print_fill"),
+        .frost = try float(cvars, "sv_snow_frost"),
+        .bare_share = try float(cvars, "sv_snow_bare_share"),
         .look = .{
             .color = .{ try float(cvars, "sv_snow_color_red"), try float(cvars, "sv_snow_color_green"), try float(cvars, "sv_snow_color_blue") },
             .bumpiness = try float(cvars, "sv_snow_bumpiness"),

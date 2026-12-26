@@ -12,6 +12,13 @@ const Vec3 = core.math.Vec3;
 pub const SnowCover = extern struct {
     /// Per heat class (`HeatClasses`), how deep it is on open, level ground, m.
     depths: [HeatClasses.max]f32 = @splat(0),
+    /// Per heat class, how much frost is on what is outdoors, 0 to 1.
+    frosts: [HeatClasses.max]f32 = @splat(0),
+    /// The share of the ground, in patches, where `bare_depth`, m, less lies
+    /// than elsewhere; which patches is up to `bare_seed`.
+    bare_share: f32 = 0,
+    bare_depth: f32 = 0,
+    bare_seed: f32 = 0,
     /// The wind it fell with, m/s: the mean over what lies there. It decides
     /// how far it came in at doors, and on which side of things it lies.
     wind: Vec3 = .zero,
@@ -31,6 +38,7 @@ pub const SnowCover = extern struct {
 
     /// The deepest it can be, m.
     pub const depth_limit = 0.5;
+    pub const bare_seed_max = 1000;
     /// The most of `Look.bumpiness` and `Look.sparkle`.
     pub const look_limit = 4;
 
@@ -43,23 +51,30 @@ pub const SnowCover = extern struct {
 
     /// Whether `other` is so near this that nobody would see it change.
     pub fn looksLike(cover: *const SnowCover, other: *const SnowCover) bool {
+        for (cover.frosts, other.frosts) |a, b| if (@abs(a - b) > frost_step or (a == 0) != (b == 0)) return false;
         if (cover.deepest() == 0 and other.deepest() == 0) return true;
         if (!std.meta.eql(cover.look, other.look)) return false;
         for (cover.depths, other.depths) |a, b| {
             if (@abs(a - b) > depth_step or (a == 0) != (b == 0)) return false;
         }
-        if (@abs(cover.fallen - other.fallen) > depth_step) return false;
+        if (@abs(cover.fallen - other.fallen) > depth_step or @abs(cover.bare_depth - other.bare_depth) > depth_step) return false;
+        if (cover.bare_share != other.bare_share or cover.bare_seed != other.bare_seed) return false;
         return cover.wind.sub(other.wind).length() <= wind_step;
     }
 
     /// m
     const depth_step = 0.0005;
+    const frost_step = 0.01;
     /// m/s
     const wind_step = 0.1;
 
     /// Fails for one that no server sends: a value that is not finite or past its limit.
     pub fn validate(cover: *const SnowCover) Error!void {
         for (cover.depths) |depth| try inRange(depth, depth_limit);
+        for (cover.frosts) |frost| try inRange(frost, 1);
+        try inRange(cover.bare_share, 1);
+        try inRange(cover.bare_depth, depth_limit);
+        try inRange(cover.bare_seed, bare_seed_max);
         for ([_]f32{ cover.wind.x, cover.wind.y, cover.wind.z }) |speed| try inRange(@abs(speed), @import("../Weather.zig").Weather.wind_max);
         try inRange(cover.fallen, std.math.floatMax(f32));
         for (cover.look.color) |channel| try inRange(channel, 1);

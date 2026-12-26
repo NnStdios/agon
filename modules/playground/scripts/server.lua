@@ -2,10 +2,6 @@
 -- roll through the ground fog, and balls that bounce down steps.
 local booths = require("scripts.booths")
 
--- The `snow` module, here for its flakes, has it snow everywhere.
-agon.weather_set_precipitation("", 0)
-agon.weather_set_temperature(15)
-
 local ball = "playground_ball"
 local fog = { side = "right", slot = 4 }
 local movers = { side = "right", slot = 5 }

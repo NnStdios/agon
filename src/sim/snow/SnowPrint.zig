@@ -28,6 +28,10 @@ pub const SnowPrint = extern struct {
         bowl,
         /// The sole of a shoe, flat at the bottom.
         sole,
+        /// As deep all along its length, round at its ends.
+        groove,
+        /// Blown out, no two ways from its middle alike, and strewn round it.
+        blast,
         _,
     };
 
@@ -48,7 +52,7 @@ pub const SnowPrint = extern struct {
         }
         for ([_]f32{ print.turn, print.share, print.rim }) |value| try inRange(value, 1);
         switch (print.shape) {
-            .bowl, .sole => {},
+            .bowl, .sole, .groove, .blast => {},
             _ => return error.InvalidPrint,
         }
     }

@@ -77,6 +77,9 @@ class Materials:
         self.made = {}
         # Shines a little, to be read in the shade too.
         self.sign = self.glow((0.9, 0.9, 0.9), 0.8)
+        # Signs are to be read in any weather.
+        for material in (self.board, self.ink, self.sign):
+            material["no_overlays"] = True
 
     @staticmethod
     def make(name, substance, **looks):
@@ -210,6 +213,11 @@ def _turned(turn):
     return Matrix.Rotation(z, 4, "Z") @ Matrix.Rotation(y, 4, "Y") @ Matrix.Rotation(x, 4, "X")
 
 
+# How far letters stand out: on the ground in m, on walls as a share of their size.
+LETTERS_ON_GROUND = 0.25
+LETTERS_ON_WALLS = 0.04
+
+
 class Place:
     """Somewhere to put things, by its own axes."""
 
@@ -300,6 +308,8 @@ class Place:
         curve.body = body
         curve.size = size
         curve.resolution_u = 2
+        # Out of the snow, on the ground as deep as it gets by itself.
+        curve.extrude = LETTERS_ON_GROUND if turn == FLAT else LETTERS_ON_WALLS * size
         curve.align_x = align
         curve.align_y = "CENTER"
         holder = bpy.data.objects.new("text", curve)
@@ -774,13 +784,13 @@ def snow(booth):
     booth.entity("FireHeat", "warm_spot", (*fire, 0), radius=2.0)
     booth.controls(
         "Falling snow",
-        "It snows while you are in this yard. Go into the house and under the shelter: no flake comes in but by the door and window.\nMore particles make thicker snow.",
+        "It snows all over. Go into the house and under the shelter: no flake comes in but by the door and window.\nMore particles make thicker snow.",
         ["render_weather", "render_particles_max"],
         [("Light", "render_weather true; render_particles_max 4096"), ("Thick", "render_weather true; render_particles_max 16384"), ("None", "render_weather false")],
     )
     booth.panel(
         "Snow on the ground",
-        "Snow lies where the sky and the wind bring it: it blows in at the door, stays off walls, and melts first where it is warm. Deep snow raises the ground, for looks only. Walk, run, jump, and throw grenades in it. The same for all players.\nThe buttons change it on the whole map.",
+        "Snow lies where the sky and the wind bring it: it blows in at the door, slides off what is steep and piles up below, and melts first where it is warm. Frost comes on walls and grass when it is cold. Deep snow raises the ground, for looks only. Walk, run, jump, and throw grenades in it. The same for all players.\nThe buttons change it on the whole map.",
         (-booth.half + 1.6, 0.6, 0),
         0.35,
         [
@@ -791,6 +801,8 @@ def snow(booth):
             "sv_snow_footprints",
             "sv_snow_footprint_depth",
             "sv_snow_print_fill",
+            "sv_snow_frost",
+            "sv_snow_bare_share",
             "sv_weather_temperature",
             "sv_weather_precipitation_amount",
             "sv_weather_wind_speed",
@@ -802,7 +814,7 @@ def snow(booth):
             ("Dusting", "sv_snow_override true; sv_snow_depth_max 0.006; sv_snow_depth_min 0.006"),
             ("8 cm", "sv_snow_override true; sv_snow_depth_max 0.08; sv_snow_depth_min 0.08"),
             ("30 cm", "sv_snow_override true; sv_snow_depth_max 0.3; sv_snow_depth_min 0.3"),
-            ("Snowfall", "sv_weather_override true; sv_weather_temperature -5; sv_weather_precipitation_amount 1; sv_snow_override true; sv_snow_depth_max 0.08; sv_snow_depth_min 0; sv_snow_fill_seconds 30"),
+            ("Snowfall", "sv_weather_override true; sv_weather_temperature -5; sv_weather_precipitation_amount 1; sv_snow_override true; sv_snow_depth_max 0.2; sv_snow_depth_min 0; sv_snow_fill_seconds 60"),
             ("Thaw", "sv_weather_override true; sv_weather_temperature 10; sv_weather_precipitation_amount 0; sv_snow_override true; sv_snow_depth_min 0; sv_snow_melt_seconds 20"),
             ("Map's own", "sv_weather_override false; sv_snow_override false"),
         ],
@@ -1143,8 +1155,8 @@ def build_yard(yard):
     yard.panel(
         "Ladders",
         "Walk into it to climb: forward goes up, and down when you look down or away. No key holds you there, and a jump throws you off backwards.\nLook up and to the side with W and A or D held to climb faster, as in CS.",
-        (7.9, 34, 0),
-        turn=-0.3,
+        (0.4, 33.6, 0),
+        turn=0.3,
         cvars=("sv_ladder_speed", "sv_ladder_jump_speed"),
     )
 

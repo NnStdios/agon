@@ -89,7 +89,7 @@ pub const SnowPrintTable = extern struct {
             const out = @max(print.half_width, print.half_length) * rim_reach;
             const at = print.position;
             if (at[0] + out < min.x or at[0] - out > max.x or at[2] + out < min.z or at[2] - out > max.z) continue;
-            const up = @max(print.half_width, sim.SnowPrint.floor_apart);
+            const up = @max(1.8 * @max(print.half_width, print.half_length), sim.SnowPrint.floor_apart);
             if (at[1] + up >= min.y and at[1] - up <= max.y) return true;
         }
         return false;

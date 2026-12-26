@@ -27,7 +27,7 @@ pub const Params = struct {
     /// It never melts below this, but where something warms the ground.
     depth_min: f32 = 0,
     /// It never gets deeper than this.
-    depth_max: f32 = 0.08,
+    depth_max: f32 = 0.2,
     /// How long the heaviest snowfall takes from nothing to `depth_max`, s.
     fill_seconds: f32 = 300,
     /// How long `depth_max` takes to melt from something at 10 degrees Celsius, s; twice as warm is twice as fast.
@@ -41,8 +41,13 @@ pub const Params = struct {
     footprint_depth: f32 = 1,
     /// Multiplies how fast falling snow fills in prints of any kind, 0 to 10; 0 keeps them until it melts.
     print_fill: f32 = 1,
+    /// Multiplies how much frost the cold brings, 0 to 2; 0 for none.
+    frost: f32 = 1,
+    /// The share of the ground, in patches, that starts without snow, 0 to 1.
+    bare_share: f32 = 0,
     look: SnowCover.Look = .{},
 
+    pub const frost_max = 2;
     pub const footprint_depth_max = 2;
     pub const print_fill_max = 10;
     pub const seconds_min = 1;
@@ -57,6 +62,8 @@ pub const Params = struct {
         for ([_]*f32{ &result.fill_seconds, &result.melt_seconds, &result.temperature_follow_seconds }) |seconds| seconds.* = within(seconds.*, seconds_min, seconds_max);
         result.footprint_depth = within(params.footprint_depth, 0, footprint_depth_max);
         result.print_fill = within(params.print_fill, 0, print_fill_max);
+        result.frost = within(params.frost, 0, frost_max);
+        result.bare_share = within(params.bare_share, 0, 1);
         for (&result.look.color) |*channel| channel.* = within(channel.*, 0, 1);
         result.look.bumpiness = within(params.look.bumpiness, 0, SnowCover.look_limit);
         result.look.sparkle = within(params.look.sparkle, 0, SnowCover.look_limit);
@@ -98,6 +105,8 @@ const Properties = struct {
     footprints: bool = defaults.footprints,
     footprint_depth: f32 = defaults.footprint_depth,
     print_fill: f32 = defaults.print_fill,
+    frost: f32 = defaults.frost,
+    bare_share: f32 = defaults.bare_share,
     color: [3]f32 = defaults.look.color,
     bumpiness: f32 = defaults.look.bumpiness,
     sparkle: f32 = defaults.look.sparkle,
@@ -115,6 +124,8 @@ const Properties = struct {
             .footprints = said.footprints,
             .footprint_depth = said.footprint_depth,
             .print_fill = said.print_fill,
+            .frost = said.frost,
+            .bare_share = said.bare_share,
             .look = .{ .color = said.color, .bumpiness = said.bumpiness, .sparkle = said.sparkle },
         }).clamped();
     }
@@ -124,6 +135,13 @@ const Properties = struct {
 const settle_warmth = 2;
 /// The warmth `Params.melt_seconds` is said for, degrees Celsius.
 const melt_warmth = 10;
+
+/// How far below freezing something as slow to cool as `generic` must be to
+/// be white all over, degrees Celsius: grass, which cools fast, sooner, and stone later.
+const frost_cold = 10;
+/// How long frost takes to come most of the way, and to go when it thaws, s.
+const frost_seconds = 90;
+const thaw_seconds = 20;
 
 classes: HeatClasses,
 /// Of the surfaces of each class, degrees Celsius.
@@ -137,7 +155,15 @@ pub fn init(classes: HeatClasses, params: Params, weather: Weather) Snow {
     for (snow.cover.depths[0..classes.count], classes.heats[0..classes.count]) |*depth, heat| {
         depth.* = if (heat.warmth > 0) 0 else @max(params.depth_start, params.depth_min);
     }
+    for (0..classes.count) |i| snow.cover.frosts[i] = frostOn(classes.heats[i], snow.temperatures[i], params);
+    snow.cover.bare_share = params.bare_share;
+    snow.cover.bare_depth = if (params.bare_share > 0) snow.cover.deepest() else 0;
     return snow;
+}
+
+/// How much frost there is in the end on something at `temperature`.
+fn frostOn(heat: core.material_format.Heat, temperature: f32, params: Params) f32 {
+    return std.math.clamp(-temperature / (frost_cold * heat.inertia) * params.frost, 0, 1);
 }
 
 /// Lets `seconds` of `weather` pass. `params` must be `clamped`.
@@ -153,6 +179,14 @@ pub fn step(snow: *Snow, params: Params, weather: Weather, seconds: f32) void {
         const depth_min = if (heat.warmth > 0) 0 else params.depth_min;
         depth.* = std.math.clamp(depth.* + lands - melting * above, depth_min, params.depth_max);
     }
+    for (snow.cover.frosts[0..snow.classes.count], snow.classes.heats[0..snow.classes.count], snow.temperatures[0..snow.classes.count]) |*frost, heat, temperature| {
+        const end = frostOn(heat, temperature, params);
+        const soon: f32 = if (end > frost.*) frost_seconds else thaw_seconds;
+        frost.* += (end - frost.*) * (1 - @exp(-seconds / soon));
+        if (end == 0 and frost.* < 0.005) frost.* = 0;
+    }
+    // Fresh snow evens the ground out, and no more can be missing than lies beside it.
+    snow.cover.bare_depth = @min(@max(snow.cover.bare_depth - falling, 0), snow.cover.deepest());
     snow.cover.look = params.look;
     snow.cover.fallen += falling * params.print_fill;
     snow.turnTo(weather.wind, before, falling);
@@ -229,6 +263,28 @@ test "rain or a still sky adds nothing, and the wind counts by how much fell wit
     west.precipitation_amount = 1;
     pass(&snow, params, west, 60);
     try testing.expect(snow.cover.wind.x > 0 and snow.cover.wind.x < 3);
+}
+
+test "frost comes with the cold, on what cools fast before stone, and goes with a thaw" {
+    const params: Params = .{};
+    var snow: Snow = .init(classesOf(&.{ .{ .inertia = 0.5 }, .{ .inertia = 2 } }), params, .{ .temperature = 5 });
+    try testing.expectEqual(0, snow.cover.frosts[0]);
+    pass(&snow, params, .{ .temperature = -5 }, 600);
+    try testing.expectApproxEqAbs(1, snow.cover.frosts[0], 0.01);
+    try testing.expectApproxEqAbs(0.25, snow.cover.frosts[1], 0.02);
+    try snow.cover.validate();
+    pass(&snow, params, .{ .temperature = 5 }, 600);
+    try testing.expectEqual(0, snow.cover.frosts[0]);
+}
+
+test "patches that start bare fill up as new snow falls" {
+    const params: Params = .{ .depth_start = 0.1, .bare_share = 0.3 };
+    var snow: Snow = .init(classesOf(&.{.{}}), params, freezing);
+    try testing.expectApproxEqAbs(0.1, snow.cover.bare_depth, 1e-6);
+    pass(&snow, params, freezing, params.fill_seconds / 4);
+    try testing.expectApproxEqAbs(0.05, snow.cover.bare_depth, 0.002);
+    pass(&snow, params, freezing, params.fill_seconds);
+    try testing.expectEqual(0, snow.cover.bare_depth);
 }
 
 test "a map's snow_cover entity sets it, and values past their limits are moved to them" {

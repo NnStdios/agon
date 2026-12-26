@@ -1411,6 +1411,69 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - Do: one call for anything that presses, throws up, or melts snow, for the game and scripts alike. Footprints by it, from steps the server counts: light when walking or crouching, deeper running, deepest landing; grenades. On by default, the same for all, kept through rounds, sent only once their place can be seen.
   - Done when: late joiners see old prints; a server can turn them off or clear them each round.
 
+- [ ] **13.11 Snow without gaps, and deep**
+  - From the human's first test of 13.5 to 13.10, 2026-12-26, as are the steps up to 13.18. One step a session.
+  - Do:
+    - Snow lies wherever flakes are seen to land: the bake looks at what is solid, not at what is drawn, so nets that can be walked through let it in and glass does not.
+    - No cracks: patches that meet share their corners and the way they rise, skirts close the steps, seams of the lightmap are evened out. None pokes up through a wall or floor that stands on the ground.
+    - Nothing shifts on the ground as the view moves.
+    - Up to 40 degrees it builds up, past 55 there is only frost, and what slides off lies at the foot. Frost is on cold walls and grass outdoors too, colder for stone than for grass.
+    - Packed snow is thin and lets the colour under it through, in every print alike. Glints are no dark specks.
+    - 0.2 m deep by default, deeper at walls.
+    - Playground: snow all over, the ladder sign out of the surf ramp, no snow on signs' faces, letters that stand out further than snow is deep, but not those in front of mirrors, which they hide now.
+  - Done when: the places in the human's pictures are right (the net, a crate, the armoured car, the red room, the glass booth, the doorway); the cost is reported.
+
+- [ ] **13.12 What throws snow about**
+  - Do:
+    - Grenades: a wider crater, its edge ragged, with snow strewn round it in rays (`blast` in `snow.slang`), somewhat less than was taken away, as some melts. Fire is another thing: it melts, without a rim.
+    - Bullets make small holes, and knife slashes a cut (`groove`); surfing scrapes a track along the ramp, through frost too. All by `World.pressSnow`, and shapes for `snow_press`.
+    - Legs drag lines from step to step (`groove`): none in thin snow, more of the way the deeper it is, all of it when it is over the knee. From what depth on, and how much, are cvars.
+    - Steps follow how one moves, not a fixed distance: setting off, a short last step where one stops, feet side by side after it, shorter ones turning and sideways, and no two quite alike. Crouching and walking are to look clearly different, in depth and in how far apart steps are.
+    - Easy for whatever comes next: one call, in the game and for scripts, that has any body or collider leave its own outline where it lands or slides, by its size, weight, and speed. A dropped magazine is to need no more than that; show it with one on the playground.
+    - Snow shows 1 to 4 s after a map does, on a laptop, as finding where it lies takes that long on one thread. Spread `SnowReach` and `SnowFloors` over cores, by surface, or have the map build keep what does not depend on the wind.
+    - A puff of snow in the air for each, by how hard: steps, landings, bullets, slashes, blasts. The client plays it for prints that are new, not for old ones it is told of late, so `PrintSync` has to say which.
+  - Done when: each can be seen on the playground; a full server's worth of prints costs what 13.10 reported.
+
+- [ ] **13.13 Snow on what moves** `PLAN FIRST`
+  - Do: crates, doors, lifts, and bodies get snow on what faces up, and frost. They have none as snow is looked up by the map's lightmap, which only what never moves has. What a map starts with can be found by the bake, at its first place; others may ask what particles ask, whether there is open air above. It goes when they break, tip over, or are used.
+  - Done when: the breakable crates on converted maps look like the others beside them.
+
+- [ ] **13.14 Snow in reflections** `PLAN FIRST`
+  - Do: mirrors show ground without snow, as traced hits and reflection probes know only a surface's own material, not its overlays. Have hits run the overlays, or a cheaper stand-in for them; and capture probes again when the snow has changed enough to see, a side at a time.
+  - Done when: a mirror and a shiny floor show the snow that is there; the cost is reported, and is none without overlays.
+
+- [ ] **13.15 Falling snow seen from afar** `PLAN FIRST`
+  - Do: flakes end 10 m from the view, which shows down a long street. Compare: boxes round the view inside each other, the far ones with fewer and larger flakes, each hollow where the next one is (`start_radius.min`); and sheets of flakes in the haze by depth. Roofs keep all of it out. Thicker snowfall is to haze the distance, with 12.10 and 12.30.
+  - Done when: snow is seen falling as far as one can see; the cost is reported.
+
+- [ ] **13.16 Maps that were lived in**
+  - Do:
+    - Patches that start without snow: their share, and which ones by chance (`SnowCover.bare_share`).
+    - Trails of footprints from before the round: how many, each a walk of its own that goes on step by step, turns, and keeps off walls, by the same `Footsteps` as players.
+    - Trails a map maker lays: Empties of class `snow_trail`, each naming the next by `target`, and on the first the chance that it is there, 0 to 100, with how fast it was walked.
+    - All set by the map or the server, picked by the server when the map starts, so everyone sees the same.
+  - Done when: the playground has a laid trail that is there half the time; all documented in `doc/MAPS.md`.
+
+- [ ] **13.17 Snow and rain are heard** `PLAN FIRST`
+  - Do: fresh snow soaks up most of the sound that hits it, from 0.45 at 125 Hz to 0.95 from 1 kHz on at 10 cm; packed snow much less. Rain and flakes in the air take next to nothing: rain drowns out sounds instead. Steam Audio can change a mesh's materials while it runs, but baked reverb does not follow, so blend a room's reverb toward a shorter one by how much of it has snow, or bake it twice. Steps in snow sound like it.
+  - Done when: a snowed-in yard sounds duller than a dry one; the human likes it; enemies are as easy to hear.
+
+- [ ] **13.18 More weather** `PLAN FIRST`
+  - Do: go through what Unreal's Ultra Dynamic Weather has, and pick with the human: presets that change by themselves with chances by season, wetness and puddles, drops and icicles at eaves, drops on glass, leaves and drifting snow on the wind, lightning with thunder that comes later, places with weather of their own.
+
+- [ ] **13.19 Deep snow slows** `PLAN FIRST`
+  - Do: a movement parameter for how much deep snow slows walking, and from what depth on; off or slight by default, the human picks. It is Agon's, not Ousia's. The server and the client's prediction must agree on how deep it is at a player's feet, which only the client works out now (`SnowReach`): move that to where both have it, prints included or left out on purpose.
+  - Done when: no corrections of the player's position in deep snow at 100 ms; costs nothing when off.
+
+- [ ] **13.20 Snow as a surface of its own** `PLAN FIRST` `ASK`
+  - The proposal, with what was tried: `doc/research/13.20-snow-surface.md`. The human agreed to a. on 2026-12-26; b. onward waits until they have seen it. If it works it comes before 13.12 and replaces the raised floors of 13.9 and 13.11; 13.12 to 13.14, 13.17, and 13.19 then build on it.
+  - Do, a session each:
+    - a. What it costs: a flat test area on the playground with the surface drawn and settling on the GPU. Go on only if 20 cm stays near 0.5 ms at 1440p on the human's PC. It has to look right up close, too: a fine patch of about 1 cm cells around the player, grain and glints, its own shadow in dents; the cost of each is reported on its own, and each can be turned off.
+    - b. Floors of a map in tiles, with every storey, linked where snow can pass; falling in by the wind; settling. Trees, ramps, bridges, roofs, and slanted rims without teeth. `SnowFloors` and the skirts go.
+    - c. Pressing: feet, balls, any body by its underside. Part is packed, part goes to the rim. The first step into deep snow does not reach the ground. Climbing a ladder knocks the snow off its rungs. Snow thrown up flies as particles and is added back where it lands.
+    - d. In reflections, and on what moves.
+  - Done when: the places in the human's second set of pictures are right (trees, ledges, seams, heaps from near and far, ladders, balls); the cost is reported for painted, 20 cm, and 45 cm.
+
 ---
 
 ## Phase 14: Ousia as a library

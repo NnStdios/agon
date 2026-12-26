@@ -31,13 +31,16 @@ const prints_overlay_index = 1;
 /// Must match `Params` in shaders/overlays/snow.slang.
 const Params = extern struct {
     depths: [sim.HeatClasses.max]f32 = @splat(0),
+    frosts: [sim.HeatClasses.max]f32 = @splat(0),
     color: [3]f32 = @splat(1),
     bumpiness: f32 = 1,
     texels: [2]f32 = .{ 1, 1 },
     /// How many small and how many large ones `prints` has.
     print_counts: [2]u32 = @splat(0),
     sparkle: f32 = 0,
-    padding: [3]f32 = @splat(0),
+    bare_share: f32 = 0,
+    bare_depth: f32 = 0,
+    bare_seed: f32 = 0,
 };
 
 /// All that `snow.slang` reads. `prints` is left out while there are none.
@@ -52,6 +55,8 @@ const Data = extern struct {
 
 /// Where less than this lies, m, no speck shows. Must stay below what `snow.slang` shows first.
 const depth_seen = 0.0012;
+/// Less frost than this does not show.
+const frost_seen = 0.02;
 /// Where no more than this lies, m, it has gaps and raises nothing. Must match `closed_depth` in `snow.slang`.
 const depth_closed = 0.012;
 /// How high the rims of prints pile up, of the depth round them. Must match `rise_max` in `snow.slang`.
@@ -77,11 +82,15 @@ wind: Vec3 = .zero,
 shaded: ?SnowReach.Shaded = null,
 /// What the worker made in its first run, until `floors_mesh` is made of it.
 floors: ?SnowFloors = null,
+/// Of `floors`.
+seams: []const SnowFloors.Seam = &.{},
 floors_mesh: ?renderer.Mesh = null,
 /// Those of `floors` that rise this frame.
 raised: std.ArrayList(World.Surface) = .empty,
 /// Per surface of the map, the most of the snow any spot of it gets. Empty until known.
 most: []f32 = &.{},
+/// The same of frost.
+most_frost: []f32 = &.{},
 image: ?Texture = null,
 params: Params = .{},
 /// Null until there is a print.
@@ -115,6 +124,7 @@ pub fn deinit(ground: *SnowGround, gfx: *renderer.Renderer) void {
     if (ground.file) |file| ground.gpa.free(file);
     if (ground.image) |image| gfx.destroyTexture(image);
     ground.gpa.free(ground.most);
+    ground.gpa.free(ground.most_frost);
     if (ground.data) |data| ground.gpa.destroy(data);
 }
 
@@ -129,10 +139,19 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
         if (depth == 0 and shown.* < depth_seen) shown.* = 0;
         deepest = @max(deepest, shown.*);
     }
+    var most_frost: f32 = 0;
+    for (&ground.params.frosts, cover.frosts) |*shown, frost| {
+        shown.* += (frost - shown.*) * share;
+        if (frost == 0 and shown.* < frost_seen) shown.* = 0;
+        most_frost = @max(most_frost, shown.*);
+    }
+    ground.params.bare_share = cover.bare_share;
+    ground.params.bare_depth = cover.bare_depth;
+    ground.params.bare_seed = cover.bare_seed;
     ground.params.color = cover.look.color;
     ground.params.bumpiness = cover.look.bumpiness;
     ground.params.sparkle = cover.look.sparkle;
-    if (deepest > 0 or cover.deepest() > 0) ground.followWind(cover.wind);
+    if (deepest > 0 or most_frost > 0 or cover.deepest() > 0) ground.followWind(cover.wind);
     for (view.surfaces, view.map_surfaces) |*surface, index| {
         const shown = ground.shows(index) and !surface.material.isTransparent();
         surface.overlays.setValue(overlay_index, shown);
@@ -203,7 +222,10 @@ pub fn overlay(ground: *const SnowGround) Overlay {
 
 /// Whether any snow can be seen on the map's surface `index`.
 fn shows(ground: *const SnowGround, index: u32) bool {
-    return ground.deepestOn(index) > depth_seen;
+    if (ground.deepestOn(index) > depth_seen) return true;
+    if (ground.most_frost.len == 0 or ground.image == null) return false;
+    const reach = &(ground.reach orelse return false);
+    return ground.most_frost[index] * ground.params.frosts[reach.classes[index]] > frost_seen;
 }
 
 /// How deep it is where the map's surface `index` has most, m; 0 until that is known.
@@ -240,9 +262,13 @@ fn shade(ground: *SnowGround) void {
             log.warn(.client, "finding the floors that snow raises: {t}", .{err});
             break :none null;
         };
+        if (ground.floors) |*floors| {
+            ground.seams = floors.seams;
+            if (ground.reach) |*reach| reach.pileUp(ground.map, &floors.feet) catch |err| log.warn(.client, "working out where snow piles up: {t}", .{err});
+        }
     }
     const reach = &(ground.reach orelse return);
-    ground.shaded = reach.shade(ground.wind) catch |err| {
+    ground.shaded = reach.shade(ground.wind, ground.seams) catch |err| {
         return log.warn(.client, "working out where snow lies: {t}", .{err});
     };
     const seconds = @as(f64, @floatFromInt(start.untilNow(ground.io, .awake).toNanoseconds())) / std.time.ns_per_s;
@@ -256,7 +282,9 @@ fn takeShaded(ground: *SnowGround, gfx: *renderer.Renderer) void {
     ground.shaded = null;
     defer ground.gpa.free(shaded.texels);
     ground.gpa.free(ground.most);
+    ground.gpa.free(ground.most_frost);
     ground.most = shaded.most;
+    ground.most_frost = shaded.most_frost;
     const width, const height = ground.reach.?.size();
     ground.params.texels = .{ @floatFromInt(width), @floatFromInt(height) };
     ground.makeFloorsMesh(gfx);
@@ -277,5 +305,5 @@ fn makeFloorsMesh(ground: *SnowGround, gfx: *renderer.Renderer) void {
     ground.floors_mesh = gfx.createMesh(.{ .vertices = floors.vertices, .indices = floors.indices, .name = "snow floors" }) catch |err| {
         return log.warn(.client, "no mesh for the floors that snow raises: {t}", .{err});
     };
-    log.debug(.client, "snow can raise {d} patches of floor", .{floors.indices.len / 3});
+    log.debug(.client, "snow can raise {d} patches of floor, with {d} seams", .{ floors.indices.len / 3, floors.seams.len });
 }

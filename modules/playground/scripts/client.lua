@@ -1,10 +1,8 @@
--- What only shows on the playground: effects that loop in the particle booth,
--- and snow in the snow yard, both while the player is near enough to see.
+-- What only shows on the playground: effects that loop in the particle booth
+-- while the player is near enough to see.
 local booths = require("scripts.booths")
 
 local particles = { side = "left", slot = 2 }
--- Two slots wide, so its middle is between them.
-local snow = { side = "left", slot = 5.5 }
 
 local effects = {
     { path = "/effects/playground_sparks.zon", at = { -3.5, 2.6, 0.75 }, every_seconds = 0.5 },
@@ -19,20 +17,8 @@ for _, effect in ipairs(effects) do
     effect.seconds_left = 0
 end
 
-local snow_wind = { x = 0.5, y = 0, z = 0.3 }
-local snow_middle = booths.at(snow.side, snow.slot, 0, 4.5, 0)
--- Half the yard's size along the map's axes. Snow starts within `near` of it
--- and ends past `far`, so that it does not flicker at the edge.
-local snow_half = { x = 4.5, z = 9.8 }
-local near, far = 1, 3
-local snowing = false
-
 local function distance(a, b)
     return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2)
-end
-
-local function distanceToYard(eye)
-    return math.max(math.abs(eye.x - snow_middle.x) - snow_half.x, math.abs(eye.z - snow_middle.z) - snow_half.z)
 end
 
 agon.event_subscribe("frame", function(seconds)
@@ -45,15 +31,6 @@ agon.event_subscribe("frame", function(seconds)
                 agon.effect_play(effect.path, effect.position)
             end
         end
-    end
-
-    local yard = distanceToYard(eye)
-    if not snowing and yard < near then
-        snowing = true
-        agon.weather_show("/effects/snow.zon", snow_wind)
-    elseif snowing and yard > far then
-        snowing = false
-        agon.weather_show_end()
     end
 end)
 
