@@ -415,12 +415,13 @@ fn currentSnowParams(world: *const World) Snow.Params {
 /// Presses `print` into the snow for all players to see, or takes snow away
 /// or throws it up, whatever made it: the one way in for all that changes
 /// snow in a place. Where there is no snow it does nothing, and it lasts
-/// until new snow fills it in or all melts. Its `fallen` is filled in here.
+/// until new snow fills it in or all melts. Its `fallen` and `depth` are filled in here.
 pub fn pressSnow(world: *World, print: SnowPrint) SnowPrint.Error!void {
     try print.validate();
     if (world.snow.cover.deepest() == 0) return;
     var made = print;
     made.fallen = world.snow.cover.fallen;
+    made.depth = world.snow.cover.deepest();
     world.snow_prints.add(world.gpa, made);
 }
 

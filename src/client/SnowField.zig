@@ -52,6 +52,8 @@ shader: ?renderer.Shader = null,
 pressed: std.ArrayList(?sim.SnowPrint) = .empty,
 pressed_epoch: u8 = 0,
 pressed_version: ?u32 = null,
+/// How deep the snow was that they were pressed into, m.
+pressed_depth: f32 = 0,
 /// Reused for those that are new.
 fresh: std.ArrayList(sim.SnowPrint) = .empty,
 params: Params = undefined,
@@ -122,7 +124,7 @@ pub fn draw(field: *SnowField, gfx: *renderer.Renderer, list: *renderer.DrawList
             return;
         },
     };
-    try field.pressNew(gfx, floor, prints);
+    try field.pressNew(gfx, floor, prints, cover);
     gfx.stepLooseGround(seconds, .{
         .depth = depth,
         .laid = cover.fallen,
@@ -156,12 +158,16 @@ fn make(field: *SnowField, gfx: *renderer.Renderer, floor: Floor, fine_cell_size
     field.pressed_version = null;
 }
 
-/// Presses in what `prints` has that was not, the oldest first.
-fn pressNew(field: *SnowField, gfx: *renderer.Renderer, floor: Floor, prints: *const netcode.SeenPrints) std.mem.Allocator.Error!void {
-    if (field.pressed_version == prints.version) return;
-    if (field.pressed_version == null or field.pressed_epoch != prints.epoch) {
+/// Presses in what `prints` has that was not, the oldest first, or all of it
+/// anew when `cover` got deeper: each takes less of deeper snow.
+fn pressNew(field: *SnowField, gfx: *renderer.Renderer, floor: Floor, prints: *const netcode.SeenPrints, cover: *const sim.SnowCover) std.mem.Allocator.Error!void {
+    const depth = cover.deepest();
+    const deeper = @abs(depth - field.pressed_depth) > depth_step + depth_step_share * depth;
+    if (field.pressed_version == prints.version and !deeper) return;
+    if (deeper or field.pressed_version == null or field.pressed_epoch != prints.epoch) {
         field.pressed.clearRetainingCapacity();
         gfx.smoothLooseGround();
+        field.pressed_depth = depth;
     }
     const known = field.pressed.items.len;
     if (known < prints.slots.items.len) try field.pressed.appendNTimes(field.gpa, null, prints.slots.items.len - known);
@@ -173,10 +179,14 @@ fn pressNew(field: *SnowField, gfx: *renderer.Renderer, floor: Floor, prints: *c
         if (@abs(print.position.y - floor.corner.y) < floor_reach) try field.fresh.append(field.gpa, print);
     }
     std.mem.sortUnstable(sim.SnowPrint, field.fresh.items, {}, isOlder);
-    for (field.fresh.items) |*print| try gfx.pressLooseGround(pressOf(print));
+    for (field.fresh.items) |*print| try gfx.pressLooseGround(pressOf(print, cover));
     field.pressed_epoch = prints.epoch;
     field.pressed_version = prints.version;
 }
+
+/// How much the depth changes before all are pressed in anew: m, and a share of it.
+const depth_step = 0.002;
+const depth_step_share = 0.02;
 
 /// Prints higher over the floor than this are on something else, m.
 const floor_reach = 0.3;
@@ -185,13 +195,13 @@ fn isOlder(_: void, a: sim.SnowPrint, b: sim.SnowPrint) bool {
     return a.fallen < b.fallen;
 }
 
-fn pressOf(print: *const sim.SnowPrint) LooseGround.Press {
+fn pressOf(print: *const sim.SnowPrint, cover: *const sim.SnowCover) LooseGround.Press {
     return .{
         .at = .{ print.position.x, print.position.z },
         .half_width = print.half_width,
         .half_length = print.half_length,
         .turn = print.turn * std.math.tau,
-        .share = print.share,
+        .share = print.shareIn(cover),
         .rim = print.rim,
         .laid = print.fallen,
         .shape = snow_shapes.indexOf(print),

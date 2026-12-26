@@ -4,6 +4,8 @@
 const std = @import("std");
 const core = @import("core");
 
+const SnowCover = @import("SnowCover.zig").SnowCover;
+
 const Vec3 = core.math.Vec3;
 
 /// Plain, pointer-free data, sent to clients as it is.
@@ -12,6 +14,8 @@ pub const SnowPrint = extern struct {
     position: Vec3,
     /// `SnowCover.fallen` when it was made: what falls after fills it in.
     fallen: f32 = 0,
+    /// `SnowCover.deepest` when it was made, m: snow that comes later makes it no deeper.
+    depth: f32 = SnowCover.depth_limit,
     /// Half its width and length, m.
     half_width: f32,
     half_length: f32,
@@ -46,6 +50,7 @@ pub const SnowPrint = extern struct {
     pub fn validate(print: *const SnowPrint) Error!void {
         for ([_]f32{ print.position.x, print.position.y, print.position.z }) |value| try inRange(@abs(value), position_max);
         try inRange(print.fallen, std.math.floatMax(f32));
+        try inRange(print.depth, SnowCover.depth_limit);
         for ([_]f32{ print.half_width, print.half_length }) |half| {
             try inRange(half, half_max);
             if (half <= 0) return error.InvalidPrint;
@@ -60,6 +65,12 @@ pub const SnowPrint = extern struct {
     fn inRange(value: f32, limit: f32) Error!void {
         // Written so a NaN fails too.
         if (!(value >= 0 and value <= limit)) return error.InvalidPrint;
+    }
+
+    /// The share of the snow there is now that it takes away, before any filled it in.
+    pub fn shareIn(print: *const SnowPrint, cover: *const SnowCover) f32 {
+        const now = cover.deepest();
+        return if (now > print.depth) print.share * print.depth / now else print.share;
     }
 
     /// Whether this, made after `other`, leaves nothing of it to see.

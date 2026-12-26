@@ -188,7 +188,9 @@ pub fn step(snow: *Snow, params: Params, weather: Weather, seconds: f32) void {
     // Fresh snow evens the ground out, and no more can be missing than lies beside it.
     snow.cover.bare_depth = @min(@max(snow.cover.bare_depth - falling, 0), snow.cover.deepest());
     snow.cover.look = params.look;
-    snow.cover.fallen += falling * params.print_fill;
+    // What a raised `depth_min` lays at once buries prints as if it had fallen.
+    const raised = @max(params.depth_min - before, 0);
+    snow.cover.fallen += @max(falling, raised) * params.print_fill;
     snow.turnTo(weather.wind, before, falling);
 }
 
@@ -275,6 +277,16 @@ test "frost comes with the cold, on what cools fast before stone, and goes with 
     try snow.cover.validate();
     pass(&snow, params, .{ .temperature = 5 }, 600);
     try testing.expectEqual(0, snow.cover.frosts[0]);
+}
+
+test "snow laid at once buries prints as falling snow does" {
+    var snow: Snow = .init(classesOf(&.{.{}}), .{ .depth_min = 0.02 }, freezing);
+    const still: Weather = .{ .temperature = -5 };
+    const deeper: Params = .{ .depth_min = 0.15 };
+    snow.step(deeper, still, 0.25);
+    try testing.expectApproxEqAbs(0.13, snow.cover.fallen, 1e-6);
+    snow.step(deeper, still, 0.25);
+    try testing.expectApproxEqAbs(0.13, snow.cover.fallen, 1e-6);
 }
 
 test "patches that start bare fill up as new snow falls" {

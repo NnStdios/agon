@@ -44,15 +44,15 @@ pub const SnowPrintTable = extern struct {
         shape: u32,
         padding: u32 = 0,
 
-        fn of(print: *const sim.SnowPrint, fallen: f32) Print {
+        fn of(print: *const sim.SnowPrint, cover: *const sim.SnowCover) Print {
             const turn = print.turn * std.math.tau;
             return .{
                 .position = .{ print.position.x, print.position.y, print.position.z },
                 .half_width = print.half_width,
                 .half_length = print.half_length,
                 .along = .{ @sin(turn), @cos(turn) },
-                .filled = @max(fallen - print.fallen, 0),
-                .share = print.share,
+                .filled = @max(cover.fallen - print.fallen, 0),
+                .share = print.shareIn(cover),
                 .rim = print.rim,
                 .shape = @backingInt(print.shape),
             };
@@ -72,8 +72,8 @@ pub const SnowPrintTable = extern struct {
             const print = if (slot.*) |*print| print else continue;
             if (count == count_max) break;
             if (print.position.sub(eye).length() > reach) continue;
-            const seen: Print = .of(print, cover.fallen);
-            if (seen.filled >= print.share * deepest) continue;
+            const seen: Print = .of(print, cover);
+            if (seen.filled >= seen.share * deepest) continue;
             table.list[count] = seen;
             const large = @max(print.half_width, print.half_length) > large_half;
             if (large) enter(&table.large, large_cell, print, count) else enter(&table.small, small_cell, print, count);
@@ -165,6 +165,19 @@ test "every spot of a print finds it, and filled in or far ones are left out" {
             try testing.expectEqual(0, bucket[0]);
         }
     }
+}
+
+test "a print in thin snow does not open up in what falls later" {
+    const table = try testing.allocator.create(SnowPrintTable);
+    defer testing.allocator.destroy(table);
+    const landing: sim.SnowPrint = .{ .position = .zero, .depth = 0.05, .half_width = 0.05, .half_length = 0.15, .share = 1 };
+    var cover: sim.SnowCover = .{ .fallen = 0.02 };
+    cover.depths[0] = 0.07;
+    try testing.expectEqual([2]u32{ 1, 0 }, table.fill(&.{landing}, &cover, .zero));
+    try testing.expectApproxEqAbs(0.05, table.list[0].share * 0.07, 1e-6);
+    cover.fallen = 0.06;
+    cover.depths[0] = 0.11;
+    try testing.expectEqual([2]u32{ 0, 0 }, table.fill(&.{landing}, &cover, .zero));
 }
 
 test "with too many it takes the nearest" {
