@@ -1,6 +1,6 @@
 // Snow on the ground: specks where it is thin, closing as it gets deeper.
-// How much reaches a spot is in image 0, laid out like the baked light. Where it
-// is deeper than its gaps, it lifts the floor. Frost is on what is too steep for it.
+// How much reaches a spot is in image 0, laid out like the baked light. Where it is
+// deep, a surface of its own lies over this (`SnowSurface`). Frost is on what is too steep for it.
 
 import ousia_surface;
 import overlay_names;
@@ -53,7 +53,7 @@ static const float rim_reach = 1.5;
 static const uint sole = 1;
 static const uint groove = 2;
 static const uint blast = 3;
-// How high rims pile up, of the depth round them. Must match `rise_max` in src/client/SnowGround.zig.
+// How high rims pile up, of the depth round them.
 static const float rise_max = 2.0;
 // How much darker a hole as deep as half its width is.
 static const float narrow_shade = 0.7;
@@ -71,9 +71,6 @@ struct Data
     Prints prints;
 };
 
-// What the red of image 0 is where it is 1: more than all, as it piles up at the foot of
-// walls and slopes. Must match `share_most` in src/client/SnowReach.zig.
-static const float share_most = 2.0;
 // Packed snow this thick lets most of the colour under it through, m.
 static const float packed_clear = 0.009;
 // How deep the snow is taken to be that frost is scraped off with, m.
@@ -81,22 +78,12 @@ static const float frost_depth = 0.03;
 static const float3 frost_color = float3(0.74, 0.81, 0.9);
 // How deep it is where the last gaps close, m.
 static const float closed_depth = 0.012;
-// How far from a ledge a floor still knows it, m: the alpha of its vertex colour at 1.
-// Must match `ledge_reach` in src/client/SnowFloors.zig.
-static const float ledge_reach = 2.0;
 // How soft the edges of its patches are, of `closed_depth`.
 static const float edge = 0.12;
 // Glints are this many to a metre, and only those this near a crystal's middle shine.
 static const float crystals = 90.0;
 
 static const float3x3 turn = float3x3(0.36, 0.48, -0.8, -0.8, 0.6, 0.0, 0.48, 0.64, 0.6);
-
-// Where the snow's unevenness is taken from. For floors without their height, as they
-// are drawn higher the finer they are cut, and nothing may move on them as the view does.
-float3 patternAt(SurfaceInput input)
-{
-    return input.normal.y > 0.5 ? float3(input.position.x, 0.0, input.position.z) : input.position;
-}
 
 uint heatClassAt(SurfaceInput input, Params p)
 {
@@ -116,7 +103,7 @@ float depthAt(SurfaceInput input, Params p, float reach)
     if (reach <= 0.0)
         return 0.0;
     uint heat_class = heatClassAt(input, p);
-    return reach * share_most * p.depths[heat_class];
+    return reach * p.depths[heat_class];
 }
 
 // What `depth` is once the patches are taken out that began without snow.
@@ -124,10 +111,7 @@ float pastBare(Params p, float depth, float3 at, float spacing)
 {
     if (p.bare_depth <= 0.0 || depth <= 0.0)
         return depth;
-    float3 seeded = at + p.bare_seed;
-    float field = 0.65 * noisePairAt(seeded * 0.21, 0.0).x + 0.25 * noisePairAt(seeded.yzx * 0.9, spacing * 0.9).x + 0.1 * noisePairAt(seeded.zxy * 3.7, spacing * 3.7).x;
-    float edge_at = lerp(0.2, 0.8, p.bare_share);
-    return max(depth - p.bare_depth * (1.0 - smoothstep(edge_at - 0.05, edge_at + 0.05, field)), 0.0);
+    return max(depth - p.bare_depth * patchesAt(at, p.bare_share, p.bare_seed, spacing), 0.0);
 }
 
 uint bucketOf(float3 position, float cell)
@@ -179,8 +163,8 @@ float2 profileOf(Print print, float2 at, float3 position)
 
 // What the prints of `bucket` do to snow `depth` deep at `position`: how much they take
 // away in x, and how much of a rim there is in y, m; and in z how deep they are for
-// their width, as light does not get into narrow holes. Those less than twice `least` wide are shallower.
-float3 pressedBy(Bucket* bucket, Prints* prints, float3 position, float depth, float least)
+// their width, as light does not get into narrow holes.
+float3 pressedBy(Bucket* bucket, Prints* prints, float3 position, float depth)
 {
     float3 most = float3(0.0);
     for (uint i = 0; i < 8; i++)
@@ -191,13 +175,12 @@ float3 pressedBy(Bucket* bucket, Prints* prints, float3 position, float depth, f
         Print print = prints.list[index];
         float3 from = position - print.position;
         // The same place of the floors above and below is not pressed.
-        if (print.half_width <= least || abs(from.y) > max(1.8 * max(print.half_width, print.half_length), 0.5))
+        if (abs(from.y) > max(1.8 * max(print.half_width, print.half_length), 0.5))
             continue;
         float2 at = float2(from.x * print.along.y - from.z * print.along.x, dot(from.xz, print.along)) / float2(print.half_width, print.half_length);
         if (dot(at, at) >= rim_reach * rim_reach)
             continue;
-        // Smaller ones come up bit by bit as the floor is cut finer.
-        float hole = max(print.share * depth - print.filled, 0.0) * smoothstep(1.0, 2.0, print.half_width / max(least, 1e-6));
+        float hole = max(print.share * depth - print.filled, 0.0);
         float2 profile = profileOf(print, at, position);
         most = max(most, hole * float3(profile.x, profile.y * print.rim, profile.x / print.half_width));
     }
@@ -206,7 +189,7 @@ float3 pressedBy(Bucket* bucket, Prints* prints, float3 position, float depth, f
 
 // How much of snow `depth` deep is left by all that was pressed into it, over 1 at rims,
 // and in y how much of the light gets there.
-float2 leftAt(SurfaceInput input, Params p, float depth, float least)
+float2 leftAt(SurfaceInput input, Params p, float depth)
 {
     // Nobody walks on walls, and they are most of what is seen.
     if (!snow_prints_on || depth <= 0.0 || input.normal.y < 0.3)
@@ -214,34 +197,12 @@ float2 leftAt(SurfaceInput input, Params p, float depth, float least)
     Prints* prints = &pointToParams<Data>(input).prints;
     float3 pressed = float3(0.0);
     if (p.print_counts.x > 0)
-        pressed = pressedBy(&prints.small[bucketOf(input.position, small_cell) & (small_buckets - 1)], prints, input.position, depth, least);
+        pressed = pressedBy(&prints.small[bucketOf(input.position, small_cell) & (small_buckets - 1)], prints, input.position, depth);
     if (p.print_counts.y > 0)
-        pressed = max(pressed, pressedBy(&prints.large[bucketOf(input.position, large_cell) & (large_buckets - 1)], prints, input.position, depth, least));
+        pressed = max(pressed, pressedBy(&prints.large[bucketOf(input.position, large_cell) & (large_buckets - 1)], prints, input.position, depth));
     // No rim stands in the hollow of another print.
     float left = 1.0 - pressed.x / depth + pressed.y / depth * (1.0 - saturate(pressed.x / (0.2 * depth)));
     return float2(min(left, rise_max), 1.0 / (1.0 + narrow_shade * pressed.z));
-}
-
-// The share of `bulk`, m, by which it is deeper than its gaps, that it rises over the
-// floor: uneven, and round at ledges. `broad` and `middling` are noises.
-float riseOf(SurfaceInput input, Params p, float bulk, float broad, float middling)
-{
-    float from_ledge = input.vertex_color.a * ledge_reach / (0.02 + 1.3 * bulk);
-    float past = 1.0 - saturate(from_ledge);
-    return max(1.0 - p.bumpiness * (0.45 * broad + 0.2 * middling), 0.0) * sqrt(1.0 - past * past);
-}
-
-// `normal` tilted as something `bulk` high, of which `rise` is there, goes up and down
-// between pixels. Not as `bulk` does, which the image has in steps too coarse to shade by.
-float3 tiltedBy(float3 normal, float3 position, float bulk, float rise)
-{
-    float3 right = ddx(position);
-    float3 down = ddy(position);
-    float3 across = cross(down, normal);
-    float3 along = cross(normal, right);
-    float size = dot(right, across);
-    float3 slope = sign(size) * bulk * (ddx(rise) * across + ddy(rise) * along);
-    return normalize(abs(size) * normal - slope + 1e-12 * normal);
 }
 
 // Whitens what is cold and outdoors: `frost` is how much of it there is, 0 to 1.
@@ -263,29 +224,15 @@ void applyFrost(inout Surface s, float frost, float3 at, float dent)
 
 public struct Snow : IOverlay
 {
-    public static override float raise(SurfaceInput input, float spacing)
-    {
-        Params p = readParams<Params>(input);
-        float3 at = mul(turn, patternAt(input));
-        float depth = pastBare(p, depthAt(input, p, readImageAt(input, 0, input.lightmap_uv).r), at, spacing);
-        if (depth <= closed_depth)
-            return 0.0;
-        depth *= leftAt(input, p, depth, spacing).x;
-        if (depth <= closed_depth)
-            return 0.0;
-        float bulk = depth - closed_depth;
-        return bulk * riseOf(input, p, bulk, noisePairAt(at * 0.9, spacing * 0.9).x, noisePairAt(at.yzx * 4.7, spacing * 4.7).x);
-    }
-
     public static void apply(SurfaceInput input, inout Surface s)
     {
         Params p = readParams<Params>(input);
         float4 texel = readImage(input, 0, input.lightmap_uv);
         // Turned, as the cells of noise would else line up with floors and walls.
-        float3 at = mul(turn, patternAt(input));
+        float3 at = mul(turn, input.position);
         float pixel = max(length(ddx(input.position)), length(ddy(input.position)));
-        float depth = pastBare(p, depthAt(input, p, texel.r), at, pixel);
-        float2 left = leftAt(input, p, max(depth, frost_depth), 0.0);
+        float depth = pastBare(p, depthAt(input, p, texel.r), input.position, pixel);
+        float2 left = leftAt(input, p, max(depth, frost_depth));
         // Snow gathers in the joints and dents of a normal map before it does on their sides.
         float dent = 1.0 - saturate(dot(s.normal, input.normal));
         float filled = depth * left.x / closed_depth;
@@ -321,8 +268,6 @@ public struct Snow : IOverlay
         // Across the surface, whichever way it faces.
         float3 across = normalize(abs(input.normal.y) > 0.5 ? float3(input.normal.y, -input.normal.x, 0.0) : float3(input.normal.z, 0.0, -input.normal.x));
         normal = normalize(normal + across * tilt.x + cross(input.normal, across) * tilt.y);
-        float bulk = max(depth - closed_depth, 0.0);
-        normal = tiltedBy(normal, input.position, bulk, riseOf(input, p, bulk, broad.x, middling.x) * left.x);
 
         s.normal = normalize(lerp(s.normal, normal, covered));
         // Glints are to shine, not to be dark spots where they face away from the light.

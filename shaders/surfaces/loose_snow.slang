@@ -1,9 +1,9 @@
-// The surface of snow lying as loose ground (src/client/SnowField.zig): how
+// The surface of snow lying as loose ground (src/client/SnowSurface.zig): how
 // it looks between the heights that were worked out, which are centimetres apart.
 
 import ousia_surface;
 
-// Must match `Params` in src/client/SnowField.zig.
+// Must match `Params` in src/client/SnowSurface.zig.
 struct Params
 {
     float3 color;
@@ -48,7 +48,9 @@ public Surface surface(SurfaceInput input)
     if (p.grained == 0)
         return s;
 
-    float2 at = input.position.xz;
+    // Moved with the floor's height, so that the steps of a ladder are not alike; not with
+    // the snow's, or all of it would crawl as more falls.
+    float2 at = input.position.xz + (input.position.y - input.loose.depth) * float2(3.7, 5.3);
     // Longer across the wind than along it, and bent, as nothing wind makes is straight.
     float2 bend = noisePair(at * 0.45);
     float2 ripple_at = float2(dot(at, float2(0.31, 0.95)), dot(at, float2(-0.95, 0.31))) * float2(2.1, 9.0) + (bend - 0.5) * 7.0;

@@ -129,7 +129,7 @@ pub fn main(init: std.process.Init) u8 {
         core.log.err(.client, "loading the map failed: {t}", .{err});
         return 1;
     };
-    gfx.setOverlays(.{ .spirv = &overlay_shaders.material_surface, .traced_spirv = &overlay_shaders.material_surface_traced, .raised_spirv = &overlay_shaders.raised_surface }) catch return 1; // logged
+    gfx.setOverlays(.{ .spirv = &overlay_shaders.material_surface, .traced_spirv = &overlay_shaders.material_surface_traced }) catch return 1; // logged
     var scene: MapScene = undefined;
     scene.init(&app, first_map) catch |err| return cannotShowMap(err);
     defer scene.deinit(&app);
@@ -297,8 +297,6 @@ pub fn main(init: std.process.Init) u8 {
         if (debug_light.carried(cvars, eye, camera.forward())) |light| draw_list.addLight(light) catch return outOfMemory();
         scene.view.update(gfx);
         const no_snow: sim.SnowCover = .{};
-        const field_shown = cvars.boolean("render_snow") and cvars.boolean("render_snow_surface");
-        scene.snow.left_out = if (field_shown) scene.snow_field.mapSurface() else null;
         scene.snow.updatePrints(&scene.view, &session.snow_prints, &session.snow, eye);
         scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, frame.dt);
         scene.overlays = .{ scene.snow.overlay(), .{} };
@@ -308,10 +306,9 @@ pub fn main(init: std.process.Init) u8 {
             error.OutOfMemory => return outOfMemory(),
             else => noMirrorWalls(cvars),
         };
-        if (cvars.boolean("render_snow_raised")) world.raised = scene.snow.raisedFloors(&scene.view) catch return outOfMemory();
         draw_list.world = world;
-        if (field_shown) {
-            scene.snow_field.draw(gfx, draw_list, &scene.view, &session.snow, &session.snow_prints, &scene.snow, .{
+        if (cvars.boolean("render_snow") and cvars.boolean("render_snow_surface")) {
+            scene.snow_surface.draw(gfx, draw_list, &scene.view, &session.snow, &session.snow_prints, &scene.snow, .{
                 .fine_cell_size = if (cvars.boolean("render_snow_surface_fine")) @as(f32, @floatCast(cvars.get("render_snow_surface_cell_centimeters").?.value.floating)) / 100 else 0,
                 .settles = cvars.boolean("render_snow_surface_slides"),
                 .shades = cvars.boolean("render_snow_surface_shadows"),
@@ -573,26 +570,20 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .boolean = true },
     });
     _ = try cvars.register(.{
-        .name = "render_snow_raised",
-        .description = "Raise the floors near you as high as the snow on them lies; off only paints it on. Needs a graphics card with tessellation",
-        .flags = .initOne(.client),
-        .default = .{ .boolean = true },
-    });
-    _ = try cvars.register(.{
         .name = "render_snow_surface",
-        .description = "Give the snow of a map's snow field a surface of its own, which is pressed in and slides; off draws it as elsewhere",
+        .description = "Give deep snow a surface of its own, which is pressed in and slides; off only paints it on",
         .flags = .initOne(.client),
         .default = .{ .boolean = true },
     });
     _ = try cvars.register(.{
         .name = "render_snow_surface_fine",
-        .description = "Work out the snow field near you in cells of render_snow_surface_cell_centimeters, not 3 cm",
+        .description = "Work out the snow near you in cells of render_snow_surface_cell_centimeters, not 4 cm",
         .flags = .initOne(.client),
         .default = .{ .boolean = true },
     });
     _ = try cvars.register(.{
         .name = "render_snow_surface_cell_centimeters",
-        .description = "How far apart the heights of the snow field near you are, cm; smaller is sharper and costs more",
+        .description = "How far apart the heights of the snow near you are, cm: 0.5, 1, or 2; smaller is sharper and costs more",
         .flags = .initOne(.client),
         .min = 0.5,
         .max = 2,
@@ -600,19 +591,19 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     });
     _ = try cvars.register(.{
         .name = "render_snow_surface_slides",
-        .description = "Let the snow field's snow slide where it is too steep",
+        .description = "Let snow slide where it is too steep",
         .flags = .initOne(.client),
         .default = .{ .boolean = true },
     });
     _ = try cvars.register(.{
         .name = "render_snow_surface_shadows",
-        .description = "Let the snow field shade its own dents",
+        .description = "Let snow shade its own dents",
         .flags = .initOne(.client),
         .default = .{ .boolean = true },
     });
     _ = try cvars.register(.{
         .name = "render_snow_surface_grain",
-        .description = "Draw the grain, ripples, and glints of the snow field",
+        .description = "Draw the grain, ripples, and glints of deep snow",
         .flags = .initOne(.client),
         .default = .{ .boolean = true },
     });

@@ -777,7 +777,9 @@ def snow(booth):
     for x, y, size in ((-8, 6.8, 1.2), (-6.9, 3, 0.8), (7.3, 7.6, 1.3), (8.6, 5.2, 0.9)):
         booth.cylinder("Trunk", (x, y, 0), 0.12 * size, 0.6 * size, paint.wood, sides=10)
         for part in range(3):
-            booth.cylinder("Tree", (x, y, (0.5 + 0.65 * part) * size), (0.95 - 0.25 * part) * size, size, paint.leaves, top_radius=0.02, sides=14)
+            # No steeper than snow holds on.
+            radius = (1.05 - 0.22 * part) * size
+            booth.cylinder("Tree", (x, y, (0.5 + 0.5 * part) * size), radius, 0.95 * radius, paint.leaves, top_radius=0.02, sides=14)
     # Nothing lies near a fire, however cold it is.
     fire = (-7.2, 5)
     booth.cylinder("FireRing", (*fire, 0), 0.5, 0.15, paint.concrete, sides=14)
@@ -807,7 +809,7 @@ def snow(booth):
             "sv_snow_frost",
             "sv_snow_bare_share",
             "render_snow",
-            "render_snow_raised",
+            "render_snow_surface",
         ],
         [
             ("Dusting", "sv_snow_override true; sv_snow_depth_max 0.006; sv_snow_depth_min 0.006"),
@@ -1161,21 +1163,19 @@ def build_yard(yard):
 
 
 def build_snow_field(field):
-    """Level ground for snow with a surface of its own; X as the game's, Y from the end of the yard."""
+    """Level ground to try snow on; X as the game's, Y from the end of the yard."""
     paint = field.materials
     length = FIELD_END - YARD_END
-    # Its own material, as what is under the field is told by it.
     field.box("Ground", (-EDGE, WALL, -0.5), (EDGE, length, 0), paint.paint((0.16, 0.2, 0.09), 0.95))
     field.box("Doorstep", (-EDGE, 0, -0.5), (EDGE, WALL, 0), paint.floor)
     for low, high in ((-EDGE, -FIELD_DOOR), (FIELD_DOOR, EDGE)):
         field.box("Wall", (low, 0, 0), (high, WALL, EDGE_HEIGHT), paint.edge)
-    field.entity("Snow", "snow_field", (0, (WALL + length) / 2, 0), size=[2 * EDGE, length - WALL])
     for x, y in ((-12, 12), (12, 12), (-12, 30), (12, 30)):
         field.cylinder("LampPost", (x, y + 0.5, 0), 0.06, 4.7, paint.metal, sides=10)
         field.night_lamp(x, y, 4.5, 150)
     field.panel(
-        "Snow with a surface of its own",
-        "On this field the snow is not painted on the ground: every centimetre near you has its own height. Feet press it down, and what is too steep slides.\nWalk, run, jump, and throw grenades. Look at a print from close up, with the sun low or a torch from the side. Each switch takes one part of it away.",
+        "Deep snow",
+        "Deep snow has a surface of its own on every floor of the map: every centimetre near you has its own height. Feet press it down, and what is too steep slides.\nWalk, run, jump, and throw grenades. Look at a print from close up, with the sun low or a torch from the side. Each switch takes one part of it away.",
         (2.4, 5.5, 0),
         turn=-0.35,
         cvars=(
@@ -1191,7 +1191,7 @@ def build_snow_field(field):
             ("45 cm", f"{COLD}; sv_snow_depth_max 0.45; sv_snow_depth_min 0.45"),
             ("No snow", f"{COLD}; sv_snow_depth_min 0; sv_snow_depth_max 0"),
             ("Its own surface", "render_snow_surface true"),
-            ("As elsewhere", "render_snow_surface false"),
+            ("Only painted", "render_snow_surface false"),
             ("Map's own", "sv_weather_override false; sv_snow_override false"),
         ),
     )

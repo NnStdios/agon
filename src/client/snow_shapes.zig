@@ -1,4 +1,4 @@
-//! What presses into the snow of a `SnowField`, as the images the renderer
+//! What presses into the snow of a `SnowSurface`, as the images the renderer
 //! presses with: soles, bodies, and craters.
 
 const std = @import("std");

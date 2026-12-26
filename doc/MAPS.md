@@ -28,7 +28,6 @@ Its entities keep their names. Of those, Agon knows `info_player_start` and `inf
 | `player_spawn` | Where players spawn. Players take them in turn, skipping any a living player stands on. A map with none spawns players at the origin. |
 | `ladder` | A ladder, as the box its `size` gives, like an area's (below). Players climb what they touch of it, so make it stand out from the wall, 2 to 10 cm, and draw the ladder with meshes that have `no_collision` |
 | `ground_fog` | Fog lying on the ground; see below |
-| `snow_field` | Snow with a surface of its own, which is pressed in and slides (`render_snow_surface`). Its Float Array property `size`, `[48, 40]`, is its width along X and depth along Y, m, at most 64 each; the Empty stands in its middle, on a level floor with a material nothing else uses. One a map |
 | `weather` | The weather the map starts with; see below |
 | `panel` | A sign with controls, standing in the world; see below |
 | `model` | A model drawn there, solid to nothing; see below |
@@ -101,7 +100,7 @@ A `model` draws a packed model at the Empty, turned as it is, lit by the light p
 
 Snow is not part of a map: the `snow` module makes it, on whatever map is played. Add `snow` to the server's `sv_modules`, to the map's `map_modules`, or to the `dependencies` of a module your map comes with ("Weather" in `HOST_API.md`). It snows wherever nothing with collision is above, so a roof, an awning, or a lift keeps it out with nothing to place, and it blows in at open doors with the wind. An invisible collision lid over a map keeps all of it out, and a roof without collision lets it through.
 
-What falls while the air is under 0 degrees stays on the ground, and melts above that, sooner on what warms up fast, such as metal, and at once on what is warm itself (a material's `warmth`). Where it lies follows the map's lightmap: each spot gets what the wind brings through the openings above and beside it, so it thins out behind a door instead of stopping at it. Doors and lifts count as open. It builds up on slopes to 40 degrees and slides off steeper ones, all of it past 55, to lie at their foot; some drifts to walls too. What is steeper, and grass, gets white with frost in the cold, what cools fast before stone. This needs nothing from the map, but an Empty with the class `snow_cover` changes how it goes; server operators can too (`sv_snow_` in `CVARS.md`).
+What falls while the air is under 0 degrees stays on the ground, and melts above that, sooner on what warms up fast, such as metal, and at once on what is warm itself (a material's `warmth`). Where it lies follows the map's lightmap: each spot gets what the wind brings through the openings above and beside it, so it thins out behind a door instead of stopping at it. Doors and lifts count as open. It builds up on slopes to 40 degrees and slides off steeper ones, all of it past 55, to lie at their foot; some drifts to walls too. It has a surface of its own on every floor it finds, on roofs, stairs, and ladder rungs too, that thins out at ledges and that feet and grenades press in. What is steeper, and grass, gets white with frost in the cold, what cools fast before stone. This needs nothing from the map, but an Empty with the class `snow_cover` changes how it goes; server operators can too (`sv_snow_` in `CVARS.md`).
 
 | Property | Type | Default | Meaning |
 |---|---|---|---|
@@ -125,7 +124,7 @@ Two more kinds of Empty, as many as a map needs, keep it off places:
 - `warm_spot`, with `radius` (Float, m): nothing lies within half of it, and more and more from there to all of it, as round a fire.
 - `snow_free_area`, with `size` (Float Array of 3, m, along the map's axes): nothing lies in this box, for where snow would blow in but should not.
 
-Neither changes what falls. A material with the checkbox `no_overlays` never has snow on it, such as a sign that must be read.
+Neither changes what falls. A material with the checkbox `no_overlays` never has snow on it, such as a sign that must be read. Only where it lies on a floor and is less than 5 cm thick, such as painted lines, does the floor's deep snow go over it.
 
 ## Movers
 
@@ -164,7 +163,7 @@ With `delay`, seconds, the target is set off that much later. `killtarget` names
 
 ## The playground
 
-The game starts on `maps/playground.blend`: a street of booths, each showing one feature beside a panel that changes it, a yard at its end for movement, and behind that a field of snow with a surface of its own. `assets/dev/playground.py` builds the map and `assets/dev/playground_models.py` the models in its booths; both write their files over, so change the scripts, not the maps:
+The game starts on `maps/playground.blend`: a street of booths, each showing one feature beside a panel that changes it, a yard at its end for movement, and behind that a field to try deep snow on. `assets/dev/playground.py` builds the map and `assets/dev/playground_models.py` the models in its booths; both write their files over, so change the scripts, not the maps:
 
 ```sh
 blender --background --factory-startup --python assets/dev/playground.py
