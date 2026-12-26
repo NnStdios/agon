@@ -1430,7 +1430,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
     - Legs drag lines from step to step (`groove`): none in thin snow, more of the way the deeper it is, all of it when it is over the knee. From what depth on, and how much, are cvars.
     - Steps follow how one moves, not a fixed distance: setting off, a short last step where one stops, feet side by side after it, shorter ones turning and sideways, and no two quite alike. Crouching and walking are to look clearly different, in depth and in how far apart steps are.
     - Easy for whatever comes next: one call, in the game and for scripts, that has any body or collider leave its own outline where it lands or slides, by its size, weight, and speed. A dropped magazine is to need no more than that; show it with one on the playground.
-    - Snow shows 1 to 4 s after a map does, on a laptop, as finding where it lies takes that long on one thread. Spread `SnowReach` and `SnowFloors` over cores, by surface, or have the map build keep what does not depend on the wind.
+    - Snow shows 1 to 4 s after a map does, on a laptop, as finding where it lies takes that long on one thread. Spread `SnowReach` and `SnowSheets` over cores, by surface, or have the map build keep what does not depend on the wind.
     - A puff of snow in the air for each, by how hard: steps, landings, bullets, slashes, blasts. The client plays it for prints that are new, not for old ones it is told of late, so `PrintSync` has to say which.
   - Done when: each can be seen on the playground; a full server's worth of prints costs what 13.10 reported.
 
@@ -1459,7 +1459,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - Done when: a snowed-in yard sounds duller than a dry one; the human likes it; enemies are as easy to hear.
 
 - [ ] **13.18 More weather** `PLAN FIRST`
-  - Do: go through what Unreal's Ultra Dynamic Weather has, and pick with the human: presets that change by themselves with chances by season, wetness and puddles, drops and icicles at eaves, drops on glass, leaves and drifting snow on the wind, lightning with thunder that comes later, places with weather of their own.
+  - Do: go through what Unreal's Ultra Dynamic Weather has, and pick with the human: presets that change by themselves with chances by season, wetness and puddles, drops and icicles at eaves, drops on glass, leaves and drifting snow on the wind, lightning with thunder that comes later, places with weather of their own. Snowstorms: bursts of wind that drive flakes and whole clumps of snow, and take loose snow off roofs and the ground.
 
 - [ ] **13.19 Deep snow slows** `PLAN FIRST`
   - Do: a movement parameter for how much deep snow slows walking, and from what depth on; off or slight by default, the human picks. It is Agon's, not Ousia's. The server and the client's prediction must agree on how deep it is at a player's feet, which only the client works out now (`SnowReach`): move that to where both have it, prints included or left out on purpose.
@@ -1476,7 +1476,11 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - Where snow ends by shelter or warmth it thins out over some distance, never at a hard edge: under the bench, in the house's doorway. Frost, too: warmth spreads from where it is warm, not by material.
       - Direct sun melts it sooner, by how warm the air is; what lies in the shade stays longer.
       - Snow never pops in: its pipelines are made while the map loads, also where none lies yet, and until they are ready it is drawn painted. In 13.20a's field they are made the first time it is seen.
-      - What is pressed keeps how deep the snow was then (`SnowPrint.depth`) in Ousia's `LooseGround.Press`, too, so `SnowField.pressNew` need not press all of it in anew as it gets deeper.
+      - What is pressed keeps how deep the snow was then (`SnowPrint.depth`) in Ousia's `LooseGround.Press`, too.
+      Built 2026-12-26: snow has its surface on every floor of a map, with straight rims, over thin things, and with pipelines made while the map loads; raised floors are gone. Waits for the human's look. Still to do:
+      - Snow and frost thin out by shelter and warmth, and sun melts them, as above. Edges under eaves in thin snow, and the bare square under the ladder's tower, are hard now.
+      - Snow behind the house's door sill is ragged.
+      - The cost over the whole map at 20 and 45 cm, for the rows of `render_snow_surface*` in `doc/CVARS.md`, with the memory it takes. Near 0.5 ms.
     - c. Pressing: feet, balls, any body by its underside. Part is packed, part goes to the rim. The first step into deep snow does not reach the ground. Climbing a ladder knocks the snow off its rungs. Snow thrown up flies as particles and is added back where it lands.
       - How much is pushed aside goes by speed and weight: a walk, a run, a bunnyhop slide, and a fall from high up look different. Legs plough a trail through deep snow, with the lines of 13.12.
       - A crater is a ragged hollow with snow thrown out, not a flat disc of bare ground with a round edge.
