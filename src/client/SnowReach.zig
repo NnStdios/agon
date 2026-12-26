@@ -71,6 +71,23 @@ pub fn size(reach: *const SnowReach) [2]u32 {
     return .{ reach.file.header[0].width, reach.file.header[0].height };
 }
 
+/// Whether the open air reaches any corner of `triangle`, or its middle or that of a side.
+pub fn isOpen(reach: *const SnowReach, triangle: *const [3]format.Vertex) bool {
+    const spots = [_][3]f32{ .{ 1, 1, 1 }, .{ 4, 1, 1 }, .{ 1, 4, 1 }, .{ 1, 1, 4 }, .{ 1, 1, 0.1 }, .{ 1, 0.1, 1 }, .{ 0.1, 1, 1 } };
+    const width, const height = reach.size();
+    for (spots) |spot| {
+        const sum = spot[0] + spot[1] + spot[2];
+        var at: Vec2 = .{ .x = 0, .y = 0 };
+        for (triangle, spot) |vertex, share| {
+            at.x += vertex.lightmap_uv.x * share / sum;
+            at.y += vertex.lightmap_uv.y * share / sum;
+        }
+        const texel = texelAt(at.y * @as(f32, @floatFromInt(height)), height) * width + texelAt(at.x * @as(f32, @floatFromInt(width)), width);
+        if (reach.file.open[texel] != 0) return true;
+    }
+    return false;
+}
+
 /// What `shade` makes. Free with `deinit`.
 pub const Shaded = struct {
     /// Per texel, four bytes: the share of the snow on open, level ground

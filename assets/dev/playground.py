@@ -780,7 +780,7 @@ def snow(booth):
     )
     booth.panel(
         "Snow on the ground",
-        "Snow lies where the sky and the wind bring it: it blows in at the door, stays off walls, and melts first where it is warm. The same for all players.\nThe buttons change it on the whole map.",
+        "Snow lies where the sky and the wind bring it: it blows in at the door, stays off walls, and melts first where it is warm. Deep snow raises the ground, for looks only. The same for all players.\nThe buttons change it on the whole map.",
         (-booth.half + 1.6, 0.6, 0),
         0.35,
         [
@@ -793,11 +793,13 @@ def snow(booth):
             "sv_weather_wind_speed",
             "sv_weather_wind_azimuth_degrees",
             "render_snow",
+            "render_snow_raised",
         ],
         [
-            ("Dusting", "sv_snow_override true; sv_snow_depth_min 0.006"),
-            ("Deep", "sv_snow_override true; sv_snow_depth_min 0.06"),
-            ("Snowfall", "sv_weather_override true; sv_weather_temperature -5; sv_weather_precipitation_amount 1; sv_snow_override true; sv_snow_depth_min 0; sv_snow_fill_seconds 30"),
+            ("Dusting", "sv_snow_override true; sv_snow_depth_max 0.006; sv_snow_depth_min 0.006"),
+            ("8 cm", "sv_snow_override true; sv_snow_depth_max 0.08; sv_snow_depth_min 0.08"),
+            ("30 cm", "sv_snow_override true; sv_snow_depth_max 0.3; sv_snow_depth_min 0.3"),
+            ("Snowfall", "sv_weather_override true; sv_weather_temperature -5; sv_weather_precipitation_amount 1; sv_snow_override true; sv_snow_depth_max 0.08; sv_snow_depth_min 0; sv_snow_fill_seconds 30"),
             ("Thaw", "sv_weather_override true; sv_weather_temperature 10; sv_weather_precipitation_amount 0; sv_snow_override true; sv_snow_depth_min 0; sv_snow_melt_seconds 20"),
             ("Map's own", "sv_weather_override false; sv_snow_override false"),
         ],

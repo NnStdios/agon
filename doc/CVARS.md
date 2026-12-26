@@ -198,7 +198,8 @@ read the same ones, so they apply both ways.
 | `render_particles_max` | 65536 | Most particles alive at once (0 to 4000000, or the build option `-Dparticles_limit`); new ones are dropped past it. About 76 bytes of graphics memory each |
 | `render_effect_lights` | on | Let muzzle flashes, explosions, and other effects light what is near them for a moment (an effect file's `light`); only with `render_light_shadows` on, as the light would show players through walls |
 | `render_weather` | on | Draw what falls in the server's weather, such as snow ("Weather" in `doc/HOST_API.md`). It takes up to half of `render_particles_max` and about 0.3 ms a frame |
-| `render_snow` | on | Draw the snow on the ground. It costs about 0.2 ms a frame at 2560x1440 while there is some |
+| `render_snow` | on | Draw the snow on the ground. It costs about 0.2 ms a frame at 2560x1440 on an RTX 3060 while there is some |
+| `render_snow_raised` | on | Raise the floors near you as high as the snow on them lies; off only paints it on. For looks only: players stand on the floor under it. About 0.1 to 0.2 ms more. Needs a graphics card with tessellation, which all from the last ten years have |
 | `render_ground_fog` | off | Draw the map's ground fog, which players and bodies stir (`doc/MAPS.md`). Off by default as it costs up to a few tenths of a millisecond a frame, only on maps that have fog. `render_ground_fog_steps` and `render_ground_fog_half_resolution` are Ousia's |
 | `render_debug_light` | off | Carry a light, for testing how things look lit |
 | `render_debug_light_shape` | 1 | 0 a lamp just ahead that shines all round, 1 a torch held just below the view that shines where the player looks |

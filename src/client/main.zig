@@ -129,7 +129,7 @@ pub fn main(init: std.process.Init) u8 {
         core.log.err(.client, "loading the map failed: {t}", .{err});
         return 1;
     };
-    gfx.setOverlays(.{ .spirv = &overlay_shaders.material_surface, .traced_spirv = &overlay_shaders.material_surface_traced }) catch return 1; // logged
+    gfx.setOverlays(.{ .spirv = &overlay_shaders.material_surface, .traced_spirv = &overlay_shaders.material_surface_traced, .raised_spirv = &overlay_shaders.raised_surface }) catch return 1; // logged
     var scene: MapScene = undefined;
     scene.init(&app, first_map) catch |err| return cannotShowMap(err);
     defer scene.deinit(&app);
@@ -305,6 +305,7 @@ pub fn main(init: std.process.Init) u8 {
             error.OutOfMemory => return outOfMemory(),
             else => noMirrorWalls(cvars),
         };
+        if (cvars.boolean("render_snow_raised")) world.raised = scene.snow.raisedFloors(&scene.view) catch return outOfMemory();
         draw_list.world = world;
         if (session.sky) |sky| scene.sky.show(gfx, &scene.reflections, sky);
         const reflection_settings: MapReflections.Settings = .{
@@ -557,6 +558,12 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     _ = try cvars.register(.{
         .name = "render_snow",
         .description = "Draw the snow lying on the ground",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = true },
+    });
+    _ = try cvars.register(.{
+        .name = "render_snow_raised",
+        .description = "Raise the floors near you as high as the snow on them lies; off only paints it on. Needs a graphics card with tessellation",
         .flags = .initOne(.client),
         .default = .{ .boolean = true },
     });

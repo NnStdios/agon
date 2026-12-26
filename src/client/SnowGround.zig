@@ -1,6 +1,6 @@
 //! The snow on the ground of the map being played, drawn as an overlay on
 //! the surfaces it reaches (`shaders/overlays/snow.slang`), as deep as the
-//! server says. Which spots it reaches is worked out on a worker thread, once
+//! server says, and raising the floors where it is deep. Which spots it reaches is worked out on a worker thread, once
 //! for the map and again when the wind it lies by has turned.
 
 const std = @import("std");
@@ -8,9 +8,11 @@ const core = @import("core");
 const renderer = @import("renderer");
 const sim = @import("sim");
 const MapView = @import("MapView.zig");
+const SnowFloors = @import("SnowFloors.zig");
 const SnowReach = @import("SnowReach.zig");
 
 const Overlay = renderer.Overlay;
+const World = renderer.DrawList.World;
 const Texture = renderer.Texture;
 const Vec3 = core.math.Vec3;
 const log = core.log;
@@ -33,6 +35,8 @@ const Params = extern struct {
 
 /// Where less than this lies, m, no speck shows. Must stay below what `snow.slang` shows first.
 const depth_seen = 0.0012;
+/// Where no more than this lies, m, it has gaps and raises nothing. Must match `closed_depth` in `snow.slang`.
+const depth_closed = 0.012;
 /// How soon what is drawn has most of a change the server sent, s.
 const follow_seconds = 1.0;
 /// How far the wind may turn from that the image was made for, m/s.
@@ -50,6 +54,11 @@ done: std.atomic.Value(bool) = .init(false),
 /// What the worker is given and what it made of it, its own while it runs.
 wind: Vec3 = .zero,
 shaded: ?SnowReach.Shaded = null,
+/// What the worker made in its first run, until `floors_mesh` is made of it.
+floors: ?SnowFloors = null,
+floors_mesh: ?renderer.Mesh = null,
+/// Those of `floors` that rise this frame.
+raised: std.ArrayList(World.Surface) = .empty,
 /// Per surface of the map, the most of the snow any spot of it gets. Empty until known.
 most: []f32 = &.{},
 image: ?Texture = null,
@@ -69,6 +78,9 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, map: core.map_fo
 pub fn deinit(ground: *SnowGround, gfx: *renderer.Renderer) void {
     if (ground.worker) |worker| worker.join();
     if (ground.shaded) |*shaded| shaded.deinit(ground.gpa);
+    if (ground.floors) |*floors| floors.deinit();
+    if (ground.floors_mesh) |mesh| gfx.destroyMesh(mesh);
+    ground.raised.deinit(ground.gpa);
     if (ground.reach) |*reach| reach.deinit();
     if (ground.file) |file| ground.gpa.free(file);
     if (ground.image) |image| gfx.destroyTexture(image);
@@ -95,6 +107,30 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
     }
 }
 
+/// The floors of `view` that rise with what lies on them, to be drawn as
+/// `World.raised`; null when none do. Valid until the next call.
+pub fn raisedFloors(ground: *SnowGround, view: *const MapView) error{OutOfMemory}!?World.Raised {
+    const floors = if (ground.floors) |*floors| floors else return null;
+    const mesh = ground.floors_mesh orelse return null;
+    ground.raised.clearRetainingCapacity();
+    var at: usize = 0;
+    for (floors.pieces) |piece| {
+        const deepest = ground.deepestOn(piece.map_surface);
+        if (deepest <= depth_closed) continue;
+        // Both are in the order of the map's surfaces.
+        while (at < view.map_surfaces.len and view.map_surfaces[at] < piece.map_surface) at += 1;
+        if (at == view.map_surfaces.len or view.map_surfaces[at] != piece.map_surface) continue;
+        var surface = view.surfaces[at];
+        surface.first_index = piece.first_index;
+        surface.index_count = piece.index_count;
+        surface.bounds = piece.bounds;
+        surface.bounds.max.y += deepest;
+        try ground.raised.append(ground.gpa, surface);
+    }
+    if (ground.raised.items.len == 0) return null;
+    return .{ .mesh = mesh, .surfaces = ground.raised.items };
+}
+
 /// What the overlay reads this frame; valid until the next `update`.
 pub fn overlay(ground: *const SnowGround) Overlay {
     var result: Overlay = .{ .params = std.mem.asBytes(&ground.params) };
@@ -104,9 +140,14 @@ pub fn overlay(ground: *const SnowGround) Overlay {
 
 /// Whether any snow can be seen on the map's surface `index`.
 fn shows(ground: *const SnowGround, index: u32) bool {
-    if (ground.most.len == 0 or ground.image == null) return false;
-    const reach = &(ground.reach orelse return false);
-    return ground.most[index] * ground.params.depths[reach.classes[index]] > depth_seen;
+    return ground.deepestOn(index) > depth_seen;
+}
+
+/// How deep it is where the map's surface `index` has most, m; 0 until that is known.
+fn deepestOn(ground: *const SnowGround, index: u32) f32 {
+    if (ground.most.len == 0 or ground.image == null) return 0;
+    const reach = &(ground.reach orelse return 0);
+    return ground.most[index] * ground.params.depths[reach.classes[index]];
 }
 
 /// Has the worker make the image for `wind`, unless it is or runs already.
@@ -132,6 +173,10 @@ fn shade(ground: *SnowGround) void {
         };
         ground.gpa.free(file);
         ground.file = null;
+        if (ground.reach) |*reach| ground.floors = SnowFloors.init(ground.gpa, ground.map, reach) catch |err| none: {
+            log.warn(.client, "finding the floors that snow raises: {t}", .{err});
+            break :none null;
+        };
     }
     const reach = &(ground.reach orelse return);
     ground.shaded = reach.shade(ground.wind) catch |err| {
@@ -151,6 +196,7 @@ fn takeShaded(ground: *SnowGround, gfx: *renderer.Renderer) void {
     ground.most = shaded.most;
     const width, const height = ground.reach.?.size();
     ground.params.texels = .{ @floatFromInt(width), @floatFromInt(height) };
+    ground.makeFloorsMesh(gfx);
     const pixels = std.mem.sliceAsBytes(shaded.texels);
     if (ground.image) |image| {
         gfx.updateTexture(image, .{ .x = 0, .y = 0, .width = width, .height = height }, pixels) catch |err| log.warn(.client, "updating where snow lies: {t}", .{err});
@@ -159,4 +205,14 @@ fn takeShaded(ground: *SnowGround, gfx: *renderer.Renderer) void {
     ground.image = gfx.createTexture(.{ .width = width, .height = height, .format = .rgba8_unorm, .levels = &.{pixels}, .name = "snow" }) catch |err| {
         return log.warn(.client, "no texture for where snow lies: {t}", .{err});
     };
+}
+
+/// Once; the corners are the graphics card's from then on.
+fn makeFloorsMesh(ground: *SnowGround, gfx: *renderer.Renderer) void {
+    const floors = if (ground.floors) |*floors| floors else return;
+    if (ground.floors_mesh != null or floors.indices.len == 0) return;
+    ground.floors_mesh = gfx.createMesh(.{ .vertices = floors.vertices, .indices = floors.indices, .name = "snow floors" }) catch |err| {
+        return log.warn(.client, "no mesh for the floors that snow raises: {t}", .{err});
+    };
+    log.debug(.client, "snow can raise {d} patches of floor", .{floors.indices.len / 3});
 }

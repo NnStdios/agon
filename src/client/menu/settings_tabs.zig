@@ -127,6 +127,7 @@ const video = [_]Item{
     .{ .cvar = "render_particles_max" },
     .{ .cvar = "render_weather" },
     .{ .cvar = "render_snow" },
+    .{ .cvar = "render_snow_raised" },
     .{ .cvar = "render_tone_mapping" },
     .{ .cvar = "render_bloom" },
     .{ .cvar = "render_bloom_strength" },
