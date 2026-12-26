@@ -1380,6 +1380,35 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - Do: easy ways to meet water: a splash and a float where a particle touches it, once there is water (10.2K).
   - Done when: every existing effect is a graph, and a new one needs no Zig.
 
+- [ ] **13.5 Overlays: layers over any surface shader**
+  - Files (Ousia): `shaders/`, `src/renderer/vulkan/`, `tools/ContentTools.zig`, `doc/ARCHITECTURE.md`.
+  - The plan for 13.5 to 13.10, agreed 2026-12-26: `doc/research/13.5-snow-cover.md`.
+  - Do: small shader files that change what a surface shader returned before it is lit, on the world, meshes, and skinned meshes. Several stack in a set order; a surface's shader has only those that reach it. A surface shader may give its own reaction. Tried with a wet look.
+  - Done when: none, one, two, and three are measured; none costs nothing; a game adds one of its own.
+
+- [ ] **13.6 Substances: what things are made of**
+  - Files (Ousia): `tools/assetc/`, `src/core/`, `doc/MAPS.md`; the converter's `SoundMaterials.zig`.
+  - Do: one list the engine owns in place of the acoustic materials: sound and heat now, footsteps, friction, and bullets later. The property `acoustic` becomes `substance`; nothing reads the old name.
+  - Done when: sound is as before, and the renderer and the game can ask what a surface is made of.
+
+- [ ] **13.7 Weather the server owns**
+  - Files: `src/sim/`, `src/game_server/`, `src/netcode/`, `src/client/Weather.zig`, `modules/snow/`, `doc/HOST_API.md`, `doc/CVARS.md`.
+  - Do: air temperature, wind, what falls and how hard, set by map, server, or script and sent as the sky is. It knows nothing of snow on the ground.
+  - Done when: the falling snow follows it, late joiners too.
+
+- [ ] **13.8 Snow that lies**
+  - Needs: 13.5 to 13.7.
+  - Do: from which directions snow reaches each spot, the wind's share of each, so that it blows in at doors; the level per heat class, the same for all players; melting; painted as an overlay; sliders on the playground.
+  - Done when: two clients show the same snow, one of them joined late; no snow deep inside; the cost is reported.
+
+- [ ] **13.9 Raised snow**
+  - Do: a finer copy of the floors under the open sky, lifted by the snow, for looks only. Its height limit is a setting; the human picks the default on the playground.
+  - Done when: edges and bumps are real; the cost is reported.
+
+- [ ] **13.10 Pressing into snow**
+  - Do: one call for anything that presses, throws up, or melts snow, for the game and scripts alike. Footprints by it, from steps the server counts: light when walking or crouching, deeper running, deepest landing; grenades. On by default, the same for all, kept through rounds, sent only once their place can be seen.
+  - Done when: late joiners see old prints; a server can turn them off or clear them each round.
+
 ---
 
 ## Phase 14: Ousia as a library
