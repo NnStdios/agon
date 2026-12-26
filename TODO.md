@@ -715,6 +715,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 - [ ] **9.6 Explosions**
   - Files: `modules/grenades/scripts/explode.lua`.
+  - Do: move the grenade's crater in snow (`snow_press`) from the grenades script to the explosion, sized by its strength.
   - Do: radius damage with falloff, knockback on players and dynamic props.
   - Do: play the explosion effect on the client from a module's particle effect file (`src/client/ParticleEffects.zig`), with the values of `explosion` and `explosion_light` in `src/client/DebugEffects.zig` (the light as the file's `light`).
   - Needs: 11.3, which carries an event from a server script to client scripts.
@@ -785,6 +786,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
 
 - [ ] **10.1 Startup time pass**
   - Files: `src/client/main.zig`, `src/client/StartupTimer.zig`.
+  - Do: the image of how much snow each spot gets is sent whole when the wind turns, 25 MB on the playground; send it in parts if that shows as a stutter.
   - Do: measure and log time to window, first frame, and menu. Remove blocking work from the startup path (background fonts, background module scan, lazy audio and textures). Add a startup timing summary in the log. In release, ~100 ms of the first frame is NVIDIA driver start-up between instance and device creation (GPU queries); look for a cheaper path or overlap it with other startup work.
   - Done when: the window appears immediately; timings are logged; the human reviews the numbers.
 
@@ -1402,11 +1404,10 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - Done when: two clients show the same snow, one of them joined late; no snow deep inside; the cost is reported.
 
 - [x] **13.9 Raised snow**
-  - Do: the image of how much snow each spot gets is sent whole when the wind turns, 25 MB on the playground; send it in parts if that shows as a stutter.
   - Do: a finer copy of the floors under the open sky, lifted by the snow, for looks only. Its height limit is a setting; the human picks the default on the playground.
   - Done when: edges and bumps are real; the cost is reported.
 
-- [ ] **13.10 Pressing into snow**
+- [x] **13.10 Pressing into snow**
   - Do: one call for anything that presses, throws up, or melts snow, for the game and scripts alike. Footprints by it, from steps the server counts: light when walking or crouching, deeper running, deepest landing; grenades. On by default, the same for all, kept through rounds, sent only once their place can be seen.
   - Done when: late joiners see old prints; a server can turn them off or clear them each round.
 

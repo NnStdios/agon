@@ -71,6 +71,8 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `sky_set_sun_shadows` | server | `layer: integer`, `on: boolean` | - | Whether the sun layer lights and shadows the whole map live (off by default for a sun a script adds). This is the costly part of a sun: every one has shadow maps of its own, and up to 4 of a sky cast at once. It does nothing on a map with a sun baked into its lightmap, which it would light twice. Moving the sun with `sky_set_sun` moves its shadows and leaves this as it is. |
 | `weather_temperature` | server | - | `number` | The temperature of the air, degrees Celsius. |
 | `weather_set_temperature` | server | `degrees: number` | - | Sets the temperature of the air, -100 to 100 degrees Celsius. Snow lies below 0 and melts above. |
+| `snow_press` | server | `position: vec3`, `width: number`, `length: number`, `direction: vec3`, `depth: number`, `rim: number` | - | Presses a hollow into the snow at a point on the ground ("Snow on the ground" below). |
+| `snow_smooth` | server | - | - | Takes every footprint and hollow out of the snow. |
 | `weather_set_wind` | server | `velocity: vec3` | - | Sets the wind by where it blows to, at most 100 m/s along each axis. |
 | `weather_set_precipitation` | server | `name: string`, `amount: number` | - | Has something fall everywhere: `name` is a particle effect file of a loaded module, `/effects/<name>.zon`, and `amount`, 0 to 1, how much of it there is. An empty name is nothing. |
 | `event_subscribe` | both | `event: string`, `handler: callback` | - | Calls the handler every time the named event happens, from the next one on. A name with a `.` is a module event and may be raised by a module loaded later; any other name must be in the table below, and an unknown one, or one of the other side, is an error. |
@@ -195,6 +197,18 @@ The file is an ordinary one, read a little differently:
 The `snow` module is such a file and a script that has it fall in freezing air. To have it snow on a server, add `snow` to `sv_modules`; to have it snow with your own module, list `snow` in its `dependencies`, and change the weather after. Players can turn all of it off with `render_weather`.
 
 A client script can show one player another weather, such as in one corner of a map, with `weather_show`. It changes nothing but the picture.
+
+## Snow on the ground
+
+Whatever presses, blows away, or melts snow in one place does it by one call:
+
+```lua
+agon.snow_press(position, 2.4, 2.4, { x = 0, y = 0, z = 1 }, 1, 0.5)
+```
+
+This is the crater of a grenade: 2.4 m wide and long, taking all of the snow in its middle, with half of what it takes piled up round it. `depth` is a share of the snow there, 0 to 1, so the same call fits snow of any depth, and a `rim` of 0 melts instead of throwing up. `direction` is where its length points. The footprints of players are made the same way, by the game itself.
+
+All players see the same hollows. A client is told of one only once its place can be seen, as footprints tell where players are, and one that joins late is told of the old ones too. They stay until falling snow fills them in or all of it melts, so through rounds as well; a game mode that wants fresh snow each round calls `snow_smooth`. There are at most 8192: a new one takes the place of one it covers, then of the oldest. They are for looks only.
 
 ## Loading
 

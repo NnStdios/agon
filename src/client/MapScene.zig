@@ -39,7 +39,7 @@ panels: WorldPanels,
 particle_collisions: ParticleCollisions,
 snow: SnowGround,
 /// What lies over the surfaces, in the order of `overlays` in build.zig. Filled in each frame.
-overlays: [1]renderer.Overlay,
+overlays: [2]renderer.Overlay,
 
 /// Takes ownership of `map`, also on failure. Its images load in the
 /// background. Call once the player's settings are in effect, and again only
@@ -72,7 +72,7 @@ pub fn init(scene: *MapScene, app: *App, map: sim.Map) !void {
     errdefer scene.panels.deinit();
     try scene.particle_collisions.init(gpa, io, data);
     scene.snow = .init(gpa, io, vfs, data, scene.map.name);
-    scene.overlays = .{.{}};
+    scene.overlays = @splat(.{});
     scene.is_loaded = true;
 }
 

@@ -13,6 +13,7 @@ const Prediction = @import("Prediction.zig");
 const Interpolation = @import("Interpolation.zig");
 const Channel = net.Channel;
 const Welcome = @import("Welcome.zig");
+const SeenPrints = @import("SeenPrints.zig");
 const server_message = @import("server_message.zig");
 const module_sync = @import("module_sync.zig");
 const key_exchange = net.key_exchange;
@@ -63,6 +64,8 @@ sky: ?sim.Sky = null,
 weather: sim.Weather = .{},
 /// The snow on the ground, none until it is told.
 snow: sim.SnowCover = .{},
+/// The prints in it that this player has seen the place of.
+snow_prints: SeenPrints = .{},
 /// Whether the server lets clients draw the map's ground fog.
 ground_fog: bool = false,
 /// The server's weapons, as received.
@@ -131,6 +134,7 @@ pub fn init(
 
 /// Frees everything without telling the server; `disconnect` first for that.
 pub fn deinit(session: *ServerSession) void {
+    session.snow_prints.deinit(session.gpa);
     if (session.prediction) |*prediction| prediction.deinit(session.gpa);
     if (session.interpolation) |*interpolation| interpolation.deinit();
     if (session.stream) |*stream| stream.reader.deinit();
@@ -280,6 +284,7 @@ fn takeMessages(session: *ServerSession) std.mem.Allocator.Error!void {
             .sky => |sky| session.sky = sky,
             .weather => |weather| session.weather = weather,
             .snow => |snow| session.snow = snow,
+            .snow_prints => |prints| try session.snow_prints.take(session.gpa, &prints),
             .ground_fog => |allowed| session.ground_fog = allowed,
             .weapon => |weapon| {
                 session.weapons.definitions[weapon.index] = weapon.definition;

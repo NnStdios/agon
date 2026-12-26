@@ -7,6 +7,7 @@ const physics = @import("physics");
 const modules = @import("modules");
 const log = core.log;
 const InputReceiver = @import("InputReceiver.zig");
+const PrintSync = @import("PrintSync.zig");
 const Transport = net.Transport;
 const Address = Transport.Address;
 const Timestamp = std.Io.Timestamp;
@@ -105,15 +106,17 @@ const Client = struct {
     server_connection: net.ServerConnection,
     deltas: netcode.DeltaWriter,
     inputs: InputReceiver,
+    prints: PrintSync = .{},
 
     fn connection(client: *Client) *net.Connection {
         return &client.server_connection.connection;
     }
 
-    fn deinit(client: *Client) void {
+    fn deinit(client: *Client, gpa: std.mem.Allocator) void {
         client.server_connection.deinit();
         client.deltas.deinit();
         client.inputs.deinit();
+        client.prints.deinit(gpa);
     }
 };
 
@@ -212,7 +215,7 @@ fn freeRequiredModules(server: *Server) void {
 
 /// Disconnects nobody; call `disconnectAll` first for a clean shutdown.
 pub fn deinit(server: *Server) void {
-    for (server.clients) |*slot| if (slot.*) |*client| client.deinit();
+    for (server.clients) |*slot| if (slot.*) |*client| client.deinit(server.gpa);
     server.gpa.free(server.clients);
     server.gpa.free(server.inputs);
     server.snapshot.deinit(server.gpa);
@@ -247,6 +250,7 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
     server.hitboxes.record(&server.world);
     for (server.clients, 0..) |*slot, id| {
         const client = &(slot.* orelse continue);
+        try server.sendPrints(client, @intCast(id));
         server.sendSnapshot(client, @intCast(id), now) catch |err| {
             log.warn(.server, "dropping player {d}: sending failed: {t}", .{ id, err });
             client.connection().closed = .malformed;
@@ -324,6 +328,15 @@ fn sendSnowIfChanged(server: *Server) error{OutOfMemory}!void {
         const client = &(slot.* orelse continue);
         try send(client, .{ .snow = cover.* });
     }
+}
+
+/// Sends the prints in the snow that `client` came to see.
+fn sendPrints(server: *Server, client: *Client, id: sim.PlayerId) error{OutOfMemory}!void {
+    const prints = &server.world.snow_prints;
+    if (prints.prints.items.len == 0 and prints.epoch == client.prints.epoch) return;
+    const view = server.line_of_sight.groundView(&server.world.movement, server.world.playerState(id).?.*, server.viewOf(id).lookahead_seconds);
+    const batch = try client.prints.take(server.gpa, prints, server.world.tick_count, view) orelse return;
+    try send(client, .{ .snow_prints = batch });
 }
 
 fn sendWeatherIfChanged(server: *Server) error{OutOfMemory}!void {
@@ -512,7 +525,7 @@ fn removeClosed(server: *Server) void {
 }
 
 fn removeClient(server: *Server, id: sim.PlayerId) void {
-    server.clients[id].?.deinit();
+    server.clients[id].?.deinit(server.gpa);
     server.clients[id] = null;
     server.world.removePlayer(id);
 }

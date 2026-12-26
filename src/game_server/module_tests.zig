@@ -4,6 +4,7 @@ const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
 const modules = @import("modules");
+const netcode = @import("netcode");
 const TestGame = @import("TestGame.zig");
 const testing = std.testing;
 const io = testing.io;
@@ -485,6 +486,7 @@ test "a grenade thrown with the real modules flies, bounces on the map, reaches 
     var game: TestGame = undefined;
     try game.init(128, 2, .{});
     defer game.deinit();
+    game.server.world.snow_params.depth_start = 0.08;
     var vfs = core.Vfs.init(testing.allocator);
     defer vfs.deinit();
     var scripts: modules.ServerScripts = undefined;
@@ -537,6 +539,8 @@ test "a grenade thrown with the real modules flies, bounces on the map, reaches 
     try testing.expectEqual(0, world.bodies.?.live.items.len);
     try game.runTicks(16);
     for (game.clients[1].interpolation().entities()) |entry| try testing.expect(entry.components.body == null);
+    const crater = world.snow_prints.prints.getLast();
+    try testing.expectEqual(1.2, crater.half_width);
 }
 
 test "the sky cvars replace the map's sky until a game mode changes it, and off brings the map's back" {
@@ -590,6 +594,77 @@ test "the operator's starting depth lies from the first tick on" {
     game.server.world.snow_params_override = .{ .depth_start = 0.05 };
     try game.runTicks(64);
     try testing.expectEqual(0.05, game.clients[0].session.snow.deepest());
+}
+
+test "a client that joins late is told of the prints there are, and clearing them clears them for all" {
+    var game: TestGame = undefined;
+    try game.init(128, 1, .{});
+    defer game.deinit();
+    game.server.world.snow_params.depth_start = 0.08;
+    try game.runTicks(8);
+    const near = game.server.world.playerState(0).?.position;
+    try game.server.world.pressSnow(.{ .position = near, .half_width = 1.2, .half_length = 1.2, .share = 1, .rim = 0.5 });
+    try game.runTicks(16);
+    const late = try game.addClient(.{});
+    try game.runTicks(32);
+    for ([_]*const netcode.SeenPrints{ &game.clients[0].session.snow_prints, &late.session.snow_prints }) |seen| {
+        try testing.expect(seen.slots.items.len >= 1);
+        try testing.expect(seen.slots.items[0].?.position.sub(near).length() < 0.01);
+    }
+
+    game.server.world.snow_params.footprints = false;
+    game.server.world.snow_prints.clear();
+    try game.runTicks(32);
+    try testing.expectEqual(0, game.clients[0].session.snow_prints.slots.items.len);
+    try testing.expectEqual(0, late.session.snow_prints.slots.items.len);
+}
+
+const press_manifest =
+    \\.{ .manifest_version = 1, .id = "presser", .version = "1.0.0", .engine_api_version = 1, .entry = "main.lua" }
+;
+
+const press_script =
+    \\local pressed = false
+    \\agon.event_subscribe("tick", function()
+    \\  if pressed then return agon.snow_smooth() end
+    \\  pressed = true
+    \\  local along = { x = 1, y = 0, z = 0 }
+    \\  assert(not pcall(agon.snow_press, { x = 0, y = 0, z = 0 }, 1, 100, along, 1, 0))
+    \\  assert(not pcall(agon.snow_press, { x = 0, y = 0, z = 0 }, 1, 2, along, 0/0, 0))
+    \\  agon.snow_press({ x = 3, y = 0, z = 0 }, 1, 2, along, 1, 0.5)
+    \\end)
+;
+
+test "a script presses the snow and smooths it, and bad numbers raise an error" {
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "modules/presser");
+    try tmp.dir.writeFile(io, .{ .sub_path = "modules/presser/module.zon", .data = press_manifest });
+    try tmp.dir.writeFile(io, .{ .sub_path = "modules/presser/main.lua", .data = press_script });
+
+    var cvars = core.CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try modules.ServerScripts.registerCvars(&cvars);
+    try cvars.setFromString("sv_modules", "presser");
+
+    var game: TestGame = undefined;
+    try game.init(128, 0, .{});
+    defer game.deinit();
+    game.server.world.snow_params.depth_start = 0.08;
+    try game.runTicks(1);
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var scripts: modules.ServerScripts = undefined;
+    try scripts.init(testing.allocator, io, &.{.{ .parent = tmp.dir, .sub_path = "modules" }}, &vfs, &game.server.world, &cvars, "");
+    defer scripts.deinit();
+    try game.server.useScripts(&scripts);
+    const prints = &game.server.world.snow_prints;
+    try game.runTicks(1);
+    try testing.expectEqual(1, prints.prints.items.len);
+    try testing.expectApproxEqAbs(0.25, prints.prints.items[0].turn, 0.001);
+    try testing.expectEqual(1, prints.prints.items[0].half_length);
+    try game.runTicks(1);
+    try testing.expectEqual(0, prints.prints.items.len);
 }
 
 test "snow builds up the same for a client that joins late, and thaws for both" {

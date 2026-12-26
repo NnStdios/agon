@@ -780,7 +780,7 @@ def snow(booth):
     )
     booth.panel(
         "Snow on the ground",
-        "Snow lies where the sky and the wind bring it: it blows in at the door, stays off walls, and melts first where it is warm. Deep snow raises the ground, for looks only. The same for all players.\nThe buttons change it on the whole map.",
+        "Snow lies where the sky and the wind bring it: it blows in at the door, stays off walls, and melts first where it is warm. Deep snow raises the ground, for looks only. Walk, run, jump, and throw grenades in it. The same for all players.\nThe buttons change it on the whole map.",
         (-booth.half + 1.6, 0.6, 0),
         0.35,
         [
@@ -788,6 +788,9 @@ def snow(booth):
             "sv_snow_depth_max",
             "sv_snow_fill_seconds",
             "sv_snow_melt_seconds",
+            "sv_snow_footprints",
+            "sv_snow_footprint_depth",
+            "sv_snow_print_fill",
             "sv_weather_temperature",
             "sv_weather_precipitation_amount",
             "sv_weather_wind_speed",

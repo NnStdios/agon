@@ -119,6 +119,25 @@ pub fn canSee(
     return line_of_sight.sees(movement, line_of_sight.reachOf(movement, viewer, lookahead_seconds), target, 0);
 }
 
+/// What a player sees of the ground, from where its eye is and could soon be.
+pub const GroundView = struct {
+    line_of_sight: *const LineOfSight,
+    reach: Reach,
+
+    /// Whether `print`, or the air just above it, is in sight.
+    pub fn sees(view: GroundView, print: *const sim.SnowPrint) bool {
+        const ground = print.position;
+        if (ground.sub(view.reach.point).length() > view.line_of_sight.params.distance_max) return false;
+        const spots = [_]Vec3{ ground.add(.{ .x = 0, .y = 0.1, .z = 0 }), ground.add(.{ .x = 0, .y = 0.6, .z = 0 }) };
+        return view.line_of_sight.anyClear(view.reach.point, &spots) or view.line_of_sight.anyClear(view.reach.ahead, &spots);
+    }
+};
+
+/// For a `viewer` that may move on for `lookahead_seconds` before it is shown what this sees.
+pub fn groundView(line_of_sight: *const LineOfSight, movement: *const sim.MovementParams, viewer: sim.PlayerState, lookahead_seconds: f32) GroundView {
+    return .{ .line_of_sight = line_of_sight, .reach = line_of_sight.reachOf(movement, viewer, lookahead_seconds) };
+}
+
 /// Whether a viewer that could get its eye anywhere in `eye` may see a
 /// player at `target`, or anywhere it could move to in `target_seconds`.
 /// The cheapest rays go first, since most pairs in sight need only one.

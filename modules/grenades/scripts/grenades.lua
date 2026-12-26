@@ -16,6 +16,11 @@ local throw_drop = 0.1
 -- Time from the throw until the grenade is gone, s.
 local fuse_seconds = 1.5
 
+-- The hollow a grenade blows into snow it goes off on: how wide, m, and how
+-- much of what it takes away piles up round it.
+local crater_width = 2.4
+local crater_rim = 0.5
+
 local entities = {}
 
 local function give(player)
@@ -58,5 +63,9 @@ agon.event_subscribe("player_fired", function(player)
         velocity.x, velocity.y, velocity.z = velocity.x + carried.x, velocity.y + carried.y, velocity.z + carried.z
     end
     local grenade = agon.body_spawn(body, start, velocity)
-    agon.timer_start(fuse_seconds, function() agon.entity_destroy(grenade) end)
+    agon.timer_start(fuse_seconds, function()
+        local position = agon.entity_position(grenade)
+        if position then agon.snow_press(position, crater_width, crater_width, { x = 0, y = 0, z = 1 }, 1, crater_rim) end
+        agon.entity_destroy(grenade)
+    end)
 end)

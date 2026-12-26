@@ -15,6 +15,9 @@ pub const SnowCover = extern struct {
     /// The wind it fell with, m/s: the mean over what lies there. It decides
     /// how far it came in at doors, and on which side of things it lies.
     wind: Vec3 = .zero,
+    /// How much has fallen on open ground since the map started, m, melted or
+    /// not; prints fill in as it grows (`SnowPrint.fallen`).
+    fallen: f32 = 0,
     look: Look = .{},
 
     pub const Look = extern struct {
@@ -45,6 +48,7 @@ pub const SnowCover = extern struct {
         for (cover.depths, other.depths) |a, b| {
             if (@abs(a - b) > depth_step or (a == 0) != (b == 0)) return false;
         }
+        if (@abs(cover.fallen - other.fallen) > depth_step) return false;
         return cover.wind.sub(other.wind).length() <= wind_step;
     }
 
@@ -57,6 +61,7 @@ pub const SnowCover = extern struct {
     pub fn validate(cover: *const SnowCover) Error!void {
         for (cover.depths) |depth| try inRange(depth, depth_limit);
         for ([_]f32{ cover.wind.x, cover.wind.y, cover.wind.z }) |speed| try inRange(@abs(speed), @import("../Weather.zig").Weather.wind_max);
+        try inRange(cover.fallen, std.math.floatMax(f32));
         for (cover.look.color) |channel| try inRange(channel, 1);
         try inRange(cover.look.bumpiness, look_limit);
         try inRange(cover.look.sparkle, look_limit);

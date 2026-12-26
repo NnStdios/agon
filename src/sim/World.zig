@@ -13,6 +13,9 @@ const MovementParams = @import("MovementParams.zig");
 const Sky = @import("Sky.zig").Sky;
 const Weather = @import("Weather.zig").Weather;
 const Snow = @import("snow/Snow.zig");
+const SnowPrint = @import("snow/SnowPrint.zig").SnowPrint;
+const SnowPrints = @import("snow/SnowPrints.zig");
+const Footsteps = @import("snow/Footsteps.zig");
 const HeatClasses = @import("snow/HeatClasses.zig");
 const Map = @import("Map.zig");
 const Areas = @import("Areas.zig");
@@ -82,6 +85,7 @@ pub const Player = struct {
     entity: Entity,
     /// The command applied on the latest tick.
     input: InputCommand = .{},
+    footsteps: Footsteps = .{},
 };
 
 gpa: std.mem.Allocator,
@@ -102,6 +106,8 @@ weather_override: ?Weather = null,
 /// lies when the map starts, as until then the operator can say how much.
 snow: Snow,
 snow_started: bool = false,
+/// What was pressed into it. Add with `pressSnow`.
+snow_prints: SnowPrints = .{},
 /// How it behaves; the map's.
 snow_params: Snow.Params,
 /// What the server operator has in place of `snow_params`, or null.
@@ -187,6 +193,7 @@ pub fn deinit(world: *World) void {
     if (world.movers) |*movers| movers.deinit();
     world.gpa.free(world.mover_entities);
     world.areas.deinit();
+    world.snow_prints.deinit(world.gpa);
     world.ecs.deinit();
     world.gpa.free(world.players);
     world.events.deinit(world.gpa);
@@ -375,6 +382,7 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
             state.* = mover.step(state.*, player.input);
             if (state.weapon.shots_fired != shots_before) world.recordExtra(.{ .player_fired = .{ .player = id } });
             const box = crouch.box(&world.movement, state.crouch_amount);
+            world.leavePrints(id, state);
             world.noticeIn(id, if (state.dead) null else state.position.add(box.center), box.half_extents);
         }
     }
@@ -390,13 +398,48 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
 fn letSnow(world: *World) void {
     const interval = @max(world.tick_rate_hz / Snow.steps_per_second, 1);
     if (world.tick_count % interval != 0) return;
-    const params = world.snow_params_override orelse world.snow_params;
+    const params = world.currentSnowParams();
     if (!world.snow_started) {
         world.snow = .init(world.snow.classes, params, world.currentWeather());
         world.snow_started = true;
         return;
     }
     world.snow.step(params, world.currentWeather(), @as(f32, @floatFromInt(interval)) * world.tickSeconds());
+    if (world.snow.cover.deepest() == 0) world.snow_prints.clear();
+}
+
+fn currentSnowParams(world: *const World) Snow.Params {
+    return world.snow_params_override orelse world.snow_params;
+}
+
+/// Presses `print` into the snow for all players to see, or takes snow away
+/// or throws it up, whatever made it: the one way in for all that changes
+/// snow in a place. Where there is no snow it does nothing, and it lasts
+/// until new snow fills it in or all melts. Its `fallen` is filled in here.
+pub fn pressSnow(world: *World, print: SnowPrint) SnowPrint.Error!void {
+    try print.validate();
+    if (world.snow.cover.deepest() == 0) return;
+    var made = print;
+    made.fallen = world.snow.cover.fallen;
+    world.snow_prints.add(world.gpa, made);
+}
+
+fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState) void {
+    const player = &world.players[id].?; // the caller has it
+    if (state.dead) {
+        player.footsteps = .{};
+        return;
+    }
+    const prints = player.footsteps.step(state, InputCommand.yawToRadians(player.input.yaw), world.tickSeconds());
+    // What moves keeps no snow, so it takes no prints.
+    if (prints.count == 0 or world.snow.cover.deepest() == 0 or state.ground_mover != 0) return;
+    const params = world.currentSnowParams();
+    if (!params.footprints) return;
+    for (prints.slice()) |foot| {
+        var print = foot;
+        print.share = @min(foot.share * params.footprint_depth, 1);
+        world.pressSnow(print) catch |err| core.log.warn(.sim, "a footprint is left out: {t}", .{err});
+    }
 }
 
 /// Sets off the mover `player` looks at within reach, or else the one underfoot.

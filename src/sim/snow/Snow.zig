@@ -35,8 +35,16 @@ pub const Params = struct {
     /// How long a surface takes to follow the air most of the way when it
     /// gets warmer or colder, s, times the inertia of its substance.
     temperature_follow_seconds: f32 = 30,
+    /// Whether players leave footprints.
+    footprints: bool = true,
+    /// Multiplies how deep footprints are, 0 to 2.
+    footprint_depth: f32 = 1,
+    /// Multiplies how fast falling snow fills in prints of any kind, 0 to 10; 0 keeps them until it melts.
+    print_fill: f32 = 1,
     look: SnowCover.Look = .{},
 
+    pub const footprint_depth_max = 2;
+    pub const print_fill_max = 10;
     pub const seconds_min = 1;
     pub const seconds_max = 36000;
 
@@ -47,6 +55,8 @@ pub const Params = struct {
         result.depth_start = within(params.depth_start, 0, result.depth_max);
         result.depth_min = within(params.depth_min, 0, result.depth_max);
         for ([_]*f32{ &result.fill_seconds, &result.melt_seconds, &result.temperature_follow_seconds }) |seconds| seconds.* = within(seconds.*, seconds_min, seconds_max);
+        result.footprint_depth = within(params.footprint_depth, 0, footprint_depth_max);
+        result.print_fill = within(params.print_fill, 0, print_fill_max);
         for (&result.look.color) |*channel| channel.* = within(channel.*, 0, 1);
         result.look.bumpiness = within(params.look.bumpiness, 0, SnowCover.look_limit);
         result.look.sparkle = within(params.look.sparkle, 0, SnowCover.look_limit);
@@ -85,6 +95,9 @@ const Properties = struct {
     fill_seconds: f32 = defaults.fill_seconds,
     melt_seconds: f32 = defaults.melt_seconds,
     temperature_follow_seconds: f32 = defaults.temperature_follow_seconds,
+    footprints: bool = defaults.footprints,
+    footprint_depth: f32 = defaults.footprint_depth,
+    print_fill: f32 = defaults.print_fill,
     color: [3]f32 = defaults.look.color,
     bumpiness: f32 = defaults.look.bumpiness,
     sparkle: f32 = defaults.look.sparkle,
@@ -99,6 +112,9 @@ const Properties = struct {
             .fill_seconds = said.fill_seconds,
             .melt_seconds = said.melt_seconds,
             .temperature_follow_seconds = said.temperature_follow_seconds,
+            .footprints = said.footprints,
+            .footprint_depth = said.footprint_depth,
+            .print_fill = said.print_fill,
             .look = .{ .color = said.color, .bumpiness = said.bumpiness, .sparkle = said.sparkle },
         }).clamped();
     }
@@ -138,6 +154,7 @@ pub fn step(snow: *Snow, params: Params, weather: Weather, seconds: f32) void {
         depth.* = std.math.clamp(depth.* + lands - melting * above, depth_min, params.depth_max);
     }
     snow.cover.look = params.look;
+    snow.cover.fallen += falling * params.print_fill;
     snow.turnTo(weather.wind, before, falling);
 }
 

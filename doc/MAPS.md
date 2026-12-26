@@ -112,6 +112,9 @@ What falls while the air is under 0 degrees stays on the ground, and melts above
 | `melt_seconds` | Float | 120 | How long `depth_max` takes to melt at 10 degrees Celsius, s |
 | `temperature_follow_seconds` | Float | 30 | How long surfaces take to get about as warm or cold as the air, s |
 | `color` | Float Array of 3 | 0.86, 0.89, 0.94 | Linear |
+| `footprints` | Boolean | true | Whether players leave footprints |
+| `footprint_depth` | Float | 1 | Multiplies how deep they are, at most 2 |
+| `print_fill` | Float | 1 | Multiplies how fast falling snow fills in footprints and craters, at most 10; 0 keeps them until the snow melts |
 | `bumpiness`, `sparkle` | Float | 1 | How uneven it lies and how much it glints; 0 is not at all, at most 4 |
 
 Two more kinds of Empty, as many as a map needs, keep it off places:

@@ -4,6 +4,7 @@
 const std = @import("std");
 const sim = @import("sim");
 const movement_wire = @import("movement_wire.zig");
+const print_wire = @import("print_wire.zig");
 
 pub const Kind = enum(u8) {
     movement = 1,
@@ -13,6 +14,7 @@ pub const Kind = enum(u8) {
     ground_fog = 5,
     weather = 6,
     snow = 7,
+    snow_prints = 8,
     _,
 };
 
@@ -34,9 +36,21 @@ pub const Message = union(enum) {
     /// The snow on the ground, sent to each client as it joins and to all
     /// when it has changed enough to be seen.
     snow: sim.SnowCover,
+    /// Prints in the snow that the client can see now, sent as they are made or come into sight.
+    snow_prints: SnowPrints,
 
     pub const Weapon = struct { index: u8, definition: sim.WeaponDefinition };
     pub const Body = struct { index: u8, definition: sim.BodyDefinition };
+
+    /// Each goes in place of what was in its slot. A new `epoch` first takes all away.
+    pub const SnowPrints = struct {
+        epoch: u8,
+        count: usize = 0,
+        items: [count_max]Item = undefined,
+
+        pub const count_max = 24;
+        pub const Item = struct { slot: sim.SnowPrints.Slot, print: sim.SnowPrint };
+    };
 };
 
 const weapon_size = 1 + @sizeOf(sim.WeaponDefinition);
@@ -44,9 +58,10 @@ const body_size = 1 + @sizeOf(sim.BodyDefinition);
 const sky_size = @sizeOf(sim.Sky);
 const weather_size = @sizeOf(sim.Weather);
 const snow_size = @sizeOf(sim.SnowCover);
+const snow_print_size = @sizeOf(sim.SnowPrints.Slot) + print_wire.size;
 
 /// Largest encoded message, bytes.
-pub const size_max = 1 + @max(movement_wire.size, weapon_size, body_size, sky_size, weather_size, snow_size);
+pub const size_max = 1 + @max(movement_wire.size, weapon_size, body_size, sky_size, weather_size, snow_size, 1 + snow_print_size * Message.SnowPrints.count_max);
 
 pub const DecodeError = error{
     /// An unknown kind, a wrong length, or a value `movement_wire` refuses; drop the server.
@@ -93,6 +108,16 @@ pub fn encode(message: Message, out: *[size_max]u8) []u8 {
             @memcpy(out[1..][0..snow_size], std.mem.asBytes(&snow));
             return out[0 .. 1 + snow_size];
         },
+        .snow_prints => |prints| {
+            out[0] = @backingInt(Kind.snow_prints);
+            out[1] = prints.epoch;
+            for (prints.items[0..prints.count], 0..) |item, i| {
+                const at = out[2 + i * snow_print_size ..][0..snow_print_size];
+                std.mem.writeInt(sim.SnowPrints.Slot, at[0..2], item.slot, .little);
+                print_wire.write(&item.print, at[2..]);
+            }
+            return out[0 .. 2 + prints.count * snow_print_size];
+        },
     }
 }
 
@@ -137,6 +162,17 @@ pub fn decode(bytes: []const u8) DecodeError!Message {
             const snow = std.mem.bytesToValue(sim.SnowCover, bytes[1..]);
             snow.validate() catch return error.Malformed;
             return .{ .snow = snow };
+        },
+        .snow_prints => {
+            if (bytes.len < 2 or (bytes.len - 2) % snow_print_size != 0) return error.Malformed;
+            var prints: Message.SnowPrints = .{ .epoch = bytes[1], .count = (bytes.len - 2) / snow_print_size };
+            if (prints.count > prints.items.len) return error.Malformed;
+            for (prints.items[0..prints.count], 0..) |*item, i| {
+                const at = bytes[2 + i * snow_print_size ..][0..snow_print_size];
+                item.* = .{ .slot = std.mem.readInt(sim.SnowPrints.Slot, at[0..2], .little), .print = print_wire.read(at[2..]) catch return error.Malformed };
+                if (item.slot >= sim.SnowPrints.count_max) return error.Malformed;
+            }
+            return .{ .snow_prints = prints };
         },
         _ => return error.Malformed,
     }
@@ -213,4 +249,19 @@ test "a weather message survives encoding and decoding, and a bad weather is ref
     const weather: sim.Weather = .{ .temperature = -8, .precipitation_amount = 0.5, .precipitation = sim.Weather.paddedPrecipitationName("snow") };
     try testing.expectEqual(weather, (try decode(encode(.{ .weather = weather }, &buffer))).weather);
     try testing.expectError(error.Malformed, decode(encode(.{ .weather = .{ .temperature = 1e6 } }, &buffer)));
+}
+
+test "prints in the snow survive encoding and decoding, and one with a bad value drops the server" {
+    var buffer: [size_max]u8 = undefined;
+    var prints: Message.SnowPrints = .{ .epoch = 3, .count = 2 };
+    const print: sim.SnowPrint = .{ .position = .{ .x = 1, .y = 2, .z = -3 }, .half_width = 0.05, .half_length = 0.15, .share = 1, .shape = .sole };
+    prints.items[0] = .{ .slot = 7, .print = print };
+    prints.items[1] = .{ .slot = sim.SnowPrints.count_max - 1, .print = print };
+    const decoded = (try decode(encode(.{ .snow_prints = prints }, &buffer))).snow_prints;
+    try testing.expectEqual(3, decoded.epoch);
+    try testing.expectEqualDeep(prints.items[0..2], decoded.items[0..decoded.count]);
+    prints.items[1].print.half_length = 20;
+    try testing.expectError(error.Malformed, decode(encode(.{ .snow_prints = prints }, &buffer)));
+    prints.items[1] = .{ .slot = sim.SnowPrints.count_max, .print = print };
+    try testing.expectError(error.Malformed, decode(encode(.{ .snow_prints = prints }, &buffer)));
 }

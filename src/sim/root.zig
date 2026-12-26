@@ -17,6 +17,10 @@ pub const Snow = @import("snow/Snow.zig");
 pub const SnowCover = @import("snow/SnowCover.zig").SnowCover;
 /// The kinds of surfaces a map has as far as heat goes.
 pub const HeatClasses = @import("snow/HeatClasses.zig");
+/// A place pressed into the snow, such as a footprint.
+pub const SnowPrint = @import("snow/SnowPrint.zig").SnowPrint;
+/// Every one of a map.
+pub const SnowPrints = @import("snow/SnowPrints.zig");
 
 /// One player's input for one tick, with its wire form.
 pub const InputCommand = @import("InputCommand.zig").InputCommand;
@@ -107,6 +111,8 @@ test {
     _ = @import("Weather.zig");
     _ = Snow;
     _ = SnowCover;
+    _ = SnowPrints;
+    _ = @import("snow/Footsteps.zig");
     _ = HeatClasses;
     _ = @import("TestLevel.zig");
     _ = @import("Map.zig");

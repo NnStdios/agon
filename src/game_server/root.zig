@@ -14,6 +14,7 @@ pub const world_cvars = @import("world_cvars.zig");
 test {
     _ = @import("Server.zig");
     _ = @import("InputReceiver.zig");
+    _ = @import("PrintSync.zig");
     _ = @import("sky_cvars.zig");
     _ = @import("weather_cvars.zig");
     _ = @import("snow_cvars.zig");

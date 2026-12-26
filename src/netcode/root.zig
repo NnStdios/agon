@@ -53,12 +53,15 @@ pub const LineOfSight = @import("LineOfSight.zig");
 /// Mirrors decoded snapshots in the client's world.
 pub const Mirrors = @import("replication/Mirrors.zig");
 
+/// The prints in the snow that a client was told of.
+pub const SeenPrints = @import("SeenPrints.zig");
+
 /// The cvars that tune the game's networking, and the params read from them.
 pub const netcode_cvars = @import("netcode_cvars.zig");
 
 /// The version of everything the game sends, the game's part of
 /// `net.ProtocolVersion`; bump it on any change.
-pub const protocol_version: u16 = 30;
+pub const protocol_version: u16 = 31;
 
 test {
     _ = @import("Welcome.zig");
@@ -66,6 +69,7 @@ test {
     _ = @import("module_sync.zig");
     _ = @import("movement_wire.zig");
     _ = @import("server_message.zig");
+    _ = @import("print_wire.zig");
     _ = @import("replication/Replicated.zig");
     _ = @import("replication/Snapshot.zig");
     _ = @import("replication/SnapshotHistory.zig");

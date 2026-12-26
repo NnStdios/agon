@@ -168,6 +168,9 @@ Registered by `game_server.snow_cvars`, on the dedicated server and the client (
 | `sv_snow_fill_seconds` | 300 | How long the heaviest snowfall takes to reach `sv_snow_depth_max`, s |
 | `sv_snow_melt_seconds` | 120 | How long `sv_snow_depth_max` takes to melt at 10 degrees Celsius, s |
 | `sv_snow_temperature_follow_seconds` | 30 | How long surfaces take to get about as warm or cold as the air, s; metal takes less, stone more |
+| `sv_snow_footprints` | true | Whether players leave footprints, the same for everyone and kept through rounds; turning it off leaves those there are |
+| `sv_snow_footprint_depth` | 1 | Multiplies how deep footprints are, at most 2; running and landing press deeper than walking and crouching |
+| `sv_snow_print_fill` | 1 | Multiplies how fast falling snow fills in footprints and craters, at most 10; 0 keeps them until the snow melts |
 | `sv_snow_bumpiness` | 1 | How uneven snow lies: 0 is flat, 1 as snow is |
 | `sv_snow_sparkle` | 1 | How much snow glints: 0 is not at all |
 | `sv_snow_color_red`, `_green`, `_blue` | 0.86, 0.89, 0.94 | Its colour, linear, 0 to 1 each |
@@ -198,7 +201,7 @@ read the same ones, so they apply both ways.
 | `render_particles_max` | 65536 | Most particles alive at once (0 to 4000000, or the build option `-Dparticles_limit`); new ones are dropped past it. About 76 bytes of graphics memory each |
 | `render_effect_lights` | on | Let muzzle flashes, explosions, and other effects light what is near them for a moment (an effect file's `light`); only with `render_light_shadows` on, as the light would show players through walls |
 | `render_weather` | on | Draw what falls in the server's weather, such as snow ("Weather" in `doc/HOST_API.md`). It takes up to half of `render_particles_max` and about 0.3 ms a frame |
-| `render_snow` | on | Draw the snow on the ground. It costs about 0.2 ms a frame at 2560x1440 on an RTX 3060 while there is some |
+| `render_snow` | on | Draw the snow on the ground. It costs about 0.2 ms a frame at 2560x1440 on an RTX 3060 while there is some, and floors with prints on them about 0.1 ms more, 0.2 with 2000 prints in view |
 | `render_snow_raised` | on | Raise the floors near you as high as the snow on them lies; off only paints it on. For looks only: players stand on the floor under it. About 0.1 to 0.2 ms more. Needs a graphics card with tessellation, which all from the last ten years have |
 | `render_ground_fog` | off | Draw the map's ground fog, which players and bodies stir (`doc/MAPS.md`). Off by default as it costs up to a few tenths of a millisecond a frame, only on maps that have fog. `render_ground_fog_steps` and `render_ground_fog_half_resolution` are Ousia's |
 | `render_debug_light` | off | Carry a light, for testing how things look lit |

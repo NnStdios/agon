@@ -1,14 +1,17 @@
 //! The snow on the ground of the map being played, drawn as an overlay on
 //! the surfaces it reaches (`shaders/overlays/snow.slang`), as deep as the
-//! server says, and raising the floors where it is deep. Which spots it reaches is worked out on a worker thread, once
-//! for the map and again when the wind it lies by has turned.
+//! server says, and raising the floors where it is deep, with what was
+//! pressed into it. Which spots it reaches is worked out on a worker thread,
+//! once for the map and again when the wind it lies by has turned.
 
 const std = @import("std");
 const core = @import("core");
 const renderer = @import("renderer");
 const sim = @import("sim");
+const netcode = @import("netcode");
 const MapView = @import("MapView.zig");
 const SnowFloors = @import("SnowFloors.zig");
+const SnowPrintTable = @import("SnowPrintTable.zig").SnowPrintTable;
 const SnowReach = @import("SnowReach.zig");
 
 const Overlay = renderer.Overlay;
@@ -20,8 +23,10 @@ const log = core.log;
 /// Free with `deinit`. Must not move after `init`. Main thread only, but for the worker it starts.
 pub const SnowGround = @This();
 
-/// Its place among the overlays in build.zig.
-pub const overlay_index = 0;
+/// Their places among the overlays in build.zig. The second is on surfaces
+/// with something pressed into the snow on them, as reading that costs more.
+const overlay_index = 0;
+const prints_overlay_index = 1;
 
 /// Must match `Params` in shaders/overlays/snow.slang.
 const Params = extern struct {
@@ -29,18 +34,34 @@ const Params = extern struct {
     color: [3]f32 = @splat(1),
     bumpiness: f32 = 1,
     texels: [2]f32 = .{ 1, 1 },
+    /// How many small and how many large ones `prints` has.
+    print_counts: [2]u32 = @splat(0),
     sparkle: f32 = 0,
-    padding: f32 = 0,
+    padding: [3]f32 = @splat(0),
+};
+
+/// All that `snow.slang` reads. `prints` is left out while there are none.
+const Data = extern struct {
+    params: Params = .{},
+    prints: SnowPrintTable = undefined,
+
+    comptime {
+        std.debug.assert(@offsetOf(Data, "prints") == @sizeOf(Params));
+    }
 };
 
 /// Where less than this lies, m, no speck shows. Must stay below what `snow.slang` shows first.
 const depth_seen = 0.0012;
 /// Where no more than this lies, m, it has gaps and raises nothing. Must match `closed_depth` in `snow.slang`.
 const depth_closed = 0.012;
+/// How high the rims of prints pile up, of the depth round them. Must match `rise_max` in `snow.slang`.
+const rise_max = 2;
 /// How soon what is drawn has most of a change the server sent, s.
 const follow_seconds = 1.0;
 /// How far the wind may turn from that the image was made for, m/s.
 const wind_step = 0.25;
+/// How far the camera may go before the prints near it are picked again, m.
+const eye_step = 4;
 
 gpa: std.mem.Allocator,
 io: std.Io,
@@ -63,6 +84,14 @@ raised: std.ArrayList(World.Surface) = .empty,
 most: []f32 = &.{},
 image: ?Texture = null,
 params: Params = .{},
+/// Null until there is a print.
+data: ?*Data = null,
+/// What the prints in `data` were taken from.
+prints_version: u32 = 0,
+prints_fallen: f32 = 0,
+prints_eye: Vec3 = .zero,
+/// Per surface of the map, whether any of them is on it. Empty while there are none.
+pressed: std.ArrayList(bool) = .empty,
 
 /// Reads what the build found out about `map`, named `name`, which must
 /// outlive this. A map without it has no snow on the ground.
@@ -81,10 +110,12 @@ pub fn deinit(ground: *SnowGround, gfx: *renderer.Renderer) void {
     if (ground.floors) |*floors| floors.deinit();
     if (ground.floors_mesh) |mesh| gfx.destroyMesh(mesh);
     ground.raised.deinit(ground.gpa);
+    ground.pressed.deinit(ground.gpa);
     if (ground.reach) |*reach| reach.deinit();
     if (ground.file) |file| ground.gpa.free(file);
     if (ground.image) |image| gfx.destroyTexture(image);
     ground.gpa.free(ground.most);
+    if (ground.data) |data| ground.gpa.destroy(data);
 }
 
 /// Puts `cover` on the surfaces of `view` that show any, and takes it off the
@@ -103,8 +134,36 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
     ground.params.sparkle = cover.look.sparkle;
     if (deepest > 0 or cover.deepest() > 0) ground.followWind(cover.wind);
     for (view.surfaces, view.map_surfaces) |*surface, index| {
-        surface.overlays.setValue(overlay_index, ground.shows(index) and !surface.material.isTransparent());
+        const shown = ground.shows(index) and !surface.material.isTransparent();
+        surface.overlays.setValue(overlay_index, shown);
+        surface.overlays.setValue(prints_overlay_index, shown and ground.pressed.items.len > 0 and ground.pressed.items[index]);
     }
+}
+
+/// Has `prints` drawn in the snow of `cover`, those near `eye`. Call before
+/// `update`; does nothing until something changed.
+pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const netcode.SeenPrints, cover: *const sim.SnowCover, eye: Vec3) void {
+    if (prints.slots.items.len == 0 or cover.deepest() == 0) {
+        ground.params.print_counts = @splat(0);
+        ground.pressed.clearRetainingCapacity();
+        return;
+    }
+    const same = ground.data != null and ground.prints_version == prints.version and
+        ground.prints_fallen == cover.fallen and eye.sub(ground.prints_eye).length() < eye_step;
+    if (same) return;
+    const data = ground.data orelse new: {
+        const data = ground.gpa.create(Data) catch return;
+        ground.data = data;
+        break :new data;
+    };
+    ground.params.print_counts = data.prints.fill(prints.slots.items, cover, eye);
+    const count = ground.params.print_counts[0] + ground.params.print_counts[1];
+    ground.pressed.clearRetainingCapacity();
+    ground.pressed.appendNTimes(ground.gpa, false, ground.map.surfaces.len) catch return;
+    for (view.surfaces, view.map_surfaces) |*surface, index| ground.pressed.items[index] = data.prints.anyIn(count, surface.bounds.min, surface.bounds.max);
+    ground.prints_version = prints.version;
+    ground.prints_fallen = cover.fallen;
+    ground.prints_eye = eye;
 }
 
 /// The floors of `view` that rise with what lies on them, to be drawn as
@@ -124,7 +183,7 @@ pub fn raisedFloors(ground: *SnowGround, view: *const MapView) error{OutOfMemory
         surface.first_index = piece.first_index;
         surface.index_count = piece.index_count;
         surface.bounds = piece.bounds;
-        surface.bounds.max.y += deepest;
+        surface.bounds.max.y += deepest * rise_max;
         try ground.raised.append(ground.gpa, surface);
     }
     if (ground.raised.items.len == 0) return null;
@@ -134,6 +193,10 @@ pub fn raisedFloors(ground: *SnowGround, view: *const MapView) error{OutOfMemory
 /// What the overlay reads this frame; valid until the next `update`.
 pub fn overlay(ground: *const SnowGround) Overlay {
     var result: Overlay = .{ .params = std.mem.asBytes(&ground.params) };
+    if (ground.data) |data| if (std.mem.max(u32, &ground.params.print_counts) > 0) {
+        data.params = ground.params;
+        result.params = std.mem.asBytes(data);
+    };
     if (ground.image) |image| result.images[0] = .{ .texture = image, .wrap_u = .clamp, .wrap_v = .clamp };
     return result;
 }

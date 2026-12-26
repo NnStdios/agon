@@ -297,8 +297,9 @@ pub fn main(init: std.process.Init) u8 {
         if (debug_light.carried(cvars, eye, camera.forward())) |light| draw_list.addLight(light) catch return outOfMemory();
         scene.view.update(gfx);
         const no_snow: sim.SnowCover = .{};
+        scene.snow.updatePrints(&scene.view, &session.snow_prints, &session.snow, eye);
         scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, frame.dt);
-        scene.overlays = .{scene.snow.overlay()};
+        scene.overlays = .{ scene.snow.overlay(), .{} };
         draw_list.overlays = &scene.overlays;
         var world = scene.view.world();
         world.blocker = scene.mirror_walls.forFrame(gpa, gfx, scene.map.data, scene.view.materials.materials) catch |err| switch (err) {
@@ -687,6 +688,7 @@ test {
     _ = @import("ParticleCollisions.zig");
     _ = @import("SnowReach.zig");
     _ = @import("SnowGround.zig");
+    _ = @import("SnowPrintTable.zig");
     _ = @import("MaterialTextures.zig");
     _ = @import("part_pieces.zig");
     _ = @import("TextureLoader.zig");

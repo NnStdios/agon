@@ -1,0 +1,75 @@
+//! One place pressed into the snow: a footprint, a crater, whatever a game or
+//! mod makes.
+
+const std = @import("std");
+const core = @import("core");
+
+const Vec3 = core.math.Vec3;
+
+/// Plain, pointer-free data, sent to clients as it is.
+pub const SnowPrint = extern struct {
+    /// Its middle, on the ground under the snow.
+    position: Vec3,
+    /// `SnowCover.fallen` when it was made: what falls after fills it in.
+    fallen: f32 = 0,
+    /// Half its width and length, m.
+    half_width: f32,
+    half_length: f32,
+    /// Where its length points: 0 to 1 turns from +Z toward +X.
+    turn: f32 = 0,
+    /// How much of the snow there it takes away, 0 to 1 of its depth.
+    share: f32,
+    /// How much of what it takes piles up round it, 0 to 1.
+    rim: f32 = 0,
+    shape: Shape = .bowl,
+
+    pub const Shape = enum(u32) {
+        /// Deepest in the middle.
+        bowl,
+        /// The sole of a shoe, flat at the bottom.
+        sole,
+        _,
+    };
+
+    /// The most of half its width or length, m.
+    pub const half_max = 8;
+    /// Farther than this from the middle of a map nothing is, m.
+    const position_max = 1 << 16;
+
+    pub const Error = error{InvalidPrint};
+
+    /// Fails for one with a value that is not finite or past its limit.
+    pub fn validate(print: *const SnowPrint) Error!void {
+        for ([_]f32{ print.position.x, print.position.y, print.position.z }) |value| try inRange(@abs(value), position_max);
+        try inRange(print.fallen, std.math.floatMax(f32));
+        for ([_]f32{ print.half_width, print.half_length }) |half| {
+            try inRange(half, half_max);
+            if (half <= 0) return error.InvalidPrint;
+        }
+        for ([_]f32{ print.turn, print.share, print.rim }) |value| try inRange(value, 1);
+        switch (print.shape) {
+            .bowl, .sole => {},
+            _ => return error.InvalidPrint,
+        }
+    }
+
+    fn inRange(value: f32, limit: f32) Error!void {
+        // Written so a NaN fails too.
+        if (!(value >= 0 and value <= limit)) return error.InvalidPrint;
+    }
+
+    /// Whether this, made after `other`, leaves nothing of it to see.
+    pub fn hides(print: *const SnowPrint, other: *const SnowPrint) bool {
+        const offset = other.position.sub(print.position);
+        if (@abs(offset.y) > floor_apart) return false;
+        const reach = @min(print.half_width, print.half_length);
+        const other_reach = @max(other.half_width, other.half_length);
+        return other_reach <= @max(print.half_width, print.half_length) * 1.05 and
+            offset.x * offset.x + offset.z * offset.z < reach * reach * hidden_share * hidden_share;
+    }
+
+    /// Farther apart than this in height, m, two are on different floors.
+    pub const floor_apart = 0.5;
+    /// Of a print's reach, how near its middle another must be to be taken over.
+    const hidden_share = 0.8;
+};

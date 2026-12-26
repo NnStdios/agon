@@ -48,7 +48,7 @@ const test_noise_source = "assets/dev/test_noise.flac";
 
 /// What the game lays over any surface, `shaders/overlays/<name>.slang`, the
 /// first at the bottom. Must match `MapScene.overlays`.
-const overlays = [_][]const u8{"snow"};
+const overlays = [_][]const u8{ "snow", "snow_prints" };
 
 /// The map `zig build bench` measures on.
 const test_map_source = "maps/test_level.glb";

@@ -167,6 +167,8 @@ pub const Error = error{
     /// A sky value that is negative, not a finite number, or past its
     /// limit, a bad image name, or a second atmosphere.
     InvalidSky,
+    /// A hollow in the snow with a value that is not finite or past its limit.
+    InvalidPrint,
     /// A weather value that is not finite or past its limit, or a name that is no file name.
     InvalidWeather,
     /// The sky already holds `sim.Sky.layers_max` layers.
@@ -199,6 +201,7 @@ pub fn errorMessage(err: Error) []const u8 {
         error.EventOnOtherSide => "that event only happens on the other side (server or client)",
         error.NotInFrame => "HUD functions only work inside a frame handler",
         error.UnknownAnchor => "an anchor is left, center, or right, then _top, _center, or _bottom",
+        error.InvalidPrint => "a hollow in the snow is over 0 and at most 16 m wide and long, and its depth and rim are from 0 to 1",
         error.InvalidWeather => "a weather value must be a finite number inside its limits, and a name only letters, digits, _, and -",
         error.InvalidSky => "a sky value must be a finite number from 0 to its limit, the sun direction not zero, an image name a file name, and the sky may hold one atmosphere",
         error.SkyFull => "a sky holds at most 8 layers",
@@ -613,6 +616,22 @@ pub const functions = [_]Function{
         .params = &.{ .{ .name = "name", .type = .string }, .{ .name = "amount", .type = .number } },
         .result = null,
         .impl = weatherSetPrecipitation,
+    },
+    .{
+        .name = "snow_press",
+        .doc = "Presses a hollow into the snow on the ground at a point on it, for all players: its width and length, m, where its length points, how much of the snow it takes away, and how much of that piles up round it, both 0 to 1. Does nothing where no snow lies; new snow fills it in.",
+        .sides = .server,
+        .params = &.{ .{ .name = "position", .type = .vec3 }, .{ .name = "width", .type = .number }, .{ .name = "length", .type = .number }, .{ .name = "direction", .type = .vec3 }, .{ .name = "depth", .type = .number }, .{ .name = "rim", .type = .number } },
+        .result = null,
+        .impl = snowPress,
+    },
+    .{
+        .name = "snow_smooth",
+        .doc = "Takes every footprint and hollow out of the snow, such as at the start of a round.",
+        .sides = .server,
+        .params = &.{},
+        .result = null,
+        .impl = snowSmooth,
     },
     .{
         .name = "event_subscribe",
@@ -1191,6 +1210,28 @@ fn weatherSetPrecipitation(host: *Host, caller: Caller, args: []const Value) Err
     weather.precipitation = sim.Weather.paddedPrecipitationName(args[0].string);
     weather.precipitation_amount = @floatCast(args[1].number);
     return setWeather(host, weather);
+}
+
+fn snowPress(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const direction = args[3].vec3;
+    const turn = std.math.atan2(direction.x, direction.z) / std.math.tau;
+    host.world().pressSnow(.{
+        .position = args[0].vec3,
+        .half_width = @floatCast(args[1].number / 2),
+        .half_length = @floatCast(args[2].number / 2),
+        .turn = turn - @floor(turn),
+        .share = @floatCast(args[4].number),
+        .rim = @floatCast(args[5].number),
+    }) catch return error.InvalidPrint;
+    return null;
+}
+
+fn snowSmooth(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    _ = args;
+    host.world().snow_prints.clear();
+    return null;
 }
 
 /// Makes `weather` the world's when it is valid; the server sends it on after the tick.
