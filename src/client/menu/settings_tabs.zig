@@ -262,6 +262,7 @@ const sky = [_]Item{
     .{ .cvar = "sv_snow_fill_seconds" },
     .{ .cvar = "sv_snow_melt_seconds" },
     .{ .cvar = "sv_snow_temperature_follow_seconds" },
+    .{ .cvar = "sv_snow_sun_warmth" },
     .{ .cvar = "sv_snow_footprints" },
     .{ .cvar = "sv_snow_footprint_depth" },
     .{ .cvar = "sv_snow_print_fill" },

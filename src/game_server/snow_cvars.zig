@@ -31,6 +31,7 @@ pub const sliders = [_]Slider{
     .{ .name = "sv_snow_print_fill", .description = "Multiplies how fast falling snow fills in footprints and craters; 0 keeps them until the snow melts", .default = defaults.print_fill, .min = 0, .max = Params.print_fill_max },
     .{ .name = "sv_snow_frost", .description = "Multiplies how much frost the cold brings on what is outdoors, such as walls and grass; 0 for none", .default = defaults.frost, .min = 0, .max = Params.frost_max },
     .{ .name = "sv_snow_frost_seconds", .description = "How long the cold takes to bring frost back to where a blast took it off, s", .default = defaults.frost_seconds, .min = Params.seconds_min, .max = 3600 },
+    .{ .name = "sv_snow_sun_warmth", .description = "How much warmer the sun, high up in a clear sky, makes what it shines on, degrees Celsius: near freezing it melts snow that stays in the shade", .default = defaults.sun_warmth, .min = 0, .max = Params.sun_warmth_max },
     .{ .name = "sv_snow_bare_share", .description = "How much of the ground, in patches, starts a map without snow, 0 to 1", .default = defaults.bare_share, .min = 0, .max = 1 },
     .{ .name = "sv_snow_bumpiness", .description = "How uneven snow lies: 0 is flat, 1 as snow is", .default = defaults.look.bumpiness, .min = 0, .max = look_limit },
     .{ .name = "sv_snow_sparkle", .description = "How much snow glints: 0 is not at all", .default = defaults.look.sparkle, .min = 0, .max = look_limit },
@@ -77,6 +78,7 @@ pub fn read(cvars: *const CvarRegistry) error{UnknownName}!?Params {
         .print_fill = try float(cvars, "sv_snow_print_fill"),
         .frost = try float(cvars, "sv_snow_frost"),
         .frost_seconds = try float(cvars, "sv_snow_frost_seconds"),
+        .sun_warmth = try float(cvars, "sv_snow_sun_warmth"),
         .bare_share = try float(cvars, "sv_snow_bare_share"),
         .look = .{
             .color = .{ try float(cvars, "sv_snow_color_red"), try float(cvars, "sv_snow_color_green"), try float(cvars, "sv_snow_color_blue") },

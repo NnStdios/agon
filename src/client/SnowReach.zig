@@ -283,7 +283,7 @@ pub const Shaded = struct {
 };
 
 /// Shares out snow that fell with `wind`, m/s.
-pub fn shade(reach: *const SnowReach, wind: Vec3) error{OutOfMemory}!Shaded {
+pub fn shade(reach: *const SnowReach, wind: Vec3, left: *const Left) error{OutOfMemory}!Shaded {
     const gpa = reach.gpa;
     const texels = try gpa.alloc([4]u8, reach.surfaces.len);
     errdefer gpa.free(texels);
@@ -315,17 +315,54 @@ pub fn shade(reach: *const SnowReach, wind: Vec3) error{OutOfMemory}!Shaded {
         if (surface == no_surface) continue;
         texel[1] = reach.classes[surface];
         if (hold < 0) continue;
-        const share = if (hold > 0) hold * withoutStrays(reach.smoothed(&snow, i)) else 0;
+        const sun = if (left.sunned[texel[1]] < 1 or left.sunned_frost[texel[1]] < 1) @min(reach.smoothed(&left.sun, i), 1) else 0;
+        const melted = std.math.lerp(1, left.sunned[texel[1]], sun);
+        const share = if (hold > 0) hold * melted * withoutStrays(reach.smoothed(&snow, i)) else 0;
         const against = (sticks[0] * @as(f32, @floatFromInt(facing[0])) + sticks[1] * @as(f32, @floatFromInt(facing[2]))) / 127;
-        const stuck = if (against > 0) @min(against * withoutStrays(reach.smoothed(&blown, i)), 1) else 0;
-        most_frost[surface] = @max(most_frost[surface], @as(f32, @floatFromInt(reach.frost[i])) / 255);
+        const stuck = if (against > 0) @min(against * withoutStrays(reach.smoothed(&blown, i)), 1) * melted else 0;
+        const frost = @as(f32, @floatFromInt(reach.frost[i])) / 255 * std.math.lerp(1, left.sunned_frost[texel[1]], sun);
+        most_frost[surface] = @max(most_frost[surface], frost);
         texel[0] = @intFromFloat(@round(@min(share, 1) * 255));
-        texel[2] = reach.frost[i];
+        texel[2] = @intFromFloat(@round(frost * 255));
         texel[3] = @intFromFloat(@round(stuck * 255));
         most[surface] = @max(most[surface], share, stuckOf(texel.*));
     }
     return .{ .texels = texels, .most = most, .most_frost = most_frost, .movers = movers };
 }
+
+/// What melting leaves, by heat class and by whether the sun gets there.
+pub const Left = struct {
+    /// Of the deepest snow, in the shade, 0 to 1.
+    shaded: [sim.HeatClasses.max]f32 = @splat(1),
+    /// Of what lies in the shade, and of the frost there, where the sun shines, 0 to 1.
+    sunned: [sim.HeatClasses.max]f32 = @splat(1),
+    sunned_frost: [sim.HeatClasses.max]f32 = @splat(1),
+    /// How much of the sun gets to a spot, as `SnowShelter` has them.
+    sun: SnowShelter.Shares,
+
+    /// With the sun toward `sun`.
+    pub fn init(sun: Vec3) Left {
+        const toward: Vec3 = if (sun.length() > 1e-3) sun.normalized() else .{ .x = 0, .y = 1, .z = 0 };
+        return .{ .sun = .init(toward, shinesFrom) };
+    }
+
+    /// About as sharp as the ways are apart, so that its shade ends softly.
+    fn shinesFrom(sun: Vec3, way: Vec3) f32 {
+        return @exp((sun.dot(way) - 1) / 0.06);
+    }
+
+    /// Of the deepest snow, on `class` where `open` ways of `set` are.
+    pub fn of(left: *const Left, class: u8, open: u32, set: u2) f32 {
+        return left.shaded[class] * std.math.lerp(1, left.sunned[class], left.sun.of(open, set));
+    }
+
+    /// How far it is from `other`, 0 to 1.
+    pub fn apart(left: *const Left, other: *const Left) f32 {
+        var most: f32 = 0;
+        for (left.shaded ++ left.sunned ++ left.sunned_frost, other.shaded ++ other.sunned ++ other.sunned_frost) |a, b| most = @max(most, @abs(a - b));
+        return most;
+    }
+};
 
 /// How much of the most snow `wind`, m/s, sticks to a wall that faces it, as how long this is along
 /// the wall's normal, x and z; more than 1 is all.
@@ -602,7 +639,7 @@ test "open ground keeps it all, a wall only frost, a warm spot and what refuses 
     var reach: SnowReach = try .init(testing.allocator, map, .{ count * 4, 4 });
     defer reach.deinit();
     try testing.expectEqual([2]u32{ count * 8, 8 }, reach.size);
-    var calm = try reach.shade(.zero);
+    var calm = try reach.shade(.zero, &.init(.zero));
     defer calm.deinit(testing.allocator);
     try testing.expect(calm.most[0] < 0.4);
     try testing.expectEqual(0, calm.most[1]);
@@ -612,9 +649,9 @@ test "open ground keeps it all, a wall only frost, a warm spot and what refuses 
     // A wall sees half of the open air, which is enough.
     try testing.expectEqualSlices(f32, &.{ 0, 0, 1 }, &.{ calm.most_frost[2], calm.most_frost[3], calm.most_frost[1] });
 
-    var into = try reach.shade(.{ .x = -6, .y = 0, .z = 0 });
+    var into = try reach.shade(.{ .x = -6, .y = 0, .z = 0 }, &.init(.zero));
     defer into.deinit(testing.allocator);
-    var against = try reach.shade(.{ .x = 6, .y = 0, .z = 0 });
+    var against = try reach.shade(.{ .x = 6, .y = 0, .z = 0 }, &.init(.zero));
     defer against.deinit(testing.allocator);
     try testing.expect(into.most[0] > 0.6);
     try testing.expect(against.most[0] < 0.2);

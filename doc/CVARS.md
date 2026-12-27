@@ -174,6 +174,7 @@ Registered by `game_server.snow_cvars`, on the dedicated server and the client (
 | `sv_snow_print_fill` | 1 | Multiplies how fast falling snow fills in footprints and craters, at most 10; 0 keeps them until the snow melts |
 | `sv_snow_frost` | 1 | Multiplies how much frost the cold brings on what is outdoors, at most 2; 0 for none. Grass is white at -5 degrees Celsius, stone at -20 |
 | `sv_snow_frost_seconds` | 240 | How long the cold takes to bring frost back to where a blast took it off, s |
+| `sv_snow_sun_warmth` | 5 | How much warmer the sun, high up in a clear sky, makes what it shines on, degrees Celsius: near freezing it melts snow and frost that stay in the shade |
 | `sv_snow_bare_share` | 0 | How much of the ground, in patches, starts a map without snow, 0 to 1; new snow fills them up |
 | `sv_snow_bumpiness` | 1 | How uneven snow lies: 0 is flat, 1 as snow is |
 | `sv_snow_sparkle` | 1 | How much snow glints: 0 is not at all |

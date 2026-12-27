@@ -14,6 +14,11 @@ pub const SnowCover = extern struct {
     depths: [HeatClasses.max]f32 = @splat(0),
     /// Per heat class, how much frost is on what is outdoors, 0 to 1.
     frosts: [HeatClasses.max]f32 = @splat(0),
+    /// The same where the sun shines all day, no more than in the shade.
+    sunned_depths: [HeatClasses.max]f32 = @splat(0),
+    sunned_frosts: [HeatClasses.max]f32 = @splat(0),
+    /// Toward the sun that melted it, at most 1 long.
+    sun: Vec3 = .zero,
     /// The share of the ground, in patches, where `bare_depth`, m, less lies
     /// than elsewhere; which patches is up to `bare_seed`.
     bare_share: f32 = 0,
@@ -61,12 +66,13 @@ pub const SnowCover = extern struct {
 
     /// Whether `other` is so near this that nobody would see it change.
     pub fn looksLike(cover: *const SnowCover, other: *const SnowCover) bool {
-        for (cover.frosts, other.frosts) |a, b| if (@abs(a - b) > frost_step or (a == 0) != (b == 0)) return false;
+        for (cover.frosts ++ cover.sunned_frosts, other.frosts ++ other.sunned_frosts) |a, b| if (@abs(a - b) > frost_step or (a == 0) != (b == 0)) return false;
         if (@abs(cover.frosted - other.frosted) > frosted_step) return false;
         if (!std.meta.eql(cover.look.frost_color, other.look.frost_color)) return false;
         if (cover.deepest() == 0 and other.deepest() == 0) return true;
         if (!std.meta.eql(cover.look, other.look)) return false;
-        for (cover.depths, other.depths) |a, b| {
+        if (cover.sun.sub(other.sun).length() > sun_step) return false;
+        for (cover.depths ++ cover.sunned_depths, other.depths ++ other.sunned_depths) |a, b| {
             if (@abs(a - b) > depth_step or (a == 0) != (b == 0)) return false;
         }
         if (@abs(cover.fallen - other.fallen) > depth_step or @abs(cover.bare_depth - other.bare_depth) > depth_step) return false;
@@ -81,11 +87,13 @@ pub const SnowCover = extern struct {
     const frosted_step = 0.05;
     /// m/s
     const wind_step = 0.1;
+    const sun_step = 0.03;
 
     /// Fails for one that no server sends: a value that is not finite or past its limit.
     pub fn validate(cover: *const SnowCover) Error!void {
-        for (cover.depths) |depth| try inRange(depth, depth_limit);
-        for (cover.frosts) |frost| try inRange(frost, 1);
+        for (cover.depths ++ cover.sunned_depths) |depth| try inRange(depth, depth_limit);
+        for (cover.frosts ++ cover.sunned_frosts) |frost| try inRange(frost, 1);
+        for ([_]f32{ cover.sun.x, cover.sun.y, cover.sun.z }) |along| try inRange(@abs(along), 1);
         try inRange(cover.bare_share, 1);
         try inRange(cover.bare_depth, depth_limit);
         try inRange(cover.bare_seed, bare_seed_max);

@@ -117,6 +117,7 @@ What falls while the air is under 0 degrees stays on the ground, and melts above
 | `print_fill` | Float | 1 | Multiplies how fast falling snow fills in footprints and craters, at most 10; 0 keeps them until the snow melts |
 | `frost` | Float | 1 | Multiplies how much frost the cold brings on what is outdoors, at most 2; 0 for none |
 | `frost_seconds` | Float | 240 | How long the cold takes to bring frost back to where a blast took it off, s |
+| `sun_warmth` | Float | 5 | How much warmer the sun, high up in a clear sky, makes what it shines on, degrees Celsius |
 | `bare_share` | Float | 0 | How much of the ground, in patches, starts without snow, 0 to 1 |
 | `frost_color` | Float Array of 3 | 0.74, 0.81, 0.9 | The colour of frost, linear |
 | `bumpiness`, `sparkle` | Float | 1 | How uneven it lies and how much it glints; 0 is not at all, at most 4 |

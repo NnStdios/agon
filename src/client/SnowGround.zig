@@ -14,6 +14,7 @@ const SnowBlasts = @import("SnowBlasts.zig");
 const SnowPrintTable = @import("SnowPrintTable.zig").SnowPrintTable;
 const SnowReach = @import("SnowReach.zig");
 const SnowSheets = @import("SnowSheets.zig");
+const SnowShelter = @import("SnowShelter.zig");
 const snow_shapes = @import("snow_shapes.zig");
 
 const Overlay = renderer.Overlay;
@@ -81,7 +82,9 @@ const frosted_jump = 0.3;
 /// How far the wind may turn from that the image was made for, m/s.
 const wind_step = 0.25;
 /// How much more or less of the deepest snow may be left on some material until it is worked out again.
-const kept_step = 1.0 / 128.0;
+const left_step = 1.0 / 128.0;
+/// The same of the way to the sun, as `sim.SnowCover.sun` has it.
+const sun_step = 0.05;
 /// How far the camera may go before the prints near it are picked again, m.
 const eye_step = 4;
 
@@ -97,7 +100,8 @@ done: std.atomic.Value(bool) = .init(false),
 /// What the worker is given and what it made of it, its own while it runs.
 wind: Vec3 = .zero,
 /// By heat class, how deep it is of where it is deepest, 0 to 1.
-kept: [sim.HeatClasses.max]f32 = @splat(0),
+left: ?SnowReach.Left = null,
+sun: Vec3 = .zero,
 shaded: ?SnowReach.Shaded = null,
 /// What the worker finds in its first run.
 sheets: ?SnowSheets = null,
@@ -200,7 +204,7 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
     ground.params.frost_color = cover.look.frost_color;
     ground.params.grained = @intFromBool(grained);
     ground.params.sticks = SnowReach.sticksAt(cover.wind);
-    if (most_depth > 0 or most_frost > 0 or cover.deepest() > 0) ground.follow(cover.wind);
+    if (most_depth > 0 or most_frost > 0 or cover.deepest() > 0) ground.follow(cover);
     for (view.surfaces, view.map_surfaces) |*surface, index| {
         const shown = ground.shows(index) and !surface.material.isTransparent();
         surface.overlays.setValue(overlay_index, shown);
@@ -309,16 +313,19 @@ fn deepestOn(ground: *const SnowGround, index: u32) f32 {
     return ground.most[index] * ground.params.depths[reach.classes[index]];
 }
 
-/// Has the worker work it out for `wind` and the depths there are, unless it did or runs already.
-fn follow(ground: *SnowGround, wind: Vec3) void {
+/// Has the worker work it out for the wind and sun of `cover` and the depths there are, unless it did or runs already.
+fn follow(ground: *SnowGround, cover: *const sim.SnowCover) void {
     if (ground.worker != null) return;
     if (ground.lightmap_size == null) return;
-    const kept = ground.keptNow();
-    var apart: f32 = 0;
-    for (kept, ground.kept) |now, before| apart = @max(apart, @abs(now - before));
-    if (ground.most.len > 0 and wind.sub(ground.wind).length() < wind_step and apart < kept_step) return;
-    ground.wind = wind;
-    ground.kept = kept;
+    if (ground.left) |*before| {
+        const left = ground.leftNow(cover, before.sun);
+        const melts = std.mem.min(f32, &(left.sunned ++ left.sunned_frost)) < 1;
+        if (ground.most.len > 0 and cover.wind.sub(ground.wind).length() < wind_step and left.apart(before) < left_step and
+            (!melts or cover.sun.sub(ground.sun).length() < sun_step)) return;
+    }
+    ground.wind = cover.wind;
+    ground.sun = cover.sun;
+    ground.left = ground.leftNow(cover, SnowReach.Left.init(cover.sun).sun);
     ground.done.store(false, .monotonic);
     ground.worker = std.Thread.spawn(.{}, work, .{ground}) catch |err| {
         log.warn(.client, "no thread to work out where snow lies: {t}", .{err});
@@ -326,12 +333,14 @@ fn follow(ground: *SnowGround, wind: Vec3) void {
     };
 }
 
-fn keptNow(ground: *const SnowGround) [sim.HeatClasses.max]f32 {
+/// What melting has left, with `sun` as it gets to each spot.
+fn leftNow(ground: *const SnowGround, cover: *const sim.SnowCover, sun: SnowShelter.Shares) SnowReach.Left {
     const most = ground.deepest();
-    if (most <= 0) return @splat(1);
-    var kept: [sim.HeatClasses.max]f32 = undefined;
-    for (&kept, ground.params.depths) |*share, depth| share.* = depth / most;
-    return kept;
+    var left: SnowReach.Left = .{ .sun = sun };
+    for (&left.shaded, ground.params.depths) |*share, depth| share.* = if (most > 0) depth / most else 1;
+    for (&left.sunned, cover.sunned_depths, cover.depths) |*share, sunned, depth| share.* = if (depth > 0) @min(sunned / depth, 1) else 1;
+    for (&left.sunned_frost, cover.sunned_frosts, cover.frosts) |*share, sunned, frost| share.* = if (frost > 0) @min(sunned / frost, 1) else 1;
+    return left;
 }
 
 fn work(ground: *SnowGround) void {
@@ -349,17 +358,17 @@ fn work(ground: *SnowGround) void {
     }
     const reach = &ground.reach.?;
     const shading = std.Io.Timestamp.now(ground.io, .awake);
-    ground.shaded = reach.shade(ground.wind) catch |err| return noneWorkedOut(err);
+    ground.shaded = reach.shade(ground.wind, &ground.left.?) catch |err| return noneWorkedOut(err);
     if (ground.sheets) |*sheets| ground.shareOut(sheets, reach) catch |err| return noneWorkedOut(err);
     log.debug(.client, "where snow lies was worked out in {d:.1} ms", .{millisecondsSince(ground.io, shading)});
 }
 
 /// Works out how much lies on each of `sheets`, and has what is painted agree.
 fn shareOut(ground: *SnowGround, sheets: *const SnowSheets, reach: *const SnowReach) error{OutOfMemory}!void {
-    const shares = try sheets.shares(ground.gpa, reach, ground.wind, &ground.kept);
+    const shares = try sheets.shares(ground.gpa, reach, ground.wind, &ground.left.?);
     defer ground.gpa.free(shares.floors);
     errdefer ground.gpa.free(shares.samples);
-    try sheets.paint(ground.gpa, reach, &shares, &ground.kept, &ground.shaded.?);
+    try sheets.paint(ground.gpa, reach, &shares, &ground.left.?, &ground.shaded.?);
     ground.next_shares = shares.samples;
 }
 

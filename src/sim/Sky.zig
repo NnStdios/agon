@@ -162,6 +162,21 @@ pub const Sky = extern struct {
         return .of(&.{ .ofAtmosphere(atmosphere), .ofSun(sun) });
     }
 
+    /// Toward the brightest sun over the horizon, as long as it is bright: 1 is
+    /// daylight, and there is no more.
+    pub fn sunshine(sky: *const Sky) Vec3 {
+        var brightest: Vec3 = .zero;
+        for (sky.active()) |*layer| {
+            if (layer.kind != .sun or layer.sun.direction.y <= 0) continue;
+            const bright = @min(layer.sun.strength * std.mem.max(f32, &layer.sun.color) / daylight, 1);
+            if (bright > brightest.length()) brightest = layer.sun.direction.normalized().scale(bright);
+        }
+        return brightest;
+    }
+
+    /// W/m^2.
+    const daylight = 3;
+
     /// The directional light of `map` its sky's sun is: the first dynamic
     /// one, or else the first; null without any.
     pub fn sunOf(map: format.Map) ?format.Light {

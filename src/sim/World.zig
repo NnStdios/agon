@@ -178,7 +178,7 @@ fn initPlayers(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!W
         .movement = config.movement,
         .sky = config.sky,
         .weather = config.weather,
-        .snow = .init(config.heat_classes, config.snow, config.weather),
+        .snow = .init(config.heat_classes, config.snow, config.weather, config.sky.sunshine()),
         .snow_params = config.snow,
         .spawns = config.spawns,
         .map_entities = config.map_entities,
@@ -400,11 +400,11 @@ fn letSnow(world: *World) void {
     if (world.tick_count % interval != 0) return;
     const params = world.currentSnowParams();
     if (!world.snow_started) {
-        world.snow = .init(world.snow.classes, params, world.currentWeather());
+        world.snow = .init(world.snow.classes, params, world.currentWeather(), world.sky.sunshine());
         world.snow_started = true;
         return;
     }
-    world.snow.step(params, world.currentWeather(), @as(f32, @floatFromInt(interval)) * world.tickSeconds());
+    world.snow.step(params, world.currentWeather(), world.sky.sunshine(), @as(f32, @floatFromInt(interval)) * world.tickSeconds());
     if (world.snow.cover.deepest() > 0) return;
     if (world.snow.cover.frostiest() > 0) world.snow_prints.melt() else world.snow_prints.clear();
 }
