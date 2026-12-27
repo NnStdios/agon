@@ -11,11 +11,13 @@ const renderer = @import("renderer");
 const surface_shaders = @import("surface_shaders");
 const MapView = @import("MapView.zig");
 const SnowBlasts = @import("SnowBlasts.zig");
+const SnowBores = @import("SnowBores.zig");
 const SnowGround = @import("SnowGround.zig");
 const SnowSheets = @import("SnowSheets.zig");
 const snow_shapes = @import("snow_shapes.zig");
 
 const LooseGround = renderer.LooseGround;
+const Vec3 = core.math.Vec3;
 const log = core.log;
 
 /// Free with `deinit`. Must not move once shown. Main thread only.
@@ -27,7 +29,19 @@ const Params = extern struct {
     bumpiness: f32,
     sparkle: f32,
     grained: u32,
-    padding: [2]f32 = @splat(0),
+    /// How many of `Data.bores` there are.
+    bore_count: u32 = 0,
+    fallen: f32 = 0,
+};
+
+/// All that `loose_snow.slang` reads, up to the last of its bores.
+const Data = extern struct {
+    params: Params,
+    bores: SnowBores.Table,
+
+    comptime {
+        std.debug.assert(@offsetOf(Data, "bores") == @sizeOf(Params));
+    }
 };
 
 /// What of it is drawn, as the player's settings say.
@@ -55,12 +69,15 @@ pressed_blasts: u32 = 0,
 /// Reused for those that are new.
 fresh: std.ArrayList(Fresh) = .empty,
 params: Params = undefined,
+bores: SnowBores,
+/// Made with the first of them.
+data: ?*Data = null,
 material: renderer.DrawList.Material = .{},
 
 const Fresh = struct { slot: u32, told: u32, shown: SnowBlasts.Shown };
 
 pub fn init(gpa: std.mem.Allocator) SnowSurface {
-    return .{ .gpa = gpa };
+    return .{ .gpa = gpa, .bores = .init(gpa) };
 }
 
 /// Takes it back from `gfx`, too. Before the `SnowGround` it was drawn with goes.
@@ -69,12 +86,14 @@ pub fn deinit(surface: *SnowSurface, gfx: *renderer.Renderer) void {
     if (surface.shader) |shader| gfx.destroyShader(shader);
     surface.pressed.deinit(surface.gpa);
     surface.fresh.deinit(surface.gpa);
+    surface.bores.deinit();
+    if (surface.data) |data| surface.gpa.destroy(data);
 }
 
-/// Shows it in `list`, as deep as `ground` says and moved on by `seconds`.
+/// Shows it in `list`, as deep as `ground` says and moved on by `seconds`, seen from `eye`.
 /// Does nothing until `ground` knows where it lies, which it starts on with the
 /// first snow, long before there is enough to show here.
-pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.DrawList, view: *const MapView, cover: *const sim.SnowCover, prints: *const netcode.SeenPrints, blasts: *const SnowBlasts, ground: *const SnowGround, settings: Settings, seconds: f32) std.mem.Allocator.Error!void {
+pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.DrawList, view: *const MapView, cover: *const sim.SnowCover, prints: *const netcode.SeenPrints, blasts: *const SnowBlasts, ground: *const SnowGround, settings: Settings, eye: Vec3, seconds: f32) std.mem.Allocator.Error!void {
     if (surface.state == .failed) return;
     const sheets = ground.foundSheets() orelse return;
     if (surface.state == .unmade) surface.make(gfx, sheets.ground) catch |err| switch (err) {
@@ -105,7 +124,7 @@ pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.Draw
         .sparkle = cover.look.sparkle,
         .grained = @intFromBool(settings.grained),
     };
-    surface.material = .{ .shader = .{ .shader = surface.shader.?, .params = std.mem.asBytes(&surface.params) } };
+    surface.material = .{ .shader = .{ .shader = surface.shader.?, .params = try surface.boredParams(prints, cover, ground, eye) } };
     var shown: LooseGround.Draw = .{ .material = &surface.material };
     // All of the map's baked light is in the same images.
     for (view.surfaces) |*floor| if (floor.lightmap != null) {
@@ -123,6 +142,22 @@ fn make(surface: *SnowSurface, gfx: *renderer.Renderer, found: LooseGround) !voi
     }
     try gfx.setLooseGround(found);
     surface.state = .made;
+}
+
+/// `params`, with the holes of shots after it while there are any.
+fn boredParams(surface: *SnowSurface, prints: *const netcode.SeenPrints, cover: *const sim.SnowCover, ground: *const SnowGround, eye: Vec3) std.mem.Allocator.Error![]const u8 {
+    const bores = &surface.bores;
+    try bores.update(prints, cover, &(ground.asDrawn() orelse return std.mem.asBytes(&surface.params)), eye);
+    surface.params.bore_count = bores.count;
+    surface.params.fallen = ground.fallen();
+    if (bores.count == 0) return std.mem.asBytes(&surface.params);
+    const data = surface.data orelse try surface.gpa.create(Data);
+    surface.data = data;
+    const table = bores.table.?;
+    data.params = surface.params;
+    data.bores.buckets = table.buckets;
+    @memcpy(data.bores.bores[0..bores.count], table.bores[0..bores.count]);
+    return std.mem.asBytes(data)[0 .. @offsetOf(Data, "bores") + @offsetOf(SnowBores.Table, "bores") + bores.count * @sizeOf(@TypeOf(table.bores[0]))];
 }
 
 fn finenessOf(size: f32) u32 {
@@ -145,8 +180,8 @@ fn pressNew(surface: *SnowSurface, gfx: *renderer.Renderer, prints: *const netco
         const print = if (now.*) |*print| print else continue;
         const shown = blasts.shown(slot, print) orelse continue;
         if (!shown.grows) was.* = told;
-        // One made without any snow only took frost, and what hits walls does nothing to floors.
-        if (print.depth > 0 and print.shape != .knock) try surface.fresh.append(surface.gpa, .{ .slot = @intCast(slot), .told = told, .shown = shown });
+        // One made without any snow only took frost, what hits walls does nothing to floors, and shots are in `bores`.
+        if (print.depth > 0 and print.shape != .knock and print.shape != .bore) try surface.fresh.append(surface.gpa, .{ .slot = @intCast(slot), .told = told, .shown = shown });
     }
     std.mem.sortUnstable(Fresh, surface.fresh.items, {}, isOlder);
     for (surface.fresh.items) |*fresh| try gfx.pressLooseGround(fresh.slot, pressIn(sheets, shares, &fresh.shown));
@@ -172,7 +207,7 @@ fn isOlder(_: void, a: Fresh, b: Fresh) bool {
 
 /// What `shown` presses into the snow on `sheets`, of which each sample has its share of `shares`.
 fn pressIn(sheets: *const SnowSheets, shares: []const u8, shown: *const SnowBlasts.Shown) LooseGround.Press {
-    var print = sheets.asSeen(shares, &shown.print);
+    var print = shown.print;
     // A blast is where it is; the others were made on what is solid.
     if (print.shape != .blast) print.position = sheets.pressedAt(shares, print.position);
     return .{
@@ -183,8 +218,7 @@ fn pressIn(sheets: *const SnowSheets, shares: []const u8, shown: *const SnowBlas
         .share = print.share,
         .depth = print.depth,
         .rim = print.rim,
-        // What goes in fast packs the walls of its hole.
-        .packs = if (shown.print.shape == .bore) 1 else 0.6,
+        .packs = 0.6,
         .over = print.over,
         .laid = print.fallen,
         .shape = snow_shapes.indexOf(&print),

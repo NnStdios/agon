@@ -11,6 +11,7 @@ const sim = @import("sim");
 const netcode = @import("netcode");
 const MapView = @import("MapView.zig");
 const SnowBlasts = @import("SnowBlasts.zig");
+const SnowBores = @import("SnowBores.zig");
 const SnowPrintTable = @import("SnowPrintTable.zig").SnowPrintTable;
 const SnowReach = @import("SnowReach.zig");
 const SnowSheets = @import("SnowSheets.zig");
@@ -276,6 +277,12 @@ pub fn fallen(ground: *const SnowGround) f32 {
 pub fn depthNear(ground: *const SnowGround, at: Vec3, below: f32) f32 {
     const sheets = ground.foundSheets() orelse return 0;
     return sheets.shareNear(ground.shares, at, below) * ground.deepest();
+}
+
+/// The deep snow as it is drawn; null as `foundSheets`.
+pub fn asDrawn(ground: *const SnowGround) ?SnowBores.Snow {
+    const sheets = ground.foundSheets() orelse return null;
+    return .{ .sheets = sheets, .shares = ground.shares, .shares_version = ground.shares_version, .deepest = ground.deepest(), .fallen = ground.fallen() };
 }
 
 /// The floors it can lie on; null until they are known, and where there are none.

@@ -345,10 +345,33 @@ pub fn shareNear(sheets: *const SnowSheets, samples: []const u8, at: Vec3, below
 }
 
 /// `print` as it is seen in the snow there, of which each sample has its share of `samples`: a shot only as far
-/// as it bores into what lies where it goes in.
-pub fn asSeen(sheets: *const SnowSheets, samples: []const u8, print: *const sim.SnowPrint) sim.SnowPrint {
+/// as it bores into what lies where it goes in; null where it goes through none.
+pub fn asSeen(sheets: *const SnowSheets, samples: []const u8, print: *const sim.SnowPrint) ?sim.SnowPrint {
     if (print.shape != .bore) return print.*;
     return sim.shot_mark.boredIn(print, sheets.shareNear(samples, sim.shot_mark.endOf(print), 0) * print.depth);
+}
+
+/// How high the snow gets over or under `at`, of which each sample has its share of `samples` of `depth` m; null
+/// where none lies on a floor that near.
+pub fn topAt(sheets: *const SnowSheets, samples: []const u8, at: Vec3, depth: f32) ?f32 {
+    const ground = &sheets.ground;
+    var highest: ?f32 = null;
+    const first, const end = sheets.sheetsOver(at);
+    for (first..end) |i| {
+        const sheet = &ground.sheets[i];
+        const corner = ground.cornerOf(sheet);
+        const x = std.math.clamp(@round((at.x - corner[0]) / spacing), 0, sheet_quads);
+        const z = std.math.clamp(@round((at.z - corner[1]) / spacing), 0, sheet_quads);
+        const index = i * LooseGround.samples_per_sheet + LooseGround.sampleIndex(@intFromFloat(x), @intFromFloat(z));
+        const sample = &ground.samples[index];
+        if (samples[index] == 0 or sample.inside <= 0) continue;
+        const slope = if (sheets.sources[index] == none) [2]f32{ 0, 0 } else sheets.floors[sheets.sources[index]].slope;
+        const floor = sheet.base + sample.height + (at.x - corner[0] - x * spacing) * slope[0] + (at.z - corner[1] - z * spacing) * slope[1];
+        const share = @as(f32, @floatFromInt(samples[index])) / 255 * LooseGround.share_most;
+        if (floor > at.y + drift_most or floor + share * depth < at.y - drift_most) continue;
+        highest = @max(highest orelse floor, floor + share * depth);
+    }
+    return highest;
 }
 
 /// Where something that lands at `at` on what is solid presses into the snow, of which

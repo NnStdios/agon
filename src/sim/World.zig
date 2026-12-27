@@ -89,9 +89,11 @@ pub const Player = struct {
     entity: Entity,
     /// The command applied on the latest tick.
     input: InputCommand = .{},
+    /// How far their view was kicked up as they fired last, by the shots before that one, deg.
+    shot_recoil_degrees: f32 = 0,
     footsteps: Footsteps = .{},
-    /// What the foot they lift drags through the snow.
-    foot_trail: SnowTrail = .{},
+    /// What each foot drags through the snow, right first.
+    foot_trails: [2]SnowTrail = @splat(.{}),
 };
 
 gpa: std.mem.Allocator,
@@ -398,8 +400,12 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
             const id: PlayerId = @intCast(i);
             const state = world.ecs.get(player.entity, .player_state).?; // `addPlayer` always adds it
             const shots_before = state.weapon.shots_fired;
+            const recoil_before = state.weapon.recoil_degrees;
             state.* = mover.step(state.*, player.input);
-            if (state.weapon.shots_fired != shots_before) world.recordExtra(.{ .player_fired = .{ .player = id } });
+            if (state.weapon.shots_fired != shots_before) {
+                world.players[i].?.shot_recoil_degrees = recoil_before;
+                world.recordExtra(.{ .player_fired = .{ .player = id } });
+            }
             const box = crouch.box(&world.movement, state.crouch_amount);
             world.leavePrints(id, state, collision);
             world.noticeIn(id, if (state.dead) null else state.position.add(box.center), box.half_extents);

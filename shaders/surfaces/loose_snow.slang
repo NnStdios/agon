@@ -1,6 +1,7 @@
 // The surface of snow lying as loose ground (src/client/SnowSurface.zig).
 
 import ousia_surface;
+import snow_bores;
 import snow_look;
 
 // Must match `Params` in src/client/SnowSurface.zig.
@@ -11,7 +12,16 @@ struct Params
     float sparkle;
     // 1 to draw grain, ripples, and glints.
     uint grained;
-    float2 padding;
+    // How many holes of shots there are in `Data`.
+    uint bore_count;
+    // `SnowGround.fallen`, m.
+    float fallen;
+};
+
+struct Data
+{
+    Params params;
+    Bores bores;
 };
 
 public Surface surface(SurfaceInput input)
@@ -29,5 +39,7 @@ public Surface surface(SurfaceInput input)
     s.normal = skin.normal;
     s.roughness = skin.roughness;
     s.specular_weight = skin.specular_weight;
+    if (p.bore_count > 0)
+        boreInto(input, &pointToParams<Data>(input).bores, pixel, p.fallen, s);
     return s;
 }

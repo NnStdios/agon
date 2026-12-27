@@ -8,6 +8,7 @@ const sim = @import("sim");
 const EffectLights = @import("EffectLights.zig");
 const ParticleEffects = @import("ParticleEffects.zig");
 const Particles = @import("Particles.zig");
+const SnowBores = @import("SnowBores.zig");
 const SnowGround = @import("SnowGround.zig");
 
 const Vec3 = core.math.Vec3;
@@ -45,6 +46,9 @@ const depth_all = 0.3;
 const amount_least = 0.15;
 /// How far over the snow they start, m, so that what goes down is seen, too.
 const start_over = 0.05;
+/// How far over where a shot goes in, m, and how fast snow is thrown up there, m/s.
+const splash_over = 0.02;
+const splash_speed = 1.4;
 /// None is seen from farther, m.
 const distance_max = 50;
 
@@ -59,13 +63,26 @@ pub fn update(puffs: *SnowPuffs, prints: *netcode.SeenPrints, ground: *const Sno
         const print = &fresh.print;
         const kind = kindOf(print) orelse continue;
         if (print.position.sub(eye).length() > distance_max) continue;
-        const place = if (print.shape == .bore) sim.shot_mark.endOf(print) else print.position;
+        if (print.shape == .bore) {
+            puffs.splash(print, ground, prints.leftUnder(print, fresh.told, cover), particles, lights, effects);
+            continue;
+        }
+        const place = print.position;
         const depth = ground.depthNear(place, if (print.shape == .blast) print.half_width else 0) * prints.leftUnder(print, fresh.told, cover);
         if (depth < depth_least) continue;
         const at = place.add(.{ .x = 0, .y = depth + start_over, .z = 0 });
         const amount = std.math.lerp(amount_least, 1, std.math.clamp((depth - depth_least) / (depth_all - depth_least), 0, 1));
         effects.playAs(kind.path(), particles, lights, at, .{ .amount = amount });
     }
+}
+
+/// What a shot throws up where it goes in, of which `left` was still there.
+fn splash(_: *const SnowPuffs, print: *const sim.SnowPrint, ground: *const SnowGround, left: f32, particles: *Particles, lights: *EffectLights, effects: *ParticleEffects) void {
+    const at = SnowBores.entry(print, &(ground.asDrawn() orelse return)) orelse return;
+    if (left <= 0) return;
+    const out = sim.shot_mark.wayOf(print).out();
+    // Back the way it came, and up.
+    effects.playAs(Kind.hit.path(), particles, lights, at.add(.{ .x = 0, .y = splash_over, .z = 0 }), .{ .velocity = out.scale(splash_speed / 2.0).add(.{ .x = 0, .y = splash_speed, .z = 0 }) });
 }
 
 /// Null for what throws none up.

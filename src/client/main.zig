@@ -321,7 +321,7 @@ pub fn main(init: std.process.Init) u8 {
                 .settles = cvars.boolean("render_snow_surface_slides"),
                 .shades = cvars.boolean("render_snow_surface_shadows"),
                 .grained = cvars.boolean("render_snow_surface_grain"),
-            }, frame.dt) catch return outOfMemory();
+            }, eye, frame.dt) catch return outOfMemory();
         }
         if (session.sky) |sky| scene.sky.show(gfx, &scene.reflections, sky);
         const reflection_settings: MapReflections.Settings = .{
@@ -755,6 +755,7 @@ test {
     _ = @import("SnowGround.zig");
     _ = @import("SnowSheets.zig");
     _ = @import("SnowSurface.zig");
+    _ = @import("SnowBores.zig");
     _ = @import("snow_shapes.zig");
     _ = @import("Weather.zig");
     _ = @import("SnowPrintTable.zig");

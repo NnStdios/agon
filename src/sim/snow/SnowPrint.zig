@@ -46,7 +46,7 @@ pub const SnowPrint = extern struct {
         block,
         /// A lump of snow lying there, which presses nothing in: as high as `share` and `rim` of the depth.
         lump,
-        /// All of a shot's way through, down to the ground at its front end; `shot_mark.boredIn` is what is seen of it.
+        /// All of a shot's way through, down to where it ends at its front end; see `shot_mark.wayOf`.
         bore,
         /// What a shot knocks off a wall or the like: a ball, as a blast, that leaves floors alone. Takes frost off, too.
         knock,
@@ -75,7 +75,7 @@ pub const SnowPrint = extern struct {
         for (print.over) |over| try inRange(@abs(over), over_max);
         switch (print.shape) {
             .bowl, .sole, .groove, .blast, .block, .lump, .knock => {},
-            .bore => if (!(print.over[0] > 0)) return error.InvalidPrint,
+            .bore => if (!(print.over[0] > print.over[1] and print.over[1] >= 0)) return error.InvalidPrint,
             _ => return error.InvalidPrint,
         }
     }

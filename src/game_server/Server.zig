@@ -262,6 +262,8 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
 
 /// Snow that shots leave marks in lies on what faces up at least this much.
 const snowy_up = 0.6;
+/// How far before a wall that a shot hits the floor under it is looked for, m.
+const wall_apart = 0.02;
 
 /// Judges each shot fired this tick, turning hits into events scripts read.
 fn resolveShots(server: *Server) void {
@@ -284,7 +286,7 @@ fn resolveShot(server: *Server, shooter: sim.PlayerId) void {
     const speed = @sqrt(state.velocity.x * state.velocity.x + state.velocity.z * state.velocity.z);
     const spread = sim.firing.spreadDegrees(stats, speed / world.movement.ground_speed, !state.on_ground);
     const seed = (@as(u64, shooter) << 40) | (@as(u64, world.tick_count) << 8) | state.weapon.shots_fired;
-    const direction = sim.firing.shotDirection(command, state.weapon.recoil_degrees, spread, seed);
+    const direction = sim.firing.shotDirection(command, world.players[shooter].?.shot_recoil_degrees, spread, seed);
     const eye = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
     const found = server.hitscan(shooter, eye, direction.scale(stats.range_metres));
     server.markShot(&stats, eye, direction, found, seed);
@@ -308,23 +310,26 @@ fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, eye: core
         if (one.player != null or one.mover != null) return;
         if (one.normal.y < snowy_up) {
             const knock = sim.shot_mark.ofKnock(stats, one.point, one.normal) orelse return;
-            return world.pressSnow(knock) catch |err| log.warn(.server, "a shot knocks no snow off: {t}", .{err});
+            world.pressSnow(knock) catch |err| log.warn(.server, "a shot knocks no snow off: {t}", .{err});
         }
     }
     const depth = world.snow.cover.deepest();
     if (depth == 0) return;
     const is_blade = stats.snow_slash_length_metres > 0;
     const end = if (hit) |one| one.point else eye.add(direction.scale(stats.range_metres));
-    var ground: ?core.math.Vec3 = if (hit) |one| one.point else null;
-    if (hit == null and is_blade) {
-        const under = server.collision.castRay(end, .{ .x = 0, .y = -depth, .z = 0 }) orelse return;
-        if (under.normal.y >= snowy_up) ground = under.point;
-    }
-    const floor = ground orelse return;
+    const is_on_floor = if (hit) |one| one.normal.y >= snowy_up else false;
+    const floor = if (is_on_floor) end else under: {
+        // Before a wall, a shot goes through what lies there.
+        if (hit == null and !is_blade) return;
+        const from = end.sub(direction.scale(wall_apart));
+        const under = server.collision.castRay(from, .{ .x = 0, .y = -depth, .z = 0 }) orelse return;
+        if (under.normal.y < snowy_up) return;
+        break :under under.point;
+    };
     const print = (if (is_blade)
         sim.shot_mark.ofSlash(stats, direction, end, floor.y, depth, seed)
     else
-        sim.shot_mark.ofShot(stats, direction, end, depth)) orelse return;
+        sim.shot_mark.ofShot(stats, direction, end, floor.y, depth)) orelse return;
     world.pressSnow(print) catch |err| log.warn(.server, "a shot leaves no mark in the snow: {t}", .{err});
 }
 
