@@ -40,6 +40,11 @@ const ledge_reach = 0.72;
 const far_off = 5;
 /// How deep a ledge counts at least where there is no floor for snow to lie on below, m.
 const drop_bare = 1;
+/// How far from a ledge snow gets thin, m, by how deep it is, and at most. Must match `ledge_least`,
+/// `ledge_slope`, and `ledge_most` in Ousia's shaders/loose_ground.slang.
+const thinned_least = 0.02;
+const thinned_slope = 2.5;
+const thinned_most = 0.7;
 /// How much more lies at the foot of a wall or slope at least this high, m, and how far that goes, m.
 const pile_share = 1.0;
 const pile_reach = 1.2;
@@ -839,7 +844,7 @@ const Finder = struct {
                         .drop => |down| {
                             const nearest = &along[if (to[0] != 0) 0 else 1];
                             nearest.* = @min(nearest.*, exit.*);
-                            hit.drop = @max(hit.drop, down);
+                            hit.drop = @max(hit.drop, down + finder.pastNarrow(.{ column[0] + to[0], column[1] + to[1] }, hit.y, way));
                         },
                     }
                 }
@@ -848,6 +853,30 @@ const Finder = struct {
         };
         finder.spread(.ledge, ledge_reach);
         finder.spread(.wall, pile_reach);
+    }
+
+    /// How much deeper than onto the floor below `height` in `column` it goes down that `way`, m, as
+    /// that floor ends soon, too: next to its own ledge little lies on it for what is above to meet.
+    fn pastNarrow(finder: *const Finder, column: [2]i32, height: f32, way: usize) f32 {
+        var at = column;
+        var hit = for (finder.hitsIn(column)) |*hit| {
+            if (hit.kind == .floor and hit.y <= height + step_least) break hit;
+        } else return 0;
+        var gone: f32 = 0;
+        while (gone < thinned_most) : (gone += spacing) {
+            if (hit.links[way] != none) {
+                hit = &finder.hits[hit.links[way]];
+                for (&at, ways[way]) |*value, step| value.* += step;
+                continue;
+            }
+            const down = switch (finder.endIn(.{ at[0] + ways[way][0], at[1] + ways[way][1] }, hit.y)) {
+                .solid => return 0,
+                .drop => |down| down,
+            };
+            const near = 1 - @min((gone + finder.exitOf(at, hit, way)) / @min(thinned_least + thinned_slope * down, thinned_most), 1);
+            return down * near * near;
+        }
+        return 0;
     }
 
     /// How far off a straight edge is that is met after so far along x and along z.
@@ -1311,10 +1340,24 @@ const Filling = struct {
         } else unreachable; // They are beside each other.
         const column = [2]i32{ filling.sheet.at[0] * sheet_quads + to[0], filling.sheet.at[1] * sheet_quads + to[1] };
         const is_drop = hit.links[way] == none and finder.endIn(column, hit.y) == .drop;
-        const gone = if (is_drop) std.math.clamp(hit.exits[way], into_wall, spacing - into_wall) else spacing - into_wall;
+        const gone = if (is_drop or filling.turnsToLedge(from, way)) std.math.clamp(hit.exits[way], into_wall, spacing - into_wall) else spacing - into_wall;
         var at = placeOf(from);
         for (&at, ways[way]) |*value, step| value.* += gone * @as(f32, @floatFromInt(step));
         return .{ .at = at, .is_drop = is_drop };
+    }
+
+    /// Whether the wall that way of the sample `at` gives way to a ledge right beside it: going on
+    /// into the wall there would have the line between the two stick out over the ledge.
+    fn turnsToLedge(filling: *const Filling, at: [2]i32, way: usize) bool {
+        const finder = filling.finder;
+        const hit = &finder.hits[filling.sources[LooseGround.sampleIndex(at[0], at[1])]];
+        for (ways, hit.links) |side, link| {
+            if (link == none or (side[0] == 0) == (ways[way][0] == 0)) continue;
+            const beside = &finder.hits[link];
+            const column = [2]i32{ filling.sheet.at[0] * sheet_quads + at[0] + side[0] + ways[way][0], filling.sheet.at[1] * sheet_quads + at[1] + side[1] + ways[way][1] };
+            if (beside.links[way] == none and finder.endIn(column, beside.y) == .drop) return true;
+        }
+        return false;
     }
 
     fn placeOf(at: [2]i32) [2]f32 {
@@ -1671,6 +1714,37 @@ test "the end of a slanting floor is where it is, to the millimeter" {
             if (along < 0.5 or along > length - 0.5 or @abs(to_side) > 0.04) continue;
             try testing.expectApproxEqAbs(to_side, sample.inside, 0.002);
         }
+    }
+}
+
+test "a floor gets as thin toward a narrow step beside a deep drop as toward the drop" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addFloor(0, .{ 0, 0 }, .{ 4, 2 });
+    try built.addFloor(3, .{ 0, 0 }, .{ 1, 2 });
+    try built.addFloor(2.96, .{ 1, 0 }, .{ 1.1, 1 });
+    try built.addFloor(2.96, .{ 1, 1 }, .{ 2.5, 2 });
+    var found = try built.find();
+    defer found.deinit();
+    try testing.expect(sampleAt(&found, .{ .x = 0.95, .y = 3, .z = 0.5 }).?.drop > 2);
+    try testing.expectApproxEqAbs(0.04, sampleAt(&found, .{ .x = 0.95, .y = 3, .z = 1.5 }).?.drop, 1e-3);
+}
+
+test "a floor ends where it ends right beside a wall it ends at" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addFloor(0, .{ -1, -1 }, .{ 4, 3 });
+    try built.addFloor(1, .{ 0, 0 }, .{ 1.03, 2 });
+    // Beside half of its side, and higher.
+    try built.addFloor(2, .{ 1.03, 1 }, .{ 2, 2 });
+    var found = try built.find();
+    defer found.deinit();
+    const before = sampleAt(&found, .{ .x = 1, .y = 1, .z = 0.5 }).?;
+    var z: f32 = 0.5;
+    // Up to the last row in front of the wall.
+    while (z < 1.05) : (z += spacing) {
+        const last = sampleAt(&found, .{ .x = 1, .y = 1, .z = z }).?;
+        try testing.expectApproxEqAbs(before.inside, last.inside, 0.01);
     }
 }
 
