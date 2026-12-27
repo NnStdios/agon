@@ -90,6 +90,8 @@ pub const Player = struct {
     /// The command applied on the latest tick.
     input: InputCommand = .{},
     footsteps: Footsteps = .{},
+    /// What the foot they lift drags through the snow.
+    foot_trail: SnowTrail = .{},
 };
 
 gpa: std.mem.Allocator,
@@ -113,7 +115,7 @@ snow_started: bool = false,
 /// What was pressed into it. Add with `pressSnow`.
 snow_prints: SnowPrints = .{},
 /// Blasts whose clods the next tick throws; those past the last throw none.
-throwing: [throwing_max]SnowPrint = undefined,
+throwing: [throwing_max]Throwing = undefined,
 throwing_count: usize = 0,
 /// Clods in the air; more are left out.
 flying: [flying_max]FlyingClod = undefined,
@@ -437,6 +439,9 @@ fn currentSnowParams(world: *const World) Snow.Params {
 const throwing_max = 16;
 const flying_max = 512;
 
+/// A blast that is to throw clods, and how much of the snow it is in there was to throw, 0 to 1.
+const Throwing = struct { blast: SnowPrint, left: f32 };
+
 const FlyingClod = struct {
     print: SnowPrint,
     /// The tick it comes down on.
@@ -445,6 +450,8 @@ const FlyingClod = struct {
 
 /// Feet rest a little above or in what they stand on, m.
 const ground_margin = 0.05;
+/// What drags through the snow with a leg.
+const foot_mass_kilograms = 5;
 
 /// Presses `print` into the snow for all players to see, or takes snow away
 /// or throws it up, whatever made it: the one way in for all that changes
@@ -464,7 +471,9 @@ fn pressOrGrow(world: *World, print: SnowPrint, grown: ?SnowPrints.Place) SnowPr
     made.frosted = cover.frosted;
     made.depth = cover.deepest();
     if (made.shape == .blast and made.depth > 0 and world.throwing_count < throwing_max) {
-        world.throwing[world.throwing_count] = made;
+        var left: [SnowPrint.around.len]f32 = @splat(1);
+        for (world.snow_prints.prints.items) |*other| if (other.shape == .blast) made.takeBlown(other, cover, &left);
+        world.throwing[world.throwing_count] = .{ .blast = made, .left = SnowPrint.average(left) };
         world.throwing_count += 1;
     }
     if (grown) |place| if (world.snow_prints.grow(place, made)) |same| return same;
@@ -473,11 +482,12 @@ fn pressOrGrow(world: *World, print: SnowPrint, grown: ?SnowPrints.Place) SnowPr
 
 fn throwClods(world: *World, collision: *const CollisionWorld) void {
     defer world.throwing_count = 0;
-    for (world.throwing[0..world.throwing_count], 0..) |*blast, i| {
+    for (world.throwing[0..world.throwing_count], 0..) |*thrown, i| {
+        const clods: usize = @intFromFloat(@round(thrown.left * thrown_clods.count));
         const seed = std.hash.int(@as(u64, world.tick_count) << 8 | i);
-        for (0..thrown_clods.count) |index| {
+        for (0..clods) |index| {
             if (world.flying_count == flying_max) return;
-            const landed = thrown_clods.land(collision, blast, index, seed) orelse continue;
+            const landed = thrown_clods.land(collision, &thrown.blast, index, seed) orelse continue;
             world.flying[world.flying_count] = .{
                 .print = landed.print,
                 .lands_on = world.tick_count +% @as(u32, @intFromFloat(landed.seconds / world.tickSeconds())),
@@ -505,24 +515,46 @@ fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState, collision
     const player = &world.players[id].?; // the caller has it
     if (state.dead) {
         player.footsteps = .{};
+        player.foot_trail = .{};
         return;
     }
     const params = world.currentSnowParams();
     const depth = world.snow.cover.deepest();
     const ground: Footsteps.Ground = .{
-        .height = if (depth > 0 and state.on_ground) world.groundUnder(state.position, collision) else state.position.y,
+        .height = if (depth > 0 and state.on_ground) world.groundUnder(state.position, ground_margin, collision) else state.position.y,
         .snow_depth = depth,
         .lift = params.footstep_height,
     };
     const prints = player.footsteps.step(state, InputCommand.yawToRadians(player.input.yaw), ground, world.tickSeconds());
     // What moves keeps no snow, so it takes no prints.
-    if (prints.count == 0 or depth == 0 or state.ground_mover != 0) return;
-    if (!params.footprints) return;
+    if (depth == 0 or state.ground_mover != 0 or !params.footprints) {
+        player.foot_trail = .{};
+        return;
+    }
     for (prints.slice()) |foot| {
         var print = foot;
         print.share = @min(foot.share * params.footprint_depth, 1);
         world.pressSnow(print) catch |err| core.log.warn(.sim, "a footprint is left out: {t}", .{err});
     }
+    if (player.footsteps.swing) |*swing| world.dragFoot(&player.foot_trail, swing, params.footprint_depth, collision) else player.foot_trail = .{};
+}
+
+/// Has a lifted foot take the snow along that is deeper than it is lifted.
+fn dragFoot(world: *World, trail: *SnowTrail, swing: *const Footsteps.Swing, deeper: f32, collision: *const CollisionWorld) void {
+    // The ground may go up or down on its way, as on stairs.
+    const height = world.groundUnder(swing.position, world.movement.step_height_max, collision);
+    world.markSnow(trail, &.{
+        .foot = .{ .x = swing.position.x, .y = height + swing.height, .z = swing.position.z },
+        .velocity = swing.velocity,
+        .width = Footsteps.Swing.width,
+        .length = Footsteps.Swing.length,
+        .heading = swing.heading,
+        .mass_kilograms = foot_mass_kilograms,
+        .share = @min(swing.share * deeper, 1),
+        .shape = .sole,
+        // Players run all the time, so theirs are few.
+        .detail = .{ .piece_most = 1.2, .bend_most = 0.03, .grows_by = 0.08 },
+    }, collision);
 }
 
 /// Has movers push the snow aside that they move through.
@@ -568,10 +600,10 @@ pub fn markSnow(world: *World, trail: *SnowTrail, thing: *const SnowTrail.Thing,
     trail.piece = if (mark.part == .whole) null else place;
 }
 
-/// Height, m, of what is right under `feet`, or theirs where that is farther than a step.
-fn groundUnder(world: *const World, feet: Vec3, collision: *const CollisionWorld) f32 {
+/// Height, m, of what is under `feet`, from `over` m over them on down, or theirs where that is farther than a step.
+fn groundUnder(world: *const World, feet: Vec3, over: f32, collision: *const CollisionWorld) f32 {
     const reach = world.movement.step_height_max + ground_margin;
-    const hit = collision.castRay(feet.add(.{ .x = 0, .y = ground_margin, .z = 0 }), .{ .x = 0, .y = -ground_margin - reach, .z = 0 }) orelse return feet.y;
+    const hit = collision.castRay(feet.add(.{ .x = 0, .y = over, .z = 0 }), .{ .x = 0, .y = -over - reach, .z = 0 }) orelse return feet.y;
     return hit.point.y;
 }
 

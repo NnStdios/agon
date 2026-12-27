@@ -35,6 +35,20 @@ pub const Thing = struct {
     /// Where its length points: radians from +Z toward +X.
     heading: f32 = 0,
     mass_kilograms: f32,
+    /// How much of the snow's depth it presses down at most, 0 to 1.
+    share: f32 = 1,
+    /// What it leaves straight below it; null is by its outline.
+    shape: ?SnowPrint.Shape = null,
+    detail: Detail = .{},
+};
+
+/// How closely the prints follow its way: finer is more of them to keep and to send.
+pub const Detail = struct {
+    /// A piece is at most this long, and as straight as this, m: the way down and up again is several.
+    piece_most: f32 = 0.6,
+    bend_most: f32 = 0.012,
+    /// It has to come this far for the piece to be drawn anew, m.
+    grows_by: f32 = 0.015,
 };
 
 /// One print it leaves.
@@ -54,11 +68,6 @@ pub const Mark = struct {
 
 /// Slower than this, m/s, it lies still.
 const still_speed = 0.05;
-/// A piece is at most this long, and as straight as this, m: the way down and up again is several.
-const piece_most = 0.6;
-const bend_most = 0.012;
-/// It has to come this far for the piece to be drawn anew, m.
-const grows_by = 0.015;
 /// How far back it is taken to have come into the snow at most, s.
 const entry_most = 1.0 / 64.0;
 /// Losing this much speed downward at once it hit the ground, m/s.
@@ -99,10 +108,10 @@ pub fn step(trail: *SnowTrail, thing: *const Thing, ground: f32, snow_depth: f32
         return .{ .print = outline(thing, ground, 0), .part = .whole };
     }
     trail.rested = false;
-    if (thing.foot.sub(trail.left_at).length() < grows_by) return null;
+    if (thing.foot.sub(trail.left_at).length() < thing.detail.grows_by) return null;
     trail.left_at = thing.foot;
     const from = trail.last.?;
-    const grows = trail.piece != null and thing.foot.sub(from).length() <= piece_most and apartFrom(trail.before, from, thing.foot) <= bend_most;
+    const grows = trail.piece != null and thing.foot.sub(from).length() <= thing.detail.piece_most and apartFrom(trail.before, from, thing.foot) <= thing.detail.bend_most;
     if (!grows) trail.begin(trail.before);
     return .{ .print = track(thing, trail.last.?, ground), .part = if (grows) .goes_on else .starts };
 }
@@ -130,10 +139,10 @@ fn outline(thing: *const Thing, ground: f32, speed: f32) SnowPrint {
         .half_width = half(thing.width * wider),
         .half_length = half(length * wider),
         .turn = turnOf(thing.heading),
-        .share = 1,
+        .share = thing.share,
         .over = .{ over, over },
         .rim = rim_least + (rim_most - rim_least) * force,
-        .shape = if (thing.length > 0) .block else .bowl,
+        .shape = thing.shape orelse if (thing.length > 0) .block else .bowl,
     };
 }
 
@@ -157,7 +166,7 @@ fn track(thing: *const Thing, from: Vec3, ground: f32) SnowPrint {
         .half_width = half(width),
         .half_length = half(level + width),
         .turn = turnOf(heading),
-        .share = 1,
+        .share = thing.share,
         .over = .{ overAt(from.y, ground), overAt(thing.foot.y, ground) },
         .rim = track_rim,
         .shape = .groove,
@@ -249,7 +258,7 @@ test "what skips through snow takes away no more than it touches" {
         const mark = follow(&trail, &thing, 0.2) orelse continue;
         lowest = @min(lowest, thing.foot.y);
         // Each end is where it was, or on its way there.
-        try testing.expect(@min(mark.print.over[0], mark.print.over[1]) >= lowest - bend_most);
+        try testing.expect(@min(mark.print.over[0], mark.print.over[1]) >= lowest - thing.detail.bend_most);
         try testing.expectApproxEqAbs(thing.foot.y, mark.print.over[1], 1e-4);
     }
     try testing.expect(lowest > 0.05);

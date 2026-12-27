@@ -1,7 +1,7 @@
 //! When a player's feet touch the ground, and how hard, for the prints they
 //! leave: a step each time they have come far enough and on every tread of a
-//! stair, one that brings the feet together where they stop, small ones as they
-//! turn, and both feet where they land. In deep snow their legs drag from step to step.
+//! stair, one more where they stop if that is some way on, small ones as they
+//! turn, and both feet where they land. Between steps, where the lifted foot is.
 
 const std = @import("std");
 const core = @import("core");
@@ -36,8 +36,12 @@ const uneven_length = 0.1;
 const uneven_share = 0.12;
 const uneven_aside = 0.018;
 const uneven_turn = 0.015;
-/// How long after one foot the other is brought beside it, s.
-const settle_seconds = 0.18;
+/// How long a foot takes to come down where they stopped, or to follow as they turn, s.
+const settle_seconds = 0.25;
+/// Stopping nearer than this to where they were at the last step, m, takes no other.
+const settle_apart = 0.35;
+/// As they brake, their steps get shorter only as if they lost this much speed, m/s^2.
+const brake_most = 6;
 /// A foot that near to where it would be put stays, m.
 const settled_apart = 0.14;
 /// How far one turns on the spot before the feet follow, radians.
@@ -55,15 +59,15 @@ const run_share = 0.68;
 /// Falling slower than this is a step down, m/s, and as fast as the other presses all of it.
 const land_speed_least = 2.0;
 const land_speed_most = 9.0;
-/// Half as wide as a leg drags, m, how much it presses down of the snow it goes through, and the shortest that is seen, m.
-const drag_half_width = 0.055;
-const drag_share = 0.5;
-const drag_least = 0.12;
-/// Snow less deep than this share of how high feet are lifted is stepped over, and from the other on they drag as much as they can.
-const drag_from = 0.25;
-const drag_all = 1.2;
+/// Past this much of the way from its middle, m, a foot is lifted, and as high as it gets after this far, m, and
+/// this much more for each m/s.
+const foot_reach = 0.1;
+const rise_least = 0.25;
+const rise_by_speed = 0.05;
+/// No foot goes up or down faster, m/s.
+const lift_speed_most = 9;
 /// Feet farther apart than this have not stepped from one place to the other, m.
-const drag_most = 4.5;
+const swing_most = 5.5;
 
 /// How far they have come since the last step, m.
 walked: f32 = 0,
@@ -77,7 +81,14 @@ falling: f32 = 0,
 taken: u32 = 0,
 /// Where each foot was set down last, right first, or null since they were in the air.
 feet: [2]?Vec3 = @splat(null),
-/// How many feet are still to be brought together once they stand, and how soon the next is, s.
+/// The foot that is in the air between two steps.
+swing: ?Swing = null,
+/// Where they were at the last step.
+stepped_at: Vec3 = .zero,
+/// The speed their steps are as long as, m/s.
+stride_speed: f32 = 0,
+/// Whether they stood on the last tick, how many feet are still to be moved there, and how soon the next is, s.
+standing: bool = true,
 unsettled: u8 = 0,
 settle_in: f32 = 0,
 /// Whether the last step was onto a tread, where feet are not moved about.
@@ -95,9 +106,24 @@ pub const Ground = struct {
     lift: f32 = 1,
 };
 
-/// At most both feet, and what each dragged as it left its last place and came to its new one.
+/// A lifted foot, which drags through snow that is deeper than it is lifted.
+pub const Swing = struct {
+    /// Its middle; y is only near the ground there, which it is `height` m over.
+    position: Vec3,
+    height: f32 = 0,
+    velocity: Vec3 = .zero,
+    /// Where it points: radians from +Z toward +X.
+    heading: f32 = 0,
+    /// How much of the snow's depth it presses down at most.
+    share: f32 = 0,
+
+    pub const width = 2 * foot_half_width;
+    pub const length = 2 * foot_half_length;
+};
+
+/// At most both feet.
 pub const Prints = struct {
-    items: [6]SnowPrint = undefined,
+    items: [2]SnowPrint = undefined,
     count: usize = 0,
 
     fn append(prints: *Prints, print: SnowPrint) void {
@@ -126,13 +152,19 @@ pub fn step(steps: *Footsteps, state: *const PlayerState, yaw: f32, ground: Grou
         }
         steps.walked = 0;
         steps.unsettled = 0;
+        steps.standing = true;
         steps.stood_yaw = yaw;
+        steps.stepped_at = state.position;
+        steps.swing = null;
     } else if (state.on_ground and speed > still_speed) {
         steps.goOn(state, yaw, ground, speed, seconds, &prints);
     } else if (state.on_ground) {
         steps.stand(state, yaw, ground, seconds, &prints);
     }
-    if (!state.on_ground) steps.feet = @splat(null);
+    if (!state.on_ground) {
+        steps.feet = @splat(null);
+        steps.swing = null;
+    }
     steps.was_on_ground = state.on_ground;
     steps.ground_before = if (state.on_ground) ground.height else null;
     steps.falling = @max(-state.velocity.y, 0);
@@ -140,54 +172,68 @@ pub fn step(steps: *Footsteps, state: *const PlayerState, yaw: f32, ground: Grou
 }
 
 fn goOn(steps: *Footsteps, state: *const PlayerState, yaw: f32, ground: Ground, speed: f32, seconds: f32, prints: *Prints) void {
+    steps.stride_speed = @max(speed, steps.stride_speed - brake_most * seconds);
     const stride = steps.strideAt(state, yaw, speed);
     // Standing, the feet are together, so the first step is a short one.
-    if (steps.unsettled == 0) steps.walked = stride * (1 - first_stride);
-    steps.unsettled = 2;
-    steps.settle_in = 0;
+    if (steps.standing) steps.walked = @max(steps.walked, stride * (1 - first_stride));
+    steps.standing = false;
     steps.walked += speed * seconds;
     const on_new_tread = if (steps.ground_before) |before| @abs(ground.height - before) > @max(tread_rise_least, tread_slope_least * speed * seconds) else false;
-    if (!on_new_tread and steps.walked < stride) return;
-    steps.walked = 0;
-    steps.on_stair = on_new_tread;
     const running = runningAt(speed);
     const apart = std.math.lerp(std.math.lerp(walk_apart, run_apart, running), crouch_apart, state.crouch_amount);
     const share = std.math.lerp(std.math.lerp(walk_share, run_share, running), crouch_share, state.crouch_amount);
+    if (!on_new_tread and steps.walked < stride) {
+        const left = stride - steps.walked;
+        const print = steps.nextFoot(state.position.add(state.velocity.scale(left / speed)), yaw, apart, share);
+        return steps.swingOn(&print, speed * seconds, left, ground, speed, seconds);
+    }
+    steps.walked = 0;
+    steps.on_stair = on_new_tread;
     var print = steps.nextFoot(state.position, yaw, apart, share);
     if (on_new_tread) print.position = print.position.add(ontoTread(state.velocity.scale(1 / speed), yaw, apart));
-    steps.setDown(print, ground, prints);
+    steps.setDown(print, state.position, ground, prints);
 }
 
-/// Brings the feet together where they stopped, and has them follow as they turn.
+/// Has the lifted foot come down where they stopped, unless the other is right there, and both follow as they turn.
 fn stand(steps: *Footsteps, state: *const PlayerState, yaw: f32, ground: Ground, seconds: f32, prints: *Prints) void {
-    steps.walked = 0;
+    steps.stride_speed = 0;
+    if (!steps.standing) {
+        steps.standing = true;
+        steps.stood_yaw = yaw;
+        steps.settle_in = settle_seconds;
+        steps.unsettled = @intFromBool(!steps.on_stair and levelApart(state.position, steps.stepped_at) > settle_apart);
+    }
     if (steps.unsettled == 0) {
+        steps.swing = null;
         if (@abs(@rem(yaw - steps.stood_yaw + 3 * std.math.pi, std.math.tau) - std.math.pi) < turn_most) return;
         steps.stood_yaw = yaw;
+        if (steps.on_stair) return;
         steps.unsettled = 2;
-        steps.settle_in = 0;
+        steps.settle_in = settle_seconds;
     }
     steps.settle_in -= seconds;
-    if (steps.settle_in > 0) return;
-    steps.unsettled -= 1;
-    steps.settle_in = settle_seconds;
-    steps.stood_yaw = yaw;
-    if (steps.on_stair) return;
     const apart = std.math.lerp(walk_apart, crouch_apart, state.crouch_amount);
     const share = std.math.lerp(walk_share, crouch_share, state.crouch_amount);
     const print = steps.nextFoot(state.position, yaw, apart, share);
+    if (steps.settle_in > 0) return steps.swingOn(&print, seconds, steps.settle_in, ground, 0, seconds);
+    steps.unsettled -= 1;
+    steps.settle_in = settle_seconds;
+    steps.stood_yaw = yaw;
+    steps.walked = 0;
     const before = steps.feet[@intFromBool(steps.left_next)];
     if (before) |place| if (std.math.hypot(place.x - print.position.x, place.z - print.position.z) < settled_apart) {
         steps.left_next = !steps.left_next;
+        steps.swing = null;
         return;
     };
-    steps.setDown(print, ground, prints);
+    steps.setDown(print, state.position, ground, prints);
 }
 
 /// How far they come with the next step, m.
 fn strideAt(steps: *const Footsteps, state: *const PlayerState, yaw: f32, speed: f32) f32 {
     const ahead = (state.velocity.x * @sin(yaw) + state.velocity.z * @cos(yaw)) / speed;
-    const whole = strides[0] + strides[1] * speed + strides[2] * speed * speed;
+    const like = steps.stride_speed;
+    const whole = strides[0] + strides[1] * like + strides[2] * like * like;
     const turned = std.math.lerp(sideways_stride, if (ahead < 0) backward_stride else @as(f32, 1), @abs(ahead));
     return whole * turned * std.math.lerp(1, crouch_stride, state.crouch_amount) * (1 + uneven_length * steps.uneven(0));
 }
@@ -202,46 +248,39 @@ fn uneven(steps: *const Footsteps, which: u32) f32 {
     return @as(f32, @floatFromInt(std.hash.int(steps.taken *% 4 +% which) >> 8)) / (1 << 23) - 1;
 }
 
-/// Adds `print`, of the foot whose turn it is, and what its leg dragged on the way there.
-fn setDown(steps: *Footsteps, made: SnowPrint, ground: Ground, prints: *Prints) void {
+/// Adds `made`, of the foot whose turn it is.
+fn setDown(steps: *Footsteps, made: SnowPrint, position: Vec3, ground: Ground, prints: *Prints) void {
     var print = made;
     print.position.y = ground.height;
-    const place = &steps.feet[@intFromBool(steps.left_next)];
-    if (place.*) |from| drag(from, print.position, print.share, ground, prints);
     prints.append(print);
-    place.* = print.position;
+    steps.feet[@intFromBool(steps.left_next)] = print.position;
+    steps.stepped_at = position;
+    steps.swing = null;
     steps.left_next = !steps.left_next;
     steps.taken +%= 1;
 }
 
-/// What a foot lifted at `from` and set down at `to` drags through snow: it goes up and down in a bow, and
-/// what of that is not over the snow leaves a groove, which gets shallower the higher the foot is. Next to
-/// nothing in shallow snow, and a trench in deep.
-fn drag(from: Vec3, to: Vec3, share: f32, ground: Ground, prints: *Prints) void {
-    const way = to.sub(from);
-    const length = std.math.hypot(way.x, way.z);
-    if (length > drag_most or length < drag_least or @abs(way.y) > tread_rise_least or ground.lift <= 0) return;
-    const turn = std.math.atan2(way.x, way.z) / std.math.tau;
-    const under = std.math.asin(@min(ground.snow_depth / ground.lift, 1)) / std.math.pi;
-    const deep = std.math.clamp((ground.snow_depth / ground.lift - drag_from) / (drag_all - drag_from), 0, 1);
-    if (deep == 0) return;
-    // As high as it is lifted at both ends of each part: from the bottom to the top of its bow, or out of the snow.
-    const top = @min(ground.lift, ground.snow_depth);
-    const parts: []const [4]f32 = &.{ .{ 0, @min(under, 0.5), 0, top }, .{ 1 - @min(under, 0.5), 1, top, 0 } };
-    for (parts) |part| {
-        const half = length * (part[1] - part[0]) / 2;
-        if (half * 2 < drag_least) continue;
-        prints.append(.{
-            .position = from.add(way.scale((part[0] + part[1]) / 2)),
-            .half_width = drag_half_width,
-            .half_length = half + drag_half_width,
-            .turn = turn - @floor(turn),
-            .share = share * drag_share * deep,
-            .over = .{ part[2] + way.y * (part[0] - part[1]) / 2, part[3] + way.y * (part[1] - part[0]) / 2 },
-            .rim = 0.3,
-            .shape = .groove,
-        });
+/// Moves the lifted foot on toward `print`, which it will leave after `left` more of what it now
+/// comes `gone` of, in the last `seconds`.
+fn swingOn(steps: *Footsteps, print: *const SnowPrint, gone: f32, left: f32, ground: Ground, speed: f32, seconds: f32) void {
+    const from = steps.feet[@intFromBool(steps.left_next)] orelse return;
+    const before: Swing = steps.swing orelse .{ .position = from };
+    if (ground.lift <= 0 or levelApart(from, print.position) > swing_most) {
+        steps.swing = null;
+        return;
     }
+    const position = before.position.add(print.position.sub(before.position).scale(gone / @max(gone + left, 1e-6)));
+    // It comes out and goes in steeply, more so the slower they are.
+    const out = @max(@min(levelApart(position, from), levelApart(position, print.position)) - foot_reach, 0);
+    const wanted = ground.lift * @sin(std.math.pi / 2.0 * @min(out / (rise_least + rise_by_speed * speed), 1));
+    const height = std.math.clamp(wanted, before.height - lift_speed_most * seconds, before.height + lift_speed_most * seconds);
+    var velocity = position.sub(before.position).scale(1 / seconds);
+    velocity.y = (height - before.height) / seconds;
+    steps.swing = .{ .position = position, .height = height, .velocity = velocity, .heading = print.turn * std.math.tau, .share = print.share };
+}
+
+fn levelApart(a: Vec3, b: Vec3) f32 {
+    return std.math.hypot(a.x - b.x, a.z - b.z);
 }
 
 /// From the edge of a tread crossed along `way`, unit length, to where either foot is all on it.
@@ -337,31 +376,29 @@ test "every tread of a stair is stepped on, all of the foot on it, and a slope i
     try testing.expect(count >= 2 and count <= 4);
 }
 
-/// Walks 2 m along +Z at `speed`, stops, and stands a while; what was pressed goes to `out`.
-fn walkAndStop(out: []SnowPrint, speed: f32, ground: Ground) []SnowPrint {
-    var steps: Footsteps = .{};
-    var count: usize = 0;
-    var state: PlayerState = .{ .on_ground = true, .velocity = .{ .x = 0, .y = 0, .z = speed } };
-    for (0..512) |_| {
-        if (state.position.z >= 2) state.velocity = .zero;
-        state.position = state.position.add(state.velocity.scale(tick));
-        const prints = steps.step(&state, 0, ground, tick);
-        for (prints.slice()) |print| {
-            out[count] = print;
-            count += 1;
+test "stopping takes one more step only some way on from the last, and not at once" {
+    for (0..24) |i| {
+        var steps: Footsteps = .{};
+        const stop = 3 + 0.1 * @as(f32, @floatFromInt(i));
+        var state: PlayerState = .{ .on_ground = true, .velocity = .{ .x = 0, .y = 0, .z = 5 } };
+        var last: f32 = 0;
+        while (state.position.z < stop) : (state.position.z += 5 * tick) {
+            if (steps.step(&state, 0, .{ .height = 0 }, tick).count > 0) last = state.position.z;
         }
+        state.velocity = .zero;
+        var more: usize = 0;
+        for (0..256) |wait| {
+            const prints = steps.step(&state, 0, .{ .height = 0 }, tick);
+            if (prints.count == 0) continue;
+            try testing.expect(wait > 20);
+            try testing.expectApproxEqAbs(state.position.z, prints.items[0].position.z, 0.02);
+            more += prints.count;
+        }
+        try testing.expectEqual(@as(usize, if (state.position.z - last > settle_apart) 1 else 0), more);
     }
-    return out[0..count];
 }
 
-test "where they stop both feet are side by side, and turning on the spot moves them" {
-    var room: [32]SnowPrint = undefined;
-    const prints = walkAndStop(&room, 3, .{ .height = 0 });
-    var last: [2]f32 = @splat(0);
-    for (prints) |print| last[@intFromBool(print.position.x > 0)] = print.position.z;
-    for (last) |z| try testing.expectApproxEqAbs(2, z, settled_apart + 0.03);
-    try testing.expect(prints[0].position.z < 0.6);
-
+test "turning on the spot moves both feet" {
     var steps: Footsteps = .{};
     const standing: PlayerState = .{ .on_ground = true };
     var count: usize = 0;
@@ -369,16 +406,29 @@ test "where they stop both feet are side by side, and turning on the spot moves 
     try testing.expectEqual(2, count);
 }
 
-test "legs drag a trench through snow over their lift, less in less, and nothing in thin snow" {
-    var room: [64]SnowPrint = undefined;
-    var dragged: [4]f32 = @splat(0);
-    for (&dragged, [_]f32{ 0.03, 0.1, 0.25, 0.45 }) |*volume, depth| {
-        for (walkAndStop(&room, 3, .{ .height = 0, .snow_depth = depth, .lift = 0.4 })) |print| {
-            try print.validate();
-            if (print.shape == .groove) volume.* += 2 * print.half_length * print.share * depth;
+test "a lifted foot goes without a jump from its last print to its next, up and down again" {
+    for ([_]f32{ 2, 6.3 }) |speed| {
+        var steps: Footsteps = .{};
+        var state: PlayerState = .{ .on_ground = true, .velocity = .{ .x = 0, .y = 0, .z = speed } };
+        var before: ?Swing = null;
+        var highest: f32 = 0;
+        for (0..512) |i| {
+            // It turns, and brakes at the end.
+            const yaw = @as(f32, @floatFromInt(i)) * 0.002;
+            if (i > 400) state.velocity = state.velocity.scale(0.96);
+            state.position = state.position.add(state.velocity.scale(tick));
+            const prints = steps.step(&state, yaw, .{ .height = 0, .lift = 0.4 }, tick);
+            if (before) |was| {
+                if (steps.swing) |now| try testing.expect(levelApart(was.position, now.position) < 2.6 * speed * tick + 0.03);
+                if (prints.count > 0) {
+                    try testing.expect(levelApart(was.position, prints.items[0].position) < 2.6 * speed * tick + 0.03);
+                    // Braking it comes down sooner than was to be seen.
+                    if (i <= 400) try testing.expect(was.height < 0.1);
+                }
+            }
+            before = steps.swing;
+            if (steps.swing) |now| highest = @max(highest, now.height);
         }
+        try testing.expectApproxEqAbs(0.4, highest, 0.01);
     }
-    try testing.expectEqual(0, dragged[0]);
-    try testing.expectEqual(0, dragged[1]);
-    try testing.expect(dragged[2] > 0 and dragged[2] < 0.25 * dragged[3]);
 }
