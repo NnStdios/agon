@@ -42,7 +42,10 @@ const Params = extern struct {
     bare_depth: f32 = 0,
     bare_seed: f32 = 0,
     grained: u32 = 1,
-    padding: [3]u32 = @splat(0),
+    /// `sim.SnowCover.fallen` and `deepest`, as smooth as `depths`.
+    fallen: f32 = 0,
+    deepest: f32 = 0,
+    padding: u32 = 0,
 };
 
 /// All that `snow.slang` reads. `prints` is left out while there are none.
@@ -61,6 +64,10 @@ const depth_seen = 0.0012;
 const frost_seen = 0.02;
 /// How soon what is drawn has most of a change the server sent, s.
 const follow_seconds = 1.0;
+/// More than this at once, m, is no snowfall, such as joining a server where some has fallen; nobody waits for it.
+const fallen_jump = 0.05;
+/// How much may fall, or the depth change, m, until prints that are full are looked for again.
+const full_step = 0.001;
 /// How far the wind may turn from that the image was made for, m/s.
 const wind_step = 0.25;
 /// How much more or less of the deepest snow may be left on some material until it is worked out again.
@@ -104,6 +111,7 @@ data: ?*Data = null,
 /// What the prints in `data` were taken from.
 prints_version: u32 = 0,
 prints_fallen: f32 = 0,
+prints_deepest: f32 = 0,
 prints_eye: Vec3 = .zero,
 /// Per surface of the map, whether any of them is on it. Empty while there are none.
 pressed: std.ArrayList(bool) = .empty,
@@ -163,6 +171,9 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
         if (frost == 0 and shown.* < frost_seen) shown.* = 0;
         most_frost = @max(most_frost, shown.*);
     }
+    ground.params.deepest = most_depth;
+    const more = cover.fallen - ground.params.fallen;
+    ground.params.fallen = if (more < 0 or more > fallen_jump) cover.fallen else ground.params.fallen + more * share;
     ground.params.bare_share = cover.bare_share;
     ground.params.bare_depth = cover.bare_depth;
     ground.params.bare_seed = cover.bare_seed;
@@ -187,20 +198,24 @@ pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const ne
         return;
     }
     const same = ground.data != null and ground.prints_version == prints.version and
-        ground.prints_fallen == cover.fallen and eye.sub(ground.prints_eye).length() < eye_step;
+        @abs(ground.prints_fallen - ground.params.fallen) < full_step and @abs(ground.prints_deepest - ground.params.deepest) < full_step and eye.sub(ground.prints_eye).length() < eye_step;
     if (same) return;
     const data = ground.data orelse new: {
         const data = ground.gpa.create(Data) catch return;
         ground.data = data;
         break :new data;
     };
-    ground.params.print_counts = data.prints.fill(prints.slots.items, cover, eye);
+    var shown = cover.*;
+    shown.fallen = ground.params.fallen;
+    shown.depths = ground.params.depths;
+    ground.params.print_counts = data.prints.fill(prints.slots.items, &shown, eye);
     const count = ground.params.print_counts[0] + ground.params.print_counts[1];
     ground.pressed.clearRetainingCapacity();
     ground.pressed.appendNTimes(ground.gpa, false, ground.map.surfaces.len) catch return;
     for (view.surfaces, view.map_surfaces) |*surface, index| ground.pressed.items[index] = data.prints.anyIn(count, surface.bounds.min, surface.bounds.max);
     ground.prints_version = prints.version;
-    ground.prints_fallen = cover.fallen;
+    ground.prints_fallen = ground.params.fallen;
+    ground.prints_deepest = ground.params.deepest;
     ground.prints_eye = eye;
 }
 
@@ -219,6 +234,11 @@ pub fn overlay(ground: *const SnowGround) Overlay {
 /// How deep it is on what keeps most of it, where all of the open sky reaches, m.
 pub fn deepest(ground: *const SnowGround) f32 {
     return std.mem.max(f32, &ground.params.depths);
+}
+
+/// `sim.SnowCover.fallen` as it is shown, m, which grows smoothly.
+pub fn fallen(ground: *const SnowGround) f32 {
+    return ground.params.fallen;
 }
 
 /// The floors it can lie on; null until they are known, and where there are none.

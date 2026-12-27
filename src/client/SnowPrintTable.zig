@@ -38,23 +38,25 @@ pub const SnowPrintTable = extern struct {
         half_length: f32,
         /// Where its length points: the sine and cosine of its turn.
         along: [2]f32,
-        /// How deep new snow lies in it, m.
-        filled: f32,
+        /// As `sim.SnowPrint` has them, m.
+        fallen: f32,
+        depth: f32,
         share: f32,
         rim: f32,
         /// Of `snow_shapes.image`.
         shape: u32,
         ball: u32,
 
-        fn of(print: *const sim.SnowPrint, cover: *const sim.SnowCover) Print {
+        fn of(print: *const sim.SnowPrint) Print {
             const turn = print.turn * std.math.tau;
             return .{
                 .position = .{ print.position.x, print.position.y, print.position.z },
                 .half_width = print.half_width,
                 .half_length = print.half_length,
                 .along = .{ @sin(turn), @cos(turn) },
-                .filled = @max(cover.fallen - print.fallen, 0),
-                .share = print.shareIn(cover),
+                .fallen = print.fallen,
+                .depth = print.depth,
+                .share = print.share,
                 .rim = print.rim,
                 .shape = snow_shapes.indexOf(print),
                 .ball = @intFromBool(print.shape == .blast),
@@ -75,9 +77,8 @@ pub const SnowPrintTable = extern struct {
             const print = if (slot.*) |*print| print else continue;
             if (count == count_max) break;
             if (print.position.sub(eye).length() > reach) continue;
-            const seen: Print = .of(print, cover);
-            if (seen.filled >= seen.share * deepest) continue;
-            table.list[count] = seen;
+            if (cover.fallen - print.fallen >= print.shareIn(cover) * deepest) continue;
+            table.list[count] = .of(print);
             const large = @max(print.half_width, print.half_length) > large_half;
             if (large) enter(&table.large, large_cell, print, count) else enter(&table.small, small_cell, print, count);
             counts[@intFromBool(large)] += 1;
@@ -143,7 +144,7 @@ pub const SnowPrintTable = extern struct {
     }
 
     comptime {
-        std.debug.assert(@sizeOf(Print) == 48);
+        std.debug.assert(@sizeOf(Print) == 52);
     }
 };
 
@@ -177,7 +178,7 @@ test "a print in thin snow does not open up in what falls later" {
     var cover: sim.SnowCover = .{ .fallen = 0.02 };
     cover.depths[0] = 0.07;
     try testing.expectEqual([2]u32{ 1, 0 }, table.fill(&.{landing}, &cover, .zero));
-    try testing.expectApproxEqAbs(0.05, table.list[0].share * 0.07, 1e-6);
+    try testing.expectApproxEqAbs(0.05, landing.shareIn(&cover) * 0.07, 1e-6);
     cover.fallen = 0.06;
     cover.depths[0] = 0.11;
     try testing.expectEqual([2]u32{ 0, 0 }, table.fill(&.{landing}, &cover, .zero));

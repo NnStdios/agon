@@ -87,7 +87,7 @@ pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.Draw
     try surface.pressNew(gfx, prints, sheets, ground.shares);
     gfx.stepLooseGround(seconds, .{
         .depth = ground.deepest(),
-        .laid = cover.fallen,
+        .laid = ground.fallen(),
         .bare_share = cover.bare_share,
         .bare_depth = cover.bare_depth,
         .bare_seed = cover.bare_seed,
