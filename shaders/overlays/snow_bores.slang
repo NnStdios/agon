@@ -75,7 +75,8 @@ public void boreInto(SurfaceInput input, Bores* table, float pixel, float fallen
             continue;
         nearest = off / shown;
         // Torn, not cut: seen where a pixel does not hold it all.
-        float ragged = pixel < 0.3 * shown ? (noise(input.position * (1.4 / shown)) - 0.5) * 0.35 : 0.0;
+        // By where it is round the middle as the shot left it, so that it stays as the hole closes.
+        float ragged = (noise(aside * (1.4 / bore.half_width) + 61.0 * bore.end) - 0.5) * 0.35 * (1.0 - smoothstep(0.2, 0.4, pixel / shown));
         float at = off / shown * (1.0 + ragged);
         float3 away = aside / max(off, 1e-5);
         float soft = max(0.75 * pixel / shown, 0.04);
