@@ -520,8 +520,10 @@ fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState, collision
     }
     const params = world.currentSnowParams();
     const depth = world.snow.cover.deepest();
+    const lead = if (depth > 0) world.footingAhead(state, collision) else null;
     const ground: Footsteps.Ground = .{
-        .height = if (depth > 0 and state.on_ground) world.groundUnder(state.position, ground_margin, collision) else state.position.y,
+        .height = if (lead) |footing| footing.height else if (depth > 0 and state.on_ground) world.groundUnder(state.position, ground_margin, collision) else state.position.y,
+        .ahead = if (lead) |footing| footing.ahead else 0,
         .snow_depth = depth,
         .lift = params.footstep_height,
     };
@@ -537,6 +539,18 @@ fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState, collision
         world.pressSnow(print) catch |err| core.log.warn(.sim, "a footprint is left out: {t}", .{err});
     }
     if (player.footsteps.swing) |*swing| world.dragFoot(&player.foot_trail, swing, params.footprint_depth, collision) else player.foot_trail = .{};
+}
+
+/// Where the next foot of a player in `state` comes down; null where they do not go on ahead of them, as at a ledge or a wall.
+fn footingAhead(world: *const World, state: *const PlayerState, collision: *const CollisionWorld) ?struct { height: f32, ahead: f32 } {
+    const ahead = Footsteps.aheadOf(state);
+    if (ahead == 0) return null;
+    const over: Vec3 = .{ .x = 0, .y = world.movement.step_height_max + ground_margin, .z = 0 };
+    const way = (Vec3{ .x = state.velocity.x, .y = 0, .z = state.velocity.z }).normalized().scale(ahead);
+    const from = state.position.add(over);
+    if (collision.castRay(from, way) != null) return null;
+    const hit = collision.castRay(from.add(way), over.scale(-2)) orelse return null;
+    return .{ .height = hit.point.y, .ahead = ahead };
 }
 
 /// Has a lifted foot take the snow along that is deeper than it is lifted.

@@ -66,11 +66,16 @@ const rise_least = 0.25;
 const rise_by_speed = 0.05;
 /// No foot goes up or down faster, m/s.
 const lift_speed_most = 9;
+/// Feet come down this long before the middle of the body is there, s, and at most this far ahead of it, m.
+const ahead_seconds = 0.08;
+const ahead_most = 0.45;
 /// Feet farther apart than this have not stepped from one place to the other, m.
 const swing_most = 5.5;
 
 /// How far they have come since the last step, m.
 walked: f32 = 0,
+/// `Ground.ahead` on the last tick.
+ahead: f32 = 0,
 left_next: bool = false,
 was_on_ground: bool = true,
 /// Height of the ground under their middle on the last tick, m, or null in the air.
@@ -98,8 +103,11 @@ stood_yaw: f32 = 0,
 
 /// What is under a player.
 pub const Ground = struct {
-    /// Its height under their middle, m: on stairs their feet are already up on the next tread before it is.
+    /// Its height, m, where the next foot comes down.
     height: f32,
+    /// How far ahead of their middle along their way that is, m, from `aheadOf`: on stairs their feet are up on
+    /// the next tread before the rest of them.
+    ahead: f32 = 0,
     /// How deep the snow is, m.
     snow_depth: f32 = 0,
     /// How high they lift their feet at most, m: legs drag through what is deeper.
@@ -136,6 +144,12 @@ pub const Prints = struct {
     }
 };
 
+/// How far ahead of their middle the feet of a player in `state` come down, m.
+pub fn aheadOf(state: *const PlayerState) f32 {
+    const speed = std.math.hypot(state.velocity.x, state.velocity.z);
+    return if (state.on_ground and speed > still_speed) @min(speed * ahead_seconds, ahead_most) else 0;
+}
+
 /// What a player, now in `state` and looking toward `yaw` radians, pressed
 /// down in the last `seconds`.
 pub fn step(steps: *Footsteps, state: *const PlayerState, yaw: f32, ground: Ground, seconds: f32) Prints {
@@ -166,6 +180,7 @@ pub fn step(steps: *Footsteps, state: *const PlayerState, yaw: f32, ground: Grou
         steps.swing = null;
     }
     steps.was_on_ground = state.on_ground;
+    steps.ahead = ground.ahead;
     steps.ground_before = if (state.on_ground) ground.height else null;
     steps.falling = @max(-state.velocity.y, 0);
     return prints;
@@ -177,21 +192,25 @@ fn goOn(steps: *Footsteps, state: *const PlayerState, yaw: f32, ground: Ground, 
     // Standing, the feet are together, so the first step is a short one.
     if (steps.standing) steps.walked = @max(steps.walked, stride * (1 - first_stride));
     steps.standing = false;
-    steps.walked += speed * seconds;
-    const on_new_tread = if (steps.ground_before) |before| @abs(ground.height - before) > @max(tread_rise_least, tread_slope_least * speed * seconds) else false;
+    // Where the feet come down goes ahead of them as they start, and back to them as they brake.
+    const gone = @max(speed * seconds + ground.ahead - steps.ahead, 0);
+    const way = state.velocity.scale(1 / speed);
+    const place = state.position.add(.{ .x = way.x * ground.ahead, .y = 0, .z = way.z * ground.ahead });
+    steps.walked += gone;
+    const on_new_tread = if (steps.ground_before) |before| @abs(ground.height - before) > @max(tread_rise_least, tread_slope_least * gone) else false;
     const running = runningAt(speed);
     const apart = std.math.lerp(std.math.lerp(walk_apart, run_apart, running), crouch_apart, state.crouch_amount);
     const share = std.math.lerp(std.math.lerp(walk_share, run_share, running), crouch_share, state.crouch_amount);
     if (!on_new_tread and steps.walked < stride) {
         const left = stride - steps.walked;
-        const print = steps.nextFoot(state.position.add(state.velocity.scale(left / speed)), yaw, apart, share);
-        return steps.swingOn(&print, speed * seconds, left, ground, speed, seconds);
+        const print = steps.nextFoot(place.add(way.scale(left)), yaw, apart, share);
+        return steps.swingOn(&print, gone, left, ground, speed, seconds);
     }
     steps.walked = 0;
     steps.on_stair = on_new_tread;
-    var print = steps.nextFoot(state.position, yaw, apart, share);
-    if (on_new_tread) print.position = print.position.add(ontoTread(state.velocity.scale(1 / speed), yaw, apart));
-    steps.setDown(print, state.position, ground, prints);
+    var print = steps.nextFoot(place, yaw, apart, share);
+    if (on_new_tread) print.position = print.position.add(ontoTread(way, yaw, apart));
+    steps.setDown(print, place, ground, prints);
 }
 
 /// Has the lifted foot come down where they stopped, unless the other is right there, and both follow as they turn.
@@ -396,6 +415,23 @@ test "stopping takes one more step only some way on from the last, and not at on
         }
         try testing.expectEqual(@as(usize, if (state.position.z - last > settle_apart) 1 else 0), more);
     }
+}
+
+test "feet come down ahead of who runs, no two closer together as they brake" {
+    var steps: Footsteps = .{};
+    var state: PlayerState = .{ .on_ground = true, .velocity = .{ .x = 0, .y = 0, .z = 6 } };
+    var last: ?f32 = null;
+    for (0..256) |i| {
+        if (i > 128) state.velocity.z = @max(state.velocity.z - 12 * tick, 0.5);
+        state.position = state.position.add(state.velocity.scale(tick));
+        const ahead = aheadOf(&state);
+        for (steps.step(&state, 0, .{ .height = 0, .ahead = ahead }, tick).slice()) |print| {
+            try testing.expectApproxEqAbs(state.position.z + ahead, print.position.z, 0.02);
+            if (last) |before| try testing.expect(print.position.z - before > 0.4);
+            last = print.position.z;
+        }
+    }
+    try testing.expect(last.? > 3);
 }
 
 test "turning on the spot moves both feet" {
