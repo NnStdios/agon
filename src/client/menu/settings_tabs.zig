@@ -177,6 +177,7 @@ const headset = if (@import("build_options").vr) [_]Item{
     .{ .heading = "Headset" },
     .{ .cvar = "vr_resolution_scale" },
     .{ .cvar = "vr_lens_mask" },
+    .{ .cvar = "vr_coarse_shading" },
     .{ .cvar = "vr_refresh_rate" },
     .{ .cvar = "vr_ui_distance" },
     .{ .cvar = "vr_ui_width" },
