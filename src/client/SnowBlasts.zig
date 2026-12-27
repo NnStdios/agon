@@ -1,7 +1,8 @@
 //! What stands in the way of the blasts in the snow: for each, how far round
 //! it is to every spot near it (`physics.Spread`), found a little each frame and
-//! kept in an image that both the snow's surface and painted snow read. What
-//! walls and floors keep from spreading goes farther on the open sides.
+//! kept in an image that both the snow's surface and painted snow read. Its hole
+//! grows as far as that has come. What walls and floors keep from spreading
+//! goes farther on the open sides.
 
 const std = @import("std");
 const core = @import("core");
@@ -29,8 +30,10 @@ const reach_cells = Spread.middle - 1;
 
 const Blast = struct {
     print: sim.SnowPrint,
-    /// Null until it is found, and once another took its place.
+    /// Null until it is begun, and once another took its place.
     place: ?u32 = null,
+    /// How far from its middle it is known what is in its way, m, bends included.
+    known_to: f32 = 0,
     found: bool = false,
     /// How much farther it goes.
     farther: f32 = 1,
@@ -40,6 +43,8 @@ const Blast = struct {
 pub const Shown = struct {
     print: sim.SnowPrint,
     spread: ?renderer.LooseGround.Press.Spread = null,
+    /// Whether it is still growing, and is to be pressed again once it has.
+    grows: bool = false,
 };
 
 gpa: std.mem.Allocator,
@@ -79,30 +84,43 @@ pub fn update(blasts: *SnowBlasts, gfx: *renderer.Renderer, world: *const physic
     };
     const radius = radiusOf(&blast.print);
     if (blasts.current == null) {
-        blasts.current = slot;
         try spread.begin(.{ .from = blast.print.position, .cell_size = cellSize(radius), .reach = 3 * radius, .bend_length = bend_share * radius });
+        blast.place = blasts.takePlace(gfx, slot) catch |err| none: {
+            log.warn(.client, "a blast in the snow goes through walls: {t}", .{err});
+            break :none null;
+        };
+        blasts.current = slot;
     }
-    if (!try spread.advance(world, rays_per_frame)) return;
+    const found = try spread.advance(world, rays_per_frame);
+    if (blast.place) |place| blasts.write(gfx, spread, place) catch |err| {
+        log.warn(.client, "a blast in the snow stays as it is: {t}", .{err});
+    };
+    blast.known_to = spread.reached();
+    blasts.version +%= 1;
+    if (!found) return;
     blasts.current = null;
     blast.found = true;
     blast.farther = std.math.clamp(std.math.cbrt(1 / @max(spread.openShare(radius), 1e-3)), 1, farther_most);
-    blast.place = blasts.keep(gfx, spread) catch |err| none: {
-        log.warn(.client, "a blast in the snow goes through walls: {t}", .{err});
-        break :none null;
-    };
-    if (blast.place) |place| blasts.places[place] = slot;
-    blasts.version +%= 1;
 }
 
-/// As the print in `slot` is to be drawn; null while it is not known what is in its way.
+/// As the print in `slot` is to be drawn now; null while nothing is known of what is in its way.
 pub fn shown(blasts: *const SnowBlasts, slot: usize, print: *const sim.SnowPrint) ?Shown {
     if (print.shape != .blast) return .{ .print = print.* };
     if (slot >= blasts.blasts.items.len) return null;
     const blast = &(blasts.blasts.items[slot] orelse return null);
-    if (!blast.found or !std.meta.eql(blast.print, print.*)) return null;
-    var result: Shown = .{ .print = print.* };
-    result.print.half_width = @min(print.half_width * blast.farther, sim.SnowPrint.half_max);
-    result.print.half_length = @min(print.half_length * blast.farther, sim.SnowPrint.half_max);
+    if (!std.meta.eql(blast.print, print.*)) return null;
+    var result: Shown = .{ .print = print.*, .grows = !blast.found };
+    if (!blast.found) {
+        // Between two cells both have to be known.
+        const known_to = blast.known_to - 2 * cellSize(radiusOf(print));
+        if (blast.place == null or known_to <= 0) return null;
+        result.print.half_width = @min(print.half_width, known_to);
+        result.print.half_length = @min(print.half_length, known_to);
+        // Its rim is where it ends.
+        result.print.rim = 0;
+    }
+    result.print.half_width = @min(result.print.half_width * blast.farther, sim.SnowPrint.half_max);
+    result.print.half_length = @min(result.print.half_length * blast.farther, sim.SnowPrint.half_max);
     if (blast.place) |place| result.spread = .{ .place = place, .cell_size = cellSize(radiusOf(print)) };
     return result;
 }
@@ -138,35 +156,39 @@ fn firstUnknown(blasts: *const SnowBlasts) ?u32 {
     return null;
 }
 
-/// Puts what `spread` found in the next place of the image, which the oldest one there loses.
-fn keep(blasts: *SnowBlasts, gfx: *renderer.Renderer, spread: *const Spread) !u32 {
-    const image = blasts.image orelse try blasts.makeImage(gfx);
+/// The next place of the image, which the oldest one there loses, for the blast in `slot`.
+fn takePlace(blasts: *SnowBlasts, gfx: *renderer.Renderer, slot: u32) !u32 {
+    if (blasts.image == null) try blasts.makeImage(gfx);
     const place = blasts.next_place;
+    blasts.next_place = (place + 1) % Image.places;
+    if (blasts.places[place]) |old| blasts.blasts.items[old].?.place = null;
+    blasts.places[place] = slot;
+    return place;
+}
+
+/// Puts what `spread` found so far in `place` of the image.
+fn write(blasts: *const SnowBlasts, gfx: *renderer.Renderer, spread: *const Spread, place: u32) !void {
     var texels: [Image.place_side * Image.place_side]u8 = undefined;
     for (0..Spread.side) |y| for (0..Spread.side) |z| for (0..Spread.side) |x| {
         texels[Image.texelOf(.{ x, y, z })] = Image.valueOf(if (spread.detourTo(.{ x, y, z })) |detour| detour / spread.start.cell_size else null);
     };
-    try gfx.updateTexture(image, .{ .x = place % Image.places_across * Image.place_side, .y = place / Image.places_across * Image.place_side, .width = Image.place_side, .height = Image.place_side }, &texels);
-    blasts.next_place = (place + 1) % Image.places;
-    if (blasts.places[place]) |slot| blasts.blasts.items[slot].?.place = null;
-    return place;
+    try gfx.updateTexture(blasts.image.?, .{ .x = place % Image.places_across * Image.place_side, .y = place / Image.places_across * Image.place_side, .width = Image.place_side, .height = Image.place_side }, &texels);
 }
 
-fn makeImage(blasts: *SnowBlasts, gfx: *renderer.Renderer) !renderer.Texture {
+fn makeImage(blasts: *SnowBlasts, gfx: *renderer.Renderer) !void {
     const pixels = try blasts.gpa.alloc(u8, Image.side * Image.side);
     defer blasts.gpa.free(pixels);
     @memset(pixels, 0);
     const image = try gfx.createTexture(.{ .width = Image.side, .height = Image.side, .format = .r8_coverage, .levels = &.{pixels}, .name = "snow blasts" });
     blasts.image = image;
     gfx.setLooseGroundSpreads(image);
-    return image;
 }
 
 comptime {
     std.debug.assert(Image.cells == Spread.side);
 }
 
-test "a blast is shown once it is found, and forgotten when another print takes its slot" {
+test "a blast grows while it is found, and is forgotten when another print takes its slot" {
     const testing = std.testing;
     var blasts: SnowBlasts = .{ .gpa = testing.allocator };
     defer blasts.blasts.deinit(testing.allocator);
@@ -179,6 +201,13 @@ test "a blast is shown once it is found, and forgotten when another print takes 
     try testing.expectEqual(foot, blasts.shown(0, &foot).?.print);
     try testing.expectEqual(null, blasts.shown(1, &blast));
     try testing.expectEqual(1, blasts.firstUnknown());
+    // It grows as far as is known, without its rim.
+    blasts.blasts.items[1] = .{ .print = blast, .known_to = 1.5, .place = 7 };
+    const growing = blasts.shown(1, &blast).?;
+    try testing.expect(growing.grows and growing.print.half_width > 0.5 and growing.print.half_width < 1.5);
+    try testing.expectEqual(0, growing.print.rim);
+    blasts.blasts.items[1].?.known_to = std.math.inf(f32);
+    try testing.expectEqual(2, blasts.shown(1, &blast).?.print.half_width);
     blasts.blasts.items[1] = .{ .print = blast, .found = true, .farther = 1.2, .place = 7 };
     blasts.places[7] = 1;
     try testing.expectApproxEqAbs(2.4, blasts.shown(1, &blast).?.print.half_width, 1e-5);

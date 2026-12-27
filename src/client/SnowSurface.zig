@@ -128,7 +128,7 @@ fn finenessOf(size: f32) u32 {
     return @as(u32, 1) << @intFromFloat(std.math.clamp(doublings, 0, std.math.log2(LooseGround.fine_parts_max)));
 }
 
-/// Presses in what `prints` has that was not, the oldest first; blasts once `blasts` knows them.
+/// Presses in what `prints` has that was not, the oldest first; blasts again and again while `blasts` has them grow.
 fn pressNew(surface: *SnowSurface, gfx: *renderer.Renderer, prints: *const netcode.SeenPrints, blasts: *const SnowBlasts, sheets: *const SnowSheets, shares: []const u8) std.mem.Allocator.Error!void {
     if (surface.pressed_version == prints.version and surface.pressed_blasts == blasts.version) return;
     if (surface.pressed_version == null or surface.pressed_epoch != prints.epoch) {
@@ -141,7 +141,7 @@ fn pressNew(surface: *SnowSurface, gfx: *renderer.Renderer, prints: *const netco
     for (surface.pressed.items[0..prints.slots.items.len], prints.slots.items, 0..) |*was, *now, slot| {
         if (std.meta.eql(was.*, now.*)) continue;
         const shown = if (now.*) |*print| blasts.shown(slot, print) orelse continue else null;
-        was.* = now.*;
+        if (shown == null or !shown.?.grows) was.* = now.*;
         if (shown) |one| try surface.fresh.append(surface.gpa, one);
     }
     std.mem.sortUnstable(SnowBlasts.Shown, surface.fresh.items, {}, isOlder);
