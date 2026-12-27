@@ -47,15 +47,17 @@ state: enum { unmade, made, failed } = .unmade,
 /// Of `SnowGround.sharesVersion`, what the renderer was given.
 shares_version: u32 = 0,
 shader: ?renderer.Shader = null,
-/// What was pressed in already, by the server's slots.
-pressed: std.ArrayList(?sim.SnowPrint) = .empty,
+/// By the server's slots, which print was pressed in already, as `SeenPrints.told` numbers them; 0 for none.
+pressed: std.ArrayList(u32) = .empty,
 pressed_epoch: u8 = 0,
 pressed_version: ?u32 = null,
 pressed_blasts: u32 = 0,
 /// Reused for those that are new.
-fresh: std.ArrayList(SnowBlasts.Shown) = .empty,
+fresh: std.ArrayList(Fresh) = .empty,
 params: Params = undefined,
 material: renderer.DrawList.Material = .{},
+
+const Fresh = struct { slot: u32, told: u32, shown: SnowBlasts.Shown };
 
 pub fn init(gpa: std.mem.Allocator) SnowSurface {
     return .{ .gpa = gpa };
@@ -136,34 +138,43 @@ fn pressNew(surface: *SnowSurface, gfx: *renderer.Renderer, prints: *const netco
         gfx.smoothLooseGround();
     }
     const known = surface.pressed.items.len;
-    if (known < prints.slots.items.len) try surface.pressed.appendNTimes(surface.gpa, null, prints.slots.items.len - known);
+    if (known < prints.slots.items.len) try surface.pressed.appendNTimes(surface.gpa, 0, prints.slots.items.len - known);
     surface.fresh.clearRetainingCapacity();
-    for (surface.pressed.items[0..prints.slots.items.len], prints.slots.items, 0..) |*was, *now, slot| {
-        if (std.meta.eql(was.*, now.*)) continue;
-        const shown = if (now.*) |*print| blasts.shown(slot, print) orelse continue else null;
-        if (shown == null or !shown.?.grows) was.* = now.*;
-        // One made without any snow only took frost.
-        if (shown) |one| if (one.print.depth > 0) try surface.fresh.append(surface.gpa, one);
+    for (surface.pressed.items[0..prints.slots.items.len], prints.slots.items, prints.told.items, 0..) |*was, *now, told, slot| {
+        if (was.* == told) continue;
+        const print = if (now.*) |*print| print else continue;
+        const shown = blasts.shown(slot, print) orelse continue;
+        if (!shown.grows) was.* = told;
+        // One made without any snow only took frost, and what hits walls does nothing to floors.
+        if (print.depth > 0 and print.shape != .knock) try surface.fresh.append(surface.gpa, .{ .slot = @intCast(slot), .told = told, .shown = shown });
     }
-    std.mem.sortUnstable(SnowBlasts.Shown, surface.fresh.items, {}, isOlder);
-    for (surface.fresh.items) |*shown| {
-        shown.print = sheets.asSeen(shares, &shown.print);
-        const print = &shown.print;
-        // A blast is where it is; the others were made on what is solid.
-        if (print.shape != .blast) print.position = sheets.pressedAt(shares, print.position);
-        try gfx.pressLooseGround(pressOf(shown));
-    }
+    std.mem.sortUnstable(Fresh, surface.fresh.items, {}, isOlder);
+    for (surface.fresh.items) |*fresh| try gfx.pressLooseGround(fresh.slot, pressIn(sheets, shares, &fresh.shown));
     surface.pressed_epoch = prints.epoch;
     surface.pressed_version = prints.version;
     surface.pressed_blasts = blasts.version;
 }
 
-fn isOlder(_: void, a: SnowBlasts.Shown, b: SnowBlasts.Shown) bool {
-    return a.print.fallen < b.print.fallen;
+/// Presses `print` in for the next frame, before the server says so: for what is drawn moving through the
+/// snow, `made` as deep as `ground` has it. Does nothing until the surface is shown.
+pub fn pressNow(surface: *const SnowSurface, gfx: *renderer.Renderer, ground: *const SnowGround, made: sim.SnowPrint) std.mem.Allocator.Error!void {
+    if (surface.state != .made) return;
+    const sheets = ground.foundSheets() orelse return;
+    var shown: SnowBlasts.Shown = .{ .print = made };
+    shown.print.fallen = ground.fallen();
+    shown.print.depth = @min(ground.deepest(), sim.SnowCover.depth_limit);
+    try gfx.pressLooseGroundNow(pressIn(sheets, ground.shares, &shown));
 }
 
-fn pressOf(shown: *const SnowBlasts.Shown) LooseGround.Press {
-    const print = &shown.print;
+fn isOlder(_: void, a: Fresh, b: Fresh) bool {
+    return a.told < b.told;
+}
+
+/// What `shown` presses into the snow on `sheets`, of which each sample has its share of `shares`.
+fn pressIn(sheets: *const SnowSheets, shares: []const u8, shown: *const SnowBlasts.Shown) LooseGround.Press {
+    var print = sheets.asSeen(shares, &shown.print);
+    // A blast is where it is; the others were made on what is solid.
+    if (print.shape != .blast) print.position = sheets.pressedAt(shares, print.position);
     return .{
         .at = print.position,
         .half_width = print.half_width,
@@ -172,9 +183,11 @@ fn pressOf(shown: *const SnowBlasts.Shown) LooseGround.Press {
         .share = print.share,
         .depth = print.depth,
         .rim = print.rim,
+        // What goes in fast packs the walls of its hole.
+        .packs = if (shown.print.shape == .bore) 1 else 0.6,
         .over = print.over,
         .laid = print.fallen,
-        .shape = snow_shapes.indexOf(print),
+        .shape = snow_shapes.indexOf(&print),
         .ball = print.shape == .blast,
         .spread = shown.spread,
     };
