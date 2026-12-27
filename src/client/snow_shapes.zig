@@ -9,8 +9,10 @@ const Shape = renderer.LooseGround.Shape;
 const Texels = [Shape.side * Shape.side]Shape.Texel;
 
 /// How many blasts there are, no two alike.
-const blasts = 4;
-const Index = enum(u32) { bowl, sole, groove, block, first_blast };
+const blasts = 6;
+/// The same of lumps.
+const lumps = 3;
+const Index = enum(u32) { bowl, sole, groove, block, first_lump, first_blast = 4 + lumps };
 /// Must match `shapes` in shaders/overlays/snow.slang.
 const count = @backingInt(Index.first_blast) + blasts;
 const image_width = count * Shape.side;
@@ -51,13 +53,14 @@ pub fn indexOf(print: *const sim.SnowPrint) u32 {
         .sole => @backingInt(Index.sole),
         .groove => @backingInt(Index.groove),
         .block => @backingInt(Index.block),
-        .blast => @backingInt(Index.first_blast) + variantAt(print.position.x, print.position.z),
+        .lump => @backingInt(Index.first_lump) + variantAt(print.position.x, print.position.z, lumps),
+        .blast => @backingInt(Index.first_blast) + variantAt(print.position.x, print.position.z, blasts),
         .bowl, _ => @backingInt(Index.bowl),
     };
 }
 
-fn variantAt(x: f32, z: f32) u32 {
-    return @as(u32, @truncate(std.hash.int(@as(u64, @as(u32, @bitCast(x))) << 32 | @as(u32, @bitCast(z))))) % blasts;
+fn variantAt(x: f32, z: f32, of: u32) u32 {
+    return @as(u32, @truncate(std.hash.int(@as(u64, @as(u32, @bitCast(x))) << 32 | @as(u32, @bitCast(z))))) % of;
 }
 
 fn texelOf(which: u32, at: [2]f32) Shape.Texel {
@@ -66,6 +69,7 @@ fn texelOf(which: u32, at: [2]f32) Shape.Texel {
         @backingInt(Index.sole) => sole(at),
         @backingInt(Index.groove) => groove(at),
         @backingInt(Index.block) => block(at),
+        @backingInt(Index.first_lump)...@backingInt(Index.first_blast) - 1 => lump(at, @floatFromInt(which)),
         else => blast(at, @floatFromInt(which)),
     };
     return .{ .pressed = byte(pressed), .rim = byte(rim) };
@@ -111,6 +115,14 @@ fn block(at: [2]f32) Profile {
     return .{ 1 - smoothstep(0.84, 1.0, out), smoothstep(0.94, 1.08, out) * (1 - smoothstep(1.08, 1.45, out)) };
 }
 
+/// A broken piece, steep at its sides and uneven on top.
+fn lump(at: [2]f32, seed: f32) Profile {
+    const out = std.math.hypot(at[0], at[1]);
+    const side = 0.7 + 0.3 * noise(at[0] / @max(out, 1e-3) * 1.6 + 17 * seed, at[1] / @max(out, 1e-3) * 1.6 + 9);
+    const top = 0.85 + 0.3 * (noise(at[0] * 1.7 + 23 * seed, at[1] * 1.7 + 60) - 0.5) - 0.35 * out * out;
+    return .{ 0, (1 - smoothstep(side * 0.4, side, out)) * top };
+}
+
 /// No two ways out of it alike, as nothing that blows snow away leaves a circle.
 fn blast(at: [2]f32, seed: f32) Profile {
     const out = std.math.hypot(at[0], at[1]);
@@ -119,7 +131,10 @@ fn blast(at: [2]f32, seed: f32) Profile {
     const much = 0.6 * noise(way[0] * 2.3 + 7 * seed, way[1] * 2.3 + 80) + 0.4 * noise(way[0] * 7.1 + 3 * seed, way[1] * 7.1 + 120);
     const clods = noise(at[0] * 9 + 13 * seed, at[1] * 9);
     const past = out - (0.55 + 0.5 * far + 0.12 * (clods - 0.5));
-    const thrown = smoothstep(-0.1, 0.06, past) * @exp(-@max(past, 0) * std.math.lerp(9, 2.5, much)) * (0.2 + 0.7 * much + 0.5 * clods);
+    // Broken pieces that still hang together at its edge, and come apart farther out.
+    const pieces = noise(at[0] * 5.5 + 29 * seed, at[1] * 5.5 + 200) * 0.65 + noise(at[0] * 13 + 31 * seed, at[1] * 13 + 240) * 0.35;
+    const broken = smoothstep(0.38 + 0.5 * @max(past, 0), 0.52 + 0.5 * @max(past, 0), pieces);
+    const thrown = smoothstep(-0.1, 0.06, past) * @exp(-@max(past, 0) * std.math.lerp(7, 2, much)) * (0.12 + 0.35 * much + 0.75 * broken);
     return .{ 1 - smoothstep(-0.32, 0, past), thrown * (1 - smoothstep(1.15, 1.45, out)) };
 }
 
@@ -149,9 +164,12 @@ fn randomAt(x: f32, y: f32) f32 {
 
 const testing = std.testing;
 
-test "every shape presses in its middle, and nothing at the edge of its image" {
+test "every shape presses in its middle, or rises there, and nothing at the edge of its image" {
     for (0..count) |which| {
-        try testing.expect(texelOf(@intCast(which), .{ 0, 0.4 }).pressed > 150);
+        const middle = texelOf(@intCast(which), .{ 0, 0.2 });
+        const is_lump = which >= @backingInt(Index.first_lump) and which < @backingInt(Index.first_blast);
+        try testing.expect((if (is_lump) middle.rim else middle.pressed) > 150);
+        try testing.expect(!is_lump or middle.pressed == 0);
         for (0..Shape.side) |i| for ([_]usize{ i, i * Shape.side, (i + 1) * Shape.side - 1, Shape.side * (Shape.side - 1) + i }) |at| {
             try testing.expectEqual(Shape.Texel{ .pressed = 0, .rim = 0 }, texelOf(@intCast(which), Shape.place(at)));
         };

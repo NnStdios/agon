@@ -28,6 +28,9 @@ pub const SnowPrint = extern struct {
     /// How much of what it takes piles up round it, 0 to 1.
     rim: f32 = 0,
     shape: Shape = .bowl,
+    /// How far over `position` its underside is at its back and at its front end, m: snow lower
+    /// than that stays. Both 0 follows the ground. Not for a blast.
+    over: [2]f32 = .{ 0, 0 },
 
     pub const Shape = enum(u32) {
         /// Deepest in the middle.
@@ -41,11 +44,15 @@ pub const SnowPrint = extern struct {
         blast,
         /// Flat at the bottom, with corners, as boxes and all that is longer than wide leave.
         block,
+        /// A lump of snow lying there, which presses nothing in: as high as `share` and `rim` of the depth.
+        lump,
         _,
     };
 
     /// The most of half its width or length, m.
     pub const half_max = 8;
+    /// The farthest an end of its underside may be over or under its middle, m.
+    pub const over_max = 4;
     /// Farther than this from the middle of a map nothing is, m.
     const position_max = 1 << 16;
 
@@ -61,8 +68,9 @@ pub const SnowPrint = extern struct {
             if (half <= 0) return error.InvalidPrint;
         }
         for ([_]f32{ print.turn, print.share, print.rim }) |value| try inRange(value, 1);
+        for (print.over) |over| try inRange(@abs(over), over_max);
         switch (print.shape) {
-            .bowl, .sole, .groove, .blast, .block => {},
+            .bowl, .sole, .groove, .blast, .block, .lump => {},
             _ => return error.InvalidPrint,
         }
     }
@@ -82,6 +90,8 @@ pub const SnowPrint = extern struct {
     pub fn hides(print: *const SnowPrint, other: *const SnowPrint) bool {
         const offset = other.position.sub(print.position);
         if (@abs(offset.y) > floor_apart) return false;
+        // Nothing is hidden by what lies on it or did not get as low.
+        if (print.shape == .lump or @max(print.over[0], print.over[1]) > @min(other.over[0], other.over[1]) + over_apart) return false;
         const reach = @min(print.half_width, print.half_length);
         const other_reach = @max(other.half_width, other.half_length);
         const apart = std.math.hypot(offset.x, offset.z);
@@ -91,6 +101,8 @@ pub const SnowPrint = extern struct {
 
     /// Farther apart than this in height, m, two are on different floors.
     pub const floor_apart = 0.5;
+    /// This much higher, m, is still as low.
+    const over_apart = 0.01;
     /// Of a print's reach, how near its middle another must be to be taken over.
     const hidden_share = 0.8;
     /// However wide it is, one farther from its middle than this, m, still sticks out.

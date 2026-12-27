@@ -60,12 +60,14 @@ struct Print
     // 1 more than its place in image 2, or 0, and how large the cells there are, m.
     uint spread;
     float spread_cell;
+    // How far over `position` its underside is at its back and its front end, m.
+    float2 over;
 };
 
 struct Bucket
 {
     // Two in each.
-    uint prints[4];
+    uint prints[8];
 };
 
 static const uint small_buckets = 4096;
@@ -74,7 +76,7 @@ static const float small_cell = 0.25;
 static const float large_cell = 2.0;
 static const float rim_reach = 1.5;
 // Must match `count` in src/client/snow_shapes.zig, and `Shape.side` in LooseGround.zig of Ousia.
-static const float shapes = 8.0;
+static const float shapes = 13.0;
 static const float shape_side = 128.0;
 // How high rims pile up, of the depth round them.
 static const float rise_max = 2.0;
@@ -223,7 +225,7 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
     float4 most = float4(0.0);
     // Nobody walks on walls.
     bool level = input.normal.y >= 0.3;
-    for (uint i = 0; i < 8; i++)
+    for (uint i = 0; i < 16; i++)
     {
         uint index = (bucket.prints[i >> 1] >> ((i & 1) * 16)) & 0xffff;
         if (index == 0xffff)
@@ -250,7 +252,10 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         // Snow that comes later makes it no deeper.
         float share = print.share * min(1.0, print.depth / max(p.deepest, 1e-4));
         float fresh = max(p.fallen - print.fallen, 0.0) * reaches;
-        float hole = max(share * depth - fresh, 0.0);
+        float goes = share * depth;
+        if (any(print.over != 0.0))
+            goes = min(goes, depth - (lerp(print.over.x, print.over.y, saturate(at.y * 0.5 + 0.5)) - from.y));
+        float hole = max(goes - fresh, 0.0);
         float2 profile = profileOf(input, print.shape, at);
         float gone = min(hole * profile.x, max(depth - under, 0.0));
         // Feet take frost only as long as they are seen in the snow.

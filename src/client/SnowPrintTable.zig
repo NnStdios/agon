@@ -30,7 +30,7 @@ pub const SnowPrintTable = extern struct {
     const distance_max = 80;
 
     /// The prints whose places share a number, so also some from elsewhere.
-    const Bucket = [8]u16;
+    const Bucket = [16]u16;
     const none = std.math.maxInt(u16);
 
     const Print = extern struct {
@@ -51,6 +51,7 @@ pub const SnowPrintTable = extern struct {
         /// 1 more than the place of `SnowBlasts.Shown.spread`, or 0.
         spread: u32,
         spread_cell: f32,
+        over: [2]f32,
 
         fn of(shown: *const SnowBlasts.Shown) Print {
             const print = &shown.print;
@@ -69,6 +70,7 @@ pub const SnowPrintTable = extern struct {
                 .ball = @intFromBool(print.shape == .blast),
                 .spread = if (shown.spread) |spread| spread.place + 1 else 0,
                 .spread_cell = if (shown.spread) |spread| spread.cell_size else 1,
+                .over = print.over,
             };
         }
     };
@@ -155,7 +157,7 @@ pub const SnowPrintTable = extern struct {
     }
 
     comptime {
-        std.debug.assert(@sizeOf(Print) == 64);
+        std.debug.assert(@sizeOf(Print) == 72);
     }
 };
 

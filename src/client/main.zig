@@ -300,7 +300,7 @@ pub fn main(init: std.process.Init) u8 {
         if (debug_light.carried(cvars, eye, camera.forward())) |light| draw_list.addLight(light) catch return outOfMemory();
         scene.view.update(gfx);
         const no_snow: sim.SnowCover = .{};
-        scene.snow_blasts.update(gfx, &scene.map.collision, &session.snow_prints) catch return outOfMemory();
+        scene.snow_blasts.update(gfx, &scene.map.collision, &session.snow_prints, frame.dt) catch return outOfMemory();
         scene.snow.updatePrints(&scene.view, &session.snow_prints, &scene.snow_blasts, &session.snow, eye);
         scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, cvars.boolean("render_snow_surface_grain"), frame.dt);
         scene.snow_things.frame(&scene.snow);

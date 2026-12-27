@@ -171,6 +171,7 @@ fn pressOf(shown: *const SnowBlasts.Shown) LooseGround.Press {
         .share = print.share,
         .depth = print.depth,
         .rim = print.rim,
+        .over = print.over,
         .laid = print.fallen,
         .shape = snow_shapes.indexOf(print),
         .ball = print.shape == .blast,

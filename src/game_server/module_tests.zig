@@ -544,7 +544,7 @@ test "a grenade thrown with the real modules flies, bounces on the map, reaches 
         if (print.shape == .blast) break print;
     } else return error.NoCrater;
     try testing.expectEqual(.blast, crater.shape);
-    try testing.expectEqual(1.6, crater.half_width);
+    try testing.expectEqual(1.9, crater.half_width);
 }
 
 test "the sky cvars replace the map's sky until a game mode changes it, and off brings the map's back" {

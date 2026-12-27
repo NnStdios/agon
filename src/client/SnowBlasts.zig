@@ -25,6 +25,9 @@ const rays_per_frame = 600;
 const farther_most = 1.3;
 /// How much longer each bend makes the way, of the radius: round corners little is left.
 const bend_share = 0.25;
+/// How long a hole takes to open, s, fast at first, and how long between two steps of it; what is drawn goes smoothly from one to the next.
+const opens_seconds = 0.36;
+const step_seconds: f32 = 1.0 / 40.0;
 /// Cells from the middle to where its rim ends at the farthest; one more is read past that.
 const reach_cells = Spread.middle - 1;
 
@@ -37,6 +40,19 @@ const Blast = struct {
     found: bool = false,
     /// How much farther it goes.
     farther: f32 = 1,
+    /// How long it has been opening, s, and how long as of the last step.
+    age: f32 = 0,
+    stepped: f32 = 0,
+
+    /// How far it has opened, 0 to 1.
+    fn opened(blast: *const Blast) f32 {
+        const left = 1 - @min(blast.stepped / opens_seconds, 1);
+        return 1 - left * left * left;
+    }
+
+    fn grows(blast: *const Blast) bool {
+        return !blast.found or blast.stepped < opens_seconds;
+    }
 };
 
 /// What is shown of a print now.
@@ -71,9 +87,10 @@ pub fn deinit(blasts: *SnowBlasts, gfx: *renderer.Renderer) void {
     if (blasts.image) |image| gfx.destroyTexture(image);
 }
 
-/// Works on what `prints` has that is not known yet, in `world`. Call once a frame, before anything asks `shown`.
-pub fn update(blasts: *SnowBlasts, gfx: *renderer.Renderer, world: *const physics.CollisionWorld, prints: *const netcode.SeenPrints) error{OutOfMemory}!void {
+/// Works on what `prints` has that is not known yet, in `world`, and has holes open for `seconds`. Call once a frame, before anything asks `shown`.
+pub fn update(blasts: *SnowBlasts, gfx: *renderer.Renderer, world: *const physics.CollisionWorld, prints: *const netcode.SeenPrints, seconds: f32) error{OutOfMemory}!void {
     if (blasts.seen_version != prints.version) try blasts.take(prints);
+    blasts.open(seconds);
     const slot = blasts.current orelse blasts.firstUnknown() orelse return;
     const blast = &blasts.blasts.items[slot].?;
     const spread = blasts.spread orelse new: {
@@ -96,11 +113,22 @@ pub fn update(blasts: *SnowBlasts, gfx: *renderer.Renderer, world: *const physic
         log.warn(.client, "a blast in the snow stays as it is: {t}", .{err});
     };
     blast.known_to = spread.reached();
-    blasts.version +%= 1;
     if (!found) return;
+    blasts.version +%= 1;
     blasts.current = null;
     blast.found = true;
     blast.farther = std.math.clamp(std.math.cbrt(1 / @max(spread.openShare(radius), 1e-3)), 1, farther_most);
+}
+
+/// Has all that are open somewhat open farther.
+fn open(blasts: *SnowBlasts, seconds: f32) void {
+    for (blasts.blasts.items) |*slot| if (slot.*) |*blast| {
+        if (!blast.grows() or blast.known_to <= 0) continue;
+        blast.age += @max(seconds, 0);
+        if (blast.age - blast.stepped < step_seconds) continue;
+        blast.stepped = blast.age;
+        blasts.version +%= 1;
+    };
 }
 
 /// As the print in `slot` is to be drawn now; null while nothing is known of what is in its way.
@@ -109,18 +137,21 @@ pub fn shown(blasts: *const SnowBlasts, slot: usize, print: *const sim.SnowPrint
     if (slot >= blasts.blasts.items.len) return null;
     const blast = &(blasts.blasts.items[slot] orelse return null);
     if (!std.meta.eql(blast.print, print.*)) return null;
-    var result: Shown = .{ .print = print.*, .grows = !blast.found };
+    var result: Shown = .{ .print = print.*, .grows = blast.grows() };
+    const whole = [2]f32{ @min(print.half_width * blast.farther, sim.SnowPrint.half_max), @min(print.half_length * blast.farther, sim.SnowPrint.half_max) };
+    const opened = blast.opened();
+    if (opened <= 0) return null;
+    result.print.half_width = whole[0] * opened;
+    result.print.half_length = whole[1] * opened;
     if (!blast.found) {
         // Between two cells both have to be known.
         const known_to = blast.known_to - 2 * cellSize(radiusOf(print));
         if (blast.place == null or known_to <= 0) return null;
-        result.print.half_width = @min(print.half_width, known_to);
-        result.print.half_length = @min(print.half_length, known_to);
         // Its rim is where it ends.
-        result.print.rim = 0;
+        if (result.print.half_width * SnowPrintTable.rim_reach > known_to) result.print.rim = 0;
+        result.print.half_width = @min(result.print.half_width, known_to);
+        result.print.half_length = @min(result.print.half_length, known_to);
     }
-    result.print.half_width = @min(result.print.half_width * blast.farther, sim.SnowPrint.half_max);
-    result.print.half_length = @min(result.print.half_length * blast.farther, sim.SnowPrint.half_max);
     if (blast.place) |place| result.spread = .{ .place = place, .cell_size = cellSize(radiusOf(print)) };
     return result;
 }
@@ -203,12 +234,24 @@ test "a blast grows while it is found, and is forgotten when another print takes
     try testing.expectEqual(1, blasts.firstUnknown());
     // It grows as far as is known, without its rim.
     blasts.blasts.items[1] = .{ .print = blast, .known_to = 1.5, .place = 7 };
+    try testing.expectEqual(null, blasts.shown(1, &blast));
+    for (0..40) |_| blasts.open(0.01);
     const growing = blasts.shown(1, &blast).?;
     try testing.expect(growing.grows and growing.print.half_width > 0.5 and growing.print.half_width < 1.5);
     try testing.expectEqual(0, growing.print.rim);
     blasts.blasts.items[1].?.known_to = std.math.inf(f32);
     try testing.expectEqual(2, blasts.shown(1, &blast).?.print.half_width);
-    blasts.blasts.items[1] = .{ .print = blast, .found = true, .farther = 1.2, .place = 7 };
+    // Once it is known, over a moment that is as long however long frames take.
+    var steps: usize = 0;
+    var width: f32 = 0;
+    blasts.blasts.items[1] = .{ .print = blast, .known_to = 9, .found = true, .farther = 1.2, .place = 7 };
+    while (blasts.blasts.items[1].?.grows()) : (steps += 1) {
+        blasts.open(1.0 / 144.0);
+        const now = blasts.shown(1, &blast) orelse continue;
+        try testing.expect(now.print.half_width >= width);
+        width = now.print.half_width;
+    }
+    try testing.expectApproxEqAbs(opens_seconds * 144, @as(f32, @floatFromInt(steps)), 5);
     blasts.places[7] = 1;
     try testing.expectApproxEqAbs(2.4, blasts.shown(1, &blast).?.print.half_width, 1e-5);
     try testing.expectEqual(7, blasts.shown(1, &blast).?.spread.?.place);

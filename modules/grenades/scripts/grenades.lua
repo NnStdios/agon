@@ -18,7 +18,7 @@ local fuse_seconds = 1.5
 
 -- What a grenade does to the snow round it: how far, m, and how much of what
 -- it blows away is strewn round.
-local blast_radius = 1.6
+local blast_radius = 1.9
 local blast_strewn = 0.5
 
 local entities = {}

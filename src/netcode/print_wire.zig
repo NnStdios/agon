@@ -5,7 +5,7 @@ const std = @import("std");
 const sim = @import("sim");
 
 /// Bytes.
-pub const size = 3 * 3 + 2 * 4 + 3 * 2 + 4;
+pub const size = 3 * 3 + 2 * 4 + 3 * 2 + 4 + 2 * 2;
 
 /// Of a position, to the metre.
 const steps_per_meter = 256;
@@ -13,6 +13,8 @@ const steps_per_meter = 256;
 const half_steps_per_meter = 1000;
 /// Of a depth, to the metre.
 const depth_steps_per_meter = 10000;
+/// Of how far its underside is over its middle, to the metre.
+const over_steps_per_meter = 1000;
 
 /// `print` must be valid.
 pub fn write(print: *const sim.SnowPrint, out: *[size]u8) void {
@@ -27,6 +29,7 @@ pub fn write(print: *const sim.SnowPrint, out: *[size]u8) void {
     w.writeInt(u16, @intFromFloat(@round(print.depth * depth_steps_per_meter)), .little) catch unreachable; // as above
     for ([_]f32{ print.turn, print.share, print.rim }) |part| w.writeByte(@intFromFloat(@round(part * 255))) catch unreachable; // as above
     w.writeByte(@intCast(@backingInt(print.shape))) catch unreachable; // as above
+    for (print.over) |over| w.writeInt(i16, @intFromFloat(@round(over * over_steps_per_meter)), .little) catch unreachable; // as above
 }
 
 pub fn read(bytes: *const [size]u8) sim.SnowPrint.Error!sim.SnowPrint {
@@ -40,6 +43,9 @@ pub fn read(bytes: *const [size]u8) sim.SnowPrint.Error!sim.SnowPrint {
     const depth = @as(f32, @floatFromInt(r.takeInt(u16, .little) catch unreachable)) / depth_steps_per_meter; // as above
     var parts: [3]f32 = undefined;
     for (&parts) |*part| part.* = @as(f32, @floatFromInt(r.takeByte() catch unreachable)) / 255; // as above
+    const shape: sim.SnowPrint.Shape = @fromBackingInt(@intCast(r.takeByte() catch unreachable)); // as above
+    var overs: [2]f32 = undefined;
+    for (&overs) |*over| over.* = @as(f32, @floatFromInt(r.takeInt(i16, .little) catch unreachable)) / over_steps_per_meter; // as above
     const print: sim.SnowPrint = .{
         .position = .{ .x = at[0], .y = at[1], .z = at[2] },
         .fallen = fallen,
@@ -50,7 +56,8 @@ pub fn read(bytes: *const [size]u8) sim.SnowPrint.Error!sim.SnowPrint {
         .turn = parts[0],
         .share = parts[1],
         .rim = parts[2],
-        .shape = @fromBackingInt(@intCast(r.takeByte() catch unreachable)), // as above
+        .shape = shape,
+        .over = overs,
     };
     try print.validate();
     return print;
@@ -58,7 +65,7 @@ pub fn read(bytes: *const [size]u8) sim.SnowPrint.Error!sim.SnowPrint {
 
 test "a print is sent to within half a centimetre, and a bad one is refused" {
     const testing = std.testing;
-    const print: sim.SnowPrint = .{ .position = .{ .x = 101.237, .y = -3.5, .z = -2000.001 }, .fallen = 0.123, .frosted = 1.7, .depth = 0.0071, .half_width = 0.055, .half_length = 0.15, .turn = 0.75, .share = 0.65, .rim = 0.3, .shape = .sole };
+    const print: sim.SnowPrint = .{ .position = .{ .x = 101.237, .y = -3.5, .z = -2000.001 }, .fallen = 0.123, .frosted = 1.7, .depth = 0.0071, .half_width = 0.055, .half_length = 0.15, .turn = 0.75, .share = 0.65, .rim = 0.3, .shape = .sole, .over = .{ 0.21, -0.05 } };
     var bytes: [size]u8 = undefined;
     write(&print, &bytes);
     const got = try read(&bytes);
@@ -70,6 +77,7 @@ test "a print is sent to within half a centimetre, and a bad one is refused" {
     try testing.expectApproxEqAbs(print.turn, got.turn, 0.003);
     try testing.expectApproxEqAbs(print.share, got.share, 0.003);
     try testing.expectEqual(.sole, got.shape);
-    bytes[size - 1] = 200;
+    for (print.over, got.over) |sent, over| try testing.expectApproxEqAbs(sent, over, 0.001);
+    bytes[size - 5] = 200;
     try testing.expectError(error.InvalidPrint, read(&bytes));
 }

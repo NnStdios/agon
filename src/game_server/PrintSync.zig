@@ -54,7 +54,7 @@ pub fn take(sync: *PrintSync, gpa: std.mem.Allocator, prints: *const SnowPrints,
     try sync.sent.appendNTimes(gpa, 0, count - sync.sent.items.len);
     if (sync.offered != prints.newest) {
         for (prints.serials.items, 0..) |serial, slot| {
-            if (serial > sync.offered) _ = sync.offer(prints, slot, view, &batch, was_begun);
+            if (serial > sync.offered) _ = sync.offer(prints, slot, view, &batch, was_begun and !prints.grown.items[slot]);
         }
         sync.offered = prints.newest;
     }
@@ -111,8 +111,8 @@ test "a print out of sight is sent only once its place can be seen, and none twi
     var sync: PrintSync = .{};
     defer sync.deinit(testing.allocator);
     try testing.expectEqual(null, try sync.take(testing.allocator, &prints, 0, HalfView{ .x_max = 5 }));
-    prints.add(testing.allocator, printAt(1));
-    prints.add(testing.allocator, printAt(9));
+    _ = prints.add(testing.allocator, printAt(1));
+    _ = prints.add(testing.allocator, printAt(9));
     const first = (try sync.take(testing.allocator, &prints, 1, HalfView{ .x_max = 5 })).?;
     try testing.expect(first.items[0].fresh);
     try testing.expectEqual(1, first.count);
@@ -128,7 +128,7 @@ test "a print out of sight is sent only once its place can be seen, and none twi
 test "one that joins late gets all old ones bit by bit, and hears when they are cleared" {
     var prints: SnowPrints = .{};
     defer prints.deinit(testing.allocator);
-    for (0..500) |i| prints.add(testing.allocator, printAt(@floatFromInt(i)));
+    for (0..500) |i| _ = prints.add(testing.allocator, printAt(@floatFromInt(i)));
     var sync: PrintSync = .{};
     defer sync.deinit(testing.allocator);
     var got: usize = 0;
@@ -142,7 +142,7 @@ test "one that joins late gets all old ones bit by bit, and hears when they are 
     const cleared = (try sync.take(testing.allocator, &prints, tick, HalfView{ .x_max = 1000 })).?;
     try testing.expectEqual(0, cleared.count);
     try testing.expectEqual(prints.epoch, cleared.epoch);
-    prints.add(testing.allocator, printAt(3));
+    _ = prints.add(testing.allocator, printAt(3));
     try testing.expectEqual(1, (try sync.take(testing.allocator, &prints, tick + 1, HalfView{ .x_max = 1000 })).?.count);
 }
 
@@ -152,9 +152,9 @@ test "one that comes into sight arrives soon, however many are out of it" {
     for (0..4000) |i| {
         var print = printAt(100 + @as(f32, @floatFromInt(i % 100)) * 0.2);
         print.position.z = @as(f32, @floatFromInt(i / 100)) * 0.5;
-        prints.add(testing.allocator, print);
+        _ = prints.add(testing.allocator, print);
     }
-    prints.add(testing.allocator, printAt(20));
+    _ = prints.add(testing.allocator, printAt(20));
     var sync: PrintSync = .{};
     defer sync.deinit(testing.allocator);
     for (0..200) |tick| try testing.expectEqual(null, try sync.take(testing.allocator, &prints, @intCast(tick), HalfView{ .x_max = 5 }));

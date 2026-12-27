@@ -111,9 +111,12 @@ snow: Snow,
 snow_started: bool = false,
 /// What was pressed into it. Add with `pressSnow`.
 snow_prints: SnowPrints = .{},
-/// Blasts whose clods the next tick lets come down; those past the last throw none.
+/// Blasts whose clods the next tick throws; those past the last throw none.
 throwing: [throwing_max]SnowPrint = undefined,
 throwing_count: usize = 0,
+/// Clods in the air; more are left out.
+flying: [flying_max]FlyingClod = undefined,
+flying_count: usize = 0,
 /// How it behaves; the map's.
 snow_params: Snow.Params,
 /// What the server operator has in place of `snow_params`, or null.
@@ -397,7 +400,8 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
         bodies.step(&world.ecs, if (world.movers) |*movers| movers else null, world.tick_count, world.tickSeconds(), world.movement.gravity);
         for (bodies.live.items) |*live| world.leaveTrail(&live.trail, world.ecs.get(live.entity, .body).?, collision); // `step` keeps only those that have one
     }
-    world.landClods(collision);
+    world.throwClods(collision);
+    world.landClods();
     world.letSnow();
     world.tick_count +%= 1;
 }
@@ -422,6 +426,13 @@ fn currentSnowParams(world: *const World) Snow.Params {
 }
 
 const throwing_max = 16;
+const flying_max = 512;
+
+const FlyingClod = struct {
+    print: SnowPrint,
+    /// The tick it comes down on.
+    lands_on: u32,
+};
 
 /// Feet rest a little above or in what they stand on, m.
 const ground_margin = 0.05;
@@ -431,27 +442,53 @@ const ground_margin = 0.05;
 /// snow in a place. Where there is no snow it does nothing, but that a blast takes off
 /// frost, and it lasts until new snow fills it in or all melts. Its `fallen`, `frosted`, and `depth` are filled in here.
 pub fn pressSnow(world: *World, print: SnowPrint) SnowPrint.Error!void {
+    _ = try world.pressOrGrow(print, null);
+}
+
+/// As `pressSnow`, but in place of the one at `grown`, which it is more of, if that is still there. Null where there is no snow.
+fn pressOrGrow(world: *World, print: SnowPrint, grown: ?SnowPrints.Place) SnowPrint.Error!?SnowPrints.Place {
     try print.validate();
     const cover = &world.snow.cover;
-    if (cover.deepest() == 0 and (print.shape != .blast or cover.frostiest() == 0)) return;
+    if (cover.deepest() == 0 and (print.shape != .blast or cover.frostiest() == 0)) return null;
     var made = print;
     made.fallen = cover.fallen;
     made.frosted = cover.frosted;
     made.depth = cover.deepest();
-    world.snow_prints.add(world.gpa, made);
-    if (made.shape != .blast or made.depth == 0 or world.throwing_count == throwing_max) return;
-    world.throwing[world.throwing_count] = made;
-    world.throwing_count += 1;
+    if (made.shape == .blast and made.depth > 0 and world.throwing_count < throwing_max) {
+        world.throwing[world.throwing_count] = made;
+        world.throwing_count += 1;
+    }
+    if (grown) |place| if (world.snow_prints.grow(place, made)) |same| return same;
+    return world.snow_prints.add(world.gpa, made);
 }
 
-fn landClods(world: *World, collision: *const CollisionWorld) void {
+fn throwClods(world: *World, collision: *const CollisionWorld) void {
     defer world.throwing_count = 0;
     for (world.throwing[0..world.throwing_count], 0..) |*blast, i| {
         const seed = std.hash.int(@as(u64, world.tick_count) << 8 | i);
         for (0..thrown_clods.count) |index| {
-            const hole = thrown_clods.land(collision, blast, index, seed) orelse continue;
-            world.pressSnow(hole) catch |err| core.log.warn(.sim, "a clod leaves no hole in the snow: {t}", .{err});
+            if (world.flying_count == flying_max) return;
+            const landed = thrown_clods.land(collision, blast, index, seed) orelse continue;
+            world.flying[world.flying_count] = .{
+                .print = landed.print,
+                .lands_on = world.tick_count +% @as(u32, @intFromFloat(landed.seconds / world.tickSeconds())),
+            };
+            world.flying_count += 1;
         }
+    }
+}
+
+fn landClods(world: *World) void {
+    var i: usize = 0;
+    while (i < world.flying_count) {
+        const clod = world.flying[i];
+        if (world.tick_count < clod.lands_on) {
+            i += 1;
+            continue;
+        }
+        world.flying_count -= 1;
+        world.flying[i] = world.flying[world.flying_count];
+        world.pressSnow(clod.print) catch |err| core.log.warn(.sim, "a clod leaves nothing in the snow: {t}", .{err});
     }
 }
 
@@ -499,8 +536,12 @@ pub fn markSnow(world: *World, trail: *SnowTrail, thing: *const SnowTrail.Thing,
     if (depth == 0 or (trail.rested and thing.velocity.lengthSq() == 0)) return;
     const down: Vec3 = .{ .x = 0, .y = -depth - 2 * ground_margin, .z = 0 };
     const under = collision.castRay(thing.foot.add(.{ .x = 0, .y = ground_margin, .z = 0 }), down);
-    const print = trail.step(thing, if (under) |hit| hit.point.y else thing.foot.y - depth, depth) orelse return;
-    world.pressSnow(print) catch |err| core.log.warn(.sim, "something leaves no print in the snow: {t}", .{err});
+    const mark = trail.step(thing, if (under) |hit| hit.point.y else thing.foot.y - depth, depth) orelse return;
+    const place = world.pressOrGrow(mark.print, if (mark.part == .goes_on) trail.piece else null) catch |err| none: {
+        core.log.warn(.sim, "something leaves no print in the snow: {t}", .{err});
+        break :none null;
+    };
+    trail.piece = if (mark.part == .whole) null else place;
 }
 
 /// Height, m, of what is right under `feet`, or theirs where that is farther than a step.

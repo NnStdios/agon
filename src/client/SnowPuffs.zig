@@ -57,7 +57,7 @@ pub fn update(puffs: *SnowPuffs, prints: *netcode.SeenPrints, ground: *const Sno
         if (print.position.sub(eye).length() > distance_max) continue;
         const depth = ground.depthNear(print.position, if (print.shape == .blast) print.half_width else 0);
         if (depth < depth_least) continue;
-        const at = if (print.shape == .blast) print.position else print.position.add(.{ .x = 0, .y = depth + start_over, .z = 0 });
+        const at = print.position.add(.{ .x = 0, .y = depth + start_over, .z = 0 });
         effects.play(kind.path(), particles, lights, at);
     }
 }
@@ -68,7 +68,7 @@ fn kindOf(print: *const sim.SnowPrint) ?Kind {
         .blast => .blast,
         .sole => if (print.share >= landing_least) .landing else if (print.share >= step_least) .step else null,
         .groove => if (print.share >= hit_least) .hit else null,
-        .bowl, .block => if (print.rim >= dropped_least) .hit else null,
+        .bowl, .block => if (print.rim >= dropped_least or print.share == 1) .hit else null,
         else => null,
     };
 }
