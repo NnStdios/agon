@@ -1,0 +1,191 @@
+//! What stands in the way of the blasts in the snow: for each, how far round
+//! it is to every spot near it (`physics.Spread`), found a little each frame and
+//! kept in an image that both the snow's surface and painted snow read. What
+//! walls and floors keep from spreading goes farther on the open sides.
+
+const std = @import("std");
+const core = @import("core");
+const physics = @import("physics");
+const renderer = @import("renderer");
+const sim = @import("sim");
+const netcode = @import("netcode");
+const SnowPrintTable = @import("SnowPrintTable.zig").SnowPrintTable;
+
+const Image = renderer.LooseGround.SpreadImage;
+const Spread = physics.Spread;
+const log = core.log;
+
+/// Free with `deinit`. Main thread only.
+pub const SnowBlasts = @This();
+
+/// Rays a frame: a third of a millisecond or so.
+const rays_per_frame = 600;
+/// The farthest a blast goes for what could not spread to the other sides, of its radius.
+const farther_most = 1.3;
+/// How much longer each bend makes the way, of the radius: round corners little is left.
+const bend_share = 0.25;
+/// Cells from the middle to where its rim ends at the farthest; one more is read past that.
+const reach_cells = Spread.middle - 1;
+
+const Blast = struct {
+    print: sim.SnowPrint,
+    /// Null until it is found, and once another took its place.
+    place: ?u32 = null,
+    found: bool = false,
+    /// How much farther it goes.
+    farther: f32 = 1,
+};
+
+/// What is shown of a print now.
+pub const Shown = struct {
+    print: sim.SnowPrint,
+    spread: ?renderer.LooseGround.Press.Spread = null,
+};
+
+gpa: std.mem.Allocator,
+/// By the server's slots; null for all that is no blast.
+blasts: std.ArrayList(?Blast) = .empty,
+/// Which of `blasts` is in each place of the image.
+places: [Image.places]?u32 = @splat(null),
+next_place: u32 = 0,
+/// Null until the first blast.
+spread: ?*Spread = null,
+/// The slot of the one being worked on.
+current: ?u32 = null,
+image: ?renderer.Texture = null,
+seen_version: ?u32 = null,
+/// Another number means that `shown` has more to say.
+version: u32 = 0,
+
+pub fn deinit(blasts: *SnowBlasts, gfx: *renderer.Renderer) void {
+    blasts.blasts.deinit(blasts.gpa);
+    if (blasts.spread) |spread| {
+        spread.deinit();
+        blasts.gpa.destroy(spread);
+    }
+    if (blasts.image) |image| gfx.destroyTexture(image);
+}
+
+/// Works on what `prints` has that is not known yet, in `world`. Call once a frame, before anything asks `shown`.
+pub fn update(blasts: *SnowBlasts, gfx: *renderer.Renderer, world: *const physics.CollisionWorld, prints: *const netcode.SeenPrints) error{OutOfMemory}!void {
+    if (blasts.seen_version != prints.version) try blasts.take(prints);
+    const slot = blasts.current orelse blasts.firstUnknown() orelse return;
+    const blast = &blasts.blasts.items[slot].?;
+    const spread = blasts.spread orelse new: {
+        const spread = try blasts.gpa.create(Spread);
+        spread.* = .{ .gpa = blasts.gpa };
+        blasts.spread = spread;
+        break :new spread;
+    };
+    const radius = radiusOf(&blast.print);
+    if (blasts.current == null) {
+        blasts.current = slot;
+        try spread.begin(.{ .from = blast.print.position, .cell_size = cellSize(radius), .reach = 3 * radius, .bend_length = bend_share * radius });
+    }
+    if (!try spread.advance(world, rays_per_frame)) return;
+    blasts.current = null;
+    blast.found = true;
+    blast.farther = std.math.clamp(std.math.cbrt(1 / @max(spread.openShare(radius), 1e-3)), 1, farther_most);
+    blast.place = blasts.keep(gfx, spread) catch |err| none: {
+        log.warn(.client, "a blast in the snow goes through walls: {t}", .{err});
+        break :none null;
+    };
+    if (blast.place) |place| blasts.places[place] = slot;
+    blasts.version +%= 1;
+}
+
+/// As the print in `slot` is to be drawn; null while it is not known what is in its way.
+pub fn shown(blasts: *const SnowBlasts, slot: usize, print: *const sim.SnowPrint) ?Shown {
+    if (print.shape != .blast) return .{ .print = print.* };
+    if (slot >= blasts.blasts.items.len) return null;
+    const blast = &(blasts.blasts.items[slot] orelse return null);
+    if (!blast.found or !std.meta.eql(blast.print, print.*)) return null;
+    var result: Shown = .{ .print = print.* };
+    result.print.half_width = @min(print.half_width * blast.farther, sim.SnowPrint.half_max);
+    result.print.half_length = @min(print.half_length * blast.farther, sim.SnowPrint.half_max);
+    if (blast.place) |place| result.spread = .{ .place = place, .cell_size = cellSize(radiusOf(print)) };
+    return result;
+}
+
+fn radiusOf(print: *const sim.SnowPrint) f32 {
+    return @min(print.half_width, print.half_length);
+}
+
+fn cellSize(radius: f32) f32 {
+    return radius * farther_most * SnowPrintTable.rim_reach / reach_cells;
+}
+
+fn take(blasts: *SnowBlasts, prints: *const netcode.SeenPrints) error{OutOfMemory}!void {
+    const slots = prints.slots.items;
+    if (blasts.blasts.items.len < slots.len) try blasts.blasts.appendNTimes(blasts.gpa, null, slots.len - blasts.blasts.items.len);
+    blasts.seen_version = prints.version;
+    for (blasts.blasts.items, 0..) |*blast, slot| {
+        const print = if (slot < slots.len) slots[slot] else null;
+        const wanted = if (print) |one| one.shape == .blast else false;
+        if (wanted and blast.* != null and std.meta.eql(blast.*.?.print, print.?)) continue;
+        if (blast.*) |*old| if (old.place) |place| {
+            blasts.places[place] = null;
+        };
+        if (blasts.current == @as(u32, @intCast(slot))) blasts.current = null;
+        blast.* = if (wanted) .{ .print = print.? } else null;
+    }
+}
+
+fn firstUnknown(blasts: *const SnowBlasts) ?u32 {
+    for (blasts.blasts.items, 0..) |*blast, slot| {
+        if (blast.*) |*one| if (!one.found) return @intCast(slot);
+    }
+    return null;
+}
+
+/// Puts what `spread` found in the next place of the image, which the oldest one there loses.
+fn keep(blasts: *SnowBlasts, gfx: *renderer.Renderer, spread: *const Spread) !u32 {
+    const image = blasts.image orelse try blasts.makeImage(gfx);
+    const place = blasts.next_place;
+    var texels: [Image.place_side * Image.place_side]u8 = undefined;
+    for (0..Spread.side) |y| for (0..Spread.side) |z| for (0..Spread.side) |x| {
+        texels[Image.texelOf(.{ x, y, z })] = Image.valueOf(if (spread.detourTo(.{ x, y, z })) |detour| detour / spread.start.cell_size else null);
+    };
+    try gfx.updateTexture(image, .{ .x = place % Image.places_across * Image.place_side, .y = place / Image.places_across * Image.place_side, .width = Image.place_side, .height = Image.place_side }, &texels);
+    blasts.next_place = (place + 1) % Image.places;
+    if (blasts.places[place]) |slot| blasts.blasts.items[slot].?.place = null;
+    return place;
+}
+
+fn makeImage(blasts: *SnowBlasts, gfx: *renderer.Renderer) !renderer.Texture {
+    const pixels = try blasts.gpa.alloc(u8, Image.side * Image.side);
+    defer blasts.gpa.free(pixels);
+    @memset(pixels, 0);
+    const image = try gfx.createTexture(.{ .width = Image.side, .height = Image.side, .format = .r8_coverage, .levels = &.{pixels}, .name = "snow blasts" });
+    blasts.image = image;
+    gfx.setLooseGroundSpreads(image);
+    return image;
+}
+
+comptime {
+    std.debug.assert(Image.cells == Spread.side);
+}
+
+test "a blast is shown once it is found, and forgotten when another print takes its slot" {
+    const testing = std.testing;
+    var blasts: SnowBlasts = .{ .gpa = testing.allocator };
+    defer blasts.blasts.deinit(testing.allocator);
+    var prints: netcode.SeenPrints = .{ .version = 1 };
+    defer prints.deinit(testing.allocator);
+    const foot: sim.SnowPrint = .{ .position = .zero, .half_width = 0.05, .half_length = 0.15, .share = 0.5 };
+    const blast: sim.SnowPrint = .{ .position = .zero, .half_width = 2, .half_length = 2, .share = 1, .shape = .blast };
+    try prints.slots.appendSlice(testing.allocator, &.{ foot, blast });
+    try blasts.take(&prints);
+    try testing.expectEqual(foot, blasts.shown(0, &foot).?.print);
+    try testing.expectEqual(null, blasts.shown(1, &blast));
+    try testing.expectEqual(1, blasts.firstUnknown());
+    blasts.blasts.items[1] = .{ .print = blast, .found = true, .farther = 1.2, .place = 7 };
+    blasts.places[7] = 1;
+    try testing.expectApproxEqAbs(2.4, blasts.shown(1, &blast).?.print.half_width, 1e-5);
+    try testing.expectEqual(7, blasts.shown(1, &blast).?.spread.?.place);
+    prints.slots.items[1] = foot;
+    prints.version = 2;
+    try blasts.take(&prints);
+    try testing.expectEqual(null, blasts.places[7]);
+    try testing.expectEqual(null, blasts.firstUnknown());
+}

@@ -10,6 +10,7 @@ const renderer = @import("renderer");
 const sim = @import("sim");
 const netcode = @import("netcode");
 const MapView = @import("MapView.zig");
+const SnowBlasts = @import("SnowBlasts.zig");
 const SnowPrintTable = @import("SnowPrintTable.zig").SnowPrintTable;
 const SnowReach = @import("SnowReach.zig");
 const SnowSheets = @import("SnowSheets.zig");
@@ -110,6 +111,7 @@ params: Params = .{},
 data: ?*Data = null,
 /// What the prints in `data` were taken from.
 prints_version: u32 = 0,
+prints_blasts: u32 = 0,
 prints_fallen: f32 = 0,
 prints_deepest: f32 = 0,
 prints_eye: Vec3 = .zero,
@@ -189,15 +191,15 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
     }
 }
 
-/// Has `prints` drawn in the snow of `cover`, those near `eye`. Call before
+/// Has `prints` drawn in the snow of `cover`, those near `eye`, blasts as `blasts` has them. Call before
 /// `update`; does nothing until something changed.
-pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const netcode.SeenPrints, cover: *const sim.SnowCover, eye: Vec3) void {
+pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const netcode.SeenPrints, blasts: *const SnowBlasts, cover: *const sim.SnowCover, eye: Vec3) void {
     if (prints.slots.items.len == 0 or cover.deepest() == 0) {
         ground.params.print_counts = @splat(0);
         ground.pressed.clearRetainingCapacity();
         return;
     }
-    const same = ground.data != null and ground.prints_version == prints.version and
+    const same = ground.data != null and ground.prints_version == prints.version and ground.prints_blasts == blasts.version and
         @abs(ground.prints_fallen - ground.params.fallen) < full_step and @abs(ground.prints_deepest - ground.params.deepest) < full_step and eye.sub(ground.prints_eye).length() < eye_step;
     if (same) return;
     const data = ground.data orelse new: {
@@ -208,24 +210,26 @@ pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const ne
     var shown = cover.*;
     shown.fallen = ground.params.fallen;
     shown.depths = ground.params.depths;
-    ground.params.print_counts = data.prints.fill(prints.slots.items, &shown, eye);
+    ground.params.print_counts = data.prints.fill(prints.slots.items, blasts, &shown, eye);
     const count = ground.params.print_counts[0] + ground.params.print_counts[1];
     ground.pressed.clearRetainingCapacity();
     ground.pressed.appendNTimes(ground.gpa, false, ground.map.surfaces.len) catch return;
     for (view.surfaces, view.map_surfaces) |*surface, index| ground.pressed.items[index] = data.prints.anyIn(count, surface.bounds.min, surface.bounds.max);
     ground.prints_version = prints.version;
+    ground.prints_blasts = blasts.version;
     ground.prints_fallen = ground.params.fallen;
     ground.prints_deepest = ground.params.deepest;
     ground.prints_eye = eye;
 }
 
-/// What the overlay reads this frame; valid until the next `update`.
-pub fn overlay(ground: *const SnowGround) Overlay {
+/// What the overlay reads this frame, with what is in the way of `blasts`; valid until the next `update`.
+pub fn overlay(ground: *const SnowGround, blasts: *const SnowBlasts) Overlay {
     var result: Overlay = .{ .params = std.mem.asBytes(&ground.params) };
     if (ground.data) |data| if (std.mem.max(u32, &ground.params.print_counts) > 0) {
         data.params = ground.params;
         result.params = std.mem.asBytes(data);
     };
+    if (blasts.image) |image| result.images[2] = .{ .texture = image, .wrap_u = .clamp, .wrap_v = .clamp };
     if (ground.shapes) |shapes| result.images[1] = .{ .texture = shapes, .wrap_u = .clamp, .wrap_v = .clamp };
     if (ground.image) |image| result.images[0] = .{ .texture = image, .wrap_u = .clamp, .wrap_v = .clamp };
     return result;

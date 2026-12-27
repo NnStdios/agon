@@ -10,6 +10,7 @@ const netcode = @import("netcode");
 const renderer = @import("renderer");
 const surface_shaders = @import("surface_shaders");
 const MapView = @import("MapView.zig");
+const SnowBlasts = @import("SnowBlasts.zig");
 const SnowGround = @import("SnowGround.zig");
 const SnowSheets = @import("SnowSheets.zig");
 const snow_shapes = @import("snow_shapes.zig");
@@ -50,8 +51,9 @@ shader: ?renderer.Shader = null,
 pressed: std.ArrayList(?sim.SnowPrint) = .empty,
 pressed_epoch: u8 = 0,
 pressed_version: ?u32 = null,
+pressed_blasts: u32 = 0,
 /// Reused for those that are new.
-fresh: std.ArrayList(sim.SnowPrint) = .empty,
+fresh: std.ArrayList(SnowBlasts.Shown) = .empty,
 params: Params = undefined,
 material: renderer.DrawList.Material = .{},
 
@@ -70,7 +72,7 @@ pub fn deinit(surface: *SnowSurface, gfx: *renderer.Renderer) void {
 /// Shows it in `list`, as deep as `ground` says and moved on by `seconds`.
 /// Does nothing until `ground` knows where it lies, which it starts on with the
 /// first snow, long before there is enough to show here.
-pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.DrawList, view: *const MapView, cover: *const sim.SnowCover, prints: *const netcode.SeenPrints, ground: *const SnowGround, settings: Settings, seconds: f32) std.mem.Allocator.Error!void {
+pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.DrawList, view: *const MapView, cover: *const sim.SnowCover, prints: *const netcode.SeenPrints, blasts: *const SnowBlasts, ground: *const SnowGround, settings: Settings, seconds: f32) std.mem.Allocator.Error!void {
     if (surface.state == .failed) return;
     const sheets = ground.foundSheets() orelse return;
     if (surface.state == .unmade) surface.make(gfx, sheets.ground) catch |err| switch (err) {
@@ -84,7 +86,7 @@ pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.Draw
     if (surface.shares_version != ground.shares_version) gfx.setLooseGroundShares(ground.shares);
     surface.shares_version = ground.shares_version;
     if (settings.fine_cell_size > 0) gfx.setLooseGroundFineness(finenessOf(settings.fine_cell_size));
-    try surface.pressNew(gfx, prints, sheets, ground.shares);
+    try surface.pressNew(gfx, prints, blasts, sheets, ground.shares);
     gfx.stepLooseGround(seconds, .{
         .depth = ground.deepest(),
         .laid = ground.fallen(),
@@ -126,9 +128,9 @@ fn finenessOf(size: f32) u32 {
     return @as(u32, 1) << @intFromFloat(std.math.clamp(doublings, 0, std.math.log2(LooseGround.fine_parts_max)));
 }
 
-/// Presses in what `prints` has that was not, the oldest first.
-fn pressNew(surface: *SnowSurface, gfx: *renderer.Renderer, prints: *const netcode.SeenPrints, sheets: *const SnowSheets, shares: []const u8) std.mem.Allocator.Error!void {
-    if (surface.pressed_version == prints.version) return;
+/// Presses in what `prints` has that was not, the oldest first; blasts once `blasts` knows them.
+fn pressNew(surface: *SnowSurface, gfx: *renderer.Renderer, prints: *const netcode.SeenPrints, blasts: *const SnowBlasts, sheets: *const SnowSheets, shares: []const u8) std.mem.Allocator.Error!void {
+    if (surface.pressed_version == prints.version and surface.pressed_blasts == blasts.version) return;
     if (surface.pressed_version == null or surface.pressed_epoch != prints.epoch) {
         surface.pressed.clearRetainingCapacity();
         gfx.smoothLooseGround();
@@ -136,26 +138,30 @@ fn pressNew(surface: *SnowSurface, gfx: *renderer.Renderer, prints: *const netco
     const known = surface.pressed.items.len;
     if (known < prints.slots.items.len) try surface.pressed.appendNTimes(surface.gpa, null, prints.slots.items.len - known);
     surface.fresh.clearRetainingCapacity();
-    for (surface.pressed.items[0..prints.slots.items.len], prints.slots.items) |*was, now| {
-        if (std.meta.eql(was.*, now)) continue;
-        was.* = now;
-        if (now) |print| try surface.fresh.append(surface.gpa, print);
+    for (surface.pressed.items[0..prints.slots.items.len], prints.slots.items, 0..) |*was, *now, slot| {
+        if (std.meta.eql(was.*, now.*)) continue;
+        const shown = if (now.*) |*print| blasts.shown(slot, print) orelse continue else null;
+        was.* = now.*;
+        if (shown) |one| try surface.fresh.append(surface.gpa, one);
     }
-    std.mem.sortUnstable(sim.SnowPrint, surface.fresh.items, {}, isOlder);
-    for (surface.fresh.items) |*print| {
+    std.mem.sortUnstable(SnowBlasts.Shown, surface.fresh.items, {}, isOlder);
+    for (surface.fresh.items) |*shown| {
+        const print = &shown.print;
         // A blast is where it is; the others were made on what is solid.
         if (print.shape != .blast) print.position = sheets.pressedAt(shares, print.position);
-        try gfx.pressLooseGround(pressOf(print));
+        try gfx.pressLooseGround(pressOf(shown));
     }
     surface.pressed_epoch = prints.epoch;
     surface.pressed_version = prints.version;
+    surface.pressed_blasts = blasts.version;
 }
 
-fn isOlder(_: void, a: sim.SnowPrint, b: sim.SnowPrint) bool {
-    return a.fallen < b.fallen;
+fn isOlder(_: void, a: SnowBlasts.Shown, b: SnowBlasts.Shown) bool {
+    return a.print.fallen < b.print.fallen;
 }
 
-fn pressOf(print: *const sim.SnowPrint) LooseGround.Press {
+fn pressOf(shown: *const SnowBlasts.Shown) LooseGround.Press {
+    const print = &shown.print;
     return .{
         .at = print.position,
         .half_width = print.half_width,
@@ -167,6 +173,7 @@ fn pressOf(print: *const sim.SnowPrint) LooseGround.Press {
         .laid = print.fallen,
         .shape = snow_shapes.indexOf(print),
         .ball = print.shape == .blast,
+        .spread = shown.spread,
     };
 }
 

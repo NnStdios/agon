@@ -297,9 +297,10 @@ pub fn main(init: std.process.Init) u8 {
         if (debug_light.carried(cvars, eye, camera.forward())) |light| draw_list.addLight(light) catch return outOfMemory();
         scene.view.update(gfx);
         const no_snow: sim.SnowCover = .{};
-        scene.snow.updatePrints(&scene.view, &session.snow_prints, &session.snow, eye);
+        scene.snow_blasts.update(gfx, &scene.map.collision, &session.snow_prints) catch return outOfMemory();
+        scene.snow.updatePrints(&scene.view, &session.snow_prints, &scene.snow_blasts, &session.snow, eye);
         scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, cvars.boolean("render_snow_surface_grain"), frame.dt);
-        scene.overlays = .{ scene.snow.overlay(), .{} };
+        scene.overlays = .{ scene.snow.overlay(&scene.snow_blasts), .{} };
         draw_list.overlays = &scene.overlays;
         var world = scene.view.world();
         world.blocker = scene.mirror_walls.forFrame(gpa, gfx, scene.map.data, scene.view.materials.materials) catch |err| switch (err) {
@@ -308,7 +309,7 @@ pub fn main(init: std.process.Init) u8 {
         };
         draw_list.world = world;
         if (cvars.boolean("render_snow") and cvars.boolean("render_snow_surface")) {
-            scene.snow_surface.draw(gfx, draw_list, &scene.view, &session.snow, &session.snow_prints, &scene.snow, .{
+            scene.snow_surface.draw(gfx, draw_list, &scene.view, &session.snow, &session.snow_prints, &scene.snow_blasts, &scene.snow, .{
                 .fine_cell_size = if (cvars.boolean("render_snow_surface_fine")) @as(f32, @floatCast(cvars.get("render_snow_surface_cell_centimeters").?.value.floating)) / 100 else 0,
                 .settles = cvars.boolean("render_snow_surface_slides"),
                 .shades = cvars.boolean("render_snow_surface_shadows"),
@@ -727,6 +728,7 @@ test {
     _ = @import("ParticleCollisions.zig");
     _ = @import("SnowReach.zig");
     _ = @import("SnowShelter.zig");
+    _ = @import("SnowBlasts.zig");
     _ = @import("SnowGround.zig");
     _ = @import("SnowSheets.zig");
     _ = @import("SnowSurface.zig");

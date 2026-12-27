@@ -1,7 +1,9 @@
 // Snow on the ground: specks where it is thin, closing as it gets deeper.
 // How much reaches a spot is in image 0, laid out like the baked light, and in image 1
-// what presses into it (src/client/snow_shapes.zig). Where it is deep, a surface of its own lies over this (`SnowSurface`). Frost is on what is too steep for it.
+// what presses into it (src/client/snow_shapes.zig), and in image 2 what is in the way of
+// blasts (src/client/SnowBlasts.zig). Where it is deep, a surface of its own lies over this (`SnowSurface`). Frost is on what is too steep for it.
 
+import ousia_spread;
 import ousia_surface;
 import overlay_names;
 import snow_look;
@@ -48,6 +50,9 @@ struct Print
     uint shape;
     // 1 if it reaches up and down as far as to its sides, and walls.
     uint ball;
+    // 1 more than its place in image 2, or 0, and how large the cells there are, m.
+    uint spread;
+    float spread_cell;
 };
 
 struct Bucket
@@ -141,19 +146,30 @@ float2 profileOf(SurfaceInput input, uint shape, float2 at)
     return readImageAt(input, 1, float2((float(shape) + place.x) / shapes, place.y)).xy;
 }
 
+// How much narrower the ball `print` is `from` its middle, m, on a surface facing `normal`, by how far round it is to there.
+float leftOfBall(SurfaceInput input, Print print, float3 from, float3 normal)
+{
+    if (print.spread == 0)
+        return 1.0;
+    // Over the surface, as what is in it has nothing to say.
+    SpreadAt at = spreadAt(print.spread - 1, from / print.spread_cell + normal);
+    return spreadLeft(at, readImageAt(input, 2, at.below).a, readImageAt(input, 2, at.above).a, length(from) / print.spread_cell);
+}
+
 // Where `from`, m from a ball's middle, is on a surface facing `normal`, its half width
 // being 1 there: less wide the farther off the surface, or the snow `depth` deep on it,
 // is. Far out where it does not reach.
 float2 onBall(Print print, float3 from, float3 normal, bool level, float depth)
 {
     float off = level ? (from.y < 0.0 ? max(-from.y - depth, 0.0) : from.y) : dot(from, normal);
-    float wide = sqrt(saturate(1.0 - off * off / (print.half_width * print.half_width)));
+    float wide = print.half_width < 1e-3 ? 0.0 : sqrt(saturate(1.0 - off * off / (print.half_width * print.half_width)));
     if (wide < 0.05)
         return float2(rim_reach);
     float2 at = float2(from.x * print.along.y - from.z * print.along.x, dot(from.xz, print.along));
     if (!level)
     {
-        float3 side = normalize(float3(normal.z, 0.0, -normal.x));
+        // What faces straight down has no side of its own.
+        float3 side = abs(normal.y) > 0.99 ? float3(1.0, 0.0, 0.0) : normalize(float3(normal.z, 0.0, -normal.x));
         at = float2(dot(from, side), dot(from, cross(normal, side)));
     }
     return at / (print.half_width * wide);
@@ -180,6 +196,7 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         float under = 0.0;
         if (print.ball != 0)
         {
+            print.half_width *= leftOfBall(input, print, from, input.normal);
             at = onBall(print, from, input.normal, level, depth);
             if (level)
                 under = max(-from.y - sqrt(max(print.half_width * print.half_width - dot(from.xz, from.xz), 0.0)), 0.0);

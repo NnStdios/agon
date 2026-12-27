@@ -5,6 +5,7 @@ const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
 const snow_shapes = @import("snow_shapes.zig");
+const SnowBlasts = @import("SnowBlasts.zig");
 
 const Vec3 = core.math.Vec3;
 
@@ -46,8 +47,12 @@ pub const SnowPrintTable = extern struct {
         /// Of `snow_shapes.image`.
         shape: u32,
         ball: u32,
+        /// 1 more than the place of `SnowBlasts.Shown.spread`, or 0.
+        spread: u32,
+        spread_cell: f32,
 
-        fn of(print: *const sim.SnowPrint) Print {
+        fn of(shown: *const SnowBlasts.Shown) Print {
+            const print = &shown.print;
             const turn = print.turn * std.math.tau;
             return .{
                 .position = .{ print.position.x, print.position.y, print.position.z },
@@ -60,25 +65,28 @@ pub const SnowPrintTable = extern struct {
                 .rim = print.rim,
                 .shape = snow_shapes.indexOf(print),
                 .ball = @intFromBool(print.shape == .blast),
+                .spread = if (shown.spread) |spread| spread.place + 1 else 0,
+                .spread_cell = if (shown.spread) |spread| spread.cell_size else 1,
             };
         }
     };
 
     /// Fills it with those of `slots` near `eye` that `cover` has not filled
-    /// in; returns how many small and how many large ones there are.
-    pub fn fill(table: *SnowPrintTable, slots: []const ?sim.SnowPrint, cover: *const sim.SnowCover, eye: Vec3) [2]u32 {
+    /// in, blasts as `blasts` has them; returns how many small and how many large ones there are.
+    pub fn fill(table: *SnowPrintTable, slots: []const ?sim.SnowPrint, blasts: *const SnowBlasts, cover: *const sim.SnowCover, eye: Vec3) [2]u32 {
         @memset(std.mem.asBytes(&table.small), 0xff);
         @memset(std.mem.asBytes(&table.large), 0xff);
         const deepest = cover.deepest();
         const reach = reachFor(slots, eye);
         var counts: [2]u32 = @splat(0);
         var count: u16 = 0;
-        for (slots) |*slot| {
-            const print = if (slot.*) |*print| print else continue;
+        for (slots, 0..) |*slot, i| {
+            const shown = blasts.shown(i, if (slot.*) |*print| print else continue) orelse continue;
+            const print = &shown.print;
             if (count == count_max) break;
             if (print.position.sub(eye).length() > reach) continue;
             if (cover.fallen - print.fallen >= print.shareIn(cover) * deepest) continue;
-            table.list[count] = .of(print);
+            table.list[count] = .of(&shown);
             const large = @max(print.half_width, print.half_length) > large_half;
             if (large) enter(&table.large, large_cell, print, count) else enter(&table.small, small_cell, print, count);
             counts[@intFromBool(large)] += 1;
@@ -144,11 +152,12 @@ pub const SnowPrintTable = extern struct {
     }
 
     comptime {
-        std.debug.assert(@sizeOf(Print) == 52);
+        std.debug.assert(@sizeOf(Print) == 60);
     }
 };
 
 const testing = std.testing;
+const no_blasts: SnowBlasts = .{ .gpa = testing.allocator };
 
 test "every spot of a print finds it, and filled in or far ones are left out" {
     const table = try testing.allocator.create(SnowPrintTable);
@@ -160,7 +169,7 @@ test "every spot of a print finds it, and filled in or far ones are left out" {
     old.fallen = 0;
     var cover: sim.SnowCover = .{ .fallen = 1 };
     cover.depths[0] = 0.1;
-    try testing.expectEqual([2]u32{ 1, 0 }, table.fill(&.{ far, null, old, foot }, &cover, .zero));
+    try testing.expectEqual([2]u32{ 1, 0 }, table.fill(&.{ far, null, old, foot }, &no_blasts, &cover, .zero));
     for ([_]f32{ -0.15, 0, 0.15 }) |across| {
         for ([_]f32{ -0.15, 0, 0.15 }) |along| {
             const x = SnowPrintTable.cellOf(foot.position.x + across, SnowPrintTable.small_cell);
@@ -177,11 +186,11 @@ test "a print in thin snow does not open up in what falls later" {
     const landing: sim.SnowPrint = .{ .position = .zero, .depth = 0.05, .half_width = 0.05, .half_length = 0.15, .share = 1 };
     var cover: sim.SnowCover = .{ .fallen = 0.02 };
     cover.depths[0] = 0.07;
-    try testing.expectEqual([2]u32{ 1, 0 }, table.fill(&.{landing}, &cover, .zero));
+    try testing.expectEqual([2]u32{ 1, 0 }, table.fill(&.{landing}, &no_blasts, &cover, .zero));
     try testing.expectApproxEqAbs(0.05, landing.shareIn(&cover) * 0.07, 1e-6);
     cover.fallen = 0.06;
     cover.depths[0] = 0.11;
-    try testing.expectEqual([2]u32{ 0, 0 }, table.fill(&.{landing}, &cover, .zero));
+    try testing.expectEqual([2]u32{ 0, 0 }, table.fill(&.{landing}, &no_blasts, &cover, .zero));
 }
 
 test "with too many it takes the nearest" {
@@ -192,7 +201,7 @@ test "with too many it takes the nearest" {
     for (slots, 0..) |*slot, i| slot.* = .{ .position = .{ .x = 60 - @as(f32, @floatFromInt(i)) * 0.01, .y = 0, .z = 0 }, .half_width = 0.05, .half_length = 0.15, .share = 0.5 };
     var cover: sim.SnowCover = .{};
     cover.depths[0] = 0.1;
-    const counts = table.fill(slots, &cover, .zero);
+    const counts = table.fill(slots, &no_blasts, &cover, .zero);
     try testing.expect(counts[0] <= SnowPrintTable.count_max and counts[0] > SnowPrintTable.count_max - 200);
     for (table.list[0..counts[0]]) |print| try testing.expect(print.position[0] < 21);
 }
