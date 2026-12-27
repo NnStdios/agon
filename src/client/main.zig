@@ -31,6 +31,7 @@ const ParticleEffects = @import("ParticleEffects.zig");
 const ScriptPresentation = @import("ScriptPresentation.zig");
 const ShotEffects = @import("ShotEffects.zig");
 const SnowPuffs = @import("SnowPuffs.zig");
+const SnowDrift = @import("SnowDrift.zig");
 const ViewModels = @import("ViewModels.zig");
 const BodyModels = @import("BodyModels.zig");
 const Particles = @import("Particles.zig");
@@ -147,6 +148,7 @@ pub fn main(init: std.process.Init) u8 {
     defer body_models.deinit(gfx);
     var shot_effects: ShotEffects = .{};
     var snow_puffs: SnowPuffs = .{};
+    var snow_drift: SnowDrift = .{};
     var particles: Particles = .init(gfx, particles_seed);
     var effect_lights: EffectLights = .{};
     var debug_effects: DebugEffects = undefined;
@@ -248,6 +250,7 @@ pub fn main(init: std.process.Init) u8 {
         if (game_changed) {
             shot_effects = .{};
             snow_puffs = .{};
+            snow_drift = .{};
             view_models.clear(gfx);
             body_models.clear(gfx);
             particles.clear();
@@ -354,6 +357,7 @@ pub fn main(init: std.process.Init) u8 {
             .collides = cvars.boolean("render_debug_particles_collide"),
         });
         particle_effects.update(gfx);
+        if (cvars.boolean("render_snow") and cvars.boolean("render_weather")) snow_drift.update(&session.weather, &scene.snow, &scene.map.collision, &particles, &effect_lights, &particle_effects, eye, frame.dt);
         if (cvars.boolean("render_snow")) snow_puffs.update(&session.snow_prints, &scene.snow, &particles, &effect_lights, &particle_effects, eye);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, eye, kicked_camera.forward());
         scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();

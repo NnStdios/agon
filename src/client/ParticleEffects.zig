@@ -43,6 +43,7 @@ const FileEmitter = struct {
     drag: f32 = 0,
     landed_seconds: f32 = 0,
     spin: Range = .exactly(0),
+    collision: ?Emitter.Collision = null,
     sorted: bool = true,
 
     fn valid(emitter: FileEmitter) bool {
@@ -53,6 +54,9 @@ const FileEmitter = struct {
         }
         for (emitter.color_start ++ emitter.color_end ++ [_]f32{ emitter.gravity, emitter.drag, emitter.landed_seconds }) |value| {
             if (!std.math.isFinite(value)) return false;
+        }
+        if (emitter.collision) |collision| {
+            if (!(collision.bounce >= 0 and collision.bounce <= 1 and collision.friction >= 0 and std.math.isFinite(collision.friction))) return false;
         }
         return true;
     }
@@ -73,6 +77,7 @@ const FileEmitter = struct {
             .drag = emitter.drag,
             .landed_seconds = emitter.landed_seconds,
             .spin = emitter.spin,
+            .collision = emitter.collision,
             .sorted = emitter.sorted,
         };
     }
@@ -238,9 +243,14 @@ fn drop(effect: *Effect) void {
 /// Plays the effect at `path` at `position`, into `particles` and `lights`;
 /// nothing until `preload` and its textures are done.
 pub fn play(library: *const ParticleEffects, path: []const u8, particles: *Particles, lights: *EffectLights, position: Vec3) void {
+    library.playMoving(path, particles, lights, position, .zero);
+}
+
+/// As `play`, with every particle at `velocity`, m/s, besides its emitter's speed.
+pub fn playMoving(library: *const ParticleEffects, path: []const u8, particles: *Particles, lights: *EffectLights, position: Vec3, velocity: Vec3) void {
     const effect = library.find(path) orelse return;
     if (!effect.loaded) return;
-    particles.play(effect.emitters, position);
+    particles.playMoving(effect.emitters, position, velocity);
     if (effect.light) |light| lights.add(light, position);
 }
 
@@ -293,4 +303,19 @@ test "an effect file parses with defaults, and bad ones are refused" {
         "not zon",
     };
     for (bad) |text| try testing.expectError(error.InvalidEffectFile, parse(arena.allocator(), text));
+}
+
+test "the game's own effects are ones it can read" {
+    const io = testing.io;
+    var folder = try std.Io.Dir.cwd().openDir(io, "assets/effects", .{ .iterate = true });
+    defer folder.close(io);
+    var files = folder.iterate();
+    var count: usize = 0;
+    while (try files.next(io)) |entry| : (count += 1) {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const text = try folder.readFileAllocOptions(io, entry.name, arena.allocator(), .limited(1 << 20), .of(u8), 0);
+        _ = try parse(arena.allocator(), text);
+    }
+    try testing.expect(count >= 5);
 }

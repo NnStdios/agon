@@ -41,9 +41,14 @@ pub fn clear(particles: *Particles) void {
 /// Starts every emitter of `effect` at `origin`; particles past the most
 /// allowed are dropped.
 pub fn play(particles: *Particles, effect: []const Emitter, origin: Vec3) void {
+    particles.playMoving(effect, origin, .zero);
+}
+
+/// As `play`, with every particle at `velocity`, m/s, besides its emitter's speed.
+pub fn playMoving(particles: *Particles, effect: []const Emitter, origin: Vec3, velocity: Vec3) void {
     for (effect) |emitter| {
         const seed = particles.prng.random().int(u32);
-        particles.gfx.playParticles(.{ .emitter = emitter, .origin = origin, .seed = seed }) catch |err| {
+        particles.gfx.playParticles(.{ .emitter = emitter, .origin = origin, .velocity = velocity, .seed = seed }) catch |err| {
             return core.log.warn(.client, "playing particles: {t}", .{err});
         };
     }
