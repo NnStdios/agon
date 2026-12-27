@@ -53,7 +53,8 @@ pub const Message = union(enum) {
         items: [count_max]Item = undefined,
 
         pub const count_max = 24;
-        pub const Item = struct { slot: sim.SnowPrints.Slot, print: sim.SnowPrint };
+        /// `fresh` is one just made, not one from before that the client sees only now.
+        pub const Item = struct { slot: sim.SnowPrints.Slot, print: sim.SnowPrint, fresh: bool = false };
     };
 };
 
@@ -63,6 +64,12 @@ const sky_size = @sizeOf(sim.Sky);
 const weather_size = @sizeOf(sim.Weather);
 const snow_size = @sizeOf(sim.SnowCover);
 const snow_print_size = @sizeOf(sim.SnowPrints.Slot) + print_wire.size;
+/// In a slot, which are fewer.
+const fresh_bit = 1 << 15;
+
+comptime {
+    std.debug.assert(sim.SnowPrints.count_max <= fresh_bit);
+}
 
 /// Largest encoded message, bytes.
 pub const size_max = 1 + @max(movement_wire.size, weapon_size, body_size, sky_size, weather_size, snow_size, 1 + snow_print_size * Message.SnowPrints.count_max);
@@ -122,7 +129,7 @@ pub fn encode(message: Message, out: *[size_max]u8) []u8 {
             out[1] = prints.epoch;
             for (prints.items[0..prints.count], 0..) |item, i| {
                 const at = out[2 + i * snow_print_size ..][0..snow_print_size];
-                std.mem.writeInt(sim.SnowPrints.Slot, at[0..2], item.slot, .little);
+                std.mem.writeInt(sim.SnowPrints.Slot, at[0..2], if (item.fresh) item.slot | fresh_bit else item.slot, .little);
                 print_wire.write(&item.print, at[2..]);
             }
             return out[0 .. 2 + prints.count * snow_print_size];
@@ -182,7 +189,8 @@ pub fn decode(bytes: []const u8) DecodeError!Message {
             if (prints.count > prints.items.len) return error.Malformed;
             for (prints.items[0..prints.count], 0..) |*item, i| {
                 const at = bytes[2 + i * snow_print_size ..][0..snow_print_size];
-                item.* = .{ .slot = std.mem.readInt(sim.SnowPrints.Slot, at[0..2], .little), .print = print_wire.read(at[2..]) catch return error.Malformed };
+                const slot = std.mem.readInt(sim.SnowPrints.Slot, at[0..2], .little);
+                item.* = .{ .slot = slot & ~@as(sim.SnowPrints.Slot, fresh_bit), .fresh = slot & fresh_bit != 0, .print = print_wire.read(at[2..]) catch return error.Malformed };
                 if (item.slot >= sim.SnowPrints.count_max) return error.Malformed;
             }
             return .{ .snow_prints = prints };

@@ -316,6 +316,24 @@ fn sheetsOver(sheets: *const SnowSheets, at: Vec3) [2]usize {
     return .{ there[0], there[1] };
 }
 
+/// How much of the snow in the open lies at `at`, of which each sample has its share of `samples`, or under it down
+/// to `below`, m; 0 where there is no floor.
+pub fn shareNear(sheets: *const SnowSheets, samples: []const u8, at: Vec3, below: f32) f32 {
+    const ground = &sheets.ground;
+    var most: u8 = 0;
+    const first, const end = sheets.sheetsOver(at);
+    for (first..end) |i| {
+        const sheet = &ground.sheets[i];
+        const corner = ground.cornerOf(sheet);
+        const x: i32 = @intFromFloat(std.math.clamp(@round((at.x - corner[0]) / spacing), 0, sheet_quads));
+        const z: i32 = @intFromFloat(std.math.clamp(@round((at.z - corner[1]) / spacing), 0, sheet_quads));
+        const index = i * LooseGround.samples_per_sheet + LooseGround.sampleIndex(x, z);
+        const over = sheet.base + ground.samples[index].height - at.y;
+        if (ground.samples[index].inside > 0 and over >= -@max(below, press_apart) and over <= drift_most) most = @max(most, samples[index]);
+    }
+    return @as(f32, @floatFromInt(most)) / 255 * LooseGround.share_most;
+}
+
 /// Where something that lands at `at` on what is solid presses into the snow, of which
 /// each sample has its share of `samples`: `at` itself, or right over it on what
 /// is only drawn and lies there, such as a drift that is walked through.

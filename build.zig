@@ -136,6 +136,8 @@ pub fn build(b: *std.Build) void {
     const opus_bitrate = b.option(u32, "opus-bitrate", "Bitrate of sounds converted by -Dopus-sounds, kbit/s, 6 to 510 (default: 96)") orelse opus_bitrate_kbps_default;
     for (sound_sources) |source| content.installSound(source, if (opus_sounds) opus_bitrate else null);
     content.installHrtfs();
+    // Particle effects of the game itself, which are read as they are.
+    b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = b.path("assets/effects"), .install_dir = .prefix, .install_subdir = ousia.ContentTools.data_dir ++ "/assets/effects" }).step);
     addMapStep(b, engine);
     addBenchmark(b, target, optimize, engine, &layer_mods, content);
 }

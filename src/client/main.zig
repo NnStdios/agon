@@ -30,6 +30,7 @@ const Hud = @import("Hud.zig");
 const ParticleEffects = @import("ParticleEffects.zig");
 const ScriptPresentation = @import("ScriptPresentation.zig");
 const ShotEffects = @import("ShotEffects.zig");
+const SnowPuffs = @import("SnowPuffs.zig");
 const ViewModels = @import("ViewModels.zig");
 const BodyModels = @import("BodyModels.zig");
 const Particles = @import("Particles.zig");
@@ -145,6 +146,7 @@ pub fn main(init: std.process.Init) u8 {
     var body_models: BodyModels = .init(gpa, io);
     defer body_models.deinit(gfx);
     var shot_effects: ShotEffects = .{};
+    var snow_puffs: SnowPuffs = .{};
     var particles: Particles = .init(gfx, particles_seed);
     var effect_lights: EffectLights = .{};
     var debug_effects: DebugEffects = undefined;
@@ -245,6 +247,7 @@ pub fn main(init: std.process.Init) u8 {
         }
         if (game_changed) {
             shot_effects = .{};
+            snow_puffs = .{};
             view_models.clear(gfx);
             body_models.clear(gfx);
             particles.clear();
@@ -351,6 +354,7 @@ pub fn main(init: std.process.Init) u8 {
             .collides = cvars.boolean("render_debug_particles_collide"),
         });
         particle_effects.update(gfx);
+        if (cvars.boolean("render_snow")) snow_puffs.update(&session.snow_prints, &scene.snow, &particles, &effect_lights, &particle_effects, eye);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, eye, kicked_camera.forward());
         scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
         script_presentation.weather.update(&particles, &particle_effects, &scene.particle_collisions, &scene.view, session.weather, eye, cvars.boolean("render_weather"), frame.dt);
@@ -729,6 +733,7 @@ test {
     _ = @import("ParticleCollisions.zig");
     _ = @import("SnowReach.zig");
     _ = @import("SnowThings.zig");
+    _ = SnowPuffs;
     _ = @import("face_blend.zig");
     _ = @import("SnowShelter.zig");
     _ = @import("SnowBlasts.zig");

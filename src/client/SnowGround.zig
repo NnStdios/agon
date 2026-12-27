@@ -268,6 +268,12 @@ pub fn fallen(ground: *const SnowGround) f32 {
     return ground.params.fallen;
 }
 
+/// How deep it is at `at`, or on what is under it down to `below`, m, in m; 0 until that is known.
+pub fn depthNear(ground: *const SnowGround, at: Vec3, below: f32) f32 {
+    const sheets = ground.foundSheets() orelse return 0;
+    return sheets.shareNear(ground.shares, at, below) * ground.deepest();
+}
+
 /// The floors it can lie on; null until they are known, and where there are none.
 pub fn foundSheets(ground: *const SnowGround) ?*const SnowSheets {
     if (ground.shares.len == 0) return null;

@@ -1432,7 +1432,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
     - Legs drag lines from step to step, more of the way the deeper the snow is, up to `sv_snow_footstep_height`. Done 2026-12-27.
     - Steps follow how one moves: setting off, stopping with the feet side by side, turning, going sideways or backward, crouching, and no two alike. Done 2026-12-27; stairs are as they were.
     - Easy for whatever comes next: one call, in the game and for scripts, that has any body or collider leave its own outline where it lands or slides, by its size, weight, and speed. A dropped magazine is to need no more than that; show it with one on the playground.
-    - A puff of snow in the air for each, by how hard: steps, landings, bullets, slashes, blasts. The client plays it for prints that are new, not for old ones it is told of late, so `PrintSync` has to say which.
+    - A puff of snow in the air for each, by how hard: steps, landings, bullets, slashes, blasts. Done 2026-12-27 (`SnowPuffs.zig`, `assets/effects/snow_*.zon`); not lit by the sun or shade they fly in, as no particle is yet.
   - Done when: each can be seen on the playground; a full server's worth of prints costs what 13.10 reported.
 
 - [ ] **13.13 Snow on what moves** `PLAN FIRST`

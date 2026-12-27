@@ -28,6 +28,8 @@ sent: std.ArrayList(u32) = .empty,
 /// Which it has all been offered up to.
 offered: u32 = 0,
 epoch: u8 = 0,
+/// Whether it was looked for any before: what there is for one that has just joined is not new.
+begun: bool = false,
 /// The slot to go on looking from.
 next: usize = 0,
 
@@ -38,6 +40,8 @@ pub fn deinit(sync: *PrintSync, gpa: std.mem.Allocator) void {
 /// The prints to send now, on tick `tick`, to a client who sees from `view`;
 /// null for none. `view.sees(point)` says whether there is a clear way to it.
 pub fn take(sync: *PrintSync, gpa: std.mem.Allocator, prints: *const SnowPrints, tick: u32, view: anytype) std.mem.Allocator.Error!?Batch {
+    const was_begun = sync.begun;
+    sync.begun = true;
     var batch: Batch = .{ .epoch = prints.epoch };
     if (sync.epoch != prints.epoch) {
         sync.epoch = prints.epoch;
@@ -50,7 +54,7 @@ pub fn take(sync: *PrintSync, gpa: std.mem.Allocator, prints: *const SnowPrints,
     try sync.sent.appendNTimes(gpa, 0, count - sync.sent.items.len);
     if (sync.offered != prints.newest) {
         for (prints.serials.items, 0..) |serial, slot| {
-            if (serial > sync.offered) _ = sync.offer(prints, slot, view, &batch);
+            if (serial > sync.offered) _ = sync.offer(prints, slot, view, &batch, was_begun);
         }
         sync.offered = prints.newest;
     }
@@ -68,7 +72,7 @@ pub fn take(sync: *PrintSync, gpa: std.mem.Allocator, prints: *const SnowPrints,
             } else false;
             if (near_hidden) continue;
             checked += 1;
-            if (sync.offer(prints, sync.next, view, &batch)) continue;
+            if (sync.offer(prints, sync.next, view, &batch, false)) continue;
             hidden[hidden_count] = position;
             hidden_count += 1;
         }
@@ -77,10 +81,10 @@ pub fn take(sync: *PrintSync, gpa: std.mem.Allocator, prints: *const SnowPrints,
 }
 
 /// False for one that is out of sight, or has no room.
-fn offer(sync: *PrintSync, prints: *const SnowPrints, slot: usize, view: anytype, batch: *Batch) bool {
+fn offer(sync: *PrintSync, prints: *const SnowPrints, slot: usize, view: anytype, batch: *Batch, fresh: bool) bool {
     // One left out for lack of room is found again by looking through all.
     if (batch.count == Batch.count_max or !view.sees(&prints.prints.items[slot])) return false;
-    batch.items[batch.count] = .{ .slot = @intCast(slot), .print = prints.prints.items[slot] };
+    batch.items[batch.count] = .{ .slot = @intCast(slot), .print = prints.prints.items[slot], .fresh = fresh };
     batch.count += 1;
     sync.sent.items[slot] = prints.serials.items[slot];
     return true;
@@ -106,14 +110,17 @@ test "a print out of sight is sent only once its place can be seen, and none twi
     defer prints.deinit(testing.allocator);
     var sync: PrintSync = .{};
     defer sync.deinit(testing.allocator);
+    try testing.expectEqual(null, try sync.take(testing.allocator, &prints, 0, HalfView{ .x_max = 5 }));
     prints.add(testing.allocator, printAt(1));
     prints.add(testing.allocator, printAt(9));
     const first = (try sync.take(testing.allocator, &prints, 1, HalfView{ .x_max = 5 })).?;
+    try testing.expect(first.items[0].fresh);
     try testing.expectEqual(1, first.count);
     try testing.expectEqual(0, first.items[0].slot);
     for (2..40) |tick| try testing.expectEqual(null, try sync.take(testing.allocator, &prints, @intCast(tick), HalfView{ .x_max = 5 }));
     const later = (try sync.take(testing.allocator, &prints, 40, HalfView{ .x_max = 10 })).?;
     try testing.expectEqual(1, later.count);
+    try testing.expect(!later.items[0].fresh);
     try testing.expectEqual(1, later.items[0].slot);
     try testing.expectEqual(null, try sync.take(testing.allocator, &prints, 48, HalfView{ .x_max = 10 }));
 }
