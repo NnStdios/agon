@@ -10,7 +10,7 @@ const Texels = [Shape.side * Shape.side]Shape.Texel;
 
 /// How many blasts there are, no two alike.
 const blasts = 4;
-const Index = enum(u32) { bowl, sole, groove, first_blast };
+const Index = enum(u32) { bowl, sole, groove, block, first_blast };
 /// Must match `shapes` in shaders/overlays/snow.slang.
 const count = @backingInt(Index.first_blast) + blasts;
 const image_width = count * Shape.side;
@@ -50,6 +50,7 @@ pub fn indexOf(print: *const sim.SnowPrint) u32 {
     return switch (print.shape) {
         .sole => @backingInt(Index.sole),
         .groove => @backingInt(Index.groove),
+        .block => @backingInt(Index.block),
         .blast => @backingInt(Index.first_blast) + variantAt(print.position.x, print.position.z),
         .bowl, _ => @backingInt(Index.bowl),
     };
@@ -64,6 +65,7 @@ fn texelOf(which: u32, at: [2]f32) Shape.Texel {
         @backingInt(Index.bowl) => bowl(at),
         @backingInt(Index.sole) => sole(at),
         @backingInt(Index.groove) => groove(at),
+        @backingInt(Index.block) => block(at),
         else => blast(at, @floatFromInt(which)),
     };
     return .{ .pressed = byte(pressed), .rim = byte(rim) };
@@ -100,6 +102,13 @@ fn groove(at: [2]f32) Profile {
     const long = 3;
     const out = std.math.hypot(at[0], @max(@abs(at[1]) - (1 - 1.0 / @as(f32, long)), 0) * long);
     return .{ 1 - smoothstep(0.4, 1.0, out), smoothstep(0.85, 1.05, out) * (1 - smoothstep(1.05, 1.45, out)) };
+}
+
+/// As far out as the farther of its sides, but for its corners, which snow rounds off.
+fn block(at: [2]f32) Profile {
+    const corner = 6;
+    const out = std.math.pow(f32, std.math.pow(f32, @abs(at[0]), corner) + std.math.pow(f32, @abs(at[1]), corner), 1.0 / @as(f32, corner));
+    return .{ 1 - smoothstep(0.84, 1.0, out), smoothstep(0.94, 1.08, out) * (1 - smoothstep(1.08, 1.45, out)) };
 }
 
 /// No two ways out of it alike, as nothing that blows snow away leaves a circle.

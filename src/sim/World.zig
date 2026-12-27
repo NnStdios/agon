@@ -15,6 +15,7 @@ const Weather = @import("Weather.zig").Weather;
 const Snow = @import("snow/Snow.zig");
 const SnowPrint = @import("snow/SnowPrint.zig").SnowPrint;
 const SnowPrints = @import("snow/SnowPrints.zig");
+const SnowTrail = @import("snow/SnowTrail.zig");
 const Footsteps = @import("snow/Footsteps.zig");
 const HeatClasses = @import("snow/HeatClasses.zig");
 const Map = @import("Map.zig");
@@ -32,6 +33,7 @@ const PlayerState = @import("movement/PlayerState.zig").PlayerState;
 const WeaponSet = @import("weapons/WeaponSet.zig");
 const Bodies = @import("bodies/Bodies.zig");
 const BodySet = @import("bodies/BodySet.zig");
+const BodyState = @import("bodies/BodyState.zig").BodyState;
 
 /// Owns its ECS and player slots; free with `deinit`. Never reads
 /// wall-clock time: the caller decides when a tick is due. Not thread-safe.
@@ -389,6 +391,7 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
     world.syncMovers();
     if (world.bodies) |*bodies| {
         bodies.step(&world.ecs, if (world.movers) |*movers| movers else null, world.tick_count, world.tickSeconds(), world.movement.gravity);
+        for (bodies.live.items) |*live| world.leaveTrail(&live.trail, world.ecs.get(live.entity, .body).?, collision); // `step` keeps only those that have one
     }
     world.letSnow();
     world.tick_count +%= 1;
@@ -453,6 +456,30 @@ fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState, collision
         print.share = @min(foot.share * params.footprint_depth, 1);
         world.pressSnow(print) catch |err| core.log.warn(.sim, "a footprint is left out: {t}", .{err});
     }
+}
+
+fn leaveTrail(world: *World, trail: *SnowTrail, body: *const BodyState, collision: *const CollisionWorld) void {
+    const stats = &world.body_kinds.definitions[body.kind].stats;
+    const ahead = body.rotation.rotate(.{ .x = 0, .y = 0, .z = 1 });
+    world.markSnow(trail, &.{
+        .foot = body.position.sub(.{ .x = 0, .y = stats.radius_metres, .z = 0 }),
+        .velocity = body.velocity,
+        .width = if (stats.snow_print_width_metres > 0) stats.snow_print_width_metres else 2 * stats.radius_metres,
+        .length = stats.snow_print_length_metres,
+        .heading = std.math.atan2(ahead.x, ahead.z),
+        .mass_kilograms = stats.mass_kilograms,
+    }, collision);
+}
+
+/// Has `thing` leave its outline in the snow where it lands and rests, and a track where it slides, by its
+/// size, weight, and speed. Call it every tick for whatever moves, each with a `trail` of its own; bodies do so on their own.
+pub fn markSnow(world: *World, trail: *SnowTrail, thing: *const SnowTrail.Thing, collision: *const CollisionWorld) void {
+    const depth = world.snow.cover.deepest();
+    if (depth == 0 or (trail.rested and thing.velocity.lengthSq() == 0)) return;
+    const down: Vec3 = .{ .x = 0, .y = -depth - 2 * ground_margin, .z = 0 };
+    const under = collision.castRay(thing.foot.add(.{ .x = 0, .y = ground_margin, .z = 0 }), down);
+    const print = trail.step(thing, if (under) |hit| hit.point.y else thing.foot.y - depth, depth) orelse return;
+    world.pressSnow(print) catch |err| core.log.warn(.sim, "something leaves no print in the snow: {t}", .{err});
 }
 
 /// Height, m, of what is right under `feet`, or theirs where that is farther than a step.

@@ -74,7 +74,7 @@ static const float small_cell = 0.25;
 static const float large_cell = 2.0;
 static const float rim_reach = 1.5;
 // Must match `count` in src/client/snow_shapes.zig, and `Shape.side` in LooseGround.zig of Ousia.
-static const float shapes = 7.0;
+static const float shapes = 8.0;
 static const float shape_side = 128.0;
 // How high rims pile up, of the depth round them.
 static const float rise_max = 2.0;

@@ -1,13 +1,18 @@
 -- Keeps the playground moving: a live sun in the map's own sky, balls that
--- roll through the ground fog, and balls that bounce down steps.
+-- roll through the ground fog, balls that bounce down steps, and magazines that
+-- drop into the snow.
 local booths = require("scripts.booths")
 
 local ball = "playground_ball"
+local magazine = "playground_magazine"
 local fog = { side = "right", slot = 4 }
 local movers = { side = "right", slot = 5 }
+-- Two slots wide.
+local snow = { side = "left", slot = 5.5 }
 
 local fog_interval_seconds = 5
 local steps_interval_seconds = 2
+local magazine_interval_seconds = 4
 local ball_seconds = 6
 
 -- The map has no sun of its own, as a baked one would keep this one from
@@ -41,8 +46,16 @@ local function dropOnSteps()
     agon.timer_start(steps_interval_seconds, dropOnSteps)
 end
 
+-- Between the house and the shelter, each a little elsewhere.
+local function dropMagazine()
+    local dropped = agon.body_spawn(magazine, booths.at(snow.side, snow.slot, -0.3 + 1.4 * math.random(), 2.4, 1.5), booths.toward(snow.side, 0.5 * math.random(), 1.5, 0))
+    agon.timer_start(3 * magazine_interval_seconds, function() agon.entity_destroy(dropped) end)
+    agon.timer_start(magazine_interval_seconds, dropMagazine)
+end
+
 agon.timer_start(1, rollThroughFog)
 agon.timer_start(1, dropOnSteps)
+agon.timer_start(1, dropMagazine)
 
 -- Nothing in the hand, to look at things: the fifth slot.
 local function emptyHand(player)

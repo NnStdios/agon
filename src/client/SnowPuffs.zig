@@ -36,6 +36,8 @@ const step_least = 0.5;
 const landing_least = 0.8;
 /// The same of what is drawn through it: legs drag through less.
 const hit_least = 0.6;
+/// How much of what it pressed away something dropped has to pile up.
+const dropped_least = 0.4;
 /// Thinner snow throws nothing up, m.
 const depth_least = 0.02;
 /// How far over the snow they start, m, so that what goes down is seen, too.
@@ -66,6 +68,7 @@ fn kindOf(print: *const sim.SnowPrint) ?Kind {
         .blast => .blast,
         .sole => if (print.share >= landing_least) .landing else if (print.share >= step_least) .step else null,
         .groove => if (print.share >= hit_least) .hit else null,
+        .bowl, .block => if (print.rim >= dropped_least) .hit else null,
         else => null,
     };
 }

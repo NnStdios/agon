@@ -39,6 +39,8 @@ pub const SnowPrint = extern struct {
         /// Blown out all round, up and down as far as to its sides, no two ways
         /// from its middle alike, and strewn round it. Takes frost off all it gets to.
         blast,
+        /// Flat at the bottom, with corners, as boxes and all that is longer than wide leave.
+        block,
         _,
     };
 
@@ -60,7 +62,7 @@ pub const SnowPrint = extern struct {
         }
         for ([_]f32{ print.turn, print.share, print.rim }) |value| try inRange(value, 1);
         switch (print.shape) {
-            .bowl, .sole, .groove, .blast => {},
+            .bowl, .sole, .groove, .blast, .block => {},
             _ => return error.InvalidPrint,
         }
     }

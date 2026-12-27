@@ -27,6 +27,10 @@ pub const BodyDefinition = extern struct {
         friction: f32 = 0.6,
         /// How quickly rolling dies out: 0 rolls on for ever.
         rolling_resistance: f32 = 0.1,
+        /// Its outline from above, which it leaves in snow, m; 0 is as wide as its ball,
+        /// and no longer than wide.
+        snow_print_width_metres: f32 = 0,
+        snow_print_length_metres: f32 = 0,
     };
 
     pub const Error = error{InvalidBody};
@@ -50,6 +54,8 @@ pub const BodyDefinition = extern struct {
         try inRange(stats.bounce, 0, 1);
         try inRange(stats.friction, 0, 10);
         try inRange(stats.rolling_resistance, 0, 10);
+        try inRange(stats.snow_print_width_metres, 0, 2 * radius_metres_max);
+        try inRange(stats.snow_print_length_metres, 0, 2 * radius_metres_max);
     }
 
     fn inRange(value: f32, min: f32, max: f32) Error!void {
@@ -85,6 +91,7 @@ test "bad body values are rejected" {
         .{ .bounce = std.math.nan(f32) },
         .{ .friction = -1 },
         .{ .rolling_resistance = -0.1 },
+        .{ .snow_print_length_metres = -1 },
     };
     for (bad) |stats| try testing.expectError(error.InvalidBody, named(stats).validate());
     try testing.expectError(error.InvalidBody, (BodyDefinition{}).validate());

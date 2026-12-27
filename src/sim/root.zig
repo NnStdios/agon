@@ -23,6 +23,7 @@ pub const SnowPrint = @import("snow/SnowPrint.zig").SnowPrint;
 pub const shot_mark = @import("snow/shot_mark.zig");
 /// Every one of a map.
 pub const SnowPrints = @import("snow/SnowPrints.zig");
+pub const SnowTrail = @import("snow/SnowTrail.zig");
 
 /// One player's input for one tick, with its wire form.
 pub const InputCommand = @import("InputCommand.zig").InputCommand;
@@ -114,6 +115,7 @@ test {
     _ = Snow;
     _ = SnowCover;
     _ = SnowPrints;
+    _ = SnowTrail;
     _ = @import("snow/Footsteps.zig");
     _ = HeatClasses;
     _ = @import("TestLevel.zig");

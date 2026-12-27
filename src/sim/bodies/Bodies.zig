@@ -7,6 +7,7 @@ const physics = @import("physics");
 const components = @import("../components.zig");
 const Entity = @import("ecs").Entity;
 const Movers = @import("../Movers.zig");
+const SnowTrail = @import("../snow/SnowTrail.zig");
 const BodyDefinition = @import("BodyDefinition.zig").BodyDefinition;
 const BodyState = @import("BodyState.zig").BodyState;
 
@@ -23,6 +24,8 @@ pub const Bodies = @This();
 const Live = struct {
     entity: Entity,
     body: PhysicsWorld.BodyId,
+    /// What it left in the snow so far.
+    trail: SnowTrail = .{},
 };
 
 gpa: std.mem.Allocator,

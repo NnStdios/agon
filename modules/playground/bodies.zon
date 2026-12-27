@@ -14,5 +14,20 @@
                 .rolling_resistance = 0.02,
             },
         },
+        // Dropped in the snow, where it leaves its outline: this file is all
+        // that takes. The ball it collides as does not roll, as it lies flat.
+        .{
+            .name = "playground_magazine",
+            .model = "/assets/dev/magazine.oum",
+            .stats = .{
+                .radius_metres = 0.015,
+                .mass_kilograms = 0.45,
+                .bounce = 0.1,
+                .friction = 0.2,
+                .rolling_resistance = 10,
+                .snow_print_width_metres = 0.07,
+                .snow_print_length_metres = 0.21,
+            },
+        },
     },
 }
