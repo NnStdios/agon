@@ -4,6 +4,7 @@
 const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
+const snow_shapes = @import("snow_shapes.zig");
 
 const Vec3 = core.math.Vec3;
 
@@ -41,8 +42,9 @@ pub const SnowPrintTable = extern struct {
         filled: f32,
         share: f32,
         rim: f32,
+        /// Of `snow_shapes.image`.
         shape: u32,
-        padding: u32 = 0,
+        ball: u32,
 
         fn of(print: *const sim.SnowPrint, cover: *const sim.SnowCover) Print {
             const turn = print.turn * std.math.tau;
@@ -54,7 +56,8 @@ pub const SnowPrintTable = extern struct {
                 .filled = @max(cover.fallen - print.fallen, 0),
                 .share = print.shareIn(cover),
                 .rim = print.rim,
-                .shape = @backingInt(print.shape),
+                .shape = snow_shapes.indexOf(print),
+                .ball = @intFromBool(print.shape == .blast),
             };
         }
     };

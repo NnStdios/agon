@@ -210,7 +210,7 @@ read the same ones, so they apply both ways.
 | `render_snow_surface_cell_centimeters` | 1 | How far apart the heights near you are, cm: 0.5, 1, or 2, whichever is nearest. 0.5 is sharper and takes more of the graphics card's memory |
 | `render_snow_surface_slides` | on | Let snow slide where it is too steep. About 0.01 ms while someone runs in it, nothing at rest |
 | `render_snow_surface_shadows` | on | Let snow shade its own dents. Costs only where something was pressed in |
-| `render_snow_surface_grain` | on | Draw grain, wind ripples, and glints. About 0.1 ms |
+| `render_snow_surface_grain` | on | Draw grain, wind ripples, and glints, on painted snow too. About 0.1 ms |
 | `render_ground_fog` | off | Draw the map's ground fog, which players and bodies stir (`doc/MAPS.md`). Off by default as it costs up to a few tenths of a millisecond a frame, only on maps that have fog. `render_ground_fog_steps` and `render_ground_fog_half_resolution` are Ousia's |
 | `render_debug_light` | off | Carry a light, for testing how things look lit |
 | `render_debug_light_shape` | 1 | 0 a lamp just ahead that shines all round, 1 a torch held just below the view that shines where the player looks |

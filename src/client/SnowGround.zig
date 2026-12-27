@@ -13,6 +13,7 @@ const MapView = @import("MapView.zig");
 const SnowPrintTable = @import("SnowPrintTable.zig").SnowPrintTable;
 const SnowReach = @import("SnowReach.zig");
 const SnowSheets = @import("SnowSheets.zig");
+const snow_shapes = @import("snow_shapes.zig");
 
 const Overlay = renderer.Overlay;
 const Texture = renderer.Texture;
@@ -40,6 +41,8 @@ const Params = extern struct {
     bare_share: f32 = 0,
     bare_depth: f32 = 0,
     bare_seed: f32 = 0,
+    grained: u32 = 1,
+    padding: [3]u32 = @splat(0),
 };
 
 /// All that `snow.slang` reads. `prints` is left out while there are none.
@@ -92,6 +95,9 @@ most: []f32 = &.{},
 /// The same of frost.
 most_frost: []f32 = &.{},
 image: ?Texture = null,
+/// What the worker made in its first run, until `shapes` has it.
+shape_texels: ?[]u8 = null,
+shapes: ?Texture = null,
 params: Params = .{},
 /// Null until there is a print.
 data: ?*Data = null,
@@ -132,14 +138,17 @@ pub fn deinit(ground: *SnowGround, gfx: *renderer.Renderer) void {
     ground.pressed.deinit(ground.gpa);
     if (ground.reach) |*reach| reach.deinit();
     if (ground.image) |image| gfx.destroyTexture(image);
+    if (ground.shape_texels) |texels| ground.gpa.free(texels);
+    if (ground.shapes) |shapes| gfx.destroyTexture(shapes);
     ground.gpa.free(ground.most);
     ground.gpa.free(ground.most_frost);
     if (ground.data) |data| ground.gpa.destroy(data);
 }
 
 /// Puts `cover` on the surfaces of `view` that show any, and takes it off the
-/// others; `delta_seconds` is the frame's. Costs nothing without snow. Call once a frame.
-pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cover: *const sim.SnowCover, delta_seconds: f32) void {
+/// others, with grain and glints if `grained`; `delta_seconds` is the frame's. Costs
+/// nothing without snow. Call once a frame.
+pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cover: *const sim.SnowCover, grained: bool, delta_seconds: f32) void {
     if (ground.worker != null and ground.done.load(.acquire)) ground.takeShaded(gfx);
     const share = 1 - @exp(-delta_seconds / follow_seconds);
     var most_depth: f32 = 0;
@@ -160,6 +169,7 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
     ground.params.color = cover.look.color;
     ground.params.bumpiness = cover.look.bumpiness;
     ground.params.sparkle = cover.look.sparkle;
+    ground.params.grained = @intFromBool(grained);
     if (most_depth > 0 or most_frost > 0 or cover.deepest() > 0) ground.follow(cover.wind);
     for (view.surfaces, view.map_surfaces) |*surface, index| {
         const shown = ground.shows(index) and !surface.material.isTransparent();
@@ -201,6 +211,7 @@ pub fn overlay(ground: *const SnowGround) Overlay {
         data.params = ground.params;
         result.params = std.mem.asBytes(data);
     };
+    if (ground.shapes) |shapes| result.images[1] = .{ .texture = shapes, .wrap_u = .clamp, .wrap_v = .clamp };
     if (ground.image) |image| result.images[0] = .{ .texture = image, .wrap_u = .clamp, .wrap_v = .clamp };
     return result;
 }
@@ -259,6 +270,7 @@ fn keptNow(ground: *const SnowGround) [sim.HeatClasses.max]f32 {
 fn work(ground: *SnowGround) void {
     defer ground.done.store(true, .release);
     const start = std.Io.Timestamp.now(ground.io, .awake);
+    if (ground.shape_texels == null and ground.shapes == null) ground.shape_texels = snow_shapes.imageTexels(ground.gpa) catch |err| return noneWorkedOut(err);
     if (ground.reach == null) {
         ground.reach = SnowReach.init(ground.gpa, ground.map, ground.lightmap_size.?) catch |err| return noneWorkedOut(err);
         log.debug(.client, "how snow gets to {d} by {d} spots of the map was found in {d:.1} ms", .{ ground.reach.?.size[0], ground.reach.?.size[1], millisecondsSince(ground.io, start) });
@@ -300,6 +312,14 @@ fn takeShaded(ground: *SnowGround, gfx: *renderer.Renderer) void {
         ground.gpa.free(ground.shares);
         ground.shares = shares;
         ground.shares_version += 1;
+    }
+    if (ground.shape_texels) |texels| {
+        ground.shape_texels = null;
+        defer ground.gpa.free(texels);
+        ground.shapes = snow_shapes.image(gfx, texels) catch |err| none: {
+            log.warn(.client, "no texture for what is pressed into snow: {t}", .{err});
+            break :none null;
+        };
     }
     const shaded = ground.shaded orelse return;
     ground.shaded = null;

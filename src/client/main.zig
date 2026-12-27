@@ -298,7 +298,7 @@ pub fn main(init: std.process.Init) u8 {
         scene.view.update(gfx);
         const no_snow: sim.SnowCover = .{};
         scene.snow.updatePrints(&scene.view, &session.snow_prints, &session.snow, eye);
-        scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, frame.dt);
+        scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, cvars.boolean("render_snow_surface_grain"), frame.dt);
         scene.overlays = .{ scene.snow.overlay(), .{} };
         draw_list.overlays = &scene.overlays;
         var world = scene.view.world();
@@ -603,7 +603,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     });
     _ = try cvars.register(.{
         .name = "render_snow_surface_grain",
-        .description = "Draw the grain, ripples, and glints of deep snow",
+        .description = "Draw the grain, ripples, and glints of snow",
         .flags = .initOne(.client),
         .default = .{ .boolean = true },
     });

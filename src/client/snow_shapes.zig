@@ -1,5 +1,5 @@
 //! What presses into the snow of a `SnowSurface`, as the images the renderer
-//! presses with: soles, bodies, and craters.
+//! presses with: soles, bodies, and craters. Painted snow reads the same ones.
 
 const std = @import("std");
 const sim = @import("sim");
@@ -11,7 +11,9 @@ const Texels = [Shape.side * Shape.side]Shape.Texel;
 /// How many blasts there are, no two alike.
 const blasts = 4;
 const Index = enum(u32) { bowl, sole, groove, first_blast };
+/// Must match `shapes` in shaders/overlays/snow.slang.
 const count = @backingInt(Index.first_blast) + blasts;
+const image_width = count * Shape.side;
 
 /// Gives `gfx` all of them.
 pub fn handOver(gpa: std.mem.Allocator, gfx: *renderer.Renderer) (error{OutOfMemory} || renderer.Renderer.LooseGroundError)!void {
@@ -23,6 +25,24 @@ pub fn handOver(gpa: std.mem.Allocator, gfx: *renderer.Renderer) (error{OutOfMem
         shape.* = .{ .texels = texels };
     }
     try gfx.setLooseGroundShapes(&shapes);
+}
+
+/// The texels of `image`: all of them side by side, how much is pressed in red and how
+/// high the rim is in green. Free it with `gpa`. Any thread.
+pub fn imageTexels(gpa: std.mem.Allocator) error{OutOfMemory}![]u8 {
+    const texels = try gpa.alloc([4]u8, count * Shape.side * Shape.side);
+    for (texels, 0..) |*texel, i| {
+        const row = i / image_width;
+        const column = i % image_width;
+        const of = texelOf(@intCast(column / Shape.side), Shape.place(row * Shape.side + column % Shape.side));
+        texel.* = .{ of.pressed, of.rim, 0, 0 };
+    }
+    return std.mem.sliceAsBytes(texels);
+}
+
+/// An image for shaders of what `imageTexels` made. Main thread only.
+pub fn image(gfx: *renderer.Renderer, texels: []const u8) !renderer.Texture {
+    return gfx.createTexture(.{ .width = image_width, .height = Shape.side, .format = .rgba8_unorm, .levels = &.{texels}, .name = "snow shapes" });
 }
 
 /// The one of `print`.
@@ -127,4 +147,15 @@ test "every shape presses in its middle, and nothing at the edge of its image" {
             try testing.expectEqual(Shape.Texel{ .pressed = 0, .rim = 0 }, texelOf(@intCast(which), Shape.place(at)));
         };
     }
+}
+
+test "each shape has its own square of the image, turned as it is" {
+    const texels = try imageTexels(testing.allocator);
+    defer testing.allocator.free(texels);
+    for (0..count) |which| for ([_][2]usize{ .{ 64, 64 }, .{ 64, 90 }, .{ 40, 64 }, .{ 75, 30 } }) |at| {
+        const expected = texelOf(@intCast(which), Shape.place(at[1] * Shape.side + at[0]));
+        const place = (at[1] * image_width + which * Shape.side + at[0]) * 4;
+        try testing.expectEqual(expected.pressed, texels[place]);
+        try testing.expectEqual(expected.rim, texels[place + 1]);
+    };
 }
