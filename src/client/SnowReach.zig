@@ -36,8 +36,12 @@ const margin = 2;
 /// for that; one with more has as many as the lightmap.
 const detail = 2;
 const texels_most = 1 << 22;
-/// Faces that look further down than this, as their normal's height, get neither snow nor frost.
-const facing_least = -0.1;
+/// Faces that look further down than this, as their normal's height, get no frost: those
+/// above it see the less of the open air, and get the less, the further down they look.
+const facing_least = -0.95;
+/// How far from its triangle's edges a spot looks for the open air, m: right at a wall
+/// `SnowShelter` may see what is behind it.
+const edge_least = 0.08;
 /// The texels of no surface.
 const no_surface = std.math.maxInt(u16);
 /// The map entity that keeps snow off what is near it.
@@ -48,8 +52,8 @@ const free_class = "snow_free_area";
 const WarmSpot = struct { position: Vec3, radius: f32 };
 
 /// A texel on something snow holds on. One past its face's edge is where the face would go on
-/// to, so that two faces that meet have the same beside their edge.
-pub const Holding = struct { texel: u32, position: Vec3 };
+/// to, so that two faces that meet have the same beside their edge; `nearest` is where it ends.
+pub const Holding = struct { texel: u32, position: Vec3, nearest: Vec3 };
 
 gpa: std.mem.Allocator,
 /// Texels each way.
@@ -126,9 +130,9 @@ fn look(reach: *SnowReach, map: format.Map) error{OutOfMemory}!void {
         const left = leftBy(nearest.position, reach.warm, reach.free);
         if (left == 0 or nearest.normal.y < facing_least) continue;
         hold.* = steepnessHolds(nearest.up) * left;
-        try spots.append(gpa, .init(nearest.position, nearest.normal, SnowShelter.setAt(column, row)));
+        try spots.append(gpa, .init(triangle.withinEdges(middle), nearest.normal, SnowShelter.setAt(column, row)));
         try places.append(gpa, @intCast(texel));
-        if (hold.* > 0) try holding.append(gpa, .{ .texel = @intCast(texel), .position = triangle.wouldBe(middle) });
+        if (hold.* > 0) try holding.append(gpa, .{ .texel = @intCast(texel), .position = triangle.wouldBe(middle), .nearest = nearest.position });
     }
     var shelter: SnowShelter = try .init(gpa, map, spots.items);
     defer shelter.deinit();
@@ -366,6 +370,22 @@ const Triangle = struct {
     fn wouldBe(triangle: *const Triangle, at: Vec2) Vec3 {
         var position: Vec3 = .zero;
         for (triangle.planeWeightsAt(at), triangle.vertices) |weight, vertex| position = position.add(vertex.position.scale(weight));
+        return position;
+    }
+
+    /// The spot nearest to `at` that is not right at an edge, about.
+    fn withinEdges(triangle: *const Triangle, at: Vec2) Vec3 {
+        const v = triangle.vertices;
+        const area = v[1].position.sub(v[0].position).cross(v[2].position.sub(v[0].position)).length();
+        var weights = triangle.weightsAt(at);
+        var sum: f32 = 0;
+        for (&weights, 0..) |*weight, i| {
+            const edge = v[(i + 2) % 3].position.sub(v[(i + 1) % 3].position).length();
+            weight.* = @max(weight.*, @min(edge_least * edge / @max(area, 1e-9), 1.0 / 3.0));
+            sum += weight.*;
+        }
+        var position: Vec3 = .zero;
+        for (weights, v) |weight, vertex| position = position.add(vertex.position.scale(weight / sum));
         return position;
     }
 

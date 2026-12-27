@@ -1499,12 +1499,13 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - Take `openness.ouop` out of `assetc` and `core` (`openness_bake.zig`, `openness_format.zig`, `doc/MAPS.md` in Ousia), as nothing reads it; all maps are baked anew then, so together with another change to the bake.
       - Snow shows 3.5 to 4.4 s after a map does on a laptop: `SnowReach` and `SnowSheets` each draw the same 128 depth maps, which once would do for both.
       - Rims are strips of their own along a floor's real end, the same at every distance: the rims flicker on stairs and walls, and snow on crates has holes at corners.
-        Done 2026-12-27, then replaced after the human's look: the strips had cracks, and real snow has no tall sides. It falls off toward ledges now; waits for their look.
+        Done 2026-12-27, then replaced after the human's look: the strips had cracks, and real snow has no tall sides. It falls off toward ledges now, which they like, and since their next look goes on right up to them; no snow comes through walls any more. Waits for their look.
       - The lightmap of converted maps has an edge where one face of a floor ends at another, such as inside T apartments' door in second mid on `de_inferno`, with or without snow: find whether the import or the map's own light has it.
       - Thin and thick snow share one look and one light, and blend where they meet; there are sharp patches on long A, in T's apartments, and in B's tunnel.
       - Holes fill smoothly, specks first, and as fast as snow reaches that spot: under half a roof slower than in the open. Now all fill at the same rate, in steps of 0.5 to 1 mm that are seen.
       - A blast clears a ball and not a disc, on floors and walls alike (done 2026-12-27, `snow_blast`), and not behind what is in its way. What a wall stops goes elsewhere (the human's idea): farther along the open sides. Look at whether grenades, fire, and smoke can share one way of spreading through the world, with parameters of their own.
       - A blast takes frost off only where snow lies on the ground, as prints are kept for snow alone, and only snowfall brings it back.
+      - Frost goes on under pipes and tanks, less the further down a face looks (done 2026-12-27), but each flat face still has its own amount: blend it across the edge between two faces.
       - Wind plasters snow on the walls it blows at, and frost on upright walls is stronger.
       - Frost's colour is a setting, as snow's is (`sv_snow_color_`); it is fixed in `snow.slang` now.
       - Check all of it up close and while moving, not only in stills.
