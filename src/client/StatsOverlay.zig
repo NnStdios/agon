@@ -19,6 +19,8 @@ pub const StatsOverlay = @This();
 /// How long frames are counted before the averages are refreshed.
 const window_ns = std.time.ns_per_s / 2;
 const panel_width = 260;
+/// Wider, as the names of what the GPU does are longer.
+const profile_width = 300;
 /// Below the console, which covers the overlay while open.
 const z_index = 50;
 
@@ -95,7 +97,7 @@ pub fn declare(overlay: *const StatsOverlay, layout: *Ui, player: sim.PlayerStat
 pub fn declareProfile(layout: *Ui, profile: *const FrameProfile) void {
     const theme = &layout.theme;
     var panel = w.panel(theme, .{
-        .width = .{ .fixed = panel_width },
+        .width = .{ .fixed = profile_width },
         .floating = .{ .anchor = .left_top, .offset = .{ @floatFromInt(theme.gap), @floatFromInt(theme.gap) }, .z_index = z_index },
     });
     panel.padding = theme.control_padding;

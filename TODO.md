@@ -751,6 +751,7 @@ The engine has no concept of teams, sides, rounds, or classes, and no fixed numb
   - Files: `modules/hud/`, host API additions for UI as needed.
   - Decided: HUDs are client scripts, from 9.4B. `src/client/Hud.zig` (crosshair, health, ammo) is what plays until then.
   - Do: health, ammo, crosshair as a module, then delete `src/client/Hud.zig`.
+    - Text is spaced unevenly in panels at small sizes: "Back" in a monospaced system font (Maple Mono) shows as "B ack" (the human, 2026-12-27). Find whether glyphs are put on whole pixels one by one.
   - Do: give client scripts the local player's health, ammo, and weapon as read-only client functions in `host_api.functions`, through `modules.Presentation` or an interface like it, so scripts still hold no game state.
   - Do: add `effect_preload` and `sound_preload` client functions if a first `effect_play` showing nothing gets in the way.
   - Do: draw HUD text with the system font `main.zig` already looks up (`font_id`); nothing uses it since the test screen stopped being drawn.
@@ -1498,7 +1499,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - Take `openness.ouop` out of `assetc` and `core` (`openness_bake.zig`, `openness_format.zig`, `doc/MAPS.md` in Ousia), as nothing reads it; all maps are baked anew then, so together with another change to the bake.
       - Snow shows 3.5 to 4.4 s after a map does on a laptop: `SnowReach` and `SnowSheets` each draw the same 128 depth maps, which once would do for both.
       - Rims are strips of their own along a floor's real end, the same at every distance: the rims flicker on stairs and walls, and snow on crates has holes at corners.
-        Done 2026-12-27 (`SnowLedges.zig`, Ousia's `LooseGroundLedges.zig`); waits for the human's look.
+        Done 2026-12-27, then replaced after the human's look: the strips had cracks, and real snow has no tall sides. It falls off toward ledges now; waits for their look.
       - The lightmap of converted maps has an edge where one face of a floor ends at another, such as inside T apartments' door in second mid on `de_inferno`, with or without snow: find whether the import or the map's own light has it.
       - Thin and thick snow share one look and one light, and blend where they meet; there are sharp patches on long A, in T's apartments, and in B's tunnel.
       - Holes fill smoothly, specks first, and as fast as snow reaches that spot: under half a roof slower than in the open. Now all fill at the same rate, in steps of 0.5 to 1 mm that are seen.
@@ -1508,7 +1509,8 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - Frost's colour is a setting, as snow's is (`sv_snow_color_`); it is fixed in `snow.slang` now.
       - Check all of it up close and while moving, not only in stills.
       - Snow behind the house's door sill is ragged.
-      - The cost over the whole map at 20 and 45 cm, for the rows of `render_snow_surface*` in `doc/CVARS.md`, with the memory it takes. Near 0.5 ms. The human drops to 100 frames a second in places since step 2, and wants it right first and fast after: on a laptop drawing the surface takes 2.4 times as long as the rest of the world, and the strips made it a tenth slower.
+      - The cost over the whole map at 20 and 45 cm, for the rows of `render_snow_surface*` in `doc/CVARS.md`, with the memory it takes. Near 0.5 ms. The human drops to 100 frames a second in places since step 2, and wants it right first and fast after: on a laptop drawing the surface took 2.4 times as long as the rest of the world. Without the strips it takes about half of that, and choosing what to draw a quarter of the 2 to 4.7 ms it took on the processor there (12 ms on the human's PC, from a roof).
+      - The human's graphics card hung once on `de_inferno_snow` while they looked at snow's edges up close (NVIDIA `Xid 109, CTX SWITCH TIMEOUT`, 2026-12-27); the cause is not known. The log now names the part of the frame it stops in ("the GPU stopped after"): look there if it happens again.
     - c. Pressing: feet, balls, any body by its underside. Part is packed, part goes to the rim. The first step into deep snow does not reach the ground. Climbing a ladder knocks the snow off its rungs. Snow thrown up flies as particles and is added back where it lands.
       - How much is pushed aside goes by speed and weight: a walk, a run, a bunnyhop slide, and a fall from high up look different. Legs plough a trail through deep snow, with the lines of 13.12.
       - No limit one can notice on how many prints stay: near the view they live in the cells' heights only, and the list is for who joins late and for ground made anew. Now the graphics card is given 4096, the server keeps 8192, and the painted ones are the nearest 2048.

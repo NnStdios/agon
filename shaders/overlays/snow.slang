@@ -211,8 +211,8 @@ float3 pressedBy(Bucket* bucket, Prints* prints, float3 position, float3 normal,
 }
 
 // How much of snow `depth` deep is left by all that was pressed into it, over 1 at rims,
-// and in y how much of the light gets there.
-float2 leftAt(SurfaceInput input, Params p, float depth)
+// and in y how much of the light gets there. `lying` is how much there really is.
+float2 leftAt(SurfaceInput input, Params p, float depth, float lying)
 {
     if (!snow_prints_on || depth <= 0.0)
         return float2(1.0);
@@ -224,7 +224,10 @@ float2 leftAt(SurfaceInput input, Params p, float depth)
     if (p.print_counts.y > 0)
         pressed = max(pressed, pressedBy(&prints.large[bucketOf(input.position, large_cell) & (large_buckets - 1)], prints, input.position, input.normal, depth));
     // No rim stands in the hollow of another print.
-    float left = 1.0 - pressed.x / depth + pressed.y / depth * (1.0 - saturate(pressed.x / (0.2 * depth)));
+    float rim = pressed.y / depth * (1.0 - saturate(pressed.x / (0.2 * depth)));
+    // Nor where there is too little for one, which would only close the gaps of thin snow.
+    rim *= saturate((lying - closed_depth) / (2.0 * closed_depth));
+    float left = 1.0 - pressed.x / depth + rim;
     return float2(min(left, rise_max), 1.0 / (1.0 + narrow_shade * pressed.z));
 }
 
@@ -255,7 +258,7 @@ public struct Snow : IOverlay
         float3 at = mul(turn, input.position);
         float pixel = max(length(ddx(input.position)), length(ddy(input.position)));
         float depth = pastBare(p, depthAt(input, p, texel.r), input.position, pixel);
-        float2 left = leftAt(input, p, max(depth, frost_depth));
+        float2 left = leftAt(input, p, max(depth, frost_depth), depth);
         // Snow gathers in the joints and dents of a normal map before it does on their sides.
         float dent = 1.0 - saturate(dot(s.normal, input.normal));
         float filled = depth * left.x / closed_depth;
