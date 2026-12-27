@@ -81,7 +81,7 @@ static const float shape_side = 128.0;
 // How high rims pile up, of the depth round them.
 static const float rise_max = 2.0;
 // How much darker a hole as deep as half its width is.
-static const float narrow_shade = 0.7;
+static const float narrow_shade = 0.5;
 
 struct Prints
 {
@@ -263,12 +263,13 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         // Feet take frost only as long as they are seen in the snow.
         float cold = print.ball != 0 ? 1.0 : saturate(hole / max(share * depth, 1e-5));
         bared = max(bared, print.share * profile.x * cold * saturate(1.0 - (p.frosted - print.frosted)) * step(under, depth));
-        if (gone > most.x)
-            most.w = fresh;
         if (print.ball != 0)
             blown = max(blown, gone);
         float there = print.ball != 0 ? around : max(around - blown, 0.0);
-        most.xyz = max(most.xyz, float3(gone, min(hole, there) * profile.y * print.rim, min(hole, there) * profile.x / print.half_width));
+        most.y = max(most.y, min(hole, there) * profile.y * print.rim);
+        // Only the deepest is seen, not what was there before it or did not get as low.
+        if (gone > most.x)
+            most.xzw = float3(gone, min(hole, there) * profile.x / print.half_width, fresh);
     }
     return most;
 }
@@ -291,7 +292,7 @@ float3 leftAt(SurfaceInput input, Params p, float depth, float lying, float reac
     if (p.print_counts.x > 0 && input.normal.y >= 0.3)
     {
         float4 small = pressedBy(input, p, &prints.small[bucketOf(input.position, small_cell) & (small_buckets - 1)], prints, depth, depth - pressed.x, reaches, bared);
-        pressed = float4(max(pressed.xyz, small.xyz), small.x > pressed.x ? small.w : pressed.w);
+        pressed = float4(max(pressed.x, small.x), max(pressed.y, small.y), small.x > pressed.x ? small.zw : pressed.zw);
     }
     frost = saturate(1.0 - bared);
     // No rim stands in the hollow of another print.
