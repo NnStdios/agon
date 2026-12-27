@@ -286,16 +286,9 @@ fn resolveShot(server: *Server, shooter: sim.PlayerId) void {
     const seed = (@as(u64, shooter) << 40) | (@as(u64, world.tick_count) << 8) | state.weapon.shots_fired;
     const direction = sim.firing.shotDirection(command, state.weapon.recoil_degrees, spread, seed);
     const eye = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
-    const snow_depth = world.snow.cover.deepest();
-    const through = @min(sim.shot_mark.wayThrough(direction, snow_depth), stats.range_metres);
-    const hit = server.hitscan(shooter, eye, direction.scale(stats.range_metres + through)) orelse return;
-    if (hit.player == null and hit.mover == null and hit.normal.y >= snowy_up) {
-        if (sim.shot_mark.of(&stats, direction, hit.point, snow_depth, seed)) |print| {
-            world.pressSnow(print) catch |err| log.warn(.server, "a shot leaves no mark in the snow: {t}", .{err});
-        }
-    }
-    // What is reached only through the snow in the way is out of range.
-    if (hit.point.sub(eye).length() > stats.range_metres) return;
+    const found = server.hitscan(shooter, eye, direction.scale(stats.range_metres));
+    server.markShot(&stats, eye, direction, found, seed);
+    const hit = found orelse return;
     const damage: i32 = @intCast(stats.damage);
     if (hit.player) |victim| {
         const hitbox = server.rewound[victim].?; // the hit came from this box
@@ -306,6 +299,27 @@ fn resolveShot(server: *Server, shooter: sim.PlayerId) void {
     } else if (hit.mover) |mover| {
         world.recordExtra(.{ .mover_shot = .{ .mover = mover, .player = shooter, .damage = damage } });
     }
+}
+
+/// Leaves what a shot from `eye` along `direction` that got to `hit`, or as far as it reaches, does to the snow on its way.
+fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, eye: core.math.Vec3, direction: core.math.Vec3, hit: ?sim.Hitscan.Hit, seed: u64) void {
+    const world = &server.world;
+    const depth = world.snow.cover.deepest();
+    if (depth == 0) return;
+    if (hit) |one| if (one.player != null or one.mover != null) return;
+    const is_blade = stats.snow_slash_length_metres > 0;
+    const end = if (hit) |one| one.point else eye.add(direction.scale(stats.range_metres));
+    var ground: ?core.math.Vec3 = if (hit) |one| (if (one.normal.y >= snowy_up) one.point else null) else null;
+    if (hit == null and is_blade) {
+        const under = server.collision.castRay(end, .{ .x = 0, .y = -depth, .z = 0 }) orelse return;
+        if (under.normal.y >= snowy_up) ground = under.point;
+    }
+    const floor = ground orelse return;
+    const print = (if (is_blade)
+        sim.shot_mark.ofSlash(stats, direction, end, floor.y, depth, seed)
+    else
+        sim.shot_mark.ofShot(stats, direction, end, depth)) orelse return;
+    world.pressSnow(print) catch |err| log.warn(.server, "a shot leaves no mark in the snow: {t}", .{err});
 }
 
 fn sendWeapons(server: *Server, client: *Client) error{OutOfMemory}!void {
