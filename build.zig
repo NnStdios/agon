@@ -37,7 +37,7 @@ const map_sources = [_][]const u8{ "maps/playground.glb", test_map_source };
 
 /// Every source image, converted to KTX2 and installed like `model_sources`
 /// (`assets/dev/checker.png` -> `data/assets/dev/checker.ktx2`).
-const texture_sources = [_][]const u8{ "assets/dev/checker.png", "assets/dev/muzzle_flash.png", "assets/dev/particle_soft.png" };
+const texture_sources = [_][]const u8{ "assets/dev/checker.png", "assets/dev/muzzle_flash.png", "assets/dev/particle_soft.png", "assets/dev/particle_wisp.png" };
 
 /// Every sound, installed under `ContentTools.data_dir` at its own path: unchanged,
 /// or with `-Dopus-sounds` as Opus when it is FLAC or WAV.

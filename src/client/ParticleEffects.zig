@@ -35,6 +35,7 @@ const FileEmitter = struct {
     lifetime_seconds: Range,
     speed: Range = .exactly(0),
     start_radius: Range = .exactly(0),
+    flatness: f32 = 0,
     size_start: Range,
     size_end: Range,
     color_start: renderer.DrawList.Color,
@@ -44,11 +45,13 @@ const FileEmitter = struct {
     landed_seconds: f32 = 0,
     spin: Range = .exactly(0),
     collision: ?Emitter.Collision = null,
+    fade: ?Emitter.Fade = null,
     sorted: bool = true,
 
     fn valid(emitter: FileEmitter) bool {
         if (emitter.count == 0 or emitter.count > count_max) return false;
         if (!(emitter.lifetime_seconds.min > 0)) return false;
+        if (!(emitter.flatness >= 0 and emitter.flatness <= 1)) return false;
         for ([_]Range{ emitter.lifetime_seconds, emitter.speed, emitter.start_radius, emitter.size_start, emitter.size_end, emitter.spin }) |range| {
             if (!std.math.isFinite(range.min) or !std.math.isFinite(range.max) or range.min > range.max) return false;
         }
@@ -57,6 +60,9 @@ const FileEmitter = struct {
         }
         if (emitter.collision) |collision| {
             if (!(collision.bounce >= 0 and collision.bounce <= 1 and collision.friction >= 0 and std.math.isFinite(collision.friction))) return false;
+        }
+        if (emitter.fade) |fade| {
+            if (!(fade.reach > 0 and fade.exponent > 0 and std.math.isFinite(fade.reach) and std.math.isFinite(fade.exponent))) return false;
         }
         return true;
     }
@@ -69,6 +75,7 @@ const FileEmitter = struct {
             .lifetime_seconds = emitter.lifetime_seconds,
             .speed = emitter.speed,
             .start_radius = emitter.start_radius,
+            .flatness = emitter.flatness,
             .size_start = emitter.size_start,
             .size_end = emitter.size_end,
             .color_start = emitter.color_start,
@@ -78,6 +85,7 @@ const FileEmitter = struct {
             .landed_seconds = emitter.landed_seconds,
             .spin = emitter.spin,
             .collision = emitter.collision,
+            .fade = emitter.fade,
             .sorted = emitter.sorted,
         };
     }

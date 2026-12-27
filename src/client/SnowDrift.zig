@@ -23,7 +23,7 @@ const wind_most = 14;
 const places_per_second = 1000;
 const reach = 24;
 /// It starts this far over the snow, m, and is slowed by the ground to this share of the wind.
-const start_over = 0.15;
+const start_over = 0.1;
 const slowed = 0.75;
 /// How far over and under the eye ground is looked for, m.
 const look_up = 3;
