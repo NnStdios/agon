@@ -16,6 +16,7 @@ const Snow = @import("snow/Snow.zig");
 const SnowPrint = @import("snow/SnowPrint.zig").SnowPrint;
 const SnowPrints = @import("snow/SnowPrints.zig");
 const SnowTrail = @import("snow/SnowTrail.zig");
+const MoverPlough = @import("snow/MoverPlough.zig");
 const thrown_clods = @import("snow/thrown_clods.zig");
 const Footsteps = @import("snow/Footsteps.zig");
 const HeatClasses = @import("snow/HeatClasses.zig");
@@ -138,6 +139,8 @@ players: []?Player,
 movers: ?Movers = null,
 /// The entity replicating each mover's state, indexed like `Movers.states`.
 mover_entities: []Entity = &.{},
+/// What each mover does to the snow it moves through, indexed like `Movers.states`.
+ploughs: []MoverPlough = &.{},
 /// What is placed in the map. Borrowed.
 map_entities: MapEntities,
 /// The map's ladders. Borrowed.
@@ -157,6 +160,10 @@ pub fn init(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!Worl
     const source = config.movers orelse return world;
     world.movers = try .init(gpa, source, world.tickSeconds());
     world.mover_entities = try gpa.alloc(Entity, source.definitions.len);
+    world.ploughs = try gpa.alloc(MoverPlough, source.definitions.len);
+    for (world.ploughs, source.definitions) |*plough, definition| {
+        plough.* = if (source.collision_vertices.len == 0) .{} else .init(definition.start, source.collision_vertices[definition.first_collision_vertex..][0..definition.collision_vertex_count]);
+    }
     for (world.mover_entities, world.movers.?.states) |*entity, state| {
         entity.* = world.ecs.create() catch return error.OutOfMemory;
         world.ecs.add(entity.*, .mover, state) catch |err| switch (err) {
@@ -201,6 +208,7 @@ pub fn deinit(world: *World) void {
     if (world.bodies) |*bodies| bodies.deinit();
     if (world.movers) |*movers| movers.deinit();
     world.gpa.free(world.mover_entities);
+    world.gpa.free(world.ploughs);
     world.areas.deinit();
     world.snow_prints.deinit(world.gpa);
     world.ecs.deinit();
@@ -396,6 +404,7 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
         }
     }
     world.syncMovers();
+    world.ploughSnow(collision);
     if (world.bodies) |*bodies| {
         bodies.step(&world.ecs, if (world.movers) |*movers| movers else null, world.tick_count, world.tickSeconds(), world.movement.gravity);
         for (bodies.live.items) |*live| world.leaveTrail(&live.trail, world.ecs.get(live.entity, .body).?, collision); // `step` keeps only those that have one
@@ -513,6 +522,21 @@ fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState, collision
         var print = foot;
         print.share = @min(foot.share * params.footprint_depth, 1);
         world.pressSnow(print) catch |err| core.log.warn(.sim, "a footprint is left out: {t}", .{err});
+    }
+}
+
+/// Has movers push the snow aside that they move through.
+fn ploughSnow(world: *World, collision: *const CollisionWorld) void {
+    const movers = if (world.movers) |*movers| movers else return;
+    if (world.snow.cover.deepest() == 0) return;
+    for (world.ploughs, movers.states, 0..) |*plough, state, index| {
+        for (plough.trails[0..plough.count], 0..) |*trail, lane| {
+            const thing = (if (state.running and !state.broken) plough.thingAt(lane, movers, index, world.tick_count, world.tickSeconds()) else null) orelse {
+                trail.* = .{};
+                continue;
+            };
+            world.markSnow(trail, &thing, collision);
+        }
     }
 }
 
