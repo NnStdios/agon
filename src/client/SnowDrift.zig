@@ -16,6 +16,11 @@ const Vec3 = core.math.Vec3;
 pub const SnowDrift = @This();
 
 const path = "/assets/effects/snow_drift.zon";
+const billow_path = "/assets/effects/snow_billow.zon";
+/// Of the places in the hardest gust, how many have a billow.
+const billow_share = 0.09;
+/// How far off the eye none starts, m, as it would hide all else.
+const billow_least = 3.5;
 /// The wind that picks up the first of it and the one that picks up the most, m/s.
 const wind_least = 4;
 const wind_most = 14;
@@ -50,7 +55,7 @@ preloaded: bool = false,
 
 /// Call once a frame. `eye` is where it is seen from.
 pub fn update(drift: *SnowDrift, weather: *const sim.Weather, ground: *const SnowGround, collision: *const physics.CollisionWorld, particles: *Particles, lights: *EffectLights, effects: *ParticleEffects, eye: Vec3, seconds: f32) void {
-    if (!drift.preloaded) effects.preload(path);
+    if (!drift.preloaded) for ([_][]const u8{ path, billow_path }) |one| effects.preload(one);
     drift.preloaded = true;
     const wind: Vec3 = .{ .x = weather.wind.x, .y = 0, .z = weather.wind.z };
     const amount = strengthOf(wind.length());
@@ -69,7 +74,8 @@ pub fn update(drift: *SnowDrift, weather: *const sim.Weather, ground: *const Sno
         // Even in distance and not in area: thicker near the eye, where grains can be seen.
         const out = random.float(f32) * reach;
         const at = [2]f32{ eye.x + @cos(angle) * out, eye.z + @sin(angle) * out };
-        if (random.float(f32) > drift.gustAt(at)) continue;
+        const gust = drift.gustAt(at);
+        if (random.float(f32) > gust) continue;
         const under = collision.castRay(.{ .x = at[0], .y = eye.y + look_up, .z = at[1] }, .{ .x = 0, .y = -look_up - look_down, .z = 0 }) orelse continue;
         const depth = ground.depthNear(under.point, 0);
         if (depth < share_least * deepest) continue;
@@ -77,7 +83,9 @@ pub fn update(drift: *SnowDrift, weather: *const sim.Weather, ground: *const Sno
         if (collision.castRay(over.add(.{ .x = 0, .y = open_over, .z = 0 }), wind.normalized().scale(-open_least)) != null) continue;
         const goes = wind.scale(slowed * free_seconds);
         if (collision.castRay(over.add(.{ .x = 0, .y = open_over, .z = 0 }), goes)) |wall| if (random.float(f32) * goes.length() > wall.point.sub(over).length()) continue;
-        effects.playAs(path, particles, lights, over.add(.{ .x = 0, .y = start_over, .z = 0 }), .{ .velocity = wind.scale(slowed) });
+        const from = over.add(.{ .x = 0, .y = start_over, .z = 0 });
+        effects.playAs(path, particles, lights, from, .{ .velocity = wind.scale(slowed) });
+        if (out > billow_least and random.float(f32) < billow_share * gust * gust) effects.playAs(billow_path, particles, lights, from.add(.{ .x = 0, .y = start_over, .z = 0 }), .{ .velocity = wind.scale(slowed) });
     }
 }
 
