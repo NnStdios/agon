@@ -43,13 +43,15 @@ const Params = extern struct {
     bare_depth: f32 = 0,
     bare_seed: f32 = 0,
     grained: u32 = 1,
-    /// `sim.SnowCover.fallen` and `deepest`, as smooth as `depths`.
+    /// `sim.SnowCover.frosted`, `fallen`, and `deepest`, as smooth as `depths`.
     fallen: f32 = 0,
     deepest: f32 = 0,
     padding: u32 = 0,
     /// `SnowReach.sticksAt` the wind there is, for what moves.
     sticks: [2]f32 = @splat(0),
     padding_2: [2]u32 = @splat(0),
+    frost_color: [3]f32 = @splat(1),
+    frosted: f32 = 0,
 };
 
 /// All that `snow.slang` reads. `prints` is left out while there are none.
@@ -72,6 +74,10 @@ const follow_seconds = 1.0;
 const fallen_jump = 0.05;
 /// How much may fall, or the depth change, m, until prints that are full are looked for again.
 const full_step = 0.001;
+/// The same of `sim.SnowCover.frosted`.
+const frosted_step = 0.02;
+/// More of it than this at once is shown at once, as when joining.
+const frosted_jump = 0.3;
 /// How far the wind may turn from that the image was made for, m/s.
 const wind_step = 0.25;
 /// How much more or less of the deepest snow may be left on some material until it is worked out again.
@@ -119,6 +125,7 @@ prints_version: u32 = 0,
 prints_blasts: u32 = 0,
 prints_fallen: f32 = 0,
 prints_deepest: f32 = 0,
+prints_frosted: f32 = 0,
 prints_eye: Vec3 = .zero,
 /// Per surface of the map, whether any of them is on it. Empty while there are none.
 pressed: std.ArrayList(bool) = .empty,
@@ -182,12 +189,15 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
     ground.params.deepest = most_depth;
     const more = cover.fallen - ground.params.fallen;
     ground.params.fallen = if (more < 0 or more > fallen_jump) cover.fallen else ground.params.fallen + more * share;
+    const more_frost = cover.frosted - ground.params.frosted;
+    ground.params.frosted = if (more_frost < 0 or more_frost > frosted_jump) cover.frosted else ground.params.frosted + more_frost * share;
     ground.params.bare_share = cover.bare_share;
     ground.params.bare_depth = cover.bare_depth;
     ground.params.bare_seed = cover.bare_seed;
     ground.params.color = cover.look.color;
     ground.params.bumpiness = cover.look.bumpiness;
     ground.params.sparkle = cover.look.sparkle;
+    ground.params.frost_color = cover.look.frost_color;
     ground.params.grained = @intFromBool(grained);
     ground.params.sticks = SnowReach.sticksAt(cover.wind);
     if (most_depth > 0 or most_frost > 0 or cover.deepest() > 0) ground.follow(cover.wind);
@@ -201,13 +211,13 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
 /// Has `prints` drawn in the snow of `cover`, those near `eye`, blasts as `blasts` has them. Call before
 /// `update`; does nothing until something changed.
 pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const netcode.SeenPrints, blasts: *const SnowBlasts, cover: *const sim.SnowCover, eye: Vec3) void {
-    if (prints.slots.items.len == 0 or cover.deepest() == 0) {
+    if (prints.slots.items.len == 0 or (cover.deepest() == 0 and cover.frostiest() == 0)) {
         ground.params.print_counts = @splat(0);
         ground.pressed.clearRetainingCapacity();
         return;
     }
     const same = ground.data != null and ground.prints_version == prints.version and ground.prints_blasts == blasts.version and
-        @abs(ground.prints_fallen - ground.params.fallen) < full_step and @abs(ground.prints_deepest - ground.params.deepest) < full_step and eye.sub(ground.prints_eye).length() < eye_step;
+        @abs(ground.prints_fallen - ground.params.fallen) < full_step and @abs(ground.prints_frosted - ground.params.frosted) < frosted_step and @abs(ground.prints_deepest - ground.params.deepest) < full_step and eye.sub(ground.prints_eye).length() < eye_step;
     if (same) return;
     const data = ground.data orelse new: {
         const data = ground.gpa.create(Data) catch return;
@@ -217,6 +227,7 @@ pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const ne
     var shown = cover.*;
     shown.fallen = ground.params.fallen;
     shown.depths = ground.params.depths;
+    shown.frosted = ground.params.frosted;
     ground.params.print_counts = data.prints.fill(prints.slots.items, blasts, &shown, eye);
     const count = ground.params.print_counts[0] + ground.params.print_counts[1];
     ground.pressed.clearRetainingCapacity();
@@ -225,6 +236,7 @@ pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const ne
     ground.prints_version = prints.version;
     ground.prints_blasts = blasts.version;
     ground.prints_fallen = ground.params.fallen;
+    ground.prints_frosted = ground.params.frosted;
     ground.prints_deepest = ground.params.deepest;
     ground.prints_eye = eye;
 }

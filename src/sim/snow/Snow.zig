@@ -43,6 +43,8 @@ pub const Params = struct {
     print_fill: f32 = 1,
     /// Multiplies how much frost the cold brings, 0 to 2; 0 for none.
     frost: f32 = 1,
+    /// How long the cold takes to bring frost back to where a blast took it off, s.
+    frost_seconds: f32 = 240,
     /// The share of the ground, in patches, that starts without snow, 0 to 1.
     bare_share: f32 = 0,
     look: SnowCover.Look = .{},
@@ -59,12 +61,15 @@ pub const Params = struct {
         result.depth_max = within(params.depth_max, 0, SnowCover.depth_limit);
         result.depth_start = within(params.depth_start, 0, result.depth_max);
         result.depth_min = within(params.depth_min, 0, result.depth_max);
-        for ([_]*f32{ &result.fill_seconds, &result.melt_seconds, &result.temperature_follow_seconds }) |seconds| seconds.* = within(seconds.*, seconds_min, seconds_max);
+        for ([_]*f32{ &result.fill_seconds, &result.melt_seconds, &result.temperature_follow_seconds, &result.frost_seconds }) |seconds| seconds.* = within(seconds.*, seconds_min, seconds_max);
         result.footprint_depth = within(params.footprint_depth, 0, footprint_depth_max);
         result.print_fill = within(params.print_fill, 0, print_fill_max);
         result.frost = within(params.frost, 0, frost_max);
         result.bare_share = within(params.bare_share, 0, 1);
-        for (&result.look.color) |*channel| channel.* = within(channel.*, 0, 1);
+        for (&result.look.color, &result.look.frost_color) |*snow, *white| {
+            snow.* = within(snow.*, 0, 1);
+            white.* = within(white.*, 0, 1);
+        }
         result.look.bumpiness = within(params.look.bumpiness, 0, SnowCover.look_limit);
         result.look.sparkle = within(params.look.sparkle, 0, SnowCover.look_limit);
         return result;
@@ -106,10 +111,12 @@ const Properties = struct {
     footprint_depth: f32 = defaults.footprint_depth,
     print_fill: f32 = defaults.print_fill,
     frost: f32 = defaults.frost,
+    frost_seconds: f32 = defaults.frost_seconds,
     bare_share: f32 = defaults.bare_share,
     color: [3]f32 = defaults.look.color,
     bumpiness: f32 = defaults.look.bumpiness,
     sparkle: f32 = defaults.look.sparkle,
+    frost_color: [3]f32 = defaults.look.frost_color,
 
     const defaults: Params = .{};
 
@@ -125,8 +132,9 @@ const Properties = struct {
             .footprint_depth = said.footprint_depth,
             .print_fill = said.print_fill,
             .frost = said.frost,
+            .frost_seconds = said.frost_seconds,
             .bare_share = said.bare_share,
-            .look = .{ .color = said.color, .bumpiness = said.bumpiness, .sparkle = said.sparkle },
+            .look = .{ .color = said.color, .bumpiness = said.bumpiness, .sparkle = said.sparkle, .frost_color = said.frost_color },
         }).clamped();
     }
 };
@@ -185,6 +193,7 @@ pub fn step(snow: *Snow, params: Params, weather: Weather, seconds: f32) void {
         frost.* += (end - frost.*) * (1 - @exp(-seconds / soon));
         if (end == 0 and frost.* < 0.005) frost.* = 0;
     }
+    if (weather.temperature < 0) snow.cover.frosted += seconds / params.frost_seconds;
     // Fresh snow evens the ground out, and no more can be missing than lies beside it.
     snow.cover.bare_depth = @min(@max(snow.cover.bare_depth - falling, 0), snow.cover.deepest());
     snow.cover.look = params.look;

@@ -405,7 +405,8 @@ fn letSnow(world: *World) void {
         return;
     }
     world.snow.step(params, world.currentWeather(), @as(f32, @floatFromInt(interval)) * world.tickSeconds());
-    if (world.snow.cover.deepest() == 0) world.snow_prints.clear();
+    if (world.snow.cover.deepest() > 0) return;
+    if (world.snow.cover.frostiest() > 0) world.snow_prints.melt() else world.snow_prints.clear();
 }
 
 fn currentSnowParams(world: *const World) Snow.Params {
@@ -417,14 +418,16 @@ const ground_margin = 0.05;
 
 /// Presses `print` into the snow for all players to see, or takes snow away
 /// or throws it up, whatever made it: the one way in for all that changes
-/// snow in a place. Where there is no snow it does nothing, and it lasts
-/// until new snow fills it in or all melts. Its `fallen` and `depth` are filled in here.
+/// snow in a place. Where there is no snow it does nothing, but that a blast takes off
+/// frost, and it lasts until new snow fills it in or all melts. Its `fallen`, `frosted`, and `depth` are filled in here.
 pub fn pressSnow(world: *World, print: SnowPrint) SnowPrint.Error!void {
     try print.validate();
-    if (world.snow.cover.deepest() == 0) return;
+    const cover = &world.snow.cover;
+    if (cover.deepest() == 0 and (print.shape != .blast or cover.frostiest() == 0)) return;
     var made = print;
-    made.fallen = world.snow.cover.fallen;
-    made.depth = world.snow.cover.deepest();
+    made.fallen = cover.fallen;
+    made.frosted = cover.frosted;
+    made.depth = cover.deepest();
     world.snow_prints.add(world.gpa, made);
 }
 

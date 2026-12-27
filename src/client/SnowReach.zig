@@ -7,6 +7,7 @@ const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
 const SnowShelter = @import("SnowShelter.zig");
+const face_blend = @import("face_blend.zig");
 
 const format = core.map_format;
 const Vec3 = core.math.Vec3;
@@ -72,6 +73,8 @@ open: []u32,
 /// By texel, the way it faces, 127 long, shorter the less of the snow blown at it can stick
 /// there: nothing where it lies instead.
 facing: [][3]i8,
+/// By texel, how much frost it can have, 255 for all: by how much of the open air it sees.
+frost: []u8,
 holding: []const Holding,
 /// By mover of the map, what is open to it where it starts, as `open`: to four spots on top, one of each
 /// set, and to the middles of its sides, as the top of a door is in its frame.
@@ -103,12 +106,15 @@ pub fn init(gpa: std.mem.Allocator, map: format.Map, lightmap_size: [2]u32) erro
     const facing = try gpa.alloc([3]i8, count);
     errdefer gpa.free(facing);
     @memset(facing, @splat(0));
+    const frost = try gpa.alloc(u8, count);
+    errdefer gpa.free(frost);
+    @memset(frost, 0);
     const movers = try gpa.alloc([2][4]u32, map.movers.len);
     errdefer gpa.free(movers);
     @memset(surfaces, no_surface);
     @memset(holds, -1);
     @memset(open, 0);
-    var reach: SnowReach = .{ .gpa = gpa, .size = .{ lightmap_size[0] * finer, lightmap_size[1] * finer }, .surfaces = surfaces, .holds = holds, .open = open, .facing = facing, .movers = movers, .holding = &.{}, .classes = classes, .warm = warm, .free = free };
+    var reach: SnowReach = .{ .gpa = gpa, .size = .{ lightmap_size[0] * finer, lightmap_size[1] * finer }, .surfaces = surfaces, .holds = holds, .open = open, .facing = facing, .frost = frost, .movers = movers, .holding = &.{}, .classes = classes, .warm = warm, .free = free };
     try reach.look(map);
     return reach;
 }
@@ -118,6 +124,7 @@ pub fn deinit(reach: *SnowReach) void {
     reach.gpa.free(reach.holds);
     reach.gpa.free(reach.open);
     reach.gpa.free(reach.facing);
+    reach.gpa.free(reach.frost);
     reach.gpa.free(reach.movers);
     reach.gpa.free(reach.holding);
     reach.gpa.free(reach.warm);
@@ -136,6 +143,9 @@ fn look(reach: *SnowReach, map: format.Map) error{OutOfMemory}!void {
     defer places.deinit(gpa);
     var holding: std.ArrayList(Holding) = .empty;
     defer holding.deinit(gpa);
+    // Where the spots are on their faces: right at an edge what is open could not be told.
+    var positions: std.ArrayList(Vec3) = .empty;
+    defer positions.deinit(gpa);
     for (triangles, reach.surfaces, reach.holds, 0..) |first_index, surface, *hold, texel| {
         if (surface == no_surface) continue;
         const material = map.surfaces[surface].material;
@@ -151,6 +161,7 @@ fn look(reach: *SnowReach, map: format.Map) error{OutOfMemory}!void {
         for (&reach.facing[texel], [_]f32{ nearest.normal.x, nearest.normal.y, nearest.normal.z }) |*along, value| along.* = @intFromFloat(@round(value * 127 * (left - hold.*)));
         try spots.append(gpa, .init(triangle.withinEdges(middle), nearest.normal, SnowShelter.setAt(column, row)));
         try places.append(gpa, @intCast(texel));
+        try positions.append(gpa, nearest.position);
         if (hold.* > 0) try holding.append(gpa, .{ .texel = @intCast(texel), .position = triangle.wouldBe(middle), .nearest = nearest.position });
     }
     for (map.movers) |mover| try spots.appendSlice(gpa, &spotsOn(map, mover));
@@ -158,7 +169,19 @@ fn look(reach: *SnowReach, map: format.Map) error{OutOfMemory}!void {
     defer shelter.deinit();
     for (places.items, shelter.open[0..places.items.len]) |texel, open| reach.open[texel] = open;
     @memcpy(std.mem.sliceAsBytes(reach.movers), std.mem.sliceAsBytes(shelter.open[places.items.len..]));
+    try reach.findFrost(spots.items[0..places.items.len], places.items, positions.items);
     reach.holding = try holding.toOwnedSlice(gpa);
+}
+
+/// Works out `frost` for `texels`, at `positions` on the faces of `spots`.
+fn findFrost(reach: *SnowReach, spots: []const SnowShelter.Spot, texels: []const u32, positions: []const Vec3) error{OutOfMemory}!void {
+    const frosts = try reach.gpa.alloc(f32, texels.len);
+    defer reach.gpa.free(frosts);
+    // Frost needs no wind, only the open air.
+    const air: SnowShelter.Shares = .init({}, evenly);
+    for (frosts, texels) |*frost, texel| frost.* = @min(reach.smoothed(&air, texel) / frost_open, 1);
+    try face_blend.blend(reach.gpa, spots, positions, frosts);
+    for (frosts, texels) |frost, texel| reach.frost[texel] = @intFromFloat(@round(@min(frost, 1) * 255));
 }
 
 /// Four spots at the height of the top of `mover` where it starts, each amid a quarter of its box, and four amid its sides.
@@ -272,7 +295,6 @@ pub fn shade(reach: *const SnowReach, wind: Vec3) error{OutOfMemory}!Shaded {
     const movers = try gpa.alloc(OnThing, reach.movers.len);
     @memset(most_frost, 0);
     const snow: SnowShelter.Shares = .init(comingFrom(wind), comesFrom);
-    // Frost needs no wind, only the open air.
     const air: SnowShelter.Shares = .init({}, evenly);
     const blown: SnowShelter.Shares = .init(comingFrom(wind), blownFrom);
     const sticks = sticksAt(wind);
@@ -294,12 +316,11 @@ pub fn shade(reach: *const SnowReach, wind: Vec3) error{OutOfMemory}!Shaded {
         texel[1] = reach.classes[surface];
         if (hold < 0) continue;
         const share = if (hold > 0) hold * withoutStrays(reach.smoothed(&snow, i)) else 0;
-        const frost = @min(reach.smoothed(&air, i) / frost_open, 1);
         const against = (sticks[0] * @as(f32, @floatFromInt(facing[0])) + sticks[1] * @as(f32, @floatFromInt(facing[2]))) / 127;
         const stuck = if (against > 0) @min(against * withoutStrays(reach.smoothed(&blown, i)), 1) else 0;
-        most_frost[surface] = @max(most_frost[surface], frost);
+        most_frost[surface] = @max(most_frost[surface], @as(f32, @floatFromInt(reach.frost[i])) / 255);
         texel[0] = @intFromFloat(@round(@min(share, 1) * 255));
-        texel[2] = @intFromFloat(@round(frost * 255));
+        texel[2] = reach.frost[i];
         texel[3] = @intFromFloat(@round(stuck * 255));
         most[surface] = @max(most[surface], share, stuckOf(texel.*));
     }

@@ -41,6 +41,7 @@ pub const SnowPrintTable = extern struct {
         along: [2]f32,
         /// As `sim.SnowPrint` has them, m.
         fallen: f32,
+        frosted: f32,
         depth: f32,
         share: f32,
         rim: f32,
@@ -60,6 +61,7 @@ pub const SnowPrintTable = extern struct {
                 .half_length = print.half_length,
                 .along = .{ @sin(turn), @cos(turn) },
                 .fallen = print.fallen,
+                .frosted = print.frosted,
                 .depth = print.depth,
                 .share = print.share,
                 .rim = print.rim,
@@ -72,7 +74,7 @@ pub const SnowPrintTable = extern struct {
     };
 
     /// Fills it with those of `slots` near `eye` that `cover` has not filled
-    /// in, blasts as `blasts` has them; returns how many small and how many large ones there are.
+    /// in, nor frost has come back to, blasts as `blasts` has them; returns how many small and how many large ones there are.
     pub fn fill(table: *SnowPrintTable, slots: []const ?sim.SnowPrint, blasts: *const SnowBlasts, cover: *const sim.SnowCover, eye: Vec3) [2]u32 {
         @memset(std.mem.asBytes(&table.small), 0xff);
         @memset(std.mem.asBytes(&table.large), 0xff);
@@ -85,7 +87,8 @@ pub const SnowPrintTable = extern struct {
             const print = &shown.print;
             if (count == count_max) break;
             if (print.position.sub(eye).length() > reach) continue;
-            if (cover.fallen - print.fallen >= print.shareIn(cover) * deepest) continue;
+            const is_white = print.shape != .blast or cover.frosted - print.frosted >= 1 or cover.frostiest() == 0;
+            if (is_white and cover.fallen - print.fallen >= print.shareIn(cover) * deepest) continue;
             table.list[count] = .of(&shown);
             const large = @max(print.half_width, print.half_length) > large_half;
             if (large) enter(&table.large, large_cell, print, count) else enter(&table.small, small_cell, print, count);
@@ -152,7 +155,7 @@ pub const SnowPrintTable = extern struct {
     }
 
     comptime {
-        std.debug.assert(@sizeOf(Print) == 60);
+        std.debug.assert(@sizeOf(Print) == 64);
     }
 };
 

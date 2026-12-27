@@ -14,6 +14,8 @@ pub const SnowPrint = extern struct {
     position: Vec3,
     /// `SnowCover.fallen` when it was made: what falls after fills it in.
     fallen: f32 = 0,
+    /// `SnowCover.frosted` when it was made: a whole one more and the frost it took is back.
+    frosted: f32 = 0,
     /// `SnowCover.deepest` when it was made, m: snow that comes later makes it no deeper.
     depth: f32 = SnowCover.depth_limit,
     /// Half its width and length, m.
@@ -35,7 +37,7 @@ pub const SnowPrint = extern struct {
         /// As deep all along its length, round at its ends.
         groove,
         /// Blown out all round, up and down as far as to its sides, no two ways
-        /// from its middle alike, and strewn round it. Takes frost off walls, too.
+        /// from its middle alike, and strewn round it. Takes frost off all it gets to.
         blast,
         _,
     };
@@ -50,7 +52,7 @@ pub const SnowPrint = extern struct {
     /// Fails for one with a value that is not finite or past its limit.
     pub fn validate(print: *const SnowPrint) Error!void {
         for ([_]f32{ print.position.x, print.position.y, print.position.z }) |value| try inRange(@abs(value), position_max);
-        try inRange(print.fallen, std.math.floatMax(f32));
+        for ([_]f32{ print.fallen, print.frosted }) |total| try inRange(total, std.math.floatMax(f32));
         try inRange(print.depth, SnowCover.depth_limit);
         for ([_]f32{ print.half_width, print.half_length }) |half| {
             try inRange(half, half_max);

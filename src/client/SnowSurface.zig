@@ -142,7 +142,8 @@ fn pressNew(surface: *SnowSurface, gfx: *renderer.Renderer, prints: *const netco
         if (std.meta.eql(was.*, now.*)) continue;
         const shown = if (now.*) |*print| blasts.shown(slot, print) orelse continue else null;
         if (shown == null or !shown.?.grows) was.* = now.*;
-        if (shown) |one| try surface.fresh.append(surface.gpa, one);
+        // One made without any snow only took frost.
+        if (shown) |one| if (one.print.depth > 0) try surface.fresh.append(surface.gpa, one);
     }
     std.mem.sortUnstable(SnowBlasts.Shown, surface.fresh.items, {}, isOlder);
     for (surface.fresh.items) |*shown| {

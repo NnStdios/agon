@@ -728,6 +728,8 @@ test {
     _ = @import("LightProbes.zig");
     _ = @import("ParticleCollisions.zig");
     _ = @import("SnowReach.zig");
+    _ = @import("SnowThings.zig");
+    _ = @import("face_blend.zig");
     _ = @import("SnowShelter.zig");
     _ = @import("SnowBlasts.zig");
     _ = @import("SnowGround.zig");

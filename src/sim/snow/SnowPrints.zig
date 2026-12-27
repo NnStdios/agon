@@ -49,6 +49,25 @@ pub fn clear(all: *SnowPrints) void {
     all.epoch +%= 1;
 }
 
+/// Call while no snow lies: takes away all but blasts, which still keep frost
+/// off, but nothing of snow that comes later.
+pub fn melt(all: *SnowPrints) void {
+    var kept: usize = 0;
+    var changed = false;
+    for (all.prints.items, all.serials.items) |*print, serial| {
+        if (print.shape != .blast or print.depth > 0) changed = true;
+        if (print.shape != .blast) continue;
+        all.prints.items[kept] = print.*;
+        all.prints.items[kept].depth = 0;
+        all.serials.items[kept] = serial;
+        kept += 1;
+    }
+    if (!changed) return;
+    all.prints.shrinkRetainingCapacity(kept);
+    all.serials.shrinkRetainingCapacity(kept);
+    all.epoch +%= 1;
+}
+
 /// The slot `print` takes over; null for one more.
 fn slotFor(all: *const SnowPrints, print: *const SnowPrint) ?usize {
     for (all.prints.items, 0..) |*other, slot| if (print.hides(other)) return slot;
@@ -80,6 +99,20 @@ test "a crater leaves the one beside it that it only partly covers" {
     defer all.deinit(testing.allocator);
     for ([_]f32{ 0, 0.6, 0.62 }) |x| all.add(testing.allocator, .{ .position = .{ .x = x, .y = 0, .z = 0 }, .half_width = 1.2, .half_length = 1.2, .share = 1 });
     try testing.expectEqual(2, all.prints.items.len);
+}
+
+test "once the snow is gone only blasts are left, for the frost, and it says so once" {
+    var all: SnowPrints = .{};
+    defer all.deinit(testing.allocator);
+    all.add(testing.allocator, footAt(0, 0));
+    all.add(testing.allocator, .{ .position = .{ .x = 5, .y = 0, .z = 0 }, .half_width = 1.2, .half_length = 1.2, .share = 1, .shape = .blast });
+    for (0..2) |_| {
+        all.melt();
+        try testing.expectEqual(1, all.epoch);
+        try testing.expectEqual(1, all.prints.items.len);
+        try testing.expectEqual(0, all.prints.items[0].depth);
+        try testing.expectEqual(2, all.serials.items[0]);
+    }
 }
 
 test "past the limit the oldest goes, and clearing them says so" {

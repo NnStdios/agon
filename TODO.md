@@ -1515,10 +1515,10 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - From afar, snow on a crate hung over the edge with a gap (the human's pictures, 2026-12-27). Done 2026-12-27: how far off a coarser mesh is, is worked out from the floor's real shape (`LooseGroundOutline.errorOf`), so crates keep a fine one farther away; the gap was in pictures before and is not after.
       - A crater grows outward as the search for its shape goes on, instead of appearing whole at the end of it (the human's idea). Done 2026-12-27: it opens with the first frame of the search and grows in the few frames that takes, its rim last.
       - (Waits for smoke and fire grenades, which there are none of yet.) Smoke and fire spread by `physics.Spread` too: smoke fills the open by how far it is until it is used up, fire goes along floors, each with parameters of its own. Neither goes through walls or floors then.
-      - A blast takes frost off only where snow lies on the ground, as prints are kept for snow alone, and only snowfall brings it back.
-      - Frost goes on under pipes and tanks, less the further down a face looks (done 2026-12-27), but each flat face still has its own amount: blend it across the edge between two faces.
+      - A blast takes frost off also where no snow lies, and the cold brings it back in `sv_snow_frost_seconds`. Done 2026-12-27. Movers and bodies keep theirs in a blast.
+      - Frost goes on under pipes and tanks, less the further down a face looks (done 2026-12-27), and blended across the edges between flat faces that are turned less than about 70 deg from each other (done 2026-12-27, `face_blend.zig`).
       - Wind plasters snow on the walls it blows at, and frost on upright walls is stronger. Done 2026-12-27: patches from about 3 m/s on, thickest in the open (`SnowReach.shade`).
-      - Frost's colour is a setting, as snow's is (`sv_snow_color_`); it is fixed in `snow.slang` now.
+      - Frost's colour is a setting, as snow's is. Done 2026-12-27 (`sv_snow_frost_color_`).
       - Check all of it up close and while moving, not only in stills.
       - Snow behind the house's door sill is ragged.
       - The cost over the whole map at 20 and 45 cm, for the rows of `render_snow_surface*` in `doc/CVARS.md`, with the memory it takes. Near 0.5 ms. The human drops to 100 frames a second in places since step 2, and wants it right first and fast after: on a laptop drawing the surface took 2.4 times as long as the rest of the world. Without the strips it takes about half of that, and choosing what to draw a quarter of the 2 to 4.7 ms it took on the processor there (12 ms on the human's PC, from a roof).

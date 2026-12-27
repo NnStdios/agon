@@ -266,12 +266,16 @@ const sky = [_]Item{
     .{ .cvar = "sv_snow_footprint_depth" },
     .{ .cvar = "sv_snow_print_fill" },
     .{ .cvar = "sv_snow_frost" },
+    .{ .cvar = "sv_snow_frost_seconds" },
     .{ .cvar = "sv_snow_bare_share" },
     .{ .cvar = "sv_snow_bumpiness" },
     .{ .cvar = "sv_snow_sparkle" },
     .{ .cvar = "sv_snow_color_red" },
     .{ .cvar = "sv_snow_color_green" },
     .{ .cvar = "sv_snow_color_blue" },
+    .{ .cvar = "sv_snow_frost_color_red" },
+    .{ .cvar = "sv_snow_frost_color_green" },
+    .{ .cvar = "sv_snow_frost_color_blue" },
 };
 
 const other = [_]Item{

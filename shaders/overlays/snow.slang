@@ -35,6 +35,9 @@ struct Params
     // How much of the most snow the wind sticks to a wall facing it, as how long this is along its normal.
     float2 sticks;
     uint2 padding_2;
+    float3 frost_color;
+    // `SnowCover.frosted`.
+    float frosted;
 };
 
 // The rest must match src/client/SnowPrintTable.zig.
@@ -44,8 +47,9 @@ struct Print
     float half_width;
     float half_length;
     float2 along;
-    // `Params.fallen` and `deepest` when it was made.
+    // `Params.fallen`, `frosted`, and `deepest` when it was made.
     float fallen;
+    float frosted;
     float depth;
     float share;
     float rim;
@@ -98,7 +102,6 @@ static const float frost_depth = 0.03;
 // not enough to close all over. The share must match `stuck_share` in src/client/SnowReach.zig.
 static const float stuck_share = 0.3;
 static const float stuck_most = 0.013;
-static const float3 frost_color = float3(0.74, 0.81, 0.9);
 // How deep it is where the last gaps close, m.
 static const float closed_depth = 0.012;
 // What fell on top hides that what is under it was packed, m. Must match `packed_under` in loose_ground.slang of Ousia.
@@ -214,7 +217,8 @@ float2 onBall(Print print, float3 from, float3 normal, bool level, float depth)
 // how much they take away in x, and how much of a rim there is in y, m; and in z how deep
 // they are for their width, as light does not get into narrow holes. In w is how much fell
 // into the deepest since, m, of what falls in the open `reaches` of it getting here.
-float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, float depth, float around, float reaches)
+// `bared` becomes the share of the frost they took off that is not back yet, where that is more.
+float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, float depth, float around, float reaches, inout float bared)
 {
     float4 most = float4(0.0);
     // Nobody walks on walls.
@@ -249,6 +253,9 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         float hole = max(share * depth - fresh, 0.0);
         float2 profile = profileOf(input, print.shape, at);
         float gone = min(hole * profile.x, max(depth - under, 0.0));
+        // Feet take frost only as long as they are seen in the snow.
+        float cold = print.ball != 0 ? 1.0 : saturate(hole / max(share * depth, 1e-5));
+        bared = max(bared, print.share * profile.x * cold * saturate(1.0 - (p.frosted - print.frosted)) * step(under, depth));
         if (gone > most.x)
             most.w = fresh;
         most.xyz = max(most.xyz, float3(gone, hole * profile.y * print.rim, min(hole, around) * profile.x / print.half_width));
@@ -259,20 +266,24 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
 // How much of snow `depth` deep is left by all that was pressed into it, over 1 at rims,
 // in y how much of the light gets there, and in z how much fell on it since, m. `lying` is
 // how much there really is, and `reaches` how much of what falls in the open gets here.
-float3 leftAt(SurfaceInput input, Params p, float depth, float lying, float reaches)
+// `frost` becomes the share of that which is left.
+float3 leftAt(SurfaceInput input, Params p, float depth, float lying, float reaches, out float frost)
 {
+    frost = 1.0;
     if (!snow_prints_on || depth <= 0.0)
         return float3(1.0, 1.0, 0.0);
     Prints* prints = &pointToParams<Data>(input).prints;
     float4 pressed = float4(0.0);
+    float bared = 0.0;
     // Walls are most of what is seen, and only blasts get to them, which are large.
     if (p.print_counts.y > 0)
-        pressed = pressedBy(input, p, &prints.large[bucketOf(input.position, large_cell) & (large_buckets - 1)], prints, depth, depth, reaches);
+        pressed = pressedBy(input, p, &prints.large[bucketOf(input.position, large_cell) & (large_buckets - 1)], prints, depth, depth, reaches, bared);
     if (p.print_counts.x > 0 && input.normal.y >= 0.3)
     {
-        float4 small = pressedBy(input, p, &prints.small[bucketOf(input.position, small_cell) & (small_buckets - 1)], prints, depth, depth - pressed.x, reaches);
+        float4 small = pressedBy(input, p, &prints.small[bucketOf(input.position, small_cell) & (small_buckets - 1)], prints, depth, depth - pressed.x, reaches, bared);
         pressed = float4(max(pressed.xyz, small.xyz), small.x > pressed.x ? small.w : pressed.w);
     }
+    frost = saturate(1.0 - bared);
     // No rim stands in the hollow of another print.
     float rim = pressed.y / depth * (1.0 - saturate(pressed.x / (0.2 * depth)));
     // Nor where there is too little for one, which would only close the gaps of thin snow.
@@ -283,7 +294,7 @@ float3 leftAt(SurfaceInput input, Params p, float depth, float lying, float reac
 
 // Whitens what is cold and outdoors: `frost` is how much of it there is, 0 to 1, and
 // `upright` how much of that a wall gets on top, which no snow hides.
-void applyFrost(inout Surface s, float frost, float upright, float3 at, float dent)
+void applyFrost(inout Surface s, float3 color, float frost, float upright, float3 at, float dent)
 {
     if (frost <= 0.0)
         return;
@@ -293,7 +304,7 @@ void applyFrost(inout Surface s, float frost, float upright, float3 at, float de
     float2 needles = noisePair(at.yzx * float3(61.0, 143.0, 61.0));
     float gap = 0.15 + 0.35 * broad.x + 0.3 * fine.x + 0.2 * needles.x - 0.5 * dent - 0.05 * upright;
     float covered = frost * lerp(0.8, 0.88, upright) * smoothstep(gap - 0.3, gap + 0.3, 1.3 * frost) * (0.65 + 0.35 * needles.y);
-    s.base_color = lerp(s.base_color, frost_color, covered);
+    s.base_color = lerp(s.base_color, color, covered);
     s.roughness = lerp(s.roughness, 0.6, covered);
     s.metalness *= 1.0 - covered;
     s.coat_weight *= 1.0 - covered;
@@ -311,12 +322,13 @@ public struct Snow : IOverlay
         float depth = pastBare(p, depthOf(p, reach), input.object_position, pixel);
         // Frost comes back as fast everywhere, snow by how much of it gets there.
         float reaches = lerp(1.0, reach.snow, saturate(depth / frost_depth));
-        float3 left = leftAt(input, p, max(depth, frost_depth), depth, reaches);
+        float frosted;
+        float3 left = leftAt(input, p, max(depth, frost_depth), depth, reaches, frosted);
         // Snow gathers in the joints and dents of a normal map before it does on their sides.
         float dent = 1.0 - saturate(dot(s.normal, input.normal));
         float filled = depth * left.x / closed_depth;
         if (filled < 1.0)
-            applyFrost(s, reach.frost * p.frosts[reach.heat_class] * saturate(left.x), saturate(1.0 - 1.5 * abs(input.normal.y)), at, dent);
+            applyFrost(s, p.frost_color, reach.frost * p.frosts[reach.heat_class] * frosted, saturate(1.0 - 1.5 * abs(input.normal.y)), at, dent);
         if (filled < 0.05)
             return;
 
