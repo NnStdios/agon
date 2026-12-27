@@ -540,7 +540,8 @@ test "a grenade thrown with the real modules flies, bounces on the map, reaches 
     try game.runTicks(16);
     for (game.clients[1].interpolation().entities()) |entry| try testing.expect(entry.components.body == null);
     const crater = world.snow_prints.prints.getLast();
-    try testing.expectEqual(1.2, crater.half_width);
+    try testing.expectEqual(.blast, crater.shape);
+    try testing.expectEqual(1.6, crater.half_width);
 }
 
 test "the sky cvars replace the map's sky until a game mode changes it, and off brings the map's back" {
@@ -632,6 +633,7 @@ const press_script =
     \\  assert(not pcall(agon.snow_press, { x = 0, y = 0, z = 0 }, 1, 100, along, 1, 0))
     \\  assert(not pcall(agon.snow_press, { x = 0, y = 0, z = 0 }, 1, 2, along, 0/0, 0))
     \\  agon.snow_press({ x = 3, y = 0, z = 0 }, 1, 2, along, 1, 0.5)
+    \\  assert(not pcall(agon.snow_blast, { x = 0, y = 0, z = 0 }, 100, 1, 0))
     \\end)
 ;
 

@@ -1498,18 +1498,20 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - Take `openness.ouop` out of `assetc` and `core` (`openness_bake.zig`, `openness_format.zig`, `doc/MAPS.md` in Ousia), as nothing reads it; all maps are baked anew then, so together with another change to the bake.
       - Snow shows 3.5 to 4.4 s after a map does on a laptop: `SnowReach` and `SnowSheets` each draw the same 128 depth maps, which once would do for both.
       - Rims are strips of their own along a floor's real end, the same at every distance: the rims flicker on stairs and walls, and snow on crates has holes at corners.
+        Done 2026-12-27 (`SnowLedges.zig`, Ousia's `LooseGroundLedges.zig`); waits for the human's look.
+      - The lightmap of converted maps has an edge where one face of a floor ends at another, such as inside T apartments' door in second mid on `de_inferno`, with or without snow: find whether the import or the map's own light has it.
       - Thin and thick snow share one look and one light, and blend where they meet; there are sharp patches on long A, in T's apartments, and in B's tunnel.
       - Holes fill smoothly, specks first, and as fast as snow reaches that spot: under half a roof slower than in the open. Now all fill at the same rate, in steps of 0.5 to 1 mm that are seen.
-      - A blast clears a ball and not a disc, on floors and walls alike, and not behind what is in its way.
+      - A blast clears a ball and not a disc, on floors and walls alike (done 2026-12-27, `snow_blast`), and not behind what is in its way. What a wall stops goes elsewhere (the human's idea): farther along the open sides. Look at whether grenades, fire, and smoke can share one way of spreading through the world, with parameters of their own.
+      - A blast takes frost off only where snow lies on the ground, as prints are kept for snow alone, and only snowfall brings it back.
       - Wind plasters snow on the walls it blows at, and frost on upright walls is stronger.
       - Frost's colour is a setting, as snow's is (`sv_snow_color_`); it is fixed in `snow.slang` now.
       - Check all of it up close and while moving, not only in stills.
       - Snow behind the house's door sill is ragged.
-      - The cost over the whole map at 20 and 45 cm, for the rows of `render_snow_surface*` in `doc/CVARS.md`, with the memory it takes. Near 0.5 ms.
+      - The cost over the whole map at 20 and 45 cm, for the rows of `render_snow_surface*` in `doc/CVARS.md`, with the memory it takes. Near 0.5 ms. The human drops to 100 frames a second in places since step 2, and wants it right first and fast after: on a laptop drawing the surface takes 2.4 times as long as the rest of the world, and the strips made it a tenth slower.
     - c. Pressing: feet, balls, any body by its underside. Part is packed, part goes to the rim. The first step into deep snow does not reach the ground. Climbing a ladder knocks the snow off its rungs. Snow thrown up flies as particles and is added back where it lands.
       - How much is pushed aside goes by speed and weight: a walk, a run, a bunnyhop slide, and a fall from high up look different. Legs plough a trail through deep snow, with the lines of 13.12.
       - No limit one can notice on how many prints stay: near the view they live in the cells' heights only, and the list is for who joins late and for ground made anew. Now the graphics card is given 4096, the server keeps 8192, and the painted ones are the nearest 2048.
-      - A crater is a ragged hollow with snow thrown out, not a flat disc of bare ground with a round edge.
       - A hole fills with snowfall evenly: bare ground gets specks first, then more, and never jumps to white.
       - Too much snow on a steep roof, a ledge, or a branch comes down (the human's idea): once what lies there is deeper than its slope holds, or it is shot, shaken by a blast, or warmed, a slab breaks off, falls as clumps, and is added to the snow below. Where it breaks is the server's to say, so all see the same.
       - Surfers scrape the ramp. A print is no grey stamp: it is a hole as deep as the foot went.

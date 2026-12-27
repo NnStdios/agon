@@ -47,6 +47,10 @@ const free_class = "snow_free_area";
 
 const WarmSpot = struct { position: Vec3, radius: f32 };
 
+/// A texel on something snow holds on. One past its face's edge is where the face would go on
+/// to, so that two faces that meet have the same beside their edge.
+pub const Holding = struct { texel: u32, position: Vec3 };
+
 gpa: std.mem.Allocator,
 /// Texels each way.
 size: [2]u32,
@@ -56,6 +60,7 @@ surfaces: []u16,
 holds: []f32,
 /// By texel, as `SnowShelter` has it, of the set `SnowShelter.setAt` has.
 open: []u32,
+holding: []const Holding,
 /// Per surface of the map, its heat class.
 classes: []u8,
 warm: []const WarmSpot,
@@ -83,7 +88,7 @@ pub fn init(gpa: std.mem.Allocator, map: format.Map, lightmap_size: [2]u32) erro
     @memset(surfaces, no_surface);
     @memset(holds, -1);
     @memset(open, 0);
-    const reach: SnowReach = .{ .gpa = gpa, .size = .{ lightmap_size[0] * finer, lightmap_size[1] * finer }, .surfaces = surfaces, .holds = holds, .open = open, .classes = classes, .warm = warm, .free = free };
+    var reach: SnowReach = .{ .gpa = gpa, .size = .{ lightmap_size[0] * finer, lightmap_size[1] * finer }, .surfaces = surfaces, .holds = holds, .open = open, .holding = &.{}, .classes = classes, .warm = warm, .free = free };
     try reach.look(map);
     return reach;
 }
@@ -92,13 +97,14 @@ pub fn deinit(reach: *SnowReach) void {
     reach.gpa.free(reach.surfaces);
     reach.gpa.free(reach.holds);
     reach.gpa.free(reach.open);
+    reach.gpa.free(reach.holding);
     reach.gpa.free(reach.warm);
     reach.gpa.free(reach.free);
     reach.gpa.free(reach.classes);
 }
 
 /// Finds what every texel is on, how much holds there, and which ways it is open.
-fn look(reach: *const SnowReach, map: format.Map) error{OutOfMemory}!void {
+fn look(reach: *SnowReach, map: format.Map) error{OutOfMemory}!void {
     const gpa = reach.gpa;
     const triangles = try nearestTriangles(gpa, map, reach.size, reach.surfaces);
     defer gpa.free(triangles);
@@ -106,6 +112,8 @@ fn look(reach: *const SnowReach, map: format.Map) error{OutOfMemory}!void {
     defer spots.deinit(gpa);
     var places: std.ArrayList(u32) = .empty;
     defer places.deinit(gpa);
+    var holding: std.ArrayList(Holding) = .empty;
+    defer holding.deinit(gpa);
     for (triangles, reach.surfaces, reach.holds, 0..) |first_index, surface, *hold, texel| {
         if (surface == no_surface) continue;
         const material = map.surfaces[surface].material;
@@ -113,16 +121,19 @@ fn look(reach: *const SnowReach, map: format.Map) error{OutOfMemory}!void {
         const column = texel % reach.size[0];
         const row = texel / reach.size[0];
         const triangle: Triangle = .init(map, map.indices[first_index..][0..3].*, reach.size);
-        const nearest = triangle.nearest(.{ .x = @as(f32, @floatFromInt(column)) + 0.5, .y = @as(f32, @floatFromInt(row)) + 0.5 });
+        const middle: Vec2 = .{ .x = @as(f32, @floatFromInt(column)) + 0.5, .y = @as(f32, @floatFromInt(row)) + 0.5 };
+        const nearest = triangle.nearest(middle);
         const left = leftBy(nearest.position, reach.warm, reach.free);
         if (left == 0 or nearest.normal.y < facing_least) continue;
         hold.* = steepnessHolds(nearest.up) * left;
         try spots.append(gpa, .init(nearest.position, nearest.normal, SnowShelter.setAt(column, row)));
         try places.append(gpa, @intCast(texel));
+        if (hold.* > 0) try holding.append(gpa, .{ .texel = @intCast(texel), .position = triangle.wouldBe(middle) });
     }
     var shelter: SnowShelter = try .init(gpa, map, spots.items);
     defer shelter.deinit();
     for (places.items, shelter.open) |texel, open| reach.open[texel] = open;
+    reach.holding = try holding.toOwnedSlice(gpa);
 }
 
 /// The share that stays of what lands at `position` on a floor that rises by `slope`, m per m along x and z.
@@ -134,13 +145,6 @@ pub fn holdsAt(reach: *const SnowReach, position: Vec3, slope: [2]f32) f32 {
 /// The share of the snow in the open that is left of `landing` without a few stray flakes deep inside.
 pub fn withoutStrays(landing: f32) f32 {
     return @max(landing - stray_share, 0) / (1 - stray_share);
-}
-
-/// The texel at `uv` on the map's `surface`, or null where the image has another there.
-pub fn texelOf(reach: *const SnowReach, uv: Vec2, surface: u16) ?usize {
-    const width, const height = reach.size;
-    const texel = texelAt(uv.y * @as(f32, @floatFromInt(height)), height) * width + texelAt(uv.x * @as(f32, @floatFromInt(width)), width);
-    return if (reach.surfaces[texel] == surface) texel else null;
 }
 
 /// Adds up what `sums` has for the texels round `texel` on the same surface.
@@ -336,19 +340,33 @@ const Triangle = struct {
         return if (length > 1e-9) normal.y / length else 1;
     }
 
-    /// How much each corner has of the triangle's spot nearest to `at`, about.
-    fn weightsAt(triangle: *const Triangle, at: Vec2) [3]f32 {
+    /// How much each corner has of what is at `at` on its plane, below 0 for those it is past the other side of.
+    fn planeWeightsAt(triangle: *const Triangle, at: Vec2) [3]f32 {
         const c = triangle.corners;
         const area = (c[1].x - c[0].x) * (c[2].y - c[0].y) - (c[2].x - c[0].x) * (c[1].y - c[0].y);
-        var weights: [3]f32 = .{ 1, 0, 0 };
-        if (@abs(area) > 1e-9) {
-            const second = ((at.x - c[0].x) * (c[2].y - c[0].y) - (c[2].x - c[0].x) * (at.y - c[0].y)) / area;
-            const third = ((c[1].x - c[0].x) * (at.y - c[0].y) - (at.x - c[0].x) * (c[1].y - c[0].y)) / area;
-            weights = .{ @max(1 - second - third, 0), @max(second, 0), @max(third, 0) };
-            const sum = weights[0] + weights[1] + weights[2];
-            for (&weights) |*weight| weight.* /= sum;
+        if (@abs(area) <= 1e-9) return .{ 1, 0, 0 };
+        const second = ((at.x - c[0].x) * (c[2].y - c[0].y) - (c[2].x - c[0].x) * (at.y - c[0].y)) / area;
+        const third = ((c[1].x - c[0].x) * (at.y - c[0].y) - (at.x - c[0].x) * (c[1].y - c[0].y)) / area;
+        return .{ 1 - second - third, second, third };
+    }
+
+    /// How much each corner has of the triangle's spot nearest to `at`, about.
+    fn weightsAt(triangle: *const Triangle, at: Vec2) [3]f32 {
+        var weights = triangle.planeWeightsAt(at);
+        var sum: f32 = 0;
+        for (&weights) |*weight| {
+            weight.* = @max(weight.*, 0);
+            sum += weight.*;
         }
+        for (&weights) |*weight| weight.* /= sum;
         return weights;
+    }
+
+    /// Where `at` would be if the triangle went on to there.
+    fn wouldBe(triangle: *const Triangle, at: Vec2) Vec3 {
+        var position: Vec3 = .zero;
+        for (triangle.planeWeightsAt(at), triangle.vertices) |weight, vertex| position = position.add(vertex.position.scale(weight));
+        return position;
     }
 
     /// How far from `at` its nearest spot is, about, texels.

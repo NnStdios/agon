@@ -143,7 +143,8 @@ fn pressNew(surface: *SnowSurface, gfx: *renderer.Renderer, prints: *const netco
     }
     std.mem.sortUnstable(sim.SnowPrint, surface.fresh.items, {}, isOlder);
     for (surface.fresh.items) |*print| {
-        print.position = sheets.pressedAt(shares, print.position);
+        // A blast is where it is; the others were made on what is solid.
+        if (print.shape != .blast) print.position = sheets.pressedAt(shares, print.position);
         try gfx.pressLooseGround(pressOf(print));
     }
     surface.pressed_epoch = prints.epoch;
@@ -165,6 +166,7 @@ fn pressOf(print: *const sim.SnowPrint) LooseGround.Press {
         .rim = print.rim,
         .laid = print.fallen,
         .shape = snow_shapes.indexOf(print),
+        .ball = print.shape == .blast,
     };
 }
 

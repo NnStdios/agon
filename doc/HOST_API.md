@@ -72,6 +72,7 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `weather_temperature` | server | - | `number` | The temperature of the air, degrees Celsius. |
 | `weather_set_temperature` | server | `degrees: number` | - | Sets the temperature of the air, -100 to 100 degrees Celsius. Snow lies below 0 and melts above. |
 | `snow_press` | server | `position: vec3`, `width: number`, `length: number`, `direction: vec3`, `depth: number`, `rim: number` | - | Presses a hollow into the snow at a point on the ground ("Snow on the ground" below). |
+| `snow_blast` | server | `position: vec3`, `radius: number`, `depth: number`, `rim: number` | - | Blows the snow away round a point, which may be in the air ("Snow on the ground" below). |
 | `snow_smooth` | server | - | - | Takes every footprint and hollow out of the snow. |
 | `weather_set_wind` | server | `velocity: vec3` | - | Sets the wind by where it blows to, at most 100 m/s along each axis. |
 | `weather_set_precipitation` | server | `name: string`, `amount: number` | - | Has something fall everywhere: `name` is a particle effect file of a loaded module, `/effects/<name>.zon`, and `amount`, 0 to 1, how much of it there is. An empty name is nothing. |
@@ -200,13 +201,14 @@ A client script can show one player another weather, such as in one corner of a 
 
 ## Snow on the ground
 
-Whatever presses, blows away, or melts snow in one place does it by one call:
+Whatever presses or melts snow in one place does it by one call, and what blows it away by another:
 
 ```lua
-agon.snow_press(position, 2.4, 2.4, { x = 0, y = 0, z = 1 }, 1, 0.5)
+agon.snow_press(position, 0.5, 0.5, { x = 0, y = 0, z = 1 }, 1, 0.5)
+agon.snow_blast(position, 1.6, 1, 0.5)
 ```
 
-This is the crater of a grenade: 2.4 m wide and long, taking all of the snow in its middle, with half of what it takes piled up round it. `depth` is a share of the snow there, 0 to 1, so the same call fits snow of any depth, and a `rim` of 0 melts instead of throwing up. `direction` is where its length points. The footprints of players are made the same way, by the game itself.
+The first is what something round pressed in: 0.5 m wide and long, taking all of the snow in its middle, with half of what it takes piled up round it. Its `position` is on the ground. The second is a grenade: up to 1.6 m from it all round, so less far along the ground when it goes off in the air, with a ragged edge and half of what it takes strewn round it. It takes frost off walls, too. `depth` is a share of the snow there, 0 to 1, so the same call fits snow of any depth, and a `rim` of 0 melts instead of throwing up. `direction` is where its length points. The footprints of players are made the same way, by the game itself.
 
 All players see the same hollows. A client is told of one only once its place can be seen, as footprints tell where players are, and one that joins late is told of the old ones too. They stay until falling snow fills them in or all of it melts, so through rounds as well; a game mode that wants fresh snow each round calls `snow_smooth`. There are at most 8192: a new one takes the place of one it covers, then of the oldest. They are for looks only.
 

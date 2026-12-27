@@ -626,6 +626,14 @@ pub const functions = [_]Function{
         .impl = snowPress,
     },
     .{
+        .name = "snow_blast",
+        .doc = "Blows the snow away round a point, which may be in the air, for all players: up to how far, m, how much of the snow there it takes away, and how much of that is strewn round it, both 0 to 1. Takes frost off walls, too. Does nothing where no snow lies; new snow fills it in.",
+        .sides = .server,
+        .params = &.{ .{ .name = "position", .type = .vec3 }, .{ .name = "radius", .type = .number }, .{ .name = "depth", .type = .number }, .{ .name = "rim", .type = .number } },
+        .result = null,
+        .impl = snowBlast,
+    },
+    .{
         .name = "snow_smooth",
         .doc = "Takes every footprint and hollow out of the snow, such as at the start of a round.",
         .sides = .server,
@@ -1223,6 +1231,19 @@ fn snowPress(host: *Host, caller: Caller, args: []const Value) Error!?Value {
         .turn = turn - @floor(turn),
         .share = @floatCast(args[4].number),
         .rim = @floatCast(args[5].number),
+    }) catch return error.InvalidPrint;
+    return null;
+}
+
+fn snowBlast(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    host.world().pressSnow(.{
+        .position = args[0].vec3,
+        .half_width = @floatCast(args[1].number),
+        .half_length = @floatCast(args[1].number),
+        .share = @floatCast(args[2].number),
+        .rim = @floatCast(args[3].number),
+        .shape = .blast,
     }) catch return error.InvalidPrint;
     return null;
 }

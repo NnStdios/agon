@@ -7,6 +7,7 @@
 const std = @import("std");
 const core = @import("core");
 const renderer = @import("renderer");
+const SnowLedges = @import("SnowLedges.zig");
 const SnowReach = @import("SnowReach.zig");
 const SnowShelter = @import("SnowShelter.zig");
 
@@ -52,6 +53,10 @@ const columns_least = 6;
 /// often: well past the texels of a lightmap, whose steps would show, and as nothing in the open ends at once.
 const smooth_reach = 3;
 const smooth_rounds = 2;
+/// How often it is then spread to all sides alike. Rows on either side of a wall's corner
+/// reach far different spots, and evening out along them alone leaves an edge there.
+const spread_rounds = 8;
+const spread_share = 0.2;
 /// How many columns far snow creeps down a slope, and the share of it that goes a
 /// column on each time where that rises 1 m per m, so that more lies at its foot than up on it.
 const creep_rounds = 12;
@@ -81,8 +86,6 @@ floors: []Floor,
 const Floor = struct {
     /// The floors it goes on into, by `ways`, or `none`.
     links: [ways.len]u32,
-    /// On the lightmap.
-    uv: Vec2,
     surface: u16,
     /// Rise per m along x and z.
     slope: [2]f32,
@@ -108,6 +111,7 @@ pub fn init(gpa: std.mem.Allocator, map: format.Map, reach: *const SnowReach) st
     try finder.findShelter(gpa);
     finder.findFloors();
     finder.link();
+    try finder.findTaking();
     finder.findEnds();
     return finder.cut(gpa);
 }
@@ -116,6 +120,7 @@ pub fn deinit(sheets: *SnowSheets) void {
     sheets.gpa.free(sheets.ground.sheets);
     sheets.gpa.free(sheets.ground.samples);
     sheets.gpa.free(sheets.ground.outlines);
+    sheets.gpa.free(sheets.ground.ledges);
     sheets.gpa.free(sheets.sources);
     sheets.gpa.free(sheets.floors);
 }
@@ -150,6 +155,7 @@ pub fn shares(sheets: *const SnowSheets, gpa: std.mem.Allocator, reach: *const S
         sheets.evenOut(now, next, axis);
         @memcpy(now, next);
     };
+    for (0..spread_rounds) |_| sheets.spreadOut(now, next);
     for (now, sheets.floors) |*share, *floor| share.* = std.math.clamp(share.* * (1 + pile_share * floor.pile), 0, LooseGround.share_most);
     const samples = try gpa.alloc(u8, sheets.sources.len);
     for (samples, sheets.sources) |*byte, source| {
@@ -164,20 +170,51 @@ pub fn paint(sheets: *const SnowSheets, gpa: std.mem.Allocator, reach: *const Sn
     const sums = try gpa.alloc([2]f32, shaded.texels.len);
     defer gpa.free(sums);
     @memset(sums, .{ 0, 0 });
-    for (sheets.floors, found.floors) |*floor, share| {
-        const texel = reach.texelOf(floor.uv, floor.surface) orelse continue;
-        const own = kept[reach.classes[floor.surface]];
-        // The image is of what falls, whatever melts.
-        if (own < 0.01) continue;
-        sums[texel][0] += @min(share / own, 1);
-        sums[texel][1] += 1;
-    }
+    // The image is of what falls, whatever melts.
+    for (reach.holding) |spot| sums[spot.texel] = sheets.fallingAt(reach, found.floors, kept, spot.position);
     for (shaded.texels, sums, 0..) |*texel, own, i| {
-        // Those between columns, and past a floor's end, go on as beside them.
+        // Those past a floor's end go on as beside them.
         const sum = if (own[1] > 0) own else reach.sumBeside(sums, i);
         if (sum[1] > 0) texel[0] = @intFromFloat(@round(sum[0] / sum[1] * 255));
     }
     reach.findMost(shaded);
+}
+
+/// What falls at `at` by the shares of the floors round it, times how much those weigh, and that.
+fn fallingAt(sheets: *const SnowSheets, reach: *const SnowReach, floor_shares: []const f32, kept: []const f32, at: Vec3) [2]f32 {
+    const ground = &sheets.ground;
+    var sum: [2]f32 = .{ 0, 0 };
+    const first, const end = sheets.sheetsOver(at);
+    for (first..end) |i| {
+        const sheet = &ground.sheets[i];
+        const corner = ground.cornerOf(sheet);
+        const across = [2]f32{ (at.x - corner[0]) / spacing, (at.z - corner[1]) / spacing };
+        var column: [2]i32 = undefined;
+        for (&column, across) |*to, value| to.* = @intFromFloat(std.math.clamp(@floor(value), 0, sheet_quads - 1));
+        for ([4][2]i32{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |more| {
+            const index = i * LooseGround.samples_per_sheet + LooseGround.sampleIndex(column[0] + more[0], column[1] + more[1]);
+            if (sheets.sources[index] == none) continue;
+            const floor = &sheets.floors[sheets.sources[index]];
+            const own = kept[reach.classes[floor.surface]];
+            const x = across[0] - @as(f32, @floatFromInt(column[0] + more[0]));
+            const z = across[1] - @as(f32, @floatFromInt(column[1] + more[1]));
+            const height = sheet.base + ground.samples[index].height + spacing * (x * floor.slope[0] + z * floor.slope[1]);
+            if (own < 0.01 or @abs(height - at.y) > press_apart) continue;
+            const weight = @max(1 - @abs(x), 0) * @max(1 - @abs(z), 0);
+            sum[0] += weight * @min(floor_shares[sheets.sources[index]] / own, 1);
+            sum[1] += weight;
+        }
+    }
+    return sum;
+}
+
+/// From the first of the sheets over or under `at` to past the last.
+fn sheetsOver(sheets: *const SnowSheets, at: Vec3) [2]usize {
+    const ground = &sheets.ground;
+    var place: [2]i32 = undefined;
+    for (&place, [2]f32{ at.x, at.z }, ground.origin) |*to, value, origin| to.* = @intFromFloat(@floor(std.math.clamp((value - origin) / ground.sheetSize(), -1, 1 << 20)));
+    const there = std.sort.equalRange(Sheet, ground.sheets, place, orderOf);
+    return .{ there[0], there[1] };
 }
 
 /// Where something that lands at `at` on what is solid presses into the snow, of which
@@ -185,11 +222,9 @@ pub fn paint(sheets: *const SnowSheets, gpa: std.mem.Allocator, reach: *const Sn
 /// is only drawn and lies there, such as a drift that is walked through.
 pub fn pressedAt(sheets: *const SnowSheets, samples: []const u8, at: Vec3) Vec3 {
     const ground = &sheets.ground;
-    var place: [2]i32 = undefined;
-    for (&place, [2]f32{ at.x, at.z }, ground.origin) |*to, value, origin| to.* = @intFromFloat(@floor(std.math.clamp((value - origin) / ground.sheetSize(), -1, 1 << 20)));
     var best: ?f32 = null;
-    const there = std.sort.equalRange(Sheet, ground.sheets, place, orderOf);
-    for (there[0]..there[1]) |i| {
+    const first, const end = sheets.sheetsOver(at);
+    for (first..end) |i| {
         const sheet = &ground.sheets[i];
         const corner = ground.cornerOf(sheet);
         const x: i32 = @intFromFloat(std.math.clamp(@round((at.x - corner[0]) / spacing), 0, sheet_quads));
@@ -250,6 +285,18 @@ fn creep(sheets: *const SnowSheets, now: []f32, next: []f32) void {
         if (below != none) next[below] += going;
         if (floor.links[way ^ 1] == none) next[i] += going;
     };
+    @memcpy(now, next);
+}
+
+/// Has each floor give some of what it has more to those beside it, `next` being of any content.
+fn spreadOut(sheets: *const SnowSheets, now: []f32, next: []f32) void {
+    for (next, now, sheets.floors) |*to, own, *floor| {
+        var more: f32 = 0;
+        for (floor.links) |beside| if (beside != none) {
+            more += now[beside] - own;
+        };
+        to.* = own + spread_share * more;
+    }
     @memcpy(now, next);
 }
 
@@ -332,6 +379,8 @@ const Hit = struct {
     open: u32 = 0,
     set: u2 = 0,
     holds: f32 = 0,
+    /// Whether any can lie there, also by evening out from beside.
+    takes: bool = false,
 
     const Kind = enum {
         /// Faces down.
@@ -602,6 +651,26 @@ const Finder = struct {
         return null;
     }
 
+    /// Finds `takes`: floors under a roof get some from those beside it by `evenOut` and
+    /// `creep`, and without a sheet there it would end at once.
+    fn findTaking(finder: *Finder) std.mem.Allocator.Error!void {
+        var edge: std.ArrayList(u32) = .empty;
+        for (finder.hits, 0..) |*hit, number| {
+            if (hit.kind != .floor or (hit.open == 0 and !hit.is_covered)) continue;
+            hit.takes = true;
+            try edge.append(finder.arena, @intCast(number));
+        }
+        var from: usize = 0;
+        for (0..smooth_reach * smooth_rounds + spread_rounds + creep_rounds) |_| {
+            const end = edge.items.len;
+            while (from < end) : (from += 1) for (finder.hits[edge.items[from]].links) |beside| {
+                if (beside == none or finder.hits[beside].takes) continue;
+                finder.hits[beside].takes = true;
+                try edge.append(finder.arena, beside);
+            };
+        }
+    }
+
     /// What is at the end of a floor at `height` in the `column` beside it.
     fn endIn(finder: *const Finder, column: [2]i32, height: f32) End {
         const hits = finder.hitsIn(column);
@@ -768,7 +837,7 @@ const Finder = struct {
         while (next < placed.items.len) : (next += 1) {
             const own = placed.items[next];
             const hit = &finder.hits[own.number];
-            takes = takes or hit.open != 0 or hit.is_covered;
+            takes = takes or hit.takes;
             for (hit.links, ways) |beside, to| {
                 const there: Placed = .{ .number = beside, .sample = .{ own.sample[0] + to[0], own.sample[1] + to[1] } };
                 if (beside == none or !isInSheet(there.sample) or taken[beside] == place) continue;
@@ -883,9 +952,12 @@ const Finder = struct {
         errdefer gpa.free(samples);
         const sources = try gpa.alloc(u32, samples.len);
         errdefer gpa.free(sources);
+        var ends: SnowLedges = .{ .gpa = gpa, .spacing = spacing };
+        defer ends.deinit();
         for (sheets, grids, 0..) |*sheet, *grid, i| {
             const from = i * LooseGround.samples_per_sheet;
-            finder.fill(sheet, grid, samples[from..][0..LooseGround.samples_per_sheet], sources[from..][0..LooseGround.samples_per_sheet]);
+            try ends.startSheet();
+            try finder.fill(sheet, grid, &ends, samples[from..][0..LooseGround.samples_per_sheet], sources[from..][0..LooseGround.samples_per_sheet]);
         }
         // Only the floors that are in a sheet are kept.
         const numbers = try finder.arena.alloc(u32, finder.hits.len);
@@ -899,7 +971,7 @@ const Finder = struct {
                 number.* = @intCast(floors.items.len);
                 const hit = &finder.hits[source.*];
                 const near = @max(1 - hit.wall / pile_reach, 0);
-                try floors.append(gpa, .{ .links = hit.links, .uv = hit.uv, .surface = hit.surface, .slope = hit.slope, .pile = near * near, .is_covered = hit.is_covered, .open = hit.open, .set = hit.set, .holds = hit.holds });
+                try floors.append(gpa, .{ .links = hit.links, .surface = hit.surface, .slope = hit.slope, .pile = near * near, .is_covered = hit.is_covered, .open = hit.open, .set = hit.set, .holds = hit.holds });
             }
             source.* = number.*;
         }
@@ -914,6 +986,8 @@ const Finder = struct {
         var ground: LooseGround = .{ .origin = finder.origin, .spacing = spacing, .sheets = kept_sheets, .samples = samples, .outlines = &.{} };
         for (outlines, 0..) |*outline, i| outline.* = .of(&ground, i);
         ground.outlines = outlines;
+        errdefer gpa.free(outlines);
+        ground.ledges = try ends.finish(gpa, &ground, kept_sheets);
         return .{
             .gpa = gpa,
             .ground = ground,
@@ -922,8 +996,8 @@ const Finder = struct {
         };
     }
 
-    /// Writes a sheet's samples, going on past the ends of its floor.
-    fn fill(finder: *const Finder, sheet: *const Sheet, grid: *const Grid, samples: *[LooseGround.samples_per_sheet]Sample, sources: *[LooseGround.samples_per_sheet]u32) void {
+    /// Writes a sheet's samples, going on past the ends of its floor, and adds those at ledges to `ends`.
+    fn fill(finder: *const Finder, sheet: *const Sheet, grid: *const Grid, ends: *SnowLedges, samples: *[LooseGround.samples_per_sheet]Sample, sources: *[LooseGround.samples_per_sheet]u32) std.mem.Allocator.Error!void {
         var filling: Filling = .{ .finder = finder, .sheet = sheet, .samples = samples, .sources = sources };
         for (grid, samples, sources, &filling.known, &filling.heights) |number, *sample, *source, *is_known, *height| {
             is_known.* = number != none;
@@ -934,7 +1008,7 @@ const Finder = struct {
             height.* = hit.y;
             sample.* = .{ .height = @floatCast(hit.y - sheet.base), .inside = @floatCast(@max(hit.ledge, 1e-3)), .ledge = @floatCast(hit.ledge), .drop = @floatCast(hit.drop), .light = lightOf(hit.uv) };
         }
-        filling.findEnds();
+        try filling.findEnds(ends);
         for (0..past_ends) |round| {
             const before = filling.known;
             for (0..LooseGround.samples_per_sheet) |i| {
@@ -1010,16 +1084,18 @@ const Filling = struct {
     drops: [LooseGround.samples_per_sheet]bool = @splat(false),
 
     /// Where the floor ends between two samples, m from the sheet's corner.
-    const Crossing = struct { at: [2]f32, is_drop: bool };
+    const Crossing = SnowLedges.End;
 
     /// Finds `ends`: the floor's end is a straight line through each square it
-    /// crosses, so blending the distances to it gives back that line.
-    fn findEnds(filling: *Filling) void {
+    /// crosses, so blending the distances to it gives back that line. Adds those at ledges to `to`.
+    fn findEnds(filling: *Filling, to_ledges: *SnowLedges) std.mem.Allocator.Error!void {
         // Its samples, in the order they lie round it.
         const around = [4][2]i32{ .{ 0, 0 }, .{ 1, 0 }, .{ 1, 1 }, .{ 0, 1 } };
-        for (0..sheet_side - 1) |row| for (0..sheet_side - 1) |column| {
-            const first = [2]i32{ @as(i32, @intCast(column)) - 1, @as(i32, @intCast(row)) - 1 };
+        var cuts: Cuts = @splat(@splat(null));
+        for (&cuts, 0..) |*pair, square| {
+            const first = squareAt(square);
             var crossings: [4]Crossing = undefined;
+            var sides: [4]usize = undefined;
             var count: usize = 0;
             for (around, 0..) |from, i| {
                 const to = around[(i + 1) % 4];
@@ -1028,23 +1104,83 @@ const Filling = struct {
                 const a_known = filling.known[LooseGround.sampleIndex(a[0], a[1])];
                 if (a_known == filling.known[LooseGround.sampleIndex(b[0], b[1])]) continue;
                 crossings[count] = if (a_known) filling.crossingFrom(a, b) else filling.crossingFrom(b, a);
+                sides[count] = i;
                 count += 1;
             }
-            var pair: usize = 0;
-            while (pair + 1 < count) : (pair += 2) for (around) |corner| {
+            for (0..count / 2) |i| {
+                const a = crossings[2 * i];
+                const b = crossings[2 * i + 1];
+                pair[i] = .{ a, b };
+                if (@min(first[0], first[1]) < 0 or @max(first[0], first[1]) >= sheet_quads or !(a.is_drop or b.is_drop)) continue;
+                // Those between the two crossings are all floor, or none is.
+                const between = around[(sides[2 * i] + 1) % 4];
+                const at = [2]i32{ first[0] + between[0], first[1] + between[1] };
+                try to_ledges.add(first, a, b, placeOf(at), filling.known[LooseGround.sampleIndex(at[0], at[1])], filling.dropBy(first));
+            }
+        }
+        for (&cuts, 0..) |*pair, square| for (pair) |found| {
+            const cut = found orelse continue;
+            const cuts_corner = cutsCorner(&cuts, square, cut);
+            for (around) |corner| {
+                const first = squareAt(square);
                 const at = [2]i32{ first[0] + corner[0], first[1] + corner[1] };
                 const index = LooseGround.sampleIndex(at[0], at[1]);
-                const away = distanceToLine(placeOf(at), crossings[pair].at, crossings[pair + 1].at);
+                // The lines on both sides of a corner that is cut off say it better.
+                if (cuts_corner and filling.known[index]) continue;
+                const away = distanceToLine(placeOf(at), cut[0].at, cut[1].at);
                 if (away >= filling.ends[index]) continue;
                 filling.ends[index] = away;
-                filling.drops[index] = crossings[pair].is_drop or crossings[pair + 1].is_drop;
-            };
+                filling.drops[index] = cut[0].is_drop or cut[1].is_drop;
+            }
         };
         for (filling.samples, filling.known, filling.ends, filling.drops) |*sample, known, end, is_drop| {
             if (!known or end >= far_off) continue;
             sample.inside = @floatCast(@max(end, 1e-3));
             if (is_drop) sample.ledge = @floatCast(end);
         }
+    }
+
+    /// How deep the floor drops round the square whose first sample is `first`, m: the least, as
+    /// what is rounded off is not to be wider than there is room below.
+    fn dropBy(filling: *const Filling, first: [2]i32) f32 {
+        var least: f32 = far_off;
+        for ([_][2]i32{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |to| {
+            const index = LooseGround.sampleIndex(first[0] + to[0], first[1] + to[1]);
+            const drop = filling.samples[index].drop;
+            if (filling.known[index] and drop > 0) least = @min(least, drop);
+        }
+        return least;
+    }
+
+    /// By square of samples, the at most two lines the floor ends at there.
+    const Cuts = [(sheet_side - 1) * (sheet_side - 1)][2]?[2]Crossing;
+
+    /// The first sample of a square.
+    fn squareAt(square: usize) [2]i32 {
+        return .{ @as(i32, @intCast(square % (sheet_side - 1))) - 1, @as(i32, @intCast(square / (sheet_side - 1))) - 1 };
+    }
+
+    /// Whether `cut` only goes across a corner that the lines beside it make.
+    fn cutsCorner(cuts: *const Cuts, square: usize, cut: [2]Crossing) bool {
+        const before = lineTo(cuts, square, cut[0].at) orelse return false;
+        const after = lineTo(cuts, square, cut[1].at) orelse return false;
+        return SnowLedges.meeting(before, .{ after[1], after[0] }) != null;
+    }
+
+    /// The line that ends at `at` in one of the squares beside `square`.
+    fn lineTo(cuts: *const Cuts, square: usize, at: [2]f32) ?[2][2]f32 {
+        const from = squareAt(square);
+        for (ways) |to| {
+            const there = [2]i32{ from[0] + to[0] + 1, from[1] + to[1] + 1 };
+            if (@min(there[0], there[1]) < 0 or @max(there[0], there[1]) >= sheet_side - 1) continue;
+            for (cuts[@intCast(there[1] * (sheet_side - 1) + there[0])]) |found| {
+                const other = found orelse continue;
+                for ([_][2][2]f32{ .{ other[0].at, other[1].at }, .{ other[1].at, other[0].at } }) |line| {
+                    if (@abs(line[1][0] - at[0]) + @abs(line[1][1] - at[1]) < 1e-4) return line;
+                }
+            }
+        }
+        return null;
     }
 
     /// Of the floor at `from`, before it gets to `to` beside it, where it is not.
@@ -1249,11 +1385,18 @@ const Built = struct {
         try built.add(.{ .x = low[0], .y = y, .z = low[1] }, .{ .x = high[0] - low[0], .y = 0, .z = 0 }, .{ .x = 0, .y = 0, .z = high[1] - low[1] });
     }
 
+    fn asMap(built: *const Built) format.Map {
+        return .{ .vertices = built.vertices.items, .indices = built.indices.items, .surfaces = built.surfaces.items, .materials = &materials };
+    }
+
+    fn findReach(built: *const Built) !SnowReach {
+        return .init(testing.allocator, built.asMap(), .{ places * 8, 8 });
+    }
+
     fn find(built: *const Built) !SnowSheets {
-        const map: format.Map = .{ .vertices = built.vertices.items, .indices = built.indices.items, .surfaces = built.surfaces.items, .materials = &materials };
-        var reach: SnowReach = try .init(testing.allocator, map, .{ places * 8, 8 });
+        var reach = try built.findReach();
         defer reach.deinit();
-        var found = try init(testing.allocator, map, &reach);
+        var found = try init(testing.allocator, built.asMap(), &reach);
         errdefer found.deinit();
         try found.ground.validate();
         return found;
@@ -1306,6 +1449,56 @@ test "a floor goes on over its sheets, ends at its ledges to the centimeter, and
             if (@abs(to_side) < 0.08 and !is_corner) try testing.expectApproxEqAbs(to_side, sample.inside, 0.002);
         }
     }
+}
+
+test "ledges go all the way round a box in one line, over its sheets, with corners" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addFloor(0, .{ 0, 0 }, .{ 6, 6 });
+    // Sheets are 1.28 m long.
+    try built.addFloor(1, .{ 2.21, 2.13 }, .{ 3.17, 3.05 });
+    var found = try built.find();
+    defer found.deinit();
+    const ground = &found.ground;
+    var around: f32 = 0;
+    var corners: u32 = 0;
+    for (ground.sheets) |*sheet| {
+        if (sheet.base < 0.9) continue;
+        const from = ground.cornerOf(sheet);
+        for (ground.ledges[sheet.first_ledge..][0..sheet.ledge_count]) |*ledge| {
+            const x = from[0] + ledge.from[0];
+            const z = from[1] + ledge.from[1];
+            const off_x = @min(@abs(x - 2.21), @abs(x - 3.17));
+            const off_z = @min(@abs(z - 2.13), @abs(z - 3.05));
+            try testing.expect(@min(off_x, off_z) < 1e-3);
+            try testing.expectApproxEqAbs(1, ledge.drop[0], 1e-3);
+            // Into the box.
+            try testing.expect((2.69 - x) * ledge.inward_from[0] + (2.59 - z) * ledge.inward_from[1] > 0);
+            if (ledge.is_own == 0) continue;
+            around += std.math.hypot(ledge.to[0] - ledge.from[0], ledge.to[1] - ledge.from[1]);
+            if (@max(off_x, off_z) < 1e-3) {
+                corners += 1;
+                try testing.expectApproxEqAbs(@sqrt(2.0), std.math.hypot(ledge.inward_from[0], ledge.inward_from[1]), 0.03);
+                // As far as the middle, or a step past it.
+                try testing.expectApproxEqAbs(0.46, ledge.room[0], 0.06);
+            }
+        }
+    }
+    try testing.expectEqual(4, corners);
+    try testing.expectApproxEqAbs(2 * (0.96 + 0.92), around, 5e-3);
+}
+
+test "floors go on under a roof as far as snow is evened out, not only as far as the sheet" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addFloor(0, .{ 0, 0 }, .{ 8, 2 });
+    // A roof with walls, deep enough for nothing to get to its far end.
+    const roof = 4 * sheet_quads * spacing - 0.02;
+    try built.add(.{ .x = roof, .y = 0.5, .z = 2 }, .{ .x = 8 - roof, .y = 0, .z = 0 }, .{ .x = 0, .y = 0, .z = -2 });
+    var found = try built.find();
+    defer found.deinit();
+    var x: f32 = roof;
+    while (x < roof + 0.4) : (x += 0.08) try testing.expect(sampleAt(&found, .{ .x = x, .y = 0, .z = 1 }) != null);
 }
 
 test "steps of a stair are floors of their own, and a ramp goes on into its floors" {
@@ -1445,7 +1638,7 @@ fn rowsOf(across: u32, rows: u32, slope: f32) !SnowSheets {
         const x = i % across;
         const z = i / across;
         const at: u32 = @intCast(i);
-        floor.* = .{ .links = .{ if (x > 0) at - 1 else none, if (x + 1 < across) at + 1 else none, if (z > 0) at - across else none, if (z + 1 < rows) at + across else none }, .uv = .zero, .surface = 0, .slope = .{ slope, 0 }, .pile = 0, .is_covered = false, .open = 0, .set = 0, .holds = 1 };
+        floor.* = .{ .links = .{ if (x > 0) at - 1 else none, if (x + 1 < across) at + 1 else none, if (z > 0) at - across else none, if (z + 1 < rows) at + across else none }, .surface = 0, .slope = .{ slope, 0 }, .pile = 0, .is_covered = false, .open = 0, .set = 0, .holds = 1 };
     }
     return .{ .gpa = testing.allocator, .ground = undefined, .sources = &.{}, .floors = floors };
 }
@@ -1487,6 +1680,61 @@ test "evening out keeps what is even, has no edge wider than its reach, and spar
     // The other way each is a row of its own.
     sheets.evenOut(&from, &to, 1);
     try testing.expectEqualSlices(f32, &from, &to);
+}
+
+test "what comes in at a door fades to all sides, also beside its frame" {
+    // Rows below 20 are the door, five wide, the others a room, and between them walls.
+    const across = 30;
+    const sheets = try rowsOf(across, 50, 0);
+    defer freeRows(&sheets);
+    var now: [across * 50]f32 = @splat(0);
+    for (sheets.floors, &now, 0..) |*floor, *share, i| {
+        const x = i % across;
+        const z = i / across;
+        const in_door = x >= 12 and x < 17;
+        if (z < 20) share.* = if (in_door) 1 else 0;
+        if (z < 20 and !in_door) floor.links = @splat(none);
+        if (z < 20 and x == 12) floor.links[0] = none;
+        if (z < 20 and x == 16) floor.links[1] = none;
+        if (z == 20 and !in_door) floor.links[2] = none;
+    }
+    var next: [now.len]f32 = undefined;
+    for (0..smooth_rounds) |_| for (0..2) |axis| {
+        sheets.evenOut(&now, &next, axis);
+        @memcpy(&now, &next);
+    };
+    for (0..spread_rounds) |_| sheets.spreadOut(&now, &next);
+    for (21 * across..now.len - 1) |i| {
+        if (i % across == across - 1) continue;
+        try testing.expect(@abs(now[i] - now[i + 1]) < 0.08);
+    }
+}
+
+test "what is painted is what lies at the very spot, also where one face of a floor ends at another" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addFloor(0, .{ 0, 0 }, .{ 2, 2 });
+    try built.addFloor(0, .{ 2, 0 }, .{ 4, 2 });
+    var reach = try built.findReach();
+    defer reach.deinit();
+    var sheets = try built.find();
+    defer sheets.deinit();
+    var shaded = try reach.shade(.zero);
+    defer shaded.deinit(testing.allocator);
+
+    var found: Shares = .{ .floors = try testing.allocator.alloc(f32, sheets.floors.len), .samples = &.{} };
+    defer testing.allocator.free(found.floors);
+    for (sheets.ground.sheets, 0..) |*sheet, i| for (0..sheet_quads + 1) |z| for (0..sheet_quads + 1) |x| {
+        const index = i * LooseGround.samples_per_sheet + LooseGround.sampleIndex(@intCast(x), @intCast(z));
+        if (sheets.ground.samples[index].inside <= 0) continue;
+        found.floors[sheets.sources[index]] = (sheets.ground.cornerOf(sheet)[0] + spacing * @as(f32, @floatFromInt(x))) / 4;
+    };
+    try sheets.paint(testing.allocator, &reach, &found, &@as([256]f32, @splat(1)), &shaded);
+    for (reach.holding) |spot| {
+        // Those at the outer ends are partly past the last columns.
+        if (spot.position.x < 0.2 or spot.position.x > 3.8) continue;
+        try testing.expectApproxEqAbs(spot.position.x / 4, @as(f32, @floatFromInt(shaded.texels[spot.texel][0])) / 255, 0.004);
+    }
 }
 
 test "snow creeps down to the foot of a slope, and none gets lost on the way" {

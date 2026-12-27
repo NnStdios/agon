@@ -10,7 +10,7 @@ const Vec3 = core.math.Vec3;
 
 /// Plain, pointer-free data, sent to clients as it is.
 pub const SnowPrint = extern struct {
-    /// Its middle, on the ground under the snow.
+    /// Its middle, on the ground under the snow; a blast's may be over it.
     position: Vec3,
     /// `SnowCover.fallen` when it was made: what falls after fills it in.
     fallen: f32 = 0,
@@ -34,7 +34,8 @@ pub const SnowPrint = extern struct {
         sole,
         /// As deep all along its length, round at its ends.
         groove,
-        /// Blown out, no two ways from its middle alike, and strewn round it.
+        /// Blown out all round, up and down as far as to its sides, no two ways
+        /// from its middle alike, and strewn round it. Takes frost off walls, too.
         blast,
         _,
     };
