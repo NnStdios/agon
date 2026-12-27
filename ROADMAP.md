@@ -168,6 +168,7 @@ Sections:
 - Surf ramps and special surfaces
 - Per-surface friction and sound material system
 - Movement presets (classic, modern, custom) shipped as modules/config
+- Climbing walls in a headset, hand over hand, as slippery as their surface: ice and wet stone hardly hold (the human's idea). After ladders by hand (TODO 13.24).
 - Optional input-timing assists as server-configurable rules
 - Curves for values: fall damage, the landing slowdown, and similar values follow a curve, or at least an easing, instead of a straight line between a min and a max. Reuse the easing curves from TODO 10.8, and give them a cvar form (an easing name plus its parameters).
 
@@ -230,6 +231,7 @@ How far each system is from that (2026-12-01): `ecs` needs nothing. `physics` ne
 ## 14. Combat extras
 
 - **Wallbangs:** a balance of the CS games, but logical first. Damage depends on the thickness of the wall the bullet passes through, its material, and the bullet. Needs per-surface materials (section 10) and the hitscan from TODO 5.13.
+- **Snow in the face** (the human's idea): a snowball that hits a head blinds that player for a moment. Needs other players and TODO 13.24's snowballs.
 - **Throw strength:** press and hold G to throw a weapon harder or softer. The strengths are configurable per server.
 - **Rocket launcher:** possibly with rockets a player can ride. Not decided; TODO 7.10 keeps riding moving things possible.
 - **Hits that depend on speed** (the human's idea): what a thrown thing does when it hits something depends on how fast. A molotov thrown hard at a wall breaks, and one that only grazes it bounces on like a grenade. Data of the body (`bodies.zon`), with a speed to break at, or an event with the hit's speed for scripts, so any projectile can use it.
@@ -259,6 +261,7 @@ Beyond TODO Phase 8B, which covers the mix layer, HRTF, acoustic materials, occl
 - **HRTF personalization:** generic HRTFs cause front/back confusion. Start with a listening test that picks the best of the shipped set; research on predicting a personal HRTF is moving fast (SONICOM has 200 subjects).
 - **DSP language:** Faust for writing effects, compiled at build time so nothing extra ships. Generated code takes the licence of its inputs, not the compiler's LGPL. The Cmajor engine is GPLv3 or commercial, though C++ generated from our own code is ours.
 - **Wave simulation:** low frequencies bend around corners in ways rays miss. As of 2026-10 there is nothing usable: Project Acoustics is archived and bakes on Azure, Planeverb is 2D, inactive, and carries patent caveats, and Wayverb and PFFDTD are offline tools. Revisit if a maintained FOSS baker appears; our baked format should allow one.
+- **Wind, snow, and steps** (the human's wish, 2026-12-27): wind that goes with the weather's and howls round corners and through doors, snow that muffles everything and patters on roofs and glass, and steps by what is under the foot and how fast, with snow crunching by how deep and how packed it is.
 - **Ruled out as of 2026-10:** FMOD and Wwise (not FOSS), Vercidium Audio (closed SDK, free only for non-commercial use), Resonance Audio (archived in 2022), OpenAL Soft (LGPL, and no geometry-based propagation found), Amplitude Audio SDK (beta, little beyond miniaudio), and Firewheel (good design, but Rust).
 
 ---
