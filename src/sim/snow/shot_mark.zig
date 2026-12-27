@@ -16,34 +16,53 @@ const round_most = 0.5;
 /// How far a slash turns from straight across at most, radians.
 const slash_turn = 0.7;
 const rim = 0.25;
+/// Less level than this, of its length, a shot goes straight down; half as long as its print is then at least, m.
+const level_least = 1e-3;
+const half_length_least = 0.001;
 
-/// How far a shot along `direction`, unit length, goes through snow `depth` m deep on level ground, m.
-pub fn wayThrough(direction: Vec3, depth: f32) f32 {
-    return if (direction.y > -down_least) 0 else depth / -direction.y;
-}
-
-/// The print of a shot along `direction`, unit length, that would end at `end` on the ground under snow
-/// `depth` m deep: from where it goes in, as far down as it bores. Null for one that leaves none.
+/// The print of a shot along `direction`, unit length, that ends at `end` on the ground under snow at most
+/// `depth` m deep: all of its way through that, as how deep it is right there only clients know (`boredIn`).
+/// Null for one that leaves none.
 pub fn ofShot(stats: *const WeaponDefinition.Stats, direction: Vec3, end: Vec3, depth: f32) ?SnowPrint {
     if (stats.snow_mark_width_metres <= 0 or depth <= 0 or direction.y > -down_least) return null;
-    const half_width = stats.snow_mark_width_metres / 2;
-    const way = wayThrough(direction, depth);
-    const bored = @min(way, bore_most);
-    const in = end.sub(direction.scale(way));
-    const middle = in.add(direction.scale(bored / 2));
-    const deepest = depth + direction.y * bored;
-    const level = std.math.hypot(direction.x, direction.z) * bored;
-    const is_round = level < 2 * half_width * round_most;
+    const steep = -direction.y / @max(std.math.hypot(direction.x, direction.z), level_least);
+    const half_level = @min(depth / steep / 2, SnowPrint.half_max);
+    const heading = std.math.atan2(direction.x, direction.z);
     return .{
-        .position = .{ .x = middle.x, .y = end.y, .z = middle.z },
-        .half_width = half_width,
-        .half_length = half_width + level / 2,
-        .turn = turnOf(std.math.atan2(direction.x, direction.z)),
+        .position = .{ .x = end.x - @sin(heading) * half_level, .y = end.y, .z = end.z - @cos(heading) * half_level },
+        .half_width = stats.snow_mark_width_metres / 2,
+        .half_length = @max(half_level, half_length_least),
+        .turn = turnOf(heading),
         .share = 1,
-        .over = if (is_round) .{ deepest, deepest } else .{ @max(depth - 2 * half_width, deepest), deepest },
+        .over = .{ 2 * half_level * steep, 0 },
         .rim = rim,
-        .shape = if (is_round) .bowl else .groove,
+        .shape = .bore,
     };
+}
+
+/// Where the shot that left `print`, a `bore`, ends on the ground.
+pub fn endOf(print: *const SnowPrint) Vec3 {
+    const turn = print.turn * std.math.tau;
+    return print.position.add(.{ .x = @sin(turn) * print.half_length, .y = 0, .z = @cos(turn) * print.half_length });
+}
+
+/// What is seen of `print`, a `bore`, in snow `depth` m deep: from where it goes in, as far as it bores.
+pub fn boredIn(print: *const SnowPrint, depth: f32) SnowPrint {
+    const steep = print.over[0] / (2 * print.half_length);
+    const slant = @sqrt(1 + steep * steep);
+    // Along the ground, from where it goes in to its end.
+    const way = @min(depth / steep, 2 * print.half_length);
+    const level = @min(way, bore_most / slant);
+    const deepest = @max(depth - level * steep, 0);
+    const turn = print.turn * std.math.tau;
+    const from_end = way - level / 2;
+    const is_round = level < 2 * print.half_width * round_most;
+    var seen = print.*;
+    seen.position = endOf(print).sub(.{ .x = @sin(turn) * from_end, .y = 0, .z = @cos(turn) * from_end });
+    seen.half_length = print.half_width + level / 2;
+    seen.over = if (is_round) .{ deepest, deepest } else .{ @max(depth - 2 * print.half_width, deepest), deepest };
+    seen.shape = if (is_round) .bowl else .groove;
+    return seen;
 }
 
 /// The print of a blade that is swung along `direction`, unit length, and gets as far as `tip`, over
@@ -74,18 +93,24 @@ fn turnOf(heading: f32) f32 {
 
 const testing = std.testing;
 
-test "a shot leaves a hole where it goes in, along its way and no deeper than it bores" {
+test "a shot leaves a hole where it goes in, along its way, however deep the snow is there" {
     const gun: WeaponDefinition.Stats = .{ .snow_mark_width_metres = 0.1 };
     const down = ofShot(&gun, .{ .x = 0, .y = -1, .z = 0 }, .zero, 0.5).?;
-    try testing.expectEqual(.bowl, down.shape);
-    try testing.expectApproxEqAbs(0.2, down.over[0], 1e-5);
-    const steep = (Vec3{ .x = 0.8, .y = -0.6, .z = 0 });
-    const hole = ofShot(&gun, steep, .zero, 0.3).?;
-    try testing.expectApproxEqAbs(-0.4 + 0.12, hole.position.x, 1e-5);
+    try down.validate();
+    try testing.expectEqual(.bowl, boredIn(&down, 0.5).shape);
+    try testing.expectApproxEqAbs(0.2, boredIn(&down, 0.5).over[0], 1e-3);
+    // To the ground where it is less deep than in the open.
+    try testing.expectApproxEqAbs(0, boredIn(&down, 0.2).over[0], 1e-3);
+    const slanted: Vec3 = .{ .x = 0.8, .y = -0.6, .z = 0 };
+    const whole = ofShot(&gun, slanted, .zero, 0.5).?;
+    try whole.validate();
+    try testing.expectApproxEqAbs(0, endOf(&whole).x, 1e-4);
+    const hole = boredIn(&whole, 0.3);
+    try testing.expectApproxEqAbs(-0.4 + 0.12, hole.position.x, 1e-3);
     try testing.expectApproxEqAbs(0.25, hole.turn, 1e-5);
     // It goes in at the back.
     try testing.expect(hole.over[0] > hole.over[1]);
-    try testing.expectApproxEqAbs(0.12, hole.over[1], 1e-5);
+    try testing.expectApproxEqAbs(0.12, hole.over[1], 1e-3);
     try testing.expectEqual(null, ofShot(&gun, .{ .x = 1, .y = 0, .z = 0 }, .zero, 0.3));
 }
 

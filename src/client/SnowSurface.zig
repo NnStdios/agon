@@ -147,6 +147,7 @@ fn pressNew(surface: *SnowSurface, gfx: *renderer.Renderer, prints: *const netco
     }
     std.mem.sortUnstable(SnowBlasts.Shown, surface.fresh.items, {}, isOlder);
     for (surface.fresh.items) |*shown| {
+        shown.print = sheets.asSeen(shares, &shown.print);
         const print = &shown.print;
         // A blast is where it is; the others were made on what is solid.
         if (print.shape != .blast) print.position = sheets.pressedAt(shares, print.position);

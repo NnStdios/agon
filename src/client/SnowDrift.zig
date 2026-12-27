@@ -73,7 +73,7 @@ pub fn update(drift: *SnowDrift, weather: *const sim.Weather, ground: *const Sno
         if (depth < share_least * deepest) continue;
         const over = under.point.add(.{ .x = 0, .y = depth, .z = 0 });
         if (collision.castRay(over.add(.{ .x = 0, .y = open_over, .z = 0 }), wind.normalized().scale(-open_least)) != null) continue;
-        effects.playMoving(path, particles, lights, over.add(.{ .x = 0, .y = start_over, .z = 0 }), wind.scale(slowed));
+        effects.playAs(path, particles, lights, over.add(.{ .x = 0, .y = start_over, .z = 0 }), .{ .velocity = wind.scale(slowed) });
     }
 }
 

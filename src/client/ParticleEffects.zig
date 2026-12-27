@@ -243,14 +243,14 @@ fn drop(effect: *Effect) void {
 /// Plays the effect at `path` at `position`, into `particles` and `lights`;
 /// nothing until `preload` and its textures are done.
 pub fn play(library: *const ParticleEffects, path: []const u8, particles: *Particles, lights: *EffectLights, position: Vec3) void {
-    library.playMoving(path, particles, lights, position, .zero);
+    library.playAs(path, particles, lights, position, .{});
 }
 
-/// As `play`, with every particle at `velocity`, m/s, besides its emitter's speed.
-pub fn playMoving(library: *const ParticleEffects, path: []const u8, particles: *Particles, lights: *EffectLights, position: Vec3, velocity: Vec3) void {
+/// As `play`, but as `how` says.
+pub fn playAs(library: *const ParticleEffects, path: []const u8, particles: *Particles, lights: *EffectLights, position: Vec3, how: Particles.Play) void {
     const effect = library.find(path) orelse return;
     if (!effect.loaded) return;
-    particles.playMoving(effect.emitters, position, velocity);
+    particles.playAs(effect.emitters, position, how);
     if (effect.light) |light| lights.add(light, position);
 }
 

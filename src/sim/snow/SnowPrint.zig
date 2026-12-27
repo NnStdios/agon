@@ -46,6 +46,8 @@ pub const SnowPrint = extern struct {
         block,
         /// A lump of snow lying there, which presses nothing in: as high as `share` and `rim` of the depth.
         lump,
+        /// All of a shot's way through, down to the ground at its front end; `shot_mark.boredIn` is what is seen of it.
+        bore,
         _,
     };
 
@@ -71,6 +73,7 @@ pub const SnowPrint = extern struct {
         for (print.over) |over| try inRange(@abs(over), over_max);
         switch (print.shape) {
             .bowl, .sole, .groove, .blast, .block, .lump => {},
+            .bore => if (!(print.over[0] > 0)) return error.InvalidPrint,
             _ => return error.InvalidPrint,
         }
     }
@@ -85,6 +88,36 @@ pub const SnowPrint = extern struct {
         const now = cover.deepest();
         return if (now > print.depth) print.share * print.depth / now else print.share;
     }
+
+    /// How much of the snow at `at`, on the ground, this has blown away that is not back yet under `cover`, 0 to 1; only of a blast.
+    pub fn blownFrom(print: *const SnowPrint, at: Vec3, cover: *const SnowCover) f32 {
+        if (print.shape != .blast) return 0;
+        const out = at.sub(print.position).length() / @min(print.half_width, print.half_length);
+        const cleared = 1 - std.math.clamp((out - blown_all) / (blown_none - blown_all), 0, 1);
+        const back = std.math.clamp((cover.fallen - print.fallen) / @max(cover.deepest(), 1e-4), 0, 1);
+        return print.shareIn(cover) * cleared * (1 - back);
+    }
+
+    /// Where in a print `takeBlown` looks, x and z in its lesser half size.
+    pub const around = [_][2]f32{ .{ 0, 0 }, .{ 0.5, 0 }, .{ -0.5, 0 }, .{ 0, 0.5 }, .{ 0, -0.5 } };
+
+    /// Lowers `left`, the share of the snow there still is at each of `around`, by what `blast`, made before this, took.
+    pub fn takeBlown(print: *const SnowPrint, blast: *const SnowPrint, cover: *const SnowCover, left: *[around.len]f32) void {
+        const half = @min(print.half_width, print.half_length);
+        for (left, around) |*share, out| {
+            const at = print.position.add(.{ .x = out[0] * half, .y = 0, .z = out[1] * half });
+            share.* = @min(share.*, 1 - blast.blownFrom(at, cover));
+        }
+    }
+
+    /// The middle of what `takeBlown` left.
+    pub fn average(left: [around.len]f32) f32 {
+        return @reduce(.Add, @as(@Vector(around.len, f32), left)) / around.len;
+    }
+
+    /// Of a blast's reach, how far out all is gone, and where nothing is.
+    const blown_all = 0.6;
+    const blown_none = 1;
 
     /// Whether this, made after `other`, leaves nothing of it to see.
     pub fn hides(print: *const SnowPrint, other: *const SnowPrint) bool {

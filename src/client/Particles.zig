@@ -41,14 +41,25 @@ pub fn clear(particles: *Particles) void {
 /// Starts every emitter of `effect` at `origin`; particles past the most
 /// allowed are dropped.
 pub fn play(particles: *Particles, effect: []const Emitter, origin: Vec3) void {
-    particles.playMoving(effect, origin, .zero);
+    particles.playAs(effect, origin, .{});
 }
 
-/// As `play`, with every particle at `velocity`, m/s, besides its emitter's speed.
-pub fn playMoving(particles: *Particles, effect: []const Emitter, origin: Vec3, velocity: Vec3) void {
-    for (effect) |emitter| {
+/// How an effect differs from what its emitters say.
+pub const Play = struct {
+    /// What every particle starts with besides its emitter's speed, m/s.
+    velocity: Vec3 = .zero,
+    /// How many there are, of all.
+    amount: f32 = 1,
+};
+
+/// As `play`, but as `how` says.
+pub fn playAs(particles: *Particles, effect: []const Emitter, origin: Vec3, how: Play) void {
+    for (effect) |whole| {
+        var emitter = whole;
+        emitter.count = @intFromFloat(@round(@as(f32, @floatFromInt(whole.count)) * how.amount));
+        if (emitter.count == 0) continue;
         const seed = particles.prng.random().int(u32);
-        particles.gfx.playParticles(.{ .emitter = emitter, .origin = origin, .velocity = velocity, .seed = seed }) catch |err| {
+        particles.gfx.playParticles(.{ .emitter = emitter, .origin = origin, .velocity = how.velocity, .seed = seed }) catch |err| {
             return core.log.warn(.client, "playing particles: {t}", .{err});
         };
     }

@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const sim = @import("sim");
 const renderer = @import("renderer");
 const SnowReach = @import("SnowReach.zig");
 const SnowShelter = @import("SnowShelter.zig");
@@ -337,6 +338,13 @@ pub fn shareNear(sheets: *const SnowSheets, samples: []const u8, at: Vec3, below
         if (ground.samples[index].inside > 0 and over >= -@max(below, press_apart) and over <= drift_most) most = @max(most, samples[index]);
     }
     return @as(f32, @floatFromInt(most)) / 255 * LooseGround.share_most;
+}
+
+/// `print` as it is seen in the snow there, of which each sample has its share of `samples`: a shot only as far
+/// as it bores into what lies where it goes in.
+pub fn asSeen(sheets: *const SnowSheets, samples: []const u8, print: *const sim.SnowPrint) sim.SnowPrint {
+    if (print.shape != .bore) return print.*;
+    return sim.shot_mark.boredIn(print, sheets.shareNear(samples, sim.shot_mark.endOf(print), 0) * print.depth);
 }
 
 /// Where something that lands at `at` on what is solid presses into the snow, of which

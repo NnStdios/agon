@@ -51,7 +51,7 @@ pub fn image(gfx: *renderer.Renderer, texels: []const u8) !renderer.Texture {
 pub fn indexOf(print: *const sim.SnowPrint) u32 {
     return switch (print.shape) {
         .sole => @backingInt(Index.sole),
-        .groove => @backingInt(Index.groove),
+        .groove, .bore => @backingInt(Index.groove),
         .block => @backingInt(Index.block),
         .lump => @backingInt(Index.first_lump) + variantAt(print.position.x, print.position.z, lumps),
         .blast => @backingInt(Index.first_blast) + variantAt(print.position.x, print.position.z, blasts),

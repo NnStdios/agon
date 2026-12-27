@@ -5,7 +5,9 @@ const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
 const snow_shapes = @import("snow_shapes.zig");
+const netcode = @import("netcode");
 const SnowBlasts = @import("SnowBlasts.zig");
+const SnowSheets = @import("SnowSheets.zig");
 
 const Vec3 = core.math.Vec3;
 
@@ -75,29 +77,61 @@ pub const SnowPrintTable = extern struct {
         }
     };
 
-    /// Fills it with those of `slots` near `eye` that `cover` has not filled
-    /// in, nor frost has come back to, blasts as `blasts` has them; returns how many small and how many large ones there are.
-    pub fn fill(table: *SnowPrintTable, slots: []const ?sim.SnowPrint, blasts: *const SnowBlasts, cover: *const sim.SnowCover, eye: Vec3) [2]u32 {
+    /// Blasts that are looked at for what they took away of others; more leave them.
+    const wiping_max = 128;
+
+    /// Fills it with those of `seen` near `eye` that `cover` has not filled in, nor frost has come back to, nor a
+    /// later blast took away, blasts as `blasts` has them and shots by how deep it is on `sheets`, by
+    /// `shares`; returns how many small and how many large ones there are.
+    pub fn fill(table: *SnowPrintTable, seen: *const netcode.SeenPrints, blasts: *const SnowBlasts, sheets: ?*const SnowSheets, shares: []const u8, cover: *const sim.SnowCover, eye: Vec3) [2]u32 {
+        const slots = seen.slots.items;
         @memset(std.mem.asBytes(&table.small), 0xff);
         @memset(std.mem.asBytes(&table.large), 0xff);
         const deepest = cover.deepest();
         const reach = reachFor(slots, eye);
         var counts: [2]u32 = @splat(0);
         var count: u16 = 0;
-        for (slots, 0..) |*slot, i| {
-            const shown = blasts.shown(i, if (slot.*) |*print| print else continue) orelse continue;
+        var wiping: [wiping_max]Wiping = undefined;
+        var wiping_count: usize = 0;
+        // Blasts first: they are to have room in the buckets, whatever else is there.
+        for ([_]bool{ true, false }) |is_blast| for (slots, 0..) |*slot, i| {
+            const made = if (slot.*) |*print| print else continue;
+            if ((made.shape == .blast) != is_blast) continue;
+            var shown = blasts.shown(i, made) orelse continue;
+            if (made.shape == .bore) shown.print = (sheets orelse continue).asSeen(shares, made);
             const print = &shown.print;
             if (count == count_max) break;
             if (print.position.sub(eye).length() > reach) continue;
             const is_white = print.shape != .blast or cover.frosted - print.frosted >= 1 or cover.frostiest() == 0;
             if (is_white and cover.fallen - print.fallen >= print.shareIn(cover) * deepest) continue;
+            if (is_blast) {
+                if (!shown.grows and wiping_count < wiping_max) {
+                    wiping[wiping_count] = .{ .print = print.*, .told = seen.told.items[i] };
+                    wiping_count += 1;
+                }
+            } else if (isWiped(wiping[0..wiping_count], print, seen.told.items[i], cover)) continue;
             table.list[count] = .of(&shown);
             const large = @max(print.half_width, print.half_length) > large_half;
             if (large) enter(&table.large, large_cell, print, count) else enter(&table.small, small_cell, print, count);
             counts[@intFromBool(large)] += 1;
             count += 1;
-        }
+        };
         return counts;
+    }
+
+    const Wiping = struct { print: sim.SnowPrint, told: u32 };
+
+    /// Whether one of `blasts` took away all there was of `print`, told as number `told`.
+    fn isWiped(blasts: []const Wiping, print: *const sim.SnowPrint, told: u32, cover: *const sim.SnowCover) bool {
+        const half = @max(print.half_width, print.half_length);
+        for (blasts) |*blast| {
+            if (blast.told < told) continue;
+            var smaller = blast.print;
+            smaller.half_width -= half;
+            smaller.half_length -= half;
+            if (@min(smaller.half_width, smaller.half_length) > 0 and smaller.blownFrom(print.position, cover) >= 0.95) return true;
+        }
+        return false;
     }
 
     /// Whether any of the first `count` is in the box from `min` to `max`, rims too.
@@ -164,6 +198,14 @@ pub const SnowPrintTable = extern struct {
 const testing = std.testing;
 const no_blasts: SnowBlasts = .{ .gpa = testing.allocator };
 
+fn filled(table: *SnowPrintTable, slots: []const ?sim.SnowPrint, cover: *const sim.SnowCover) ![2]u32 {
+    var seen: netcode.SeenPrints = .{};
+    defer seen.deinit(testing.allocator);
+    try seen.slots.appendSlice(testing.allocator, slots);
+    for (0..slots.len) |i| try seen.told.append(testing.allocator, @intCast(i + 1));
+    return table.fill(&seen, &no_blasts, null, &.{}, cover, .zero);
+}
+
 test "every spot of a print finds it, and filled in or far ones are left out" {
     const table = try testing.allocator.create(SnowPrintTable);
     defer testing.allocator.destroy(table);
@@ -174,7 +216,7 @@ test "every spot of a print finds it, and filled in or far ones are left out" {
     old.fallen = 0;
     var cover: sim.SnowCover = .{ .fallen = 1 };
     cover.depths[0] = 0.1;
-    try testing.expectEqual([2]u32{ 1, 0 }, table.fill(&.{ far, null, old, foot }, &no_blasts, &cover, .zero));
+    try testing.expectEqual([2]u32{ 1, 0 }, try filled(table, &.{ far, null, old, foot }, &cover));
     for ([_]f32{ -0.15, 0, 0.15 }) |across| {
         for ([_]f32{ -0.15, 0, 0.15 }) |along| {
             const x = SnowPrintTable.cellOf(foot.position.x + across, SnowPrintTable.small_cell);
@@ -191,11 +233,11 @@ test "a print in thin snow does not open up in what falls later" {
     const landing: sim.SnowPrint = .{ .position = .zero, .depth = 0.05, .half_width = 0.05, .half_length = 0.15, .share = 1 };
     var cover: sim.SnowCover = .{ .fallen = 0.02 };
     cover.depths[0] = 0.07;
-    try testing.expectEqual([2]u32{ 1, 0 }, table.fill(&.{landing}, &no_blasts, &cover, .zero));
+    try testing.expectEqual([2]u32{ 1, 0 }, try filled(table, &.{landing}, &cover));
     try testing.expectApproxEqAbs(0.05, landing.shareIn(&cover) * 0.07, 1e-6);
     cover.fallen = 0.06;
     cover.depths[0] = 0.11;
-    try testing.expectEqual([2]u32{ 0, 0 }, table.fill(&.{landing}, &no_blasts, &cover, .zero));
+    try testing.expectEqual([2]u32{ 0, 0 }, try filled(table, &.{landing}, &cover));
 }
 
 test "with too many it takes the nearest" {
@@ -206,7 +248,19 @@ test "with too many it takes the nearest" {
     for (slots, 0..) |*slot, i| slot.* = .{ .position = .{ .x = 60 - @as(f32, @floatFromInt(i)) * 0.01, .y = 0, .z = 0 }, .half_width = 0.05, .half_length = 0.15, .share = 0.5 };
     var cover: sim.SnowCover = .{};
     cover.depths[0] = 0.1;
-    const counts = table.fill(slots, &no_blasts, &cover, .zero);
+    const counts = try filled(table, slots, &cover);
     try testing.expect(counts[0] <= SnowPrintTable.count_max and counts[0] > SnowPrintTable.count_max - 200);
     for (table.list[0..counts[0]]) |print| try testing.expect(print.position[0] < 21);
+}
+
+test "a blast takes away what was there before it, but not what came after or lies farther out" {
+    const foot: sim.SnowPrint = .{ .position = .zero, .half_width = 0.05, .half_length = 0.15, .share = 0.5 };
+    var far = foot;
+    far.position.x = 1.4;
+    const blasts = [_]SnowPrintTable.Wiping{.{ .print = .{ .position = .zero, .half_width = 1.9, .half_length = 1.9, .share = 1, .shape = .blast }, .told = 5 }};
+    var cover: sim.SnowCover = .{};
+    cover.depths[0] = 0.1;
+    try testing.expect(SnowPrintTable.isWiped(&blasts, &foot, 4, &cover));
+    try testing.expect(!SnowPrintTable.isWiped(&blasts, &foot, 6, &cover));
+    try testing.expect(!SnowPrintTable.isWiped(&blasts, &far, 4, &cover));
 }

@@ -223,6 +223,8 @@ float2 onBall(Print print, float3 from, float3 normal, bool level, float depth)
 float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, float depth, float around, float reaches, inout float bared)
 {
     float4 most = float4(0.0);
+    // By balls, which come first: no hole is dark in what they left.
+    float blown = 0.0;
     // Nobody walks on walls.
     bool level = input.normal.y >= 0.3;
     for (uint i = 0; i < 16; i++)
@@ -263,7 +265,10 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         bared = max(bared, print.share * profile.x * cold * saturate(1.0 - (p.frosted - print.frosted)) * step(under, depth));
         if (gone > most.x)
             most.w = fresh;
-        most.xyz = max(most.xyz, float3(gone, hole * profile.y * print.rim, min(hole, around) * profile.x / print.half_width));
+        if (print.ball != 0)
+            blown = max(blown, gone);
+        float there = print.ball != 0 ? around : max(around - blown, 0.0);
+        most.xyz = max(most.xyz, float3(gone, min(hole, there) * profile.y * print.rim, min(hole, there) * profile.x / print.half_width));
     }
     return most;
 }

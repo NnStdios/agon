@@ -232,7 +232,7 @@ pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const ne
     shown.fallen = ground.params.fallen;
     shown.depths = ground.params.depths;
     shown.frosted = ground.params.frosted;
-    ground.params.print_counts = data.prints.fill(prints.slots.items, blasts, &shown, eye);
+    ground.params.print_counts = data.prints.fill(prints, blasts, ground.foundSheets(), ground.shares, &shown, eye);
     const count = ground.params.print_counts[0] + ground.params.print_counts[1];
     ground.pressed.clearRetainingCapacity();
     ground.pressed.appendNTimes(ground.gpa, false, ground.map.surfaces.len) catch return;

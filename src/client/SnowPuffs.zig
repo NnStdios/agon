@@ -38,8 +38,11 @@ const landing_least = 0.8;
 const hit_least = 0.6;
 /// How much of what it pressed away something dropped has to pile up.
 const dropped_least = 0.4;
-/// Thinner snow throws nothing up, m.
+/// Thinner snow throws nothing up, m, and from this deep on it throws all it can.
 const depth_least = 0.02;
+const depth_all = 0.3;
+/// Of all it can, what the thinnest throws.
+const amount_least = 0.15;
 /// How far over the snow they start, m, so that what goes down is seen, too.
 const start_over = 0.05;
 /// None is seen from farther, m.
@@ -48,17 +51,20 @@ const distance_max = 50;
 preloaded: bool = false,
 
 /// Plays one for each of the new prints of `prints`, which it then forgets. `eye` is where they are seen from.
-pub fn update(puffs: *SnowPuffs, prints: *netcode.SeenPrints, ground: *const SnowGround, particles: *Particles, lights: *EffectLights, effects: *ParticleEffects, eye: Vec3) void {
+pub fn update(puffs: *SnowPuffs, prints: *netcode.SeenPrints, ground: *const SnowGround, cover: *const sim.SnowCover, particles: *Particles, lights: *EffectLights, effects: *ParticleEffects, eye: Vec3) void {
     defer prints.fresh_count = 0;
     if (!puffs.preloaded) for (std.enums.values(Kind)) |kind| effects.preload(kind.path());
     puffs.preloaded = true;
-    for (prints.fresh[0..prints.fresh_count]) |*print| {
+    for (prints.fresh[0..prints.fresh_count]) |*fresh| {
+        const print = &fresh.print;
         const kind = kindOf(print) orelse continue;
         if (print.position.sub(eye).length() > distance_max) continue;
-        const depth = ground.depthNear(print.position, if (print.shape == .blast) print.half_width else 0);
+        const place = if (print.shape == .bore) sim.shot_mark.endOf(print) else print.position;
+        const depth = ground.depthNear(place, if (print.shape == .blast) print.half_width else 0) * prints.leftUnder(print, fresh.told, cover);
         if (depth < depth_least) continue;
-        const at = print.position.add(.{ .x = 0, .y = depth + start_over, .z = 0 });
-        effects.play(kind.path(), particles, lights, at);
+        const at = place.add(.{ .x = 0, .y = depth + start_over, .z = 0 });
+        const amount = std.math.lerp(amount_least, 1, std.math.clamp((depth - depth_least) / (depth_all - depth_least), 0, 1));
+        effects.playAs(kind.path(), particles, lights, at, .{ .amount = amount });
     }
 }
 
@@ -67,6 +73,7 @@ fn kindOf(print: *const sim.SnowPrint) ?Kind {
     return switch (print.shape) {
         .blast => .blast,
         .sole => if (print.share >= landing_least) .landing else if (print.share >= step_least) .step else null,
+        .bore => .hit,
         .groove => if (print.share >= hit_least) .hit else null,
         .bowl, .block => if (print.rim >= dropped_least or print.share == 1) .hit else null,
         else => null,

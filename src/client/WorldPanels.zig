@@ -205,7 +205,10 @@ pub fn draw(panels: *WorldPanels, app: *App, frame: Frame) (std.mem.Allocator.Er
     }
     try layout.end(&panels.list, &app.gfx, &app.fonts.glyphs);
     app.draw_list.panel_picture = .{ .list = &panels.list, .size = picture };
-    if (pressed) |preset| panel_presets.apply(preset, &app.cvars, &app.commands, app.console.writer());
+    if (pressed) |preset| {
+        core.log.info(.client, "pressed \"{s}\" on a panel", .{preset.label});
+        panel_presets.apply(preset, &app.cvars, &app.commands, app.console.writer());
+    }
 }
 
 /// The nearest panel under the crosshair, in reach with nothing before it.
