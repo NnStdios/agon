@@ -1536,6 +1536,14 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
     - d. In reflections, and on what moves.
   - Done when: the places in the human's second set of pictures are right (trees, ledges, seams, heaps from near and far, ladders, balls); the cost is reported for painted, 20 cm, and 45 cm.
 
+- [ ] **13.23 Both eyes of a headset at once** `PLAN FIRST`
+  - Not before 13.20 is done, as it touches every pipeline and every shader that reads the scene's camera.
+  - Do: try the merged VR (`doc/VR.md`) in a real headset first; so far only a simulated one has shown it. Look at both eyes in deep snow, too: it is stepped once a frame and drawn for each eye.
+  - Do: settle the eye's camera before multiview. It is turned to the middle of what a lens shows, which draws about 13% more pixels than a Quest 2's lens needs. An off-centre projection needs none, but changes the constants of every pass, which multiview does as well: change them once.
+  - Do: draw both eyes in one pass (multiview), and measure it against drawing them one after the other.
+  - Do: shots go from the eye to what the hand points at. If that feels wrong in a headset, let them start at the muzzle, with the server checking that the muzzle is within reach of the body and not behind a wall.
+  - Done when: a frame in a headset costs less than before, measured, and the picture in the window is as it was.
+
 ---
 
 ## Phase 14: Ousia as a library
