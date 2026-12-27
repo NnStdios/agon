@@ -91,6 +91,10 @@ struct Data
 static const float packed_clear = 0.009;
 // How deep the snow is taken to be that frost is scraped off with, m.
 static const float frost_depth = 0.03;
+// How much sticks to a wall that the wind blows at, of what lies in the open, and at most, m:
+// not enough to close all over. The share must match `stuck_share` in src/client/SnowReach.zig.
+static const float stuck_share = 0.3;
+static const float stuck_most = 0.013;
 static const float3 frost_color = float3(0.74, 0.81, 0.9);
 // How deep it is where the last gaps close, m.
 static const float closed_depth = 0.012;
@@ -246,8 +250,15 @@ float3 leftAt(SurfaceInput input, Params p, float depth, float lying, float reac
     return float3(min(left, rise_max), 1.0 / (1.0 + narrow_shade * pressed.z), pressed.w);
 }
 
-// Whitens what is cold and outdoors: `frost` is how much of it there is, 0 to 1.
-void applyFrost(inout Surface s, float frost, float3 at, float dent)
+// How deep it is where `reach` is what image 0 has, m: what lies there, and what the wind stuck to it.
+float depthOf(SurfaceInput input, Params p, float4 reach)
+{
+    return depthAt(input, p, reach.r) + (reach.a > 0.0 ? reach.a * min(depthAt(input, p, stuck_share), stuck_most) : 0.0);
+}
+
+// Whitens what is cold and outdoors: `frost` is how much of it there is, 0 to 1, and
+// `upright` how much of that a wall gets on top, which no snow hides.
+void applyFrost(inout Surface s, float frost, float upright, float3 at, float dent)
 {
     if (frost <= 0.0)
         return;
@@ -255,8 +266,8 @@ void applyFrost(inout Surface s, float frost, float3 at, float dent)
     float2 broad = noisePair(at * 1.3);
     float2 fine = noisePair(at.zxy * 17.0);
     float2 needles = noisePair(at.yzx * float3(61.0, 143.0, 61.0));
-    float gap = 0.15 + 0.35 * broad.x + 0.3 * fine.x + 0.2 * needles.x - 0.5 * dent;
-    float covered = frost * 0.8 * smoothstep(gap - 0.3, gap + 0.3, 1.3 * frost) * (0.65 + 0.35 * needles.y);
+    float gap = 0.15 + 0.35 * broad.x + 0.3 * fine.x + 0.2 * needles.x - 0.5 * dent - 0.15 * upright;
+    float covered = frost * lerp(0.8, 0.95, upright) * smoothstep(gap - 0.3, gap + 0.3, 1.3 * frost) * (0.65 + 0.35 * needles.y);
     s.base_color = lerp(s.base_color, frost_color, covered);
     s.roughness = lerp(s.roughness, 0.6, covered);
     s.metalness *= 1.0 - covered;
@@ -272,7 +283,7 @@ public struct Snow : IOverlay
         // Turned, as the cells of noise would else line up with floors and walls.
         float3 at = mul(turn, input.position);
         float pixel = max(length(ddx(input.position)), length(ddy(input.position)));
-        float depth = pastBare(p, depthAt(input, p, texel.r), input.position, pixel);
+        float depth = pastBare(p, depthOf(input, p, texel), input.position, pixel);
         // Frost comes back as fast everywhere, snow by how much of it gets there.
         float reaches = lerp(1.0, texel.r, saturate(depth / frost_depth));
         float3 left = leftAt(input, p, max(depth, frost_depth), depth, reaches);
@@ -280,7 +291,7 @@ public struct Snow : IOverlay
         float dent = 1.0 - saturate(dot(s.normal, input.normal));
         float filled = depth * left.x / closed_depth;
         if (filled < 1.0)
-            applyFrost(s, texel.b * frostAt(input, p) * saturate(left.x), at, dent);
+            applyFrost(s, texel.b * frostAt(input, p) * saturate(left.x), saturate(1.0 - 1.5 * abs(input.normal.y)), at, dent);
         if (filled < 0.05)
             return;
 

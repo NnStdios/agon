@@ -1515,7 +1515,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - Smoke and fire spread by `physics.Spread` too: smoke fills the open by how far it is until it is used up, fire goes along floors, each with parameters of its own. Neither goes through walls or floors then.
       - A blast takes frost off only where snow lies on the ground, as prints are kept for snow alone, and only snowfall brings it back.
       - Frost goes on under pipes and tanks, less the further down a face looks (done 2026-12-27), but each flat face still has its own amount: blend it across the edge between two faces.
-      - Wind plasters snow on the walls it blows at, and frost on upright walls is stronger.
+      - Wind plasters snow on the walls it blows at, and frost on upright walls is stronger. Done 2026-12-27: patches from about 3 m/s on, thickest in the open (`SnowReach.shade`).
       - Frost's colour is a setting, as snow's is (`sv_snow_color_`); it is fixed in `snow.slang` now.
       - Check all of it up close and while moving, not only in stills.
       - Snow behind the house's door sill is ragged.

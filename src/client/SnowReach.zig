@@ -30,6 +30,11 @@ const holds_none = 0.574;
 const stray_share = 0.05;
 /// The share of the sides that must be open to a spot for all the frost there can be.
 const frost_open = 0.4;
+/// Slower wind than the first, m/s, sticks no snow to walls, and any faster than the second no more of it.
+const sticks_from = 1;
+const sticks_all = 8;
+/// How many times more than its share sticks: streets shelter all walls a good deal.
+const sticks_more = 2.2;
 /// How far round a triangle its texels take after it, texels, as filtering reads past its edges.
 const margin = 2;
 /// How many texels go along one of the lightmap's, and the most there may be
@@ -64,6 +69,9 @@ surfaces: []u16,
 holds: []f32,
 /// By texel, as `SnowShelter` has it, of the set `SnowShelter.setAt` has.
 open: []u32,
+/// By texel, the way it faces, 127 long, shorter the less of the snow blown at it can stick
+/// there: nothing where it lies instead.
+facing: [][3]i8,
 holding: []const Holding,
 /// Per surface of the map, its heat class.
 classes: []u8,
@@ -89,10 +97,13 @@ pub fn init(gpa: std.mem.Allocator, map: format.Map, lightmap_size: [2]u32) erro
     errdefer gpa.free(holds);
     const open = try gpa.alloc(u32, count);
     errdefer gpa.free(open);
+    const facing = try gpa.alloc([3]i8, count);
+    errdefer gpa.free(facing);
+    @memset(facing, @splat(0));
     @memset(surfaces, no_surface);
     @memset(holds, -1);
     @memset(open, 0);
-    var reach: SnowReach = .{ .gpa = gpa, .size = .{ lightmap_size[0] * finer, lightmap_size[1] * finer }, .surfaces = surfaces, .holds = holds, .open = open, .holding = &.{}, .classes = classes, .warm = warm, .free = free };
+    var reach: SnowReach = .{ .gpa = gpa, .size = .{ lightmap_size[0] * finer, lightmap_size[1] * finer }, .surfaces = surfaces, .holds = holds, .open = open, .facing = facing, .holding = &.{}, .classes = classes, .warm = warm, .free = free };
     try reach.look(map);
     return reach;
 }
@@ -101,6 +112,7 @@ pub fn deinit(reach: *SnowReach) void {
     reach.gpa.free(reach.surfaces);
     reach.gpa.free(reach.holds);
     reach.gpa.free(reach.open);
+    reach.gpa.free(reach.facing);
     reach.gpa.free(reach.holding);
     reach.gpa.free(reach.warm);
     reach.gpa.free(reach.free);
@@ -130,6 +142,7 @@ fn look(reach: *SnowReach, map: format.Map) error{OutOfMemory}!void {
         const left = leftBy(nearest.position, reach.warm, reach.free);
         if (left == 0 or nearest.normal.y < facing_least) continue;
         hold.* = steepnessHolds(nearest.up) * left;
+        for (&reach.facing[texel], [_]f32{ nearest.normal.x, nearest.normal.y, nearest.normal.z }) |*along, value| along.* = @intFromFloat(@round(value * 127 * (left - hold.*)));
         try spots.append(gpa, .init(triangle.withinEdges(middle), nearest.normal, SnowShelter.setAt(column, row)));
         try places.append(gpa, @intCast(texel));
         if (hold.* > 0) try holding.append(gpa, .{ .texel = @intCast(texel), .position = triangle.wouldBe(middle), .nearest = nearest.position });
@@ -170,15 +183,23 @@ pub fn sumBeside(reach: *const SnowReach, sums: []const [2]f32, texel: usize) [2
 pub fn findMost(reach: *const SnowReach, shaded: *Shaded) void {
     @memset(shaded.most, 0);
     for (shaded.texels, reach.surfaces) |texel, surface| if (surface != no_surface) {
-        shaded.most[surface] = @max(shaded.most[surface], @as(f32, @floatFromInt(texel[0])) / 255);
+        shaded.most[surface] = @max(shaded.most[surface], @as(f32, @floatFromInt(texel[0])) / 255, stuckOf(texel));
     };
 }
+
+/// How much sticks to a spot that has `texel`, of what lies in the open where that is thin.
+fn stuckOf(texel: [4]u8) f32 {
+    return stuck_share * @as(f32, @floatFromInt(texel[3])) / 255;
+}
+
+/// Must match the one in `shaders/overlays/snow.slang`.
+const stuck_share = 0.3;
 
 /// What `shade` makes. Free with `deinit`.
 pub const Shaded = struct {
     /// Per texel, four bytes: the share of the snow on open, level ground
     /// it has, 255 for all; its heat class; how much frost it can
-    /// have, 255 for all; and one unused.
+    /// have, 255 for all; and how much snow the wind sticks to it, being steep, 255 for the most.
     texels: [][4]u8,
     /// Per surface of the map, the most any of its texels has, 0 to 1: of snow, and of frost.
     most: []f32,
@@ -204,17 +225,23 @@ pub fn shade(reach: *const SnowReach, wind: Vec3) error{OutOfMemory}!Shaded {
     const snow: SnowShelter.Shares = .init(comingFrom(wind), comesFrom);
     // Frost needs no wind, only the open air.
     const air: SnowShelter.Shares = .init({}, evenly);
-    for (texels, reach.surfaces, reach.holds, 0..) |*texel, surface, hold, i| {
+    const blown: SnowShelter.Shares = .init(comingFrom(wind), blownFrom);
+    const speed = std.math.hypot(wind.x, wind.z);
+    const sticks = smoothstep(sticks_from, sticks_all, speed) / @max(127 * speed, 1);
+    for (texels, reach.surfaces, reach.holds, reach.facing, 0..) |*texel, surface, hold, facing, i| {
         texel.* = @splat(0);
         if (surface == no_surface) continue;
         texel[1] = reach.classes[surface];
         if (hold < 0) continue;
         const share = if (hold > 0) hold * withoutStrays(reach.smoothed(&snow, i)) else 0;
         const frost = @min(reach.smoothed(&air, i) / frost_open, 1);
-        most[surface] = @max(most[surface], share);
+        const against = -sticks * (wind.x * @as(f32, @floatFromInt(facing[0])) + wind.z * @as(f32, @floatFromInt(facing[2])));
+        const stuck = if (against > 0) @min(sticks_more * against * withoutStrays(reach.smoothed(&blown, i)), 1) else 0;
         most_frost[surface] = @max(most_frost[surface], frost);
         texel[0] = @intFromFloat(@round(@min(share, 1) * 255));
         texel[2] = @intFromFloat(@round(frost * 255));
+        texel[3] = @intFromFloat(@round(stuck * 255));
+        most[surface] = @max(most[surface], share, stuckOf(texel.*));
     }
     return .{ .texels = texels, .most = most, .most_frost = most_frost };
 }
@@ -250,6 +277,11 @@ pub fn comingFrom(wind: Vec3) Vec3 {
 pub fn comesFrom(from: Vec3, direction: Vec3) f32 {
     // Times its height, as slanted snow is spread over more ground.
     return direction.y * (swirling + @exp(togetherness * (direction.dot(from) - 1)));
+}
+
+/// The same of what flies past there, whichever way anything faces.
+fn blownFrom(from: Vec3, direction: Vec3) f32 {
+    return swirling + @exp(togetherness * (direction.dot(from) - 1));
 }
 
 /// By texel, where in `map.indices` the triangle nearest to it begins, whose
@@ -497,4 +529,7 @@ test "open ground keeps it all, a wall only frost, a warm spot and what refuses 
     defer against.deinit(testing.allocator);
     try testing.expect(into.most[0] > 0.6);
     try testing.expect(against.most[0] < 0.2);
+    // The wall faces +X: it gets some from there, and none from behind it or without wind.
+    try testing.expect(into.most[1] > 0.1 and into.most[1] <= stuck_share);
+    try testing.expectEqual(0, against.most[1]);
 }
