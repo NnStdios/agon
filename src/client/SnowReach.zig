@@ -47,6 +47,8 @@ file: openness.Openness,
 holds: []f32,
 /// Per surface of the map, its heat class.
 classes: []u8,
+warm: []const WarmSpot,
+free: []const sim.EntityBox,
 
 /// Reads the openness file `bytes` of `map`, which is only read during the
 /// call. `WrongMap` when it is of another, or cannot be read.
@@ -58,12 +60,18 @@ pub fn init(gpa: std.mem.Allocator, map: format.Map, bytes: []const u8) Error!Sn
     const classes = try gpa.alloc(u8, map.surfaces.len);
     errdefer gpa.free(classes);
     for (classes, 0..) |*class, i| class.* = heat.ofSurface(map, i);
-    const holds = try findHolds(gpa, map, &file);
-    return .{ .gpa = gpa, .file = file, .holds = holds, .classes = classes };
+    const warm = try warmSpots(gpa, map);
+    errdefer gpa.free(warm);
+    const free = try freeAreas(gpa, map);
+    errdefer gpa.free(free);
+    const holds = try findHolds(gpa, map, &file, warm, free);
+    return .{ .gpa = gpa, .file = file, .holds = holds, .classes = classes, .warm = warm, .free = free };
 }
 
 pub fn deinit(reach: *SnowReach) void {
     reach.gpa.free(reach.holds);
+    reach.gpa.free(reach.warm);
+    reach.gpa.free(reach.free);
     reach.gpa.free(reach.classes);
     reach.file.deinit(reach.gpa);
 }
@@ -71,6 +79,17 @@ pub fn deinit(reach: *SnowReach) void {
 /// The image's size, texels.
 pub fn size(reach: *const SnowReach) [2]u32 {
     return .{ reach.file.header[0].width, reach.file.header[0].height };
+}
+
+/// The share that stays of what lands at `position` on a floor that rises by `slope`, m per m along x and z.
+pub fn holdsAt(reach: *const SnowReach, position: Vec3, slope: [2]f32) f32 {
+    const up = 1 / @sqrt(1 + slope[0] * slope[0] + slope[1] * slope[1]);
+    return steepnessHolds(up) * leftBy(position, reach.warm, reach.free);
+}
+
+/// The share of the snow in the open that is left of `landing` without a few stray flakes deep inside.
+pub fn withoutStrays(landing: f32) f32 {
+    return @max(landing - stray_share, 0) / (1 - stray_share);
 }
 
 /// Whether the open air reaches the spot at `uv` on the map's `surface`.
@@ -144,7 +163,7 @@ pub fn shade(reach: *const SnowReach, wind: Vec3) error{OutOfMemory}!Shaded {
 
     const lying = try gpa.alloc(f32, surfaces.len);
     defer gpa.free(lying);
-    for (lying, surfaces, reach.holds, 0..) |*lies, surface, hold, i| lies.* = if (surface == openness.no_surface or hold <= 0) 0 else hold * @max(reach.smoothed(landing, i) - stray_share, 0) / (1 - stray_share);
+    for (lying, surfaces, reach.holds, 0..) |*lies, surface, hold, i| lies.* = if (surface == openness.no_surface or hold <= 0) 0 else hold * withoutStrays(reach.smoothed(landing, i));
     const texels = try gpa.alloc([4]u8, surfaces.len);
     errdefer gpa.free(texels);
     const most = try gpa.alloc(f32, reach.classes.len);
@@ -221,15 +240,25 @@ const openness_sizes: [openness.side_count]f32 = sizes: {
     break :sizes sizes;
 };
 
+/// The direction toward where most of the snow comes from in `wind`, m/s.
+pub fn comingFrom(wind: Vec3) Vec3 {
+    return (Vec3{ .x = -wind.x, .y = @max(sink_speed - wind.y, 0.1), .z = -wind.z }).normalized();
+}
+
+/// How much snow lands on level ground out of `direction`, against others, when most comes out of `from`.
+pub fn comesFrom(from: Vec3, direction: Vec3) f32 {
+    // Times its height, as slanted snow is spread over more ground.
+    return direction.y * (swirling + @exp(togetherness * (direction.dot(from) - 1)));
+}
+
 /// Which share of all snow comes from each side in `wind`; they add up to 1.
 fn sideShares(wind: Vec3) [openness.side_count]f32 {
-    const from = (Vec3{ .x = -wind.x, .y = @max(sink_speed - wind.y, 0.1), .z = -wind.z }).normalized();
+    const from = comingFrom(wind);
     var shares: [openness.side_count]f32 = undefined;
     var sum: f32 = 0;
     for (&shares, 0..) |*share, side| {
         const direction = openness.sideDirection(side);
-        // Times its height, as slanted snow is spread over more ground.
-        share.* = openness.sideSize(side) * direction.y * (swirling + @exp(togetherness * (direction.dot(from) - 1)));
+        share.* = openness.sideSize(side) * comesFrom(from, direction);
         sum += share.*;
     }
     for (&shares) |*share| share.* /= sum;
@@ -262,17 +291,13 @@ const Shares = struct {
 
 /// Per texel of `file`, how much of what lands there stays, by how steep it
 /// is there, what it is made of, and what the map has near it.
-fn findHolds(gpa: std.mem.Allocator, map: format.Map, file: *const openness.Openness) error{OutOfMemory}![]f32 {
+fn findHolds(gpa: std.mem.Allocator, map: format.Map, file: *const openness.Openness, warm: []const WarmSpot, free: []const sim.EntityBox) error{OutOfMemory}![]f32 {
     const holds = try gpa.alloc(f32, file.surfaces.len);
     errdefer gpa.free(holds);
     @memset(holds, -1);
     const distances = try gpa.alloc(f32, file.surfaces.len);
     defer gpa.free(distances);
     @memset(distances, std.math.inf(f32));
-    const warm = try warmSpots(gpa, map);
-    defer gpa.free(warm);
-    const free = try freeAreas(gpa, map);
-    defer gpa.free(free);
 
     var walk: Walk = .{ .map = map, .file = file };
     while (walk.next()) |spot| {

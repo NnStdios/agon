@@ -76,6 +76,8 @@ worker: ?std.Thread = null,
 done: std.atomic.Value(bool) = .init(false),
 /// What the worker is given and what it made of it, its own while it runs.
 wind: Vec3 = .zero,
+/// Whether floors get what `SnowShelter` found, or what the lightmap's texels have.
+is_from_shelter: bool = true,
 /// By heat class, how deep it is of where it is deepest, 0 to 1.
 kept: [sim.HeatClasses.max]f32 = @splat(0),
 shaded: ?SnowReach.Shaded = null,
@@ -129,8 +131,9 @@ pub fn deinit(ground: *SnowGround, gfx: *renderer.Renderer) void {
 }
 
 /// Puts `cover` on the surfaces of `view` that show any, and takes it off the
-/// others; `delta_seconds` is the frame's. Costs nothing without snow. Call once a frame.
-pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cover: *const sim.SnowCover, delta_seconds: f32) void {
+/// others; `delta_seconds` is the frame's. `is_from_shelter` is as the field.
+/// Costs nothing without snow. Call once a frame.
+pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cover: *const sim.SnowCover, is_from_shelter: bool, delta_seconds: f32) void {
     if (ground.worker != null and ground.done.load(.acquire)) ground.takeShaded(gfx);
     const share = 1 - @exp(-delta_seconds / follow_seconds);
     var most_depth: f32 = 0;
@@ -151,7 +154,7 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
     ground.params.color = cover.look.color;
     ground.params.bumpiness = cover.look.bumpiness;
     ground.params.sparkle = cover.look.sparkle;
-    if (most_depth > 0 or most_frost > 0 or cover.deepest() > 0) ground.follow(cover.wind);
+    if (most_depth > 0 or most_frost > 0 or cover.deepest() > 0) ground.follow(cover.wind, is_from_shelter);
     for (view.surfaces, view.map_surfaces) |*surface, index| {
         const shown = ground.shows(index) and !surface.material.isTransparent();
         surface.overlays.setValue(overlay_index, shown);
@@ -223,13 +226,14 @@ fn deepestOn(ground: *const SnowGround, index: u32) f32 {
 }
 
 /// Has the worker work it out for `wind` and the depths there are, unless it did or runs already.
-fn follow(ground: *SnowGround, wind: Vec3) void {
+fn follow(ground: *SnowGround, wind: Vec3, is_from_shelter: bool) void {
     if (ground.worker != null) return;
     if (ground.file == null and ground.reach == null) return;
     const kept = ground.keptNow();
     var apart: f32 = 0;
     for (kept, ground.kept) |now, before| apart = @max(apart, @abs(now - before));
-    if (ground.most.len > 0 and wind.sub(ground.wind).length() < wind_step and apart < kept_step) return;
+    if (ground.most.len > 0 and wind.sub(ground.wind).length() < wind_step and apart < kept_step and ground.is_from_shelter == is_from_shelter) return;
+    ground.is_from_shelter = is_from_shelter;
     ground.wind = wind;
     ground.kept = kept;
     ground.done.store(false, .monotonic);
@@ -272,7 +276,7 @@ fn work(ground: *SnowGround) void {
 
 /// Works out how much lies on each of `sheets`, and has what is painted agree.
 fn shareOut(ground: *SnowGround, sheets: *const SnowSheets, reach: *const SnowReach) error{OutOfMemory}!void {
-    const shares = try sheets.shares(ground.gpa, reach, &ground.shaded.?, &ground.kept);
+    const shares = try sheets.shares(ground.gpa, reach, if (ground.is_from_shelter) .{ .shelter = ground.wind } else .{ .texels = &ground.shaded.? }, &ground.kept);
     defer ground.gpa.free(shares.floors);
     errdefer ground.gpa.free(shares.samples);
     try sheets.paint(ground.gpa, reach, &shares, &ground.kept, &ground.shaded.?);

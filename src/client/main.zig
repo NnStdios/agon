@@ -298,7 +298,7 @@ pub fn main(init: std.process.Init) u8 {
         scene.view.update(gfx);
         const no_snow: sim.SnowCover = .{};
         scene.snow.updatePrints(&scene.view, &session.snow_prints, &session.snow, eye);
-        scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, frame.dt);
+        scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, cvars.boolean("render_snow_from_depth_maps"), frame.dt);
         scene.overlays = .{ scene.snow.overlay(), .{} };
         draw_list.overlays = &scene.overlays;
         var world = scene.view.world();
@@ -576,6 +576,12 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .boolean = true },
     });
     _ = try cvars.register(.{
+        .name = "render_snow_from_depth_maps",
+        .description = "Find how much snow floors get from depth maps along the ways it falls, not from the lightmap",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = true },
+    });
+    _ = try cvars.register(.{
         .name = "render_snow_surface_fine",
         .description = "Work out the snow near you in cells of render_snow_surface_cell_centimeters, not 4 cm",
         .flags = .initOne(.client),
@@ -726,6 +732,7 @@ test {
     _ = @import("LightProbes.zig");
     _ = @import("ParticleCollisions.zig");
     _ = @import("SnowReach.zig");
+    _ = @import("SnowShelter.zig");
     _ = @import("SnowGround.zig");
     _ = @import("SnowSheets.zig");
     _ = @import("SnowSurface.zig");
