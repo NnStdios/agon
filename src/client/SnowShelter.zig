@@ -33,12 +33,36 @@ gpa: std.mem.Allocator,
 /// By spot, a bit for each way of its set that is open.
 open: []u32,
 
-pub const Spot = struct {
+/// Small, as there are millions.
+pub const Spot = extern struct {
     position: Vec3,
-    /// Rise per m along x and z.
-    slope: [2]f32,
-    set: u2,
+    /// The way its surface faces, 127 for 1.
+    normal: [3]i8,
+    set: u8,
+
+    /// `normal` is of unit length.
+    pub fn init(position: Vec3, normal: Vec3, set: u2) Spot {
+        return .{ .position = position, .normal = .{ byteOf(normal.x), byteOf(normal.y), byteOf(normal.z) }, .set = set };
+    }
+
+    /// On a floor that rises by `slope`, m per m along x and z.
+    pub fn onFloor(position: Vec3, slope: [2]f32, set: u2) Spot {
+        return .init(position, (Vec3{ .x = -slope[0], .y = 1, .z = -slope[1] }).normalized(), set);
+    }
+
+    fn byteOf(value: f32) i8 {
+        return @intFromFloat(@round(value * 127));
+    }
+
+    fn along(spot: *const Spot, axis: usize) f32 {
+        return @as(f32, @floatFromInt(spot.normal[axis])) / 127;
+    }
 };
+
+/// Of spots in a grid, the set of the one in `column` and `row`: any four beside each other have all.
+pub fn setAt(column: usize, row: usize) u2 {
+    return @intCast(column % 2 + row % 2 * 2);
+}
 
 /// Looks from all `spots` of `map`, on several threads. Only reads them, during the call.
 pub fn init(gpa: std.mem.Allocator, map: format.Map, spots: []const Spot) error{OutOfMemory}!SnowShelter {
@@ -267,8 +291,9 @@ const Image = struct {
     }
 
     fn isOpen(image: *const Image, spot: *const Spot) bool {
-        // How steep its floor is against the way: at 0 it only grazes it, below that it comes from under it.
-        const facing = 1 - spot.slope[0] * image.lean[0] - spot.slope[1] * image.lean[1];
+        const out = [2]f32{ spot.along(0), spot.along(2) };
+        // How steep its surface is against the way: at 0 it only grazes it, below that it comes from behind it.
+        const facing = spot.along(1) + out[0] * image.lean[0] + out[1] * image.lean[1];
         if (facing < 0.05) return false;
         var index: usize = 0;
         var slack: f32 = clearance;
@@ -276,8 +301,8 @@ const Image = struct {
         for ([2]usize{ 1, 0 }) |axis| {
             const at: u32 = @intFromFloat(@max((place[axis] - image.low[axis]) / image.texel[axis], 0));
             index = index * image.size[axis] + @min(at, image.size[axis] - 1);
-            // As much as its own floor rises within the texel.
-            slack += @abs(spot.slope[axis]) / facing * image.texel[axis];
+            // As much as its own surface rises within the texel.
+            slack += @abs(out[axis]) / facing * image.texel[axis];
         }
         return image.heights[index] <= spot.position.y + slack;
     }
@@ -302,7 +327,7 @@ test "a spot in the open gets all, one deep under a roof none, and at its edge h
     };
     var spots: [4 * set_count]Spot = undefined;
     for ([_][2]f32{ .{ 19, 0 }, .{ -19, 0 }, .{ 0, 0 }, .{ -5, 2 } }, 0..) |at, i| for (0..set_count) |set| {
-        spots[i * set_count + set] = .{ .position = .{ .x = at[0], .y = at[1], .z = 0.3 }, .slope = .{ 0, 0 }, .set = @intCast(set) };
+        spots[i * set_count + set] = .onFloor(.{ .x = at[0], .y = at[1], .z = 0.3 }, .{ 0, 0 }, @intCast(set));
     };
     var shelter: SnowShelter = try .init(testing.allocator, map, &spots);
     defer shelter.deinit();
@@ -323,14 +348,39 @@ test "a slope in the open is not in its own way" {
     var spots: [400]Spot = undefined;
     for (&spots, 0..) |*spot, i| {
         const x = -9 + @as(f32, @floatFromInt(i)) * 0.045;
-        spot.* = .{ .position = .{ .x = x, .y = 0.6 * x, .z = x * 0.7 }, .slope = .{ 0.6, 0 }, .set = @intCast(i % set_count) };
+        spot.* = .onFloor(.{ .x = x, .y = 0.6 * x, .z = x * 0.7 }, .{ 0.6, 0 }, @intCast(i % set_count));
     }
     var shelter: SnowShelter = try .init(testing.allocator, map, &spots);
     defer shelter.deinit();
     for (spots, shelter.open) |spot, open| for (0..set_ways) |way| {
         const direction = directionOf(way * set_count + spot.set);
-        const facing = 1 - 0.6 * direction.x / direction.y;
-        if (@abs(facing - 0.05) < 0.01) continue;
+        const facing = (1 - 0.6 * direction.x / direction.y) / @sqrt(1 + 0.6 * 0.6);
+        if (@abs(facing - 0.05) < 0.06) continue;
         try testing.expectEqual(facing > 0.05, open >> @intCast(way) & 1 == 1);
+    };
+}
+
+test "a wall in the open is open on the side it faces, and under a ledge only to what comes in below that" {
+    var vertices: [8]format.Vertex = undefined;
+    // A wall up from the ground that faces +X, and a ledge 1 m deep over it.
+    for ([_][3]f32{ .{ 0, 0, -20 }, .{ 0, 3, -20 }, .{ 0, 3, 20 }, .{ 0, 0, 20 }, .{ 0, 3, 0 }, .{ 1, 3, 0 }, .{ 1, 3, 20 }, .{ 0, 3, 20 } }, &vertices) |at, *vertex| {
+        vertex.* = .{ .position = .{ .x = at[0], .y = at[1], .z = at[2] }, .normal = .{ .x = 1, .y = 0, .z = 0 }, .uv = .zero, .lightmap_uv = .zero };
+    }
+    const map: format.Map = .{ .vertices = &vertices, .indices = &.{ 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 }, .surfaces = &.{.{ .first_index = 0, .index_count = 12, .material = format.none }} };
+    const out: Vec3 = .{ .x = 1, .y = 0, .z = 0 };
+    var spots: [2 * set_count]Spot = undefined;
+    for (0..set_count) |set| {
+        spots[set] = .init(.{ .x = 0, .y = 1, .z = -15 }, out, @intCast(set));
+        spots[set_count + set] = .init(.{ .x = 0, .y = 1, .z = 10 }, out, @intCast(set));
+    }
+    var shelter: SnowShelter = try .init(testing.allocator, map, &spots);
+    defer shelter.deinit();
+    for (0..set_count) |set| for (0..set_ways) |way| {
+        const direction = directionOf(way * set_count + set);
+        const lean = direction.x / direction.y;
+        if (@abs(direction.x) < 0.1 or @abs(lean - 0.5) < 0.1) continue;
+        // The first has no ledge over it but far off to its side.
+        if (direction.z < 0) try testing.expectEqual(direction.x > 0, shelter.open[set] >> @intCast(way) & 1 == 1);
+        if (@abs(direction.z / direction.y) < 4) try testing.expectEqual(lean > 0.5, shelter.open[set_count + set] >> @intCast(way) & 1 == 1);
     };
 }

@@ -73,7 +73,7 @@ pub fn init(scene: *MapScene, app: *App, map: sim.Map) !void {
     try scene.panels.init(app, data);
     errdefer scene.panels.deinit();
     try scene.particle_collisions.init(gpa, io, data);
-    scene.snow = .init(gpa, io, vfs, data, scene.map.name);
+    scene.snow = .init(gpa, io, vfs, data);
     errdefer scene.snow.deinit(gfx);
     scene.snow_surface = .init(gpa);
     scene.overlays = @splat(.{});

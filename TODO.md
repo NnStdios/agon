@@ -1428,7 +1428,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
     - Grenades: a wider crater, its edge ragged, with snow strewn round it in rays (`blast` in `snow.slang`), somewhat less than was taken away, as some melts. Fire is another thing: it melts, without a rim.
     - Bullets make small holes, and knife slashes a cut (`groove`); surfing scrapes a track along the ramp, through frost too. All by `World.pressSnow`, and shapes for `snow_press`.
     - Legs drag lines from step to step (`groove`): none in thin snow, more of the way the deeper it is, all of it when it is over the knee. From what depth on, and how much, are cvars.
-    - Steps follow how one moves, not a fixed distance: setting off, a short last step where one stops, feet side by side after it, shorter ones turning and sideways, and no two quite alike. Crouching and walking are to look clearly different, in depth and in how far apart steps are.
+    - Steps follow how one moves, not a fixed distance: setting off, a short last step where one stops, feet side by side after it, shorter ones turning and sideways, and no two quite alike. The human misses the step where one stops most (2026-12-27); stairs feel right and stay as they are. Crouching and walking are to look clearly different, in depth and in how far apart steps are.
     - Easy for whatever comes next: one call, in the game and for scripts, that has any body or collider leave its own outline where it lands or slides, by its size, weight, and speed. A dropped magazine is to need no more than that; show it with one on the playground.
     - Snow shows 1 to 4 s after a map does, on a laptop, as finding where it lies takes that long on one thread. Spread `SnowReach` and `SnowSheets` over cores, by surface, or have the map build keep what does not depend on the wind.
     - A puff of snow in the air for each, by how hard: steps, landings, bullets, slashes, blasts. The client plays it for prints that are new, not for old ones it is told of late, so `PrintSync` has to say which.
@@ -1494,7 +1494,9 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - Sun melts snow, and frost thins out softly where it is warm, as above; both end hard at another material now. The bare square under the ladder's tower.
       After the human's second walk, 2026-12-27, the causes and the new way are in `doc/research/13.20-snow-surface.md`, "After the second walk". In this order, each a small step of its own that the human looks at in the game before the next:
       - A prototype first: where snow lands comes from depth maps of the world along the directions it falls in, no longer from the lightmap's texels. Report its cost and memory before the rest is built on it. If it holds, it replaces `openness.ouop` for snow and frost, moving things included, and the two points on `assetc` below fall away.
-        Floors are done (`SnowShelter.zig`; `render_snow_from_depth_maps` compares it with the lightmap). Next, painted snow, walls, and frost by the same maps; then take the cvar, `SnowSheets.Source.texels`, and what only the lightmap's way needs out.
+        Done 2026-12-27 for floors, painted snow, walls, and frost (`SnowShelter.zig`, `SnowReach.zig`); the client no longer reads `openness.ouop`. Left: what moves.
+      - Take `openness.ouop` out of `assetc` and `core` (`openness_bake.zig`, `openness_format.zig`, `doc/MAPS.md` in Ousia), as nothing reads it; all maps are baked anew then, so together with another change to the bake.
+      - Snow shows 3.5 to 4.4 s after a map does on a laptop: `SnowReach` and `SnowSheets` each draw the same 128 depth maps, which once would do for both.
       - Rims are strips of their own along a floor's real end, the same at every distance: the rims flicker on stairs and walls, and snow on crates has holes at corners.
       - Thin and thick snow share one look and one light, and blend where they meet; there are sharp patches on long A, in T's apartments, and in B's tunnel.
       - Holes fill smoothly, specks first, and as fast as snow reaches that spot: under half a roof slower than in the open. Now all fill at the same rate, in steps of 0.5 to 1 mm that are seen.
@@ -1502,8 +1504,6 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - Wind plasters snow on the walls it blows at, and frost on upright walls is stronger.
       - Frost's colour is a setting, as snow's is (`sv_snow_color_`); it is fixed in `snow.slang` now.
       - Check all of it up close and while moving, not only in stills.
-      - `assetc` leaves out faces narrower than a texel (`lightmap_bake.rasterize` takes only texels whose middle is on one), so rails have neither light nor openness of their own. `SnowReach.knows` gets around it for what has nothing above it.
-      - `assetc`'s openness: a texel where a floor ends in a wall sees the open air behind the wall, which has to go there and not only in `SnowSheets.dropIslands`, as frost has it too.
       - Snow behind the house's door sill is ragged.
       - The cost over the whole map at 20 and 45 cm, for the rows of `render_snow_surface*` in `doc/CVARS.md`, with the memory it takes. Near 0.5 ms.
     - c. Pressing: feet, balls, any body by its underside. Part is packed, part goes to the rim. The first step into deep snow does not reach the ground. Climbing a ladder knocks the snow off its rungs. Snow thrown up flies as particles and is added back where it lands.

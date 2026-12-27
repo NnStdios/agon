@@ -1,14 +1,14 @@
-//! How much of the snow that falls each spot of a map gets: from which sides
-//! the open air reaches it (`core.openness_format`), how much of the snow the
-//! wind brings from each of those, and how much holds where it lands. It is
-//! an image laid out like the map's lightmap, the same on every client.
+//! How much snow and frost each spot of a map's surfaces gets, to be painted on
+//! them: from which ways it gets there (`SnowShelter`), how much of it the wind
+//! brings from each of those, and how much holds where it lands. It is an image
+//! laid out like the map's lightmap, but finer, the same on every client.
 
 const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
+const SnowShelter = @import("SnowShelter.zig");
 
 const format = core.map_format;
-const openness = core.openness_format;
 const Vec3 = core.math.Vec3;
 const Vec2 = core.math.Vec2;
 
@@ -30,8 +30,16 @@ const holds_none = 0.574;
 const stray_share = 0.05;
 /// The share of the sides that must be open to a spot for all the frost there can be.
 const frost_open = 0.4;
-/// How far round a triangle its texels take after it, texels: as far as the file goes past its edges.
+/// How far round a triangle its texels take after it, texels, as filtering reads past its edges.
 const margin = 2;
+/// How many texels go along one of the lightmap's, and the most there may be
+/// for that; one with more has as many as the lightmap.
+const detail = 2;
+const texels_most = 1 << 22;
+/// Faces that look further down than this, as their normal's height, get neither snow nor frost.
+const facing_least = -0.1;
+/// The texels of no surface.
+const no_surface = std.math.maxInt(u16);
 /// The map entity that keeps snow off what is near it.
 const warm_class = "warm_spot";
 /// The map entity in whose box no snow lies.
@@ -39,23 +47,22 @@ const free_class = "snow_free_area";
 
 const WarmSpot = struct { position: Vec3, radius: f32 };
 
-pub const Error = error{ OutOfMemory, WrongMap };
-
 gpa: std.mem.Allocator,
-file: openness.Openness,
-/// Per texel, the share of what lands there that stays, 0 to 1, or below 0 where not even frost does.
+/// Texels each way.
+size: [2]u32,
+/// By texel, the map's surface it is on, or `no_surface`.
+surfaces: []u16,
+/// By texel, the share of what lands there that stays, 0 to 1, or below 0 where not even frost does.
 holds: []f32,
+/// By texel, as `SnowShelter` has it, of the set `SnowShelter.setAt` has.
+open: []u32,
 /// Per surface of the map, its heat class.
 classes: []u8,
 warm: []const WarmSpot,
 free: []const sim.EntityBox,
 
-/// Reads the openness file `bytes` of `map`, which is only read during the
-/// call. `WrongMap` when it is of another, or cannot be read.
-pub fn init(gpa: std.mem.Allocator, map: format.Map, bytes: []const u8) Error!SnowReach {
-    var file = openness.decode(gpa, bytes) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.WrongMap;
-    errdefer file.deinit(gpa);
-    for (file.surfaces) |surface| if (surface != openness.no_surface and surface >= map.surfaces.len) return error.WrongMap;
+/// Finds it for `map`, whose lightmap has `lightmap_size` texels each way; only reads them, during the call.
+pub fn init(gpa: std.mem.Allocator, map: format.Map, lightmap_size: [2]u32) error{OutOfMemory}!SnowReach {
     const heat: sim.HeatClasses = .of(map);
     const classes = try gpa.alloc(u8, map.surfaces.len);
     errdefer gpa.free(classes);
@@ -64,21 +71,58 @@ pub fn init(gpa: std.mem.Allocator, map: format.Map, bytes: []const u8) Error!Sn
     errdefer gpa.free(warm);
     const free = try freeAreas(gpa, map);
     errdefer gpa.free(free);
-    const holds = try findHolds(gpa, map, &file, warm, free);
-    return .{ .gpa = gpa, .file = file, .holds = holds, .classes = classes, .warm = warm, .free = free };
+    const lightmap_texels = @as(usize, lightmap_size[0]) * lightmap_size[1];
+    const finer: u32 = if (lightmap_texels * detail * detail <= texels_most) detail else 1;
+    const count = lightmap_texels * finer * finer;
+    const surfaces = try gpa.alloc(u16, count);
+    errdefer gpa.free(surfaces);
+    const holds = try gpa.alloc(f32, count);
+    errdefer gpa.free(holds);
+    const open = try gpa.alloc(u32, count);
+    errdefer gpa.free(open);
+    @memset(surfaces, no_surface);
+    @memset(holds, -1);
+    @memset(open, 0);
+    const reach: SnowReach = .{ .gpa = gpa, .size = .{ lightmap_size[0] * finer, lightmap_size[1] * finer }, .surfaces = surfaces, .holds = holds, .open = open, .classes = classes, .warm = warm, .free = free };
+    try reach.look(map);
+    return reach;
 }
 
 pub fn deinit(reach: *SnowReach) void {
+    reach.gpa.free(reach.surfaces);
     reach.gpa.free(reach.holds);
+    reach.gpa.free(reach.open);
     reach.gpa.free(reach.warm);
     reach.gpa.free(reach.free);
     reach.gpa.free(reach.classes);
-    reach.file.deinit(reach.gpa);
 }
 
-/// The image's size, texels.
-pub fn size(reach: *const SnowReach) [2]u32 {
-    return .{ reach.file.header[0].width, reach.file.header[0].height };
+/// Finds what every texel is on, how much holds there, and which ways it is open.
+fn look(reach: *const SnowReach, map: format.Map) error{OutOfMemory}!void {
+    const gpa = reach.gpa;
+    const triangles = try nearestTriangles(gpa, map, reach.size, reach.surfaces);
+    defer gpa.free(triangles);
+    var spots: std.ArrayList(SnowShelter.Spot) = .empty;
+    defer spots.deinit(gpa);
+    var places: std.ArrayList(u32) = .empty;
+    defer places.deinit(gpa);
+    for (triangles, reach.surfaces, reach.holds, 0..) |first_index, surface, *hold, texel| {
+        if (surface == no_surface) continue;
+        const material = map.surfaces[surface].material;
+        if (material != format.none and !takesSnow(map.materials[material])) continue;
+        const column = texel % reach.size[0];
+        const row = texel / reach.size[0];
+        const triangle: Triangle = .init(map, map.indices[first_index..][0..3].*, reach.size);
+        const nearest = triangle.nearest(.{ .x = @as(f32, @floatFromInt(column)) + 0.5, .y = @as(f32, @floatFromInt(row)) + 0.5 });
+        const left = leftBy(nearest.position, reach.warm, reach.free);
+        if (left == 0 or nearest.normal.y < facing_least) continue;
+        hold.* = steepnessHolds(nearest.up) * left;
+        try spots.append(gpa, .init(nearest.position, nearest.normal, SnowShelter.setAt(column, row)));
+        try places.append(gpa, @intCast(texel));
+    }
+    var shelter: SnowShelter = try .init(gpa, map, spots.items);
+    defer shelter.deinit();
+    for (places.items, shelter.open) |texel, open| reach.open[texel] = open;
 }
 
 /// The share that stays of what lands at `position` on a floor that rises by `slope`, m per m along x and z.
@@ -92,45 +136,32 @@ pub fn withoutStrays(landing: f32) f32 {
     return @max(landing - stray_share, 0) / (1 - stray_share);
 }
 
-/// Whether the open air reaches the spot at `uv` on the map's `surface`.
-pub fn isOpenAt(reach: *const SnowReach, uv: Vec2, surface: u16) bool {
-    const spot: Filtered = .at(reach, uv);
-    for (spot.texels) |texel| if (reach.file.surfaces[texel] == surface and reach.file.open[texel] != 0) return true;
-    return false;
-}
-
-/// Whether the file says anything about the spot at `uv` on the map's
-/// `surface`; it leaves out those narrower than a texel, such as the top of a rail.
-pub fn knows(reach: *const SnowReach, uv: Vec2, surface: u16) bool {
-    const spot: Filtered = .at(reach, uv);
-    for (spot.texels) |texel| if (reach.file.surfaces[texel] == surface) return true;
-    return false;
-}
-
-/// The share that `shaded` has at `uv` on the map's `surface`, 0 to 1, without what is beside it on the image but not on the map.
-pub fn shareAt(reach: *const SnowReach, shaded: *const Shaded, uv: Vec2, surface: u16) f32 {
-    const spot: Filtered = .at(reach, uv);
-    var sum: f32 = 0;
-    var weights: f32 = 0;
-    for (spot.texels, spot.weights) |texel, weight| {
-        if (reach.file.surfaces[texel] != surface) continue;
-        sum += weight * @as(f32, @floatFromInt(shaded.texels[texel][0]));
-        weights += weight;
-    }
-    return if (weights > 1e-4) sum / weights / 255 else 0;
-}
-
 /// The texel at `uv` on the map's `surface`, or null where the image has another there.
 pub fn texelOf(reach: *const SnowReach, uv: Vec2, surface: u16) ?usize {
-    const width, const height = reach.size();
+    const width, const height = reach.size;
     const texel = texelAt(uv.y * @as(f32, @floatFromInt(height)), height) * width + texelAt(uv.x * @as(f32, @floatFromInt(width)), width);
-    return if (reach.file.surfaces[texel] == surface) texel else null;
+    return if (reach.surfaces[texel] == surface) texel else null;
+}
+
+/// Adds up what `sums` has for the texels round `texel` on the same surface.
+pub fn sumBeside(reach: *const SnowReach, sums: []const [2]f32, texel: usize) [2]f32 {
+    var total: [2]f32 = .{ 0, 0 };
+    if (reach.surfaces[texel] == no_surface) return total;
+    const width: usize = reach.size[0];
+    const x = texel % width;
+    const y = texel / width;
+    for (y -| 1..@min(y + 2, reach.size[1])) |ny| for (x -| 1..@min(x + 2, width)) |nx| {
+        const near = ny * width + nx;
+        if (reach.surfaces[near] != reach.surfaces[texel]) continue;
+        for (&total, sums[near]) |*sum, more| sum.* += more;
+    };
+    return total;
 }
 
 /// Works out `shaded.most` anew from its texels.
 pub fn findMost(reach: *const SnowReach, shaded: *Shaded) void {
     @memset(shaded.most, 0);
-    for (shaded.texels, reach.file.surfaces) |texel, surface| if (surface != openness.no_surface) {
+    for (shaded.texels, reach.surfaces) |texel, surface| if (surface != no_surface) {
         shaded.most[surface] = @max(shaded.most[surface], @as(f32, @floatFromInt(texel[0])) / 255);
     };
 }
@@ -155,90 +186,52 @@ pub const Shaded = struct {
 /// Shares out snow that fell with `wind`, m/s.
 pub fn shade(reach: *const SnowReach, wind: Vec3) error{OutOfMemory}!Shaded {
     const gpa = reach.gpa;
-    const surfaces = reach.file.surfaces;
-    const landing = try gpa.alloc(f32, surfaces.len);
-    defer gpa.free(landing);
-    const shares: Shares = .init(sideShares(wind));
-    for (landing, reach.file.open) |*land, open| land.* = shares.of(open);
-
-    const lying = try gpa.alloc(f32, surfaces.len);
-    defer gpa.free(lying);
-    for (lying, surfaces, reach.holds, 0..) |*lies, surface, hold, i| lies.* = if (surface == openness.no_surface or hold <= 0) 0 else hold * withoutStrays(reach.smoothed(landing, i));
-    const texels = try gpa.alloc([4]u8, surfaces.len);
+    const texels = try gpa.alloc([4]u8, reach.surfaces.len);
     errdefer gpa.free(texels);
     const most = try gpa.alloc(f32, reach.classes.len);
     errdefer gpa.free(most);
     @memset(most, 0);
     const most_frost = try gpa.alloc(f32, reach.classes.len);
     @memset(most_frost, 0);
-    // How open each is, whatever the wind; frost needs none.
-    const open = Shares.init(openness_sizes);
-    for (landing, reach.file.open) |*land, sides| land.* = open.of(sides);
-    for (texels, surfaces, lying, 0..) |*texel, surface, lies, i| {
+    const snow: SnowShelter.Shares = .init(comingFrom(wind), comesFrom);
+    // Frost needs no wind, only the open air.
+    const air: SnowShelter.Shares = .init({}, evenly);
+    for (texels, reach.surfaces, reach.holds, 0..) |*texel, surface, hold, i| {
         texel.* = @splat(0);
-        if (surface == openness.no_surface) continue;
-        const share = std.math.clamp(lies, 0, 1);
-        const frost = if (reach.holds[i] < 0) 0 else std.math.clamp(reach.smoothed(landing, i) / frost_open, 0, 1);
-        most_frost[surface] = @max(most_frost[surface], frost);
+        if (surface == no_surface) continue;
+        texel[1] = reach.classes[surface];
+        if (hold < 0) continue;
+        const share = if (hold > 0) hold * withoutStrays(reach.smoothed(&snow, i)) else 0;
+        const frost = @min(reach.smoothed(&air, i) / frost_open, 1);
         most[surface] = @max(most[surface], share);
-        texel.* = .{ @intFromFloat(@round(share * 255)), reach.classes[surface], @intFromFloat(@round(frost * 255)), 0 };
+        most_frost[surface] = @max(most_frost[surface], frost);
+        texel[0] = @intFromFloat(@round(@min(share, 1) * 255));
+        texel[2] = @intFromFloat(@round(frost * 255));
     }
     return .{ .texels = texels, .most = most, .most_frost = most_frost };
 }
 
-/// A spot of the image as graphics cards filter it.
-const Filtered = struct {
-    texels: [4]usize,
-    weights: [4]f32,
-
-    fn at(reach: *const SnowReach, uv: Vec2) Filtered {
-        const width, const height = reach.size();
-        const x = uv.x * @as(f32, @floatFromInt(width));
-        const y = uv.y * @as(f32, @floatFromInt(height));
-        const left = @floor(x - 0.5);
-        const top = @floor(y - 0.5);
-        const right_share = x - 0.5 - left;
-        const down_share = y - 0.5 - top;
-        const columns = [2]usize{ texelAt(left, width), texelAt(left + 1, width) };
-        const rows = [2]usize{ texelAt(top, height), texelAt(top + 1, height) };
-        return .{
-            .texels = .{ rows[0] * width + columns[0], rows[0] * width + columns[1], rows[1] * width + columns[0], rows[1] * width + columns[1] },
-            .weights = .{ (1 - down_share) * (1 - right_share), (1 - down_share) * right_share, down_share * (1 - right_share), down_share * right_share },
-        };
-    }
-};
-
-/// `landing` at `texel`, averaged with its neighbours on the same surface, as each looked only one way a side.
-fn smoothed(reach: *const SnowReach, landing: []const f32, texel: usize) f32 {
-    const width: usize = reach.file.header[0].width;
-    const x = texel % width;
-    const y = texel / width;
-    const surfaces = reach.file.surfaces;
-    var sum: f32 = 0;
-    var count: f32 = 0;
-    for (y -| 1..@min(y + 2, reach.file.header[0].height)) |ny| {
-        for (x -| 1..@min(x + 2, width)) |nx| {
-            const near = ny * width + nx;
-            if (surfaces[near] != surfaces[texel]) continue;
-            sum += landing[near];
-            count += 1;
-        }
-    }
-    return sum / count;
+fn evenly(_: void, _: Vec3) f32 {
+    return 1;
 }
 
-/// The share of all sides each covers.
-const openness_sizes: [openness.side_count]f32 = sizes: {
-    @setEvalBranchQuota(100000);
-    var sizes: [openness.side_count]f32 = undefined;
+/// What `shares` has for `texel`, blended with those beside it on the same
+/// surface. In the open each set weighs as much as the others, as they look different ways.
+fn smoothed(reach: *const SnowReach, shares: *const SnowShelter.Shares, texel: usize) f32 {
+    const width: usize = reach.size[0];
+    const x = texel % width;
+    const y = texel / width;
     var sum: f32 = 0;
-    for (&sizes, 0..) |*size_, side| {
-        size_.* = openness.sideSize(side);
-        sum += size_.*;
-    }
-    for (&sizes) |*size_| size_.* /= sum;
-    break :sizes sizes;
-};
+    var weights: f32 = 0;
+    for (y -| 1..@min(y + 2, reach.size[1])) |ny| for (x -| 1..@min(x + 2, width)) |nx| {
+        const near = ny * width + nx;
+        if (reach.surfaces[near] != reach.surfaces[texel] or reach.holds[near] < 0) continue;
+        const weight: f32 = @floatFromInt((2 - @as(u32, @intFromBool(nx != x))) * (2 - @as(u32, @intFromBool(ny != y))));
+        sum += weight * shares.of(reach.open[near], SnowShelter.setAt(nx, ny));
+        weights += weight;
+    };
+    return sum / weights;
+}
 
 /// The direction toward where most of the snow comes from in `wind`, m/s.
 pub fn comingFrom(wind: Vec3) Vec3 {
@@ -251,126 +244,35 @@ pub fn comesFrom(from: Vec3, direction: Vec3) f32 {
     return direction.y * (swirling + @exp(togetherness * (direction.dot(from) - 1)));
 }
 
-/// Which share of all snow comes from each side in `wind`; they add up to 1.
-fn sideShares(wind: Vec3) [openness.side_count]f32 {
-    const from = comingFrom(wind);
-    var shares: [openness.side_count]f32 = undefined;
-    var sum: f32 = 0;
-    for (&shares, 0..) |*share, side| {
-        const direction = openness.sideDirection(side);
-        share.* = openness.sideSize(side) * comesFrom(from, direction);
-        sum += share.*;
-    }
-    for (&shares) |*share| share.* /= sum;
-    return shares;
-}
-
-/// Adds up the shares of the sides in a set, a byte of it at a time.
-const Shares = struct {
-    bytes: [4][256]f32,
-
-    fn init(shares: [openness.side_count]f32) Shares {
-        var result: Shares = undefined;
-        for (&result.bytes, 0..) |*sums, byte| {
-            for (sums, 0..) |*sum, set| {
-                sum.* = 0;
-                for (0..8) |bit| if (set >> @intCast(bit) & 1 == 1) {
-                    sum.* += shares[byte * 8 + bit];
-                };
-            }
-        }
-        return result;
-    }
-
-    fn of(shares: *const Shares, open: u32) f32 {
-        var sum: f32 = 0;
-        for (&shares.bytes, std.mem.asBytes(&std.mem.nativeToLittle(u32, open))) |*sums, byte| sum += sums[byte];
-        return sum;
-    }
-};
-
-/// Per texel of `file`, how much of what lands there stays, by how steep it
-/// is there, what it is made of, and what the map has near it.
-fn findHolds(gpa: std.mem.Allocator, map: format.Map, file: *const openness.Openness, warm: []const WarmSpot, free: []const sim.EntityBox) error{OutOfMemory}![]f32 {
-    const holds = try gpa.alloc(f32, file.surfaces.len);
-    errdefer gpa.free(holds);
-    @memset(holds, -1);
-    const distances = try gpa.alloc(f32, file.surfaces.len);
+/// By texel, where in `map.indices` the triangle nearest to it begins, whose
+/// surface goes into `surfaces`; of no use where none is near. The caller owns the result.
+fn nearestTriangles(gpa: std.mem.Allocator, map: format.Map, size: [2]u32, surfaces: []u16) error{OutOfMemory}![]u32 {
+    const triangles = try gpa.alloc(u32, surfaces.len);
+    errdefer gpa.free(triangles);
+    const distances = try gpa.alloc(f32, surfaces.len);
     defer gpa.free(distances);
     @memset(distances, std.math.inf(f32));
-
-    var walk: Walk = .{ .map = map, .file = file };
-    while (walk.next()) |spot| {
-        if (spot.nearest.distance >= distances[spot.texel]) continue;
-        distances[spot.texel] = spot.nearest.distance;
-        const left = leftBy(spot.nearest.position, warm, free);
-        // Below 0 for what keeps frost off too.
-        holds[spot.texel] = if (left == 0) -1 else steepnessHolds(spot.nearest.up) * left;
-    }
-    return holds;
-}
-
-/// Goes over the texels of each triangle that takes snow, and those just past its edges.
-const Walk = struct {
-    map: format.Map,
-    file: *const openness.Openness,
-    /// Per texel, as in `SnowReach`: where it is given, those that hold nothing are left out.
-    holds: ?[]const f32 = null,
-    surface: usize = 0,
-    /// Of the surface.
-    first_corner: u32 = 0,
-    triangle: ?Triangle = null,
-    low: [2]usize = undefined,
-    high: [2]usize = undefined,
-    at: [2]usize = undefined,
-
-    const Spot = struct { texel: usize, nearest: Triangle.Nearest };
-
-    fn next(walk: *Walk) ?Spot {
-        const width = walk.file.header[0].width;
-        while (true) {
-            const triangle = if (walk.triangle) |*triangle| triangle else {
-                if (!walk.nextTriangle()) return null;
-                continue;
-            };
-            const x, const y = walk.at;
-            if (y > walk.high[1]) {
-                walk.triangle = null;
-                continue;
-            }
-            walk.at = if (x == walk.high[0]) .{ walk.low[0], y + 1 } else .{ x + 1, y };
-            const texel = y * width + x;
-            if (walk.file.surfaces[texel] != walk.surface) continue;
-            if (walk.holds) |holds| if (holds[texel] <= 0) continue;
-            return .{ .texel = texel, .nearest = triangle.nearest(.{ .x = @as(f32, @floatFromInt(x)) + 0.5, .y = @as(f32, @floatFromInt(y)) + 0.5 }) };
-        }
-    }
-
-    fn nextTriangle(walk: *Walk) bool {
-        const width = walk.file.header[0].width;
-        const height = walk.file.header[0].height;
-        while (walk.surface < walk.map.surfaces.len) {
-            const surface = walk.map.surfaces[walk.surface];
-            const takes = surface.material == format.none or takesSnow(walk.map.materials[surface.material]);
-            if (!takes or walk.first_corner + 3 > surface.index_count) {
-                walk.surface += 1;
-                walk.first_corner = 0;
-                continue;
-            }
-            const indices = walk.map.indices[surface.first_index + walk.first_corner ..][0..3].*;
-            walk.first_corner += 3;
-            const triangle: Triangle = .init(walk.map, indices, .{ .x = @floatFromInt(width), .y = @floatFromInt(height) });
+    for (map.surfaces, 0..) |surface, number| {
+        if (number >= no_surface) break;
+        if (surface.lightmap == format.none) continue;
+        var i: u32 = 0;
+        while (i + 3 <= surface.index_count) : (i += 3) {
+            const first_index = surface.first_index + i;
+            const triangle: Triangle = .init(map, map.indices[first_index..][0..3].*, size);
             const low = triangle.low();
             const high = triangle.high();
-            walk.triangle = triangle;
-            walk.low = .{ texelAt(low.x - margin, width), texelAt(low.y - margin, height) };
-            walk.high = .{ texelAt(high.x + margin, width), texelAt(high.y + margin, height) };
-            walk.at = walk.low;
-            return true;
+            for (texelAt(low.y - margin, size[1])..texelAt(high.y + margin, size[1]) + 1) |row| for (texelAt(low.x - margin, size[0])..texelAt(high.x + margin, size[0]) + 1) |column| {
+                const texel = row * size[0] + column;
+                const distance = triangle.distanceTo(.{ .x = @as(f32, @floatFromInt(column)) + 0.5, .y = @as(f32, @floatFromInt(row)) + 0.5 });
+                if (distance > margin * std.math.sqrt2 or distance >= distances[texel]) continue;
+                distances[texel] = distance;
+                triangles[texel] = first_index;
+                surfaces[texel] = @intCast(number);
+            };
         }
-        return false;
     }
-};
+    return triangles;
+}
 
 fn texelAt(coordinate: f32, count: u32) usize {
     return @intFromFloat(std.math.clamp(@floor(coordinate), 0, @as(f32, @floatFromInt(count - 1))));
@@ -406,10 +308,11 @@ const Triangle = struct {
     vertices: [3]format.Vertex,
     corners: [3]Vec2,
 
-    /// `up` is its normal's height, of the flat triangle or as smoothed, whichever is steeper.
-    const Nearest = struct { position: Vec3, up: f32, distance: f32 };
+    /// `normal` is the flat triangle's, and `up` its height, or that of the smoothed one where it is steeper.
+    const Nearest = struct { position: Vec3, normal: Vec3, up: f32 };
 
-    fn init(map: format.Map, indices: [3]u32, texels: Vec2) Triangle {
+    fn init(map: format.Map, indices: [3]u32, size: [2]u32) Triangle {
+        const texels: Vec2 = .{ .x = @floatFromInt(size[0]), .y = @floatFromInt(size[1]) };
         var triangle: Triangle = undefined;
         for (&triangle.vertices, &triangle.corners, indices) |*vertex, *corner, index| {
             vertex.* = map.vertices[index];
@@ -433,8 +336,8 @@ const Triangle = struct {
         return if (length > 1e-9) normal.y / length else 1;
     }
 
-    /// The spot of the triangle nearest to `at`, about, and how many texels off that is.
-    fn nearest(triangle: *const Triangle, at: Vec2) Nearest {
+    /// How much each corner has of the triangle's spot nearest to `at`, about.
+    fn weightsAt(triangle: *const Triangle, at: Vec2) [3]f32 {
         const c = triangle.corners;
         const area = (c[1].x - c[0].x) * (c[2].y - c[0].y) - (c[2].x - c[0].x) * (c[1].y - c[0].y);
         var weights: [3]f32 = .{ 1, 0, 0 };
@@ -445,21 +348,29 @@ const Triangle = struct {
             const sum = weights[0] + weights[1] + weights[2];
             for (&weights) |*weight| weight.* /= sum;
         }
-        var position: Vec3 = .zero;
-        var normal: Vec3 = .zero;
+        return weights;
+    }
+
+    /// How far from `at` its nearest spot is, about, texels.
+    fn distanceTo(triangle: *const Triangle, at: Vec2) f32 {
         var on_image: Vec2 = .{ .x = 0, .y = 0 };
-        for (weights, triangle.vertices, c) |weight, vertex, corner| {
+        for (triangle.weightsAt(at), triangle.corners) |weight, corner| on_image = .{ .x = on_image.x + corner.x * weight, .y = on_image.y + corner.y * weight };
+        return std.math.hypot(at.x - on_image.x, at.y - on_image.y);
+    }
+
+    /// Its spot nearest to `at`, about.
+    fn nearest(triangle: *const Triangle, at: Vec2) Nearest {
+        var position: Vec3 = .zero;
+        var smooth: Vec3 = .zero;
+        for (triangle.weightsAt(at), triangle.vertices) |weight, vertex| {
             position = position.add(vertex.position.scale(weight));
-            normal = normal.add(vertex.normal.scale(weight));
-            on_image = .{ .x = on_image.x + corner.x * weight, .y = on_image.y + corner.y * weight };
+            smooth = smooth.add(vertex.normal.scale(weight));
         }
         const v = triangle.vertices;
-        const flat = v[1].position.sub(v[0].position).cross(v[2].position.sub(v[0].position));
-        return .{
-            .position = position,
-            .up = @min(upOf(normal), @abs(upOf(flat))),
-            .distance = std.math.hypot(at.x - on_image.x, at.y - on_image.y),
-        };
+        const across = v[1].position.sub(v[0].position).cross(v[2].position.sub(v[0].position));
+        const flat = if (across.length() > 1e-9) across.normalized() else smooth;
+        const normal = if (flat.dot(smooth) < 0) flat.scale(-1) else flat;
+        return .{ .position = position, .normal = normal, .up = @min(upOf(smooth), upOf(normal)) };
     }
 };
 
@@ -499,35 +410,27 @@ fn freeAreas(gpa: std.mem.Allocator, map: format.Map) error{OutOfMemory}![]sim.E
 
 const testing = std.testing;
 
-test "all snow comes from somewhere, and more from the side the wind blows from" {
-    const shares = sideShares(.{ .x = 5, .y = 0, .z = 0 });
-    var sum: f32 = 0;
-    var windward: f32 = 0;
-    for (shares, 0..) |share, side| {
-        sum += share;
-        if (openness.sideDirection(side).x < 0) windward += share;
-    }
-    try testing.expectApproxEqAbs(1, sum, 1e-5);
-    try testing.expect(windward > 0.7);
-    const table: Shares = .init(shares);
-    try testing.expectApproxEqAbs(shares[0] + shares[9] + shares[31], table.of(1 | 1 << 9 | 1 << 31), 1e-6);
-}
-
-test "open ground keeps it all, a wall only frost, a warm spot and what refuses it none, and a door lets it in by the wind" {
-    // Four squares beside each other on the image, 4 texels wide each.
+test "open ground keeps it all, a wall only frost, a warm spot and what refuses it none, and a roof lets it in by the wind" {
+    // Squares beside each other on the image, 8 texels wide each; the last is a roof over the first.
+    const count = 5;
     const up: Vec3 = .{ .x = 0, .y = 1, .z = 0 };
-    var vertices: [16]format.Vertex = undefined;
-    var indices: [24]u32 = undefined;
-    for (0..4) |square| {
-        const normal: Vec3 = if (square == 1) .{ .x = 1, .y = 0, .z = 0 } else up;
+    const side: Vec3 = .{ .x = 1, .y = 0, .z = 0 };
+    var vertices: [count * 4]format.Vertex = undefined;
+    var indices: [count * 6]u32 = undefined;
+    var surfaces: [count]format.Surface = undefined;
+    for (0..count) |square| {
         const left: f32 = @floatFromInt(square);
-        for ([_][2]f32{ .{ 0, 0 }, .{ 1, 0 }, .{ 1, 1 }, .{ 0, 1 } }, 0..) |corner, i| {
-            vertices[square * 4 + i] = .{ .position = .{ .x = left * 10 + corner[0], .y = 0, .z = corner[1] }, .normal = normal, .uv = .zero, .lightmap_uv = .{ .x = (left + corner[0]) / 4, .y = corner[1] } };
+        for ([_][2]f32{ .{ 0, 0 }, .{ 0, 1 }, .{ 1, 1 }, .{ 1, 0 } }, 0..) |corner, i| {
+            const position: Vec3 = switch (square) {
+                1 => .{ .x = 10, .y = 1 + corner[0], .z = corner[1] },
+                4 => .{ .x = 42 * corner[0] - 40, .y = 2, .z = 20 * corner[1] - 10 },
+                else => .{ .x = left * 10 + corner[0], .y = 0, .z = corner[1] },
+            };
+            vertices[square * 4 + i] = .{ .position = position, .normal = if (square == 1) side else up, .uv = .zero, .lightmap_uv = .{ .x = (left + corner[0]) / count, .y = corner[1] } };
         }
         for ([_]u32{ 0, 1, 2, 0, 2, 3 }, 0..) |corner, i| indices[square * 6 + i] = @intCast(square * 4 + corner);
+        surfaces[square] = .{ .first_index = @intCast(square * 6), .index_count = 6, .material = if (square == 3) 1 else 0, .lightmap = 0 };
     }
-    var surfaces: [4]format.Surface = undefined;
-    for (&surfaces, 0..) |*surface, i| surface.* = .{ .first_index = @intCast(i * 6), .index_count = 6, .material = if (i == 3) 1 else 0 };
     const properties = "{\"radius\":4}";
     const map: format.Map = .{
         .vertices = &vertices,
@@ -537,41 +440,23 @@ test "open ground keeps it all, a wall only frost, a warm spot and what refuses 
         .strings = warm_class ++ properties,
         .entities = &.{.{ .class = .{ .offset = 0, .len = warm_class.len }, .position = .{ .x = 20.5, .y = 0, .z = 0.5 }, .rotation = .identity, .properties = .{ .offset = warm_class.len, .len = properties.len } }},
     };
-    var open: [64]u32 = @splat(0xffff_ffff);
-    var owners: [64]u16 = undefined;
-    for (&owners, 0..) |*owner, i| owner.* = @intCast(i % 16 / 4);
-    const bytes = try openness.encode(testing.allocator, .{ .header = &.{.{ .width = 16, .height = 4 }}, .open = &open, .surfaces = &owners });
-    defer testing.allocator.free(bytes);
-    var reach: SnowReach = try .init(testing.allocator, map, bytes);
+    var reach: SnowReach = try .init(testing.allocator, map, .{ count * 4, 4 });
     defer reach.deinit();
+    try testing.expectEqual([2]u32{ count * 8, 8 }, reach.size);
     var calm = try reach.shade(.zero);
     defer calm.deinit(testing.allocator);
-    try testing.expectApproxEqAbs(1, calm.most[0], 1e-4);
+    try testing.expect(calm.most[0] < 0.4);
     try testing.expectEqual(0, calm.most[1]);
-    try testing.expectEqualSlices(f32, &.{ 1, 1, 0, 0 }, calm.most_frost);
     try testing.expectEqual(0, calm.most[2]);
     try testing.expectEqual(0, calm.most[3]);
-    try testing.expectEqual(255, calm.texels[0][0]);
-    try testing.expectEqual(1, reach.shareAt(&calm, .{ .x = 0.24, .y = 0.5 }, 0));
-    try testing.expect(reach.isOpenAt(.{ .x = 0.24, .y = 0.5 }, 0) and !reach.isOpenAt(.{ .x = 0.24, .y = 0.5 }, 3));
+    try testing.expectApproxEqAbs(1, calm.most[4], 1e-3);
+    // A wall sees half of the open air, which is enough.
+    try testing.expectEqualSlices(f32, &.{ 0, 0, 1 }, &.{ calm.most_frost[2], calm.most_frost[3], calm.most_frost[1] });
 
-    // Only the lowest sides toward -X are open, as behind a door.
-    var behind_door: u32 = 0;
-    for (0..openness.side_count) |side| {
-        const direction = openness.sideDirection(side);
-        if (direction.x < -0.8 and direction.y < 0.4) behind_door |= @as(u32, 1) << @intCast(side);
-    }
-    for (reach.file.open) |*sides| @constCast(sides).* = behind_door;
-    var into = try reach.shade(.{ .x = 6, .y = 0, .z = 0 });
+    var into = try reach.shade(.{ .x = -6, .y = 0, .z = 0 });
     defer into.deinit(testing.allocator);
-    var out_of = try reach.shade(.{ .x = -6, .y = 0, .z = 0 });
-    defer out_of.deinit(testing.allocator);
-    try testing.expect(into.most[0] > 0.1);
-    try testing.expect(out_of.most[0] < 0.02);
-}
-
-test "a file of another map is refused" {
-    const bytes = try openness.encode(testing.allocator, .{ .header = &.{.{ .width = 1, .height = 1 }}, .open = &.{0}, .surfaces = &.{7} });
-    defer testing.allocator.free(bytes);
-    try testing.expectError(error.WrongMap, SnowReach.init(testing.allocator, .{}, bytes));
+    var against = try reach.shade(.{ .x = 6, .y = 0, .z = 0 });
+    defer against.deinit(testing.allocator);
+    try testing.expect(into.most[0] > 0.6);
+    try testing.expect(against.most[0] < 0.2);
 }

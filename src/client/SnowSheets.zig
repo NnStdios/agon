@@ -64,6 +64,11 @@ const island_share = 0.01;
 /// How many columns from its sides something thin on a floor is still snowed over.
 const cover_rounds = 12;
 
+/// A floor as much higher or lower than a press is the one it was made on, m.
+const press_apart = 0.05;
+/// How far over solid ground what is only drawn may lie to be pressed into from there, m.
+const drift_most = 0.8;
+
 const none = std.math.maxInt(u32);
 
 gpa: std.mem.Allocator,
@@ -85,8 +90,6 @@ const Floor = struct {
     pile: f32,
     /// Whether something thin lies on it, so that how open it is by itself says nothing.
     is_covered: bool,
-    /// Whether nothing is known of how open it is but that nothing is over it.
-    is_under_open_sky: bool,
     /// As `SnowShelter` has it, and of which set.
     open: u32,
     set: u2,
@@ -102,8 +105,8 @@ pub fn init(gpa: std.mem.Allocator, map: format.Map, reach: *const SnowReach) st
     defer arena_state.deinit();
     var finder: Finder = .{ .arena = arena_state.allocator(), .map = map, .reach = reach };
     try finder.look();
-    finder.findFloors();
     try finder.findShelter(gpa);
+    finder.findFloors();
     finder.link();
     finder.findEnds();
     return finder.cut(gpa);
@@ -130,30 +133,15 @@ pub const Shares = struct {
     }
 };
 
-/// What says how much of the snow lands on a floor.
-pub const Source = union(enum) {
-    /// The lightmap's texels, as `SnowReach.shade` made them.
-    texels: *const SnowReach.Shaded,
-    /// What is over it, along the ways snow comes in with this wind, m/s.
-    shelter: Vec3,
-};
-
-/// Works them out: what lands where a spot is, times what `kept` has for
-/// its heat class, 0 to 1; evened out, and crept down slopes.
-pub fn shares(sheets: *const SnowSheets, gpa: std.mem.Allocator, reach: *const SnowReach, from: Source, kept: []const f32) std.mem.Allocator.Error!Shares {
+/// Works them out: what falls with `wind`, m/s, and lands where a spot is, times what
+/// `kept` has for its heat class, 0 to 1; evened out, and crept down slopes.
+pub fn shares(sheets: *const SnowSheets, gpa: std.mem.Allocator, reach: *const SnowReach, wind: Vec3, kept: []const f32) std.mem.Allocator.Error!Shares {
     const now = try gpa.alloc(f32, sheets.floors.len);
     errdefer gpa.free(now);
     const next = try gpa.alloc(f32, sheets.floors.len);
     defer gpa.free(next);
-    switch (from) {
-        .texels => |shaded| for (now, sheets.floors) |*share, *floor| {
-            share.* = if (floor.is_under_open_sky) SnowReach.steepnessHolds(1 / @sqrt(1 + floor.slope[0] * floor.slope[0] + floor.slope[1] * floor.slope[1])) else reach.shareAt(shaded, floor.uv, floor.surface);
-        },
-        .shelter => |wind| {
-            const ways_in: SnowShelter.Shares = .init(SnowReach.comingFrom(wind), SnowReach.comesFrom);
-            for (now, sheets.floors) |*share, *floor| share.* = floor.holds * SnowReach.withoutStrays(ways_in.of(floor.open, floor.set));
-        },
-    }
+    const ways_in: SnowShelter.Shares = .init(SnowReach.comingFrom(wind), SnowReach.comesFrom);
+    for (now, sheets.floors) |*share, *floor| share.* = floor.holds * SnowReach.withoutStrays(ways_in.of(floor.open, floor.set));
     for (now, sheets.floors) |*share, *floor| share.* *= kept[reach.classes[floor.surface]];
     sheets.fillCovered(now, next);
     try sheets.dropIslands(gpa, now);
@@ -184,10 +172,41 @@ pub fn paint(sheets: *const SnowSheets, gpa: std.mem.Allocator, reach: *const Sn
         sums[texel][0] += @min(share / own, 1);
         sums[texel][1] += 1;
     }
-    for (shaded.texels, sums) |*texel, sum| if (sum[1] > 0) {
-        texel[0] = @intFromFloat(@round(sum[0] / sum[1] * 255));
-    };
+    for (shaded.texels, sums, 0..) |*texel, own, i| {
+        // Those between columns, and past a floor's end, go on as beside them.
+        const sum = if (own[1] > 0) own else reach.sumBeside(sums, i);
+        if (sum[1] > 0) texel[0] = @intFromFloat(@round(sum[0] / sum[1] * 255));
+    }
     reach.findMost(shaded);
+}
+
+/// Where something that lands at `at` on what is solid presses into the snow, of which
+/// each sample has its share of `samples`: `at` itself, or right over it on what
+/// is only drawn and lies there, such as a drift that is walked through.
+pub fn pressedAt(sheets: *const SnowSheets, samples: []const u8, at: Vec3) Vec3 {
+    const ground = &sheets.ground;
+    var place: [2]i32 = undefined;
+    for (&place, [2]f32{ at.x, at.z }, ground.origin) |*to, value, origin| to.* = @intFromFloat(@floor(std.math.clamp((value - origin) / ground.sheetSize(), -1, 1 << 20)));
+    var best: ?f32 = null;
+    const there = std.sort.equalRange(Sheet, ground.sheets, place, orderOf);
+    for (there[0]..there[1]) |i| {
+        const sheet = &ground.sheets[i];
+        const corner = ground.cornerOf(sheet);
+        const x: i32 = @intFromFloat(std.math.clamp(@round((at.x - corner[0]) / spacing), 0, sheet_quads));
+        const z: i32 = @intFromFloat(std.math.clamp(@round((at.z - corner[1]) / spacing), 0, sheet_quads));
+        const index = i * LooseGround.samples_per_sheet + LooseGround.sampleIndex(x, z);
+        const sample = &ground.samples[index];
+        const over = sheet.base + sample.height - at.y;
+        if (samples[index] == 0 or sample.inside <= 0 or over < -press_apart or over > drift_most) continue;
+        if (over <= press_apart) return at;
+        best = @min(best orelse over, over);
+    }
+    return .{ .x = at.x, .y = at.y + (best orelse 0), .z = at.z };
+}
+
+/// Sheets lie row after row.
+fn orderOf(place: [2]i32, sheet: Sheet) std.math.Order {
+    return std.math.order(place[1], sheet.at[1]).differ() orelse std.math.order(place[0], sheet.at[0]);
 }
 
 /// Takes the snow off small spots that have some on floors that go on without.
@@ -310,7 +329,6 @@ const Hit = struct {
     wall: f32 = far_off,
     /// See `Floor`.
     is_covered: bool = false,
-    is_under_open_sky: bool = false,
     open: u32 = 0,
     set: u2 = 0,
     holds: f32 = 0,
@@ -510,10 +528,6 @@ const Finder = struct {
             const column = finder.hits[from..to];
             for (column, 0..) |*hit, i| {
                 if (hit.kind != .floor) continue;
-                if (i == 0) {
-                    hit.is_under_open_sky = !finder.reach.knows(hit.uv, hit.surface);
-                    continue;
-                }
                 var above = i;
                 // Snow covers thin things that take none, such as lines painted on a floor.
                 while (above > 0 and column[above - 1].y - hit.y < layer_most) : (above -= 1) {
@@ -522,8 +536,8 @@ const Finder = struct {
                 } else {
                     if (above < i and !hit.is_covered) hit.kind = .buried;
                     if (above == 0 or hit.is_covered) continue;
-                    // Without a face that looks down between, it is inside something, unless the open air says otherwise.
-                    if (column[above - 1].kind != .under and !finder.reach.isOpenAt(hit.uv, hit.surface)) hit.kind = .buried;
+                    // Without a face that looks down between, it is inside something, unless snow gets there.
+                    if (column[above - 1].kind != .under and hit.open == 0) hit.kind = .buried;
                     continue;
                 }
                 hit.kind = .buried;
@@ -531,7 +545,7 @@ const Finder = struct {
         }
     }
 
-    /// Finds from which ways snow gets to each floor.
+    /// Finds from which ways snow gets to each spot that could be a floor.
     fn findShelter(finder: *Finder, gpa: std.mem.Allocator) std.mem.Allocator.Error!void {
         var spots: std.ArrayList(SnowShelter.Spot) = .empty;
         defer spots.deinit(gpa);
@@ -539,10 +553,10 @@ const Finder = struct {
             const column = [2]i32{ @intCast(x), @intCast(z) };
             const place = finder.placeOf(column);
             for (finder.hitsIn(column)) |*hit| if (hit.kind == .floor) {
-                hit.set = @intCast(x % 2 + z % 2 * 2);
+                hit.set = SnowShelter.setAt(x, z);
                 const position: Vec3 = .{ .x = place[0], .y = hit.y, .z = place[1] };
                 hit.holds = finder.reach.holdsAt(position, hit.slope);
-                try spots.append(gpa, .{ .position = position, .slope = hit.slope, .set = hit.set });
+                try spots.append(gpa, .onFloor(position, hit.slope, hit.set));
             };
         };
         var shelter: SnowShelter = try .init(gpa, finder.map, spots.items);
@@ -754,7 +768,7 @@ const Finder = struct {
         while (next < placed.items.len) : (next += 1) {
             const own = placed.items[next];
             const hit = &finder.hits[own.number];
-            takes = takes or hit.open != 0 or hit.is_covered or hit.is_under_open_sky or finder.reach.isOpenAt(hit.uv, hit.surface);
+            takes = takes or hit.open != 0 or hit.is_covered;
             for (hit.links, ways) |beside, to| {
                 const there: Placed = .{ .number = beside, .sample = .{ own.sample[0] + to[0], own.sample[1] + to[1] } };
                 if (beside == none or !isInSheet(there.sample) or taken[beside] == place) continue;
@@ -885,7 +899,7 @@ const Finder = struct {
                 number.* = @intCast(floors.items.len);
                 const hit = &finder.hits[source.*];
                 const near = @max(1 - hit.wall / pile_reach, 0);
-                try floors.append(gpa, .{ .links = hit.links, .uv = hit.uv, .surface = hit.surface, .slope = hit.slope, .pile = near * near, .is_covered = hit.is_covered, .is_under_open_sky = hit.is_under_open_sky, .open = hit.open, .set = hit.set, .holds = hit.holds });
+                try floors.append(gpa, .{ .links = hit.links, .uv = hit.uv, .surface = hit.surface, .slope = hit.slope, .pile = near * near, .is_covered = hit.is_covered, .open = hit.open, .set = hit.set, .holds = hit.holds });
             }
             source.* = number.*;
         }
@@ -1201,7 +1215,6 @@ const Face = struct {
 };
 
 const testing = std.testing;
-const openness = core.openness_format;
 
 /// A map of flat rectangles, open to the sky all over, in light images of 8 by 8 texels each.
 const Built = struct {
@@ -1227,7 +1240,7 @@ const Built = struct {
         for ([_][2]f32{ .{ 0, 0 }, .{ 0, 1 }, .{ 1, 1 }, .{ 1, 0 } }) |at| {
             try built.vertices.append(testing.allocator, .{ .position = corner.add(a.scale(at[0])).add(b.scale(at[1])), .normal = normal, .uv = .zero, .lightmap_uv = .{ .x = (left + at[0]) / places, .y = at[1] } });
         }
-        try built.surfaces.append(testing.allocator, .{ .first_index = @intCast(built.indices.items.len), .index_count = 6, .material = 0 });
+        try built.surfaces.append(testing.allocator, .{ .first_index = @intCast(built.indices.items.len), .index_count = 6, .material = 0, .lightmap = 0 });
         for ([_]u32{ 0, 1, 2, 0, 2, 3 }) |corner_index| try built.indices.append(testing.allocator, first + corner_index);
     }
 
@@ -1238,15 +1251,7 @@ const Built = struct {
 
     fn find(built: *const Built) !SnowSheets {
         const map: format.Map = .{ .vertices = built.vertices.items, .indices = built.indices.items, .surfaces = built.surfaces.items, .materials = &materials };
-        var open: [places * 64]u32 = @splat(0xffff_ffff);
-        var owners: [places * 64]u16 = undefined;
-        for (&owners, 0..) |*owner, i| {
-            const place = i % (places * 8) / 8;
-            owner.* = if (place < built.surfaces.items.len) @intCast(place) else openness.no_surface;
-        }
-        const bytes = try openness.encode(testing.allocator, .{ .header = &.{.{ .width = places * 8, .height = 8 }}, .open = &open, .surfaces = &owners });
-        defer testing.allocator.free(bytes);
-        var reach: SnowReach = try .init(testing.allocator, map, bytes);
+        var reach: SnowReach = try .init(testing.allocator, map, .{ places * 8, 8 });
         defer reach.deinit();
         var found = try init(testing.allocator, map, &reach);
         errdefer found.deinit();
@@ -1440,13 +1445,33 @@ fn rowsOf(across: u32, rows: u32, slope: f32) !SnowSheets {
         const x = i % across;
         const z = i / across;
         const at: u32 = @intCast(i);
-        floor.* = .{ .links = .{ if (x > 0) at - 1 else none, if (x + 1 < across) at + 1 else none, if (z > 0) at - across else none, if (z + 1 < rows) at + across else none }, .uv = .zero, .surface = 0, .slope = .{ slope, 0 }, .pile = 0, .is_covered = false, .is_under_open_sky = false, .open = 0, .set = 0, .holds = 1 };
+        floor.* = .{ .links = .{ if (x > 0) at - 1 else none, if (x + 1 < across) at + 1 else none, if (z > 0) at - across else none, if (z + 1 < rows) at + across else none }, .uv = .zero, .surface = 0, .slope = .{ slope, 0 }, .pile = 0, .is_covered = false, .open = 0, .set = 0, .holds = 1 };
     }
     return .{ .gpa = testing.allocator, .ground = undefined, .sources = &.{}, .floors = floors };
 }
 
 fn freeRows(sheets: *const SnowSheets) void {
     testing.allocator.free(sheets.floors);
+}
+
+test "what lands under a drift presses into it, and on a floor with one far over it into the floor" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addFloor(0, .{ 0, 0 }, .{ 4, 4 });
+    try built.addFloor(0.3, .{ 2, 0 }, .{ 4, 4 });
+    try built.addFloor(2, .{ 0, 2 }, .{ 4, 4 });
+    var found = try built.find();
+    defer found.deinit();
+    const shares_there = try testing.allocator.alloc(u8, found.ground.samples.len);
+    defer testing.allocator.free(shares_there);
+    @memset(shares_there, 255);
+    for (found.ground.sheets, 0..) |*sheet, i| {
+        const is_under_drift = sheet.base == 0 and found.ground.cornerOf(sheet)[0] > 2;
+        if (is_under_drift) @memset(shares_there[i * LooseGround.samples_per_sheet ..][0..LooseGround.samples_per_sheet], 0);
+    }
+    for ([_][3]f32{ .{ 1, 1, 0 }, .{ 3.9, 1, 0.3 }, .{ 1, 3, 0 }, .{ 3.9, 3, 0.3 }, .{ 9, 1, 0 } }) |spot| {
+        try testing.expectApproxEqAbs(spot[2], found.pressedAt(shares_there, .{ .x = spot[0], .y = 0, .z = spot[1] }).y, 1e-3);
+    }
 }
 
 test "evening out keeps what is even, has no edge wider than its reach, and spares what is far off" {

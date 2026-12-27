@@ -11,6 +11,7 @@ const renderer = @import("renderer");
 const surface_shaders = @import("surface_shaders");
 const MapView = @import("MapView.zig");
 const SnowGround = @import("SnowGround.zig");
+const SnowSheets = @import("SnowSheets.zig");
 const snow_shapes = @import("snow_shapes.zig");
 
 const LooseGround = renderer.LooseGround;
@@ -83,7 +84,7 @@ pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.Draw
     if (surface.shares_version != ground.shares_version) gfx.setLooseGroundShares(ground.shares);
     surface.shares_version = ground.shares_version;
     if (settings.fine_cell_size > 0) gfx.setLooseGroundFineness(finenessOf(settings.fine_cell_size));
-    try surface.pressNew(gfx, prints);
+    try surface.pressNew(gfx, prints, sheets, ground.shares);
     gfx.stepLooseGround(seconds, .{
         .depth = ground.deepest(),
         .laid = cover.fallen,
@@ -126,7 +127,7 @@ fn finenessOf(size: f32) u32 {
 }
 
 /// Presses in what `prints` has that was not, the oldest first.
-fn pressNew(surface: *SnowSurface, gfx: *renderer.Renderer, prints: *const netcode.SeenPrints) std.mem.Allocator.Error!void {
+fn pressNew(surface: *SnowSurface, gfx: *renderer.Renderer, prints: *const netcode.SeenPrints, sheets: *const SnowSheets, shares: []const u8) std.mem.Allocator.Error!void {
     if (surface.pressed_version == prints.version) return;
     if (surface.pressed_version == null or surface.pressed_epoch != prints.epoch) {
         surface.pressed.clearRetainingCapacity();
@@ -141,7 +142,10 @@ fn pressNew(surface: *SnowSurface, gfx: *renderer.Renderer, prints: *const netco
         if (now) |print| try surface.fresh.append(surface.gpa, print);
     }
     std.mem.sortUnstable(sim.SnowPrint, surface.fresh.items, {}, isOlder);
-    for (surface.fresh.items) |*print| try gfx.pressLooseGround(pressOf(print));
+    for (surface.fresh.items) |*print| {
+        print.position = sheets.pressedAt(shares, print.position);
+        try gfx.pressLooseGround(pressOf(print));
+    }
     surface.pressed_epoch = prints.epoch;
     surface.pressed_version = prints.version;
 }

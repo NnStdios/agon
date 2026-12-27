@@ -68,16 +68,14 @@ const eye_step = 4;
 gpa: std.mem.Allocator,
 io: std.Io,
 map: core.map_format.Map,
-/// The openness file, until the first run of the worker has read it.
-file: ?[]u8,
-/// The worker's while it runs. Null before its first run, and where the map's file is of no use.
+/// Texels each way of the map's lightmap; null where it has none.
+lightmap_size: ?[2]u32,
+/// The worker's while it runs. Null before its first run.
 reach: ?SnowReach = null,
 worker: ?std.Thread = null,
 done: std.atomic.Value(bool) = .init(false),
 /// What the worker is given and what it made of it, its own while it runs.
 wind: Vec3 = .zero,
-/// Whether floors get what `SnowShelter` found, or what the lightmap's texels have.
-is_from_shelter: bool = true,
 /// By heat class, how deep it is of where it is deepest, 0 to 1.
 kept: [sim.HeatClasses.max]f32 = @splat(0),
 shaded: ?SnowReach.Shaded = null,
@@ -104,14 +102,24 @@ prints_eye: Vec3 = .zero,
 /// Per surface of the map, whether any of them is on it. Empty while there are none.
 pressed: std.ArrayList(bool) = .empty,
 
-/// Reads what the build found out about `map`, named `name`, which must
-/// outlive this. A map without it has no snow on the ground.
-pub fn init(gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, map: core.map_format.Map, name: []const u8) SnowGround {
+/// `map` must outlive this. One without a lightmap has no snow on the ground.
+pub fn init(gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, map: core.map_format.Map) SnowGround {
+    const lightmap_size = lightmapSize(gpa, vfs, map);
+    if (lightmap_size == null) log.info(.client, "the map has no lightmap to lay snow out like, so none lies on it", .{});
+    return .{ .gpa = gpa, .io = io, .map = map, .lightmap_size = lightmap_size };
+}
+
+/// All of a map's baked light is in one image.
+fn lightmapSize(gpa: std.mem.Allocator, vfs: *core.Vfs, map: core.map_format.Map) ?[2]u32 {
+    if (map.lightmaps.len == 0) return null;
     var buffer: [core.vfs_path.max_path_len]u8 = undefined;
-    const path: ?[]const u8 = std.fmt.bufPrint(&buffer, "{s}/{s}/{s}", .{ sim.Map.folder, name, core.openness_format.file_name }) catch null;
-    const file = if (path) |at| vfs.read(at, gpa) else null;
-    if (file == null) log.info(.client, "{s} has no {s}, so no snow lies on it", .{ name, core.openness_format.file_name });
-    return .{ .gpa = gpa, .io = io, .map = map, .file = file };
+    const path = std.fmt.bufPrint(&buffer, "{s}/{s}", .{ sim.Map.folder, map.string(map.lightmaps[0].texture) }) catch return null;
+    const file = vfs.read(path, gpa) orelse return null;
+    defer gpa.free(file);
+    // Where a KTX2 file has them, after its name and its format.
+    if (file.len < 28) return null;
+    const size = [2]u32{ std.mem.readInt(u32, file[20..24], .little), std.mem.readInt(u32, file[24..28], .little) };
+    return if (@min(size[0], size[1]) > 0 and @max(size[0], size[1]) <= renderer.ktx2.max_dimension) size else null;
 }
 
 /// Waits for the worker.
@@ -123,7 +131,6 @@ pub fn deinit(ground: *SnowGround, gfx: *renderer.Renderer) void {
     ground.gpa.free(ground.shares);
     ground.pressed.deinit(ground.gpa);
     if (ground.reach) |*reach| reach.deinit();
-    if (ground.file) |file| ground.gpa.free(file);
     if (ground.image) |image| gfx.destroyTexture(image);
     ground.gpa.free(ground.most);
     ground.gpa.free(ground.most_frost);
@@ -131,9 +138,8 @@ pub fn deinit(ground: *SnowGround, gfx: *renderer.Renderer) void {
 }
 
 /// Puts `cover` on the surfaces of `view` that show any, and takes it off the
-/// others; `delta_seconds` is the frame's. `is_from_shelter` is as the field.
-/// Costs nothing without snow. Call once a frame.
-pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cover: *const sim.SnowCover, is_from_shelter: bool, delta_seconds: f32) void {
+/// others; `delta_seconds` is the frame's. Costs nothing without snow. Call once a frame.
+pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cover: *const sim.SnowCover, delta_seconds: f32) void {
     if (ground.worker != null and ground.done.load(.acquire)) ground.takeShaded(gfx);
     const share = 1 - @exp(-delta_seconds / follow_seconds);
     var most_depth: f32 = 0;
@@ -154,7 +160,7 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
     ground.params.color = cover.look.color;
     ground.params.bumpiness = cover.look.bumpiness;
     ground.params.sparkle = cover.look.sparkle;
-    if (most_depth > 0 or most_frost > 0 or cover.deepest() > 0) ground.follow(cover.wind, is_from_shelter);
+    if (most_depth > 0 or most_frost > 0 or cover.deepest() > 0) ground.follow(cover.wind);
     for (view.surfaces, view.map_surfaces) |*surface, index| {
         const shown = ground.shows(index) and !surface.material.isTransparent();
         surface.overlays.setValue(overlay_index, shown);
@@ -226,14 +232,13 @@ fn deepestOn(ground: *const SnowGround, index: u32) f32 {
 }
 
 /// Has the worker work it out for `wind` and the depths there are, unless it did or runs already.
-fn follow(ground: *SnowGround, wind: Vec3, is_from_shelter: bool) void {
+fn follow(ground: *SnowGround, wind: Vec3) void {
     if (ground.worker != null) return;
-    if (ground.file == null and ground.reach == null) return;
+    if (ground.lightmap_size == null) return;
     const kept = ground.keptNow();
     var apart: f32 = 0;
     for (kept, ground.kept) |now, before| apart = @max(apart, @abs(now - before));
-    if (ground.most.len > 0 and wind.sub(ground.wind).length() < wind_step and apart < kept_step and ground.is_from_shelter == is_from_shelter) return;
-    ground.is_from_shelter = is_from_shelter;
+    if (ground.most.len > 0 and wind.sub(ground.wind).length() < wind_step and apart < kept_step) return;
     ground.wind = wind;
     ground.kept = kept;
     ground.done.store(false, .monotonic);
@@ -254,20 +259,16 @@ fn keptNow(ground: *const SnowGround) [sim.HeatClasses.max]f32 {
 fn work(ground: *SnowGround) void {
     defer ground.done.store(true, .release);
     const start = std.Io.Timestamp.now(ground.io, .awake);
-    if (ground.file) |file| {
-        ground.reach = SnowReach.init(ground.gpa, ground.map, file) catch |err| none: {
-            log.warn(.client, "the map's {s} cannot be used, so no snow lies on it: {t}", .{ core.openness_format.file_name, err });
-            break :none null;
-        };
-        ground.gpa.free(file);
-        ground.file = null;
-        if (ground.reach) |*reach| ground.sheets = SnowSheets.init(ground.gpa, ground.map, reach) catch |err| none: {
+    if (ground.reach == null) {
+        ground.reach = SnowReach.init(ground.gpa, ground.map, ground.lightmap_size.?) catch |err| return noneWorkedOut(err);
+        log.debug(.client, "how snow gets to {d} by {d} spots of the map was found in {d:.1} ms", .{ ground.reach.?.size[0], ground.reach.?.size[1], millisecondsSince(ground.io, start) });
+        ground.sheets = SnowSheets.init(ground.gpa, ground.map, &ground.reach.?) catch |err| none: {
             log.warn(.client, "finding the floors that snow lies on: {t}", .{err});
             break :none null;
         };
         if (ground.sheets) |*sheets| log.debug(.client, "snow can lie on {d} sheets of floor, found in {d:.1} ms", .{ sheets.ground.sheets.len, millisecondsSince(ground.io, start) });
     }
-    const reach = &(ground.reach orelse return);
+    const reach = &ground.reach.?;
     const shading = std.Io.Timestamp.now(ground.io, .awake);
     ground.shaded = reach.shade(ground.wind) catch |err| return noneWorkedOut(err);
     if (ground.sheets) |*sheets| ground.shareOut(sheets, reach) catch |err| return noneWorkedOut(err);
@@ -276,7 +277,7 @@ fn work(ground: *SnowGround) void {
 
 /// Works out how much lies on each of `sheets`, and has what is painted agree.
 fn shareOut(ground: *SnowGround, sheets: *const SnowSheets, reach: *const SnowReach) error{OutOfMemory}!void {
-    const shares = try sheets.shares(ground.gpa, reach, if (ground.is_from_shelter) .{ .shelter = ground.wind } else .{ .texels = &ground.shaded.? }, &ground.kept);
+    const shares = try sheets.shares(ground.gpa, reach, ground.wind, &ground.kept);
     defer ground.gpa.free(shares.floors);
     errdefer ground.gpa.free(shares.samples);
     try sheets.paint(ground.gpa, reach, &shares, &ground.kept, &ground.shaded.?);
@@ -307,7 +308,7 @@ fn takeShaded(ground: *SnowGround, gfx: *renderer.Renderer) void {
     ground.gpa.free(ground.most_frost);
     ground.most = shaded.most;
     ground.most_frost = shaded.most_frost;
-    const width, const height = ground.reach.?.size();
+    const width, const height = ground.reach.?.size;
     ground.params.texels = .{ @floatFromInt(width), @floatFromInt(height) };
     const pixels = std.mem.sliceAsBytes(shaded.texels);
     if (ground.image) |image| {
