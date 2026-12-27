@@ -239,6 +239,7 @@ Only in a build with `-Dvr`. Those the engine adds, such as `vr_resolution_scale
 | `vr_turn_degrees` | 30 | How far a push of the stick turns (5 to 180) |
 | `vr_turn_speed` | 0 | Degrees a second the stick turns smoothly (to 720); 0 turns in steps |
 | `vr_move_with_hand` | off | Move where the free hand points, not where the head looks |
+| `vr_narrow_sight` | 0 | How much the edges darken while you move or turn smoothly, which makes fewer people sick (to 1); 0 never |
 | `vr_lean_distance_max` | 0.5 | How far the head can lean away before the player comes along, m (to 2) |
 | `vr_aim_mark` | on | Mark what the weapon points at |
 

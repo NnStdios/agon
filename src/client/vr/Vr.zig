@@ -54,6 +54,10 @@ const turn_again_at = 0.35;
 const scroll_lines_per_second = 12;
 const pointer_size = 14;
 const shot_vibration_seconds = 0.04;
+/// Moving this fast, m/s, or turning at all darkens the edges as far as `vr_narrow_sight` goes.
+const narrow_speed = 3;
+/// How long the edges take to darken or clear all the way.
+const narrow_seconds = 0.25;
 const players_max = 64;
 /// As a short press of a key would last, so that no lost packet loses it.
 const weapon_change_ticks = 16;
@@ -79,6 +83,10 @@ weapon_ticks_left: u8 = 0,
 /// For this many more ticks the look sent is the weapon's.
 aim_ticks_left: u8 = 0,
 shots_seen: ?u8 = null,
+/// Where the simulated player's eye was drawn last; null before the first.
+eye_seen: ?Vec3 = null,
+/// How dark the edges are, as a share of `vr_narrow_sight`.
+narrowed: f32 = 0,
 
 /// Finds a headset, unless the game was started with `--flat`, and returns
 /// `config` as it takes to show the app there. Without one, which is logged,
@@ -133,6 +141,14 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .floating = 0.5 },
         .min = 0,
         .max = 2,
+        .step = 0.05,
+    });
+    _ = try cvars.register(.{
+        .name = "vr_narrow_sight",
+        .description = "How much the edges darken while you move or turn smoothly, which makes fewer people sick; 0 never darkens them",
+        .default = .{ .floating = 0 },
+        .min = 0,
+        .max = 1,
         .step = 0.05,
     });
     _ = try cvars.register(.{
@@ -294,8 +310,22 @@ pub fn sight(game: *Vr, camera: Camera, kicked: Camera, eye: Vec3, collision: *c
         seen.weapon = .{ .position = origin.apply(grip.position), .rotation = pointer.rotation };
     }
     if (shown.app.cvars.boolean("vr_aim_mark")) seen.aimed_at = pointedAt(eye, kicked.forward(), collision, session);
+    game.narrow(frame, eye);
     if (session.prediction) |*prediction| game.feelShot(prediction.current.weapon.shots_fired);
     return seen;
+}
+
+/// Darkens the edges of sight while the player moves and their body does not.
+fn narrow(game: *Vr, frame: vr.Session.Frame, eye: Vec3) void {
+    const shown = &game.shown.?;
+    const moved = if (game.eye_seen) |before| eye.sub(before).length() else 0;
+    game.eye_seen = eye;
+    if (frame.period_seconds <= 0) return;
+    const turns = number(&shown.app.cvars, "vr_turn_speed") > 0 and pastDeadZone(shown.controllers.get(game.weaponHand()).stick)[0] != 0;
+    const wanted: f32 = if (turns) 1 else @min(moved / frame.period_seconds / narrow_speed, 1);
+    const step = frame.period_seconds / narrow_seconds;
+    game.narrowed += std.math.clamp(wanted - game.narrowed, -step, step);
+    shown.narrowed = game.narrowed * number(&shown.app.cvars, "vr_narrow_sight");
 }
 
 /// Draws the frame for the headset; false when it shows none and the caller

@@ -42,6 +42,7 @@ Crouching for real crouches in the game. When the game thinks you stand while yo
 - **Shots go from the eye to what the hand points at,** not from the muzzle. It needs no change to servers, so both kinds of player can share one. The cost is that close to a corner the hand may see past what the eye does not, and the shot hits the corner; the red mark shows it.
 - **The red mark** (`vr_aim_mark`) replaces the crosshair. It is an advantage over iron sights, as the crosshair is; a server cannot tell.
 - **Turning in steps of 30 degrees.** `vr_turn_speed` turns smoothly, which makes more people sick.
+- **The edges stay bright while moving**, since it hides the sides in a shooter. Raise `vr_narrow_sight` to 0.5 or more if moving makes you sick; the HUD is never darkened.
 - **The eyes are as high as the game's,** 1.33 m over the feet as in CS, not as high as yours, so that you see what your shots can reach.
 - **Walking about the room does not move the player,** it only leans. Moving them would need the server to trust where the client says it is.
 - **Recoil kicks the weapon, not the view.**
