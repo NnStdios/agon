@@ -19,6 +19,8 @@ pub const SnowCover = @import("snow/SnowCover.zig").SnowCover;
 pub const HeatClasses = @import("snow/HeatClasses.zig");
 /// A place pressed into the snow, such as a footprint.
 pub const SnowPrint = @import("snow/SnowPrint.zig").SnowPrint;
+/// What shots and slashes leave in snow.
+pub const shot_mark = @import("snow/shot_mark.zig");
 /// Every one of a map.
 pub const SnowPrints = @import("snow/SnowPrints.zig");
 

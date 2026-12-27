@@ -53,6 +53,11 @@ pub const WeaponDefinition = extern struct {
         recoil_max_degrees: f32 = 8,
         /// How fast the kick settles, deg/s.
         recoil_recovery_degrees_per_second: f32 = 8,
+        /// How wide the mark is that a hit leaves in snow, m; 0 for none.
+        snow_mark_width_metres: f32 = 0.09,
+        /// How long the mark is across the way one looks, as a blade cuts it, m; 0 for a hole
+        /// along the way of the shot.
+        snow_slash_length_metres: f32 = 0,
     };
 
     pub const Trigger = enum(u32) {
@@ -94,6 +99,8 @@ pub const WeaponDefinition = extern struct {
         try inRange(stats.recoil_per_shot_degrees, 0, 45);
         try inRange(stats.recoil_max_degrees, 0, recoil_degrees_max);
         try inRange(stats.recoil_recovery_degrees_per_second, 0, 1000);
+        try inRange(stats.snow_mark_width_metres, 0, 8);
+        try inRange(stats.snow_slash_length_metres, 0, 8);
     }
 
     fn inRange(value: f32, min: f32, max: f32) Error!void {

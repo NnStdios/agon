@@ -260,6 +260,9 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
     server.listener.full = server.freeSlot() == null;
 }
 
+/// Snow that shots leave marks in lies on what faces up at least this much.
+const snowy_up = 0.6;
+
 /// Judges each shot fired this tick, turning hits into events scripts read.
 fn resolveShots(server: *Server) void {
     const count = server.world.events.items.len;
@@ -283,7 +286,16 @@ fn resolveShot(server: *Server, shooter: sim.PlayerId) void {
     const seed = (@as(u64, shooter) << 40) | (@as(u64, world.tick_count) << 8) | state.weapon.shots_fired;
     const direction = sim.firing.shotDirection(command, state.weapon.recoil_degrees, spread, seed);
     const eye = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
-    const hit = server.hitscan(shooter, eye, direction.scale(stats.range_metres)) orelse return;
+    const snow_depth = world.snow.cover.deepest();
+    const through = @min(sim.shot_mark.wayThrough(direction, snow_depth), stats.range_metres);
+    const hit = server.hitscan(shooter, eye, direction.scale(stats.range_metres + through)) orelse return;
+    if (hit.player == null and hit.mover == null and hit.normal.y >= snowy_up) {
+        if (sim.shot_mark.of(&stats, direction, hit.point, snow_depth, seed)) |print| {
+            world.pressSnow(print) catch |err| log.warn(.server, "a shot leaves no mark in the snow: {t}", .{err});
+        }
+    }
+    // What is reached only through the snow in the way is out of range.
+    if (hit.point.sub(eye).length() > stats.range_metres) return;
     const damage: i32 = @intCast(stats.damage);
     if (hit.player) |victim| {
         const hitbox = server.rewound[victim].?; // the hit came from this box

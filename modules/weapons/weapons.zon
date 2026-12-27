@@ -67,6 +67,8 @@
                 .spread_moving_degrees = 0,
                 .spread_airborne_degrees = 0,
                 .recoil_per_shot_degrees = 0,
+                .snow_mark_width_metres = 0.07,
+                .snow_slash_length_metres = 0.6,
             },
         },
     },
