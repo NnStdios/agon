@@ -12,6 +12,8 @@ slots: std.ArrayList(?sim.SnowPrint) = .empty,
 /// By slot, which it is of all it was told of: a later one is newer.
 told: std.ArrayList(u32) = .empty,
 told_count: u32 = 0,
+/// By slot, whether it had just been made when it was told of it.
+was_fresh: std.ArrayList(bool) = .empty,
 epoch: u8 = 0,
 /// Another number means that something changed.
 version: u32 = 0,
@@ -30,6 +32,7 @@ pub const Fresh = struct {
 pub fn deinit(seen: *SeenPrints, gpa: std.mem.Allocator) void {
     seen.slots.deinit(gpa);
     seen.told.deinit(gpa);
+    seen.was_fresh.deinit(gpa);
 }
 
 pub fn take(seen: *SeenPrints, gpa: std.mem.Allocator, prints: *const server_message.Message.SnowPrints) std.mem.Allocator.Error!void {
@@ -37,18 +40,22 @@ pub fn take(seen: *SeenPrints, gpa: std.mem.Allocator, prints: *const server_mes
     if (seen.epoch != prints.epoch) {
         seen.slots.clearRetainingCapacity();
         seen.told.clearRetainingCapacity();
+        seen.was_fresh.clearRetainingCapacity();
     }
     seen.epoch = prints.epoch;
     for (prints.items[0..prints.count]) |item| {
         if (item.slot >= seen.slots.items.len) {
             const more = item.slot + 1 - seen.slots.items.len;
             try seen.told.ensureUnusedCapacity(gpa, more);
+            try seen.was_fresh.ensureUnusedCapacity(gpa, more);
             try seen.slots.appendNTimes(gpa, null, more);
             seen.told.appendNTimesAssumeCapacity(0, more);
+            seen.was_fresh.appendNTimesAssumeCapacity(false, more);
         }
         seen.told_count += 1;
         seen.told.items[item.slot] = seen.told_count;
         seen.slots.items[item.slot] = item.print;
+        seen.was_fresh.items[item.slot] = item.fresh;
         if (item.fresh and seen.fresh_count < fresh_max) {
             seen.fresh[seen.fresh_count] = .{ .print = item.print, .told = seen.told_count };
             seen.fresh_count += 1;

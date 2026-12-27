@@ -27,7 +27,7 @@ const farther_most = 1.3;
 const bend_share = 0.25;
 /// How long a hole takes to open, s, fast at first, and how long between two steps of it; what is drawn goes smoothly from one to the next.
 const opens_seconds = 0.36;
-const step_seconds: f32 = 1.0 / 40.0;
+const step_seconds: f32 = 1.0 / 90.0;
 /// Cells from the middle to where its rim ends at the farthest; one more is read past that.
 const reach_cells = Spread.middle - 1;
 
@@ -176,7 +176,9 @@ fn take(blasts: *SnowBlasts, prints: *const netcode.SeenPrints) error{OutOfMemor
             blasts.places[place] = null;
         };
         if (blasts.current == @as(u32, @intCast(slot))) blasts.current = null;
-        blast.* = if (wanted) .{ .print = print.? } else null;
+        // One it hears of only now was there before.
+        const age: f32 = if (slot < slots.len and prints.was_fresh.items[slot]) 0 else opens_seconds;
+        blast.* = if (wanted) .{ .print = print.?, .age = age, .stepped = age } else null;
     }
 }
 
@@ -228,10 +230,17 @@ test "a blast grows while it is found, and is forgotten when another print takes
     const foot: sim.SnowPrint = .{ .position = .zero, .half_width = 0.05, .half_length = 0.15, .share = 0.5 };
     const blast: sim.SnowPrint = .{ .position = .zero, .half_width = 2, .half_length = 2, .share = 1, .shape = .blast };
     try prints.slots.appendSlice(testing.allocator, &.{ foot, blast });
+    try prints.was_fresh.appendSlice(testing.allocator, &.{ true, true });
     try blasts.take(&prints);
     try testing.expectEqual(foot, blasts.shown(0, &foot).?.print);
     try testing.expectEqual(null, blasts.shown(1, &blast));
     try testing.expectEqual(1, blasts.firstUnknown());
+    try testing.expectEqual(0, blasts.blasts.items[1].?.opened());
+    // An old one is there at once.
+    prints.slots.items[1].?.position.x = 1;
+    prints.was_fresh.items[1] = false;
+    try blasts.take(&prints);
+    try testing.expectEqual(1, blasts.blasts.items[1].?.opened());
     // It grows as far as is known, without its rim.
     blasts.blasts.items[1] = .{ .print = blast, .known_to = 1.5, .place = 7 };
     try testing.expectEqual(null, blasts.shown(1, &blast));
