@@ -35,21 +35,25 @@ const face_up_least = 0.02;
 const layer_most = 0.05;
 /// Two floors as much higher or lower than their slopes would have it are apart, m.
 const step_least = 0.02;
+/// How deep the snow is at the most that steps down are to look right in, m.
+const depth_most = 0.5;
 /// How far from a ledge or a wall anything changes, m, for the deepest snow there can be.
 const ledge_reach = 0.72;
 /// As far off as nothing changes any more, m.
 const far_off = 5;
 /// How deep a ledge counts at least where there is no floor for snow to lie on below, m.
 const drop_bare = 1;
+/// Higher than this, about what can be stepped up, it is no step any more, but a ledge that snow slides off and a wall
+/// that it piles up at, m; see `LooseGround.Sample.ledges`.
+const step_most = 0.47;
 /// How far from a ledge snow gets thin, m, by how deep it is, and at most. Must match `ledge_least`,
 /// `ledge_slope`, and `ledge_most` in Ousia's shaders/loose_ground.slang.
 const thinned_least = 0.02;
 const thinned_slope = 2.5;
 const thinned_most = 0.7;
-/// How much more lies at the foot of a wall or slope at least this high, m, and how far that goes, m.
+/// How much more lies at the foot of a wall or slope, and how far that goes, m.
 const pile_share = 1.0;
 const pile_reach = 1.2;
-const pile_height = 0.3;
 /// Floors beside each other are one face if their slopes are less than this apart, rise per m.
 const face_slope_apart = 0.03;
 /// The least turn between two lines a floor ends at that makes a corner, as its cosine.
@@ -498,9 +502,9 @@ const Hit = struct {
     exits: [ways.len]f32,
     /// Its number among the floors, if it is one.
     links: [ways.len]u32 = @splat(none),
-    /// How far the next ledge is, and how deep, m; and how far the next wall is.
-    ledge: f32 = far_off,
-    drop: f32 = 0,
+    /// How far the next step down and the next deep ledge are, and how deep, m; and how far the next wall is.
+    ledges: [2]f32 = @splat(far_off),
+    drops: [2]f32 = @splat(0),
     wall: f32 = far_off,
     /// See `Floor`.
     is_covered: bool = false,
@@ -510,6 +514,10 @@ const Hit = struct {
     holds: f32 = 0,
     /// Whether any can lie there, also by evening out from beside.
     takes: bool = false,
+
+    fn nearestLedge(hit: *const Hit) f32 {
+        return @min(hit.ledges[0], hit.ledges[1]);
+    }
 
     const Kind = enum {
         /// Faces down.
@@ -841,26 +849,35 @@ const Finder = struct {
             const column = [2]i32{ @intCast(x), @intCast(z) };
             for (finder.hitsIn(column)) |*hit| {
                 if (hit.kind != .floor) continue;
-                var along: [2]f32 = @splat(far_off);
+                var along: [2][2]f32 = @splat(@splat(far_off));
                 for (ways, hit.links, &hit.exits, 0..) |to, beside, *exit, way| {
                     if (beside != none) continue;
                     exit.* = finder.exitOf(column, hit, way);
-                    switch (finder.endIn(.{ column[0] + to[0], column[1] + to[1] }, hit.y)) {
-                        .solid => |rise| if (rise > pile_height) {
+                    const there = [2]i32{ column[0] + to[0], column[1] + to[1] };
+                    switch (finder.endIn(there, hit.y)) {
+                        .solid => |rise| if (rise > step_most) {
                             hit.wall = 0;
                         },
                         .drop => |down| {
-                            const nearest = &along[if (to[0] != 0) 0 else 1];
+                            const drop = down + finder.pastNarrow(there, hit.y, way);
+                            const which = ledgeOf(drop);
+                            const nearest = &along[which][if (to[0] != 0) 0 else 1];
                             nearest.* = @min(nearest.*, exit.*);
-                            hit.drop = @max(hit.drop, down + finder.pastNarrow(.{ column[0] + to[0], column[1] + to[1] }, hit.y, way));
+                            hit.drops[which] = @max(hit.drops[which], drop);
                         },
                     }
                 }
-                hit.ledge = toLine(along);
+                for (&hit.ledges, along) |*ledge, ways_there| ledge.* = toLine(ways_there);
             }
         };
-        finder.spread(.ledge, ledge_reach);
+        finder.spread(.step, ledge_reach);
+        finder.spread(.cliff, ledge_reach);
         finder.spread(.wall, pile_reach);
+    }
+
+    /// Which of `Hit.ledges` one is that is `drop` m deep.
+    fn ledgeOf(drop: f32) u1 {
+        return @intFromBool(drop > step_most);
     }
 
     /// How much deeper than onto the floor below `height` in `column` it goes down that `way`, m, as
@@ -882,7 +899,7 @@ const Finder = struct {
                 .drop => |down| down,
             };
             const near = 1 - @min((gone + finder.exitOf(at, hit, way)) / @min(thinned_least + thinned_slope * down, thinned_most), 1);
-            return down * near * near;
+            return down * std.math.pow(f32, near, LooseGround.Outline.bend(@max(1 - down / depth_most, 0)));
         }
         return 0;
     }
@@ -916,11 +933,22 @@ const Finder = struct {
         return gone;
     }
 
-    const Distance = enum { ledge, wall };
+    const Distance = enum {
+        step,
+        cliff,
+        wall,
+
+        fn of(which: Distance, hit: *Hit) *f32 {
+            return switch (which) {
+                .step => &hit.ledges[0],
+                .cliff => &hit.ledges[1],
+                .wall => &hit.wall,
+            };
+        }
+    };
 
     /// Has every floor within `reach` of one whose distance is known know its own.
     fn spread(finder: *Finder, comptime which: Distance, reach: f32) void {
-        const name = @tagName(which);
         const rounds: usize = @intFromFloat(@ceil(reach / spacing) + 1);
         // Back and forth, so that it goes as far as can be in each.
         for (0..rounds) |round| {
@@ -928,18 +956,19 @@ const Finder = struct {
             for (0..finder.hits.len) |step| {
                 const hit = &finder.hits[if (round % 2 == 0) step else finder.hits.len - 1 - step];
                 if (hit.kind != .floor) continue;
-                var nearest = [2]?*const Hit{ null, null };
+                var nearest = [2]?*Hit{ null, null };
                 for (hit.links, 0..) |beside, way| if (beside != none) {
                     const other = &finder.hits[beside];
                     const best = &nearest[way / 2];
-                    if (best.* == null or @field(other, name) < @field(best.*.?, name)) best.* = other;
+                    if (best.* == null or which.of(other).* < which.of(best.*.?).*) best.* = other;
                 };
-                const a = if (nearest[0]) |other| @field(other, name) else far_off;
-                const b = if (nearest[1]) |other| @field(other, name) else far_off;
+                const a = if (nearest[0]) |other| which.of(other).* else far_off;
+                const b = if (nearest[1]) |other| which.of(other).* else far_off;
                 const found = distancePast(a, b);
-                if (found >= @field(hit, name) - 1e-4 or found > reach) continue;
-                @field(hit, name) = found;
-                if (which == .ledge) hit.drop = (if (a <= b) nearest[0] else nearest[1]).?.drop;
+                if (found >= which.of(hit).* - 1e-4 or found > reach) continue;
+                which.of(hit).* = found;
+                const from = (if (a <= b) nearest[0] else nearest[1]).?;
+                if (which != .wall) hit.drops[@backingInt(which)] = from.drops[@backingInt(which)];
                 changed = true;
             }
             if (!changed) return;
@@ -1162,11 +1191,12 @@ const Finder = struct {
         for (grid, samples, sources, &filling.known, &filling.heights) |number, *sample, *source, *is_known, *height| {
             is_known.* = number != none;
             source.* = number;
-            sample.* = .{ .height = 0, .inside = -far_off, .ledge = 0, .drop = 0, .light = .{ 0, 0 } };
+            sample.* = .{ .height = 0, .inside = -far_off, .light = .{ 0, 0 } };
             if (number == none) continue;
             const hit = &finder.hits[number];
             height.* = hit.y;
-            sample.* = .{ .height = @floatCast(hit.y - sheet.base), .inside = @floatCast(@max(hit.ledge, 1e-3)), .ledge = @floatCast(hit.ledge), .drop = @floatCast(hit.drop), .light = lightOf(hit.uv) };
+            sample.* = .{ .height = @floatCast(hit.y - sheet.base), .inside = @floatCast(@max(hit.nearestLedge(), 1e-3)), .light = lightOf(hit.uv) };
+            for (&sample.ledges, hit.ledges, hit.drops) |*ledge, away, drop| ledge.* = .{ .away = @floatCast(away), .drop = @floatCast(drop) };
         }
         filling.findEnds();
         for (0..past_ends) |round| {
@@ -1236,15 +1266,21 @@ const Filling = struct {
     sources: *[LooseGround.samples_per_sheet]u32,
     known: [LooseGround.samples_per_sheet]bool = undefined,
     heights: [LooseGround.samples_per_sheet]f32 = @splat(0),
-    /// Whether it is past a wall, not past a ledge.
-    walled: [LooseGround.samples_per_sheet]bool = @splat(false),
+    /// Which of `Hit.ledges` it is past; null past a wall.
+    past: [LooseGround.samples_per_sheet]?u1 = @splat(0),
     /// How far off the nearest end is that goes through a square of samples beside it, m.
     ends: [LooseGround.samples_per_sheet]f32 = @splat(far_off),
-    /// Whether that is a ledge, not a wall.
-    drops: [LooseGround.samples_per_sheet]bool = @splat(false),
+    /// Which of `Hit.ledges` that is; null for a wall.
+    ends_at: [LooseGround.samples_per_sheet]?u1 = @splat(null),
+    /// The same for either of these alone.
+    ledges: [LooseGround.samples_per_sheet][2]f32 = @splat(@splat(far_off)),
 
     /// Where the floor ends between two samples, m from the sheet's corner.
-    const Crossing = struct { at: [2]f32, is_drop: bool };
+    const Crossing = struct {
+        at: [2]f32,
+        /// Which of `Hit.ledges` that is; null for a wall.
+        ledge: ?u1,
+    };
 
     /// Finds `ends`: the floor's end is a straight line through each square it
     /// crosses, so blending the distances to it gives back that line.
@@ -1277,15 +1313,19 @@ const Filling = struct {
                 // The lines on both sides of a corner that is cut off say it better.
                 if (cuts_corner and filling.known[index]) continue;
                 const away = distanceToLine(placeOf(at), cut[0].at, cut[1].at);
+                const ledge: ?u1 = if (cut[0].ledge) |one| @max(one, cut[1].ledge orelse 0) else cut[1].ledge;
+                if (ledge) |which| filling.ledges[index][which] = @min(filling.ledges[index][which], away);
                 if (away >= filling.ends[index]) continue;
                 filling.ends[index] = away;
-                filling.drops[index] = cut[0].is_drop or cut[1].is_drop;
+                filling.ends_at[index] = ledge;
             }
         };
-        for (filling.samples, filling.known, filling.ends, filling.drops) |*sample, known, end, is_drop| {
+        for (filling.samples, filling.known, filling.ends, filling.ledges) |*sample, known, end, ledges| {
             if (!known or end >= far_off) continue;
             sample.inside = @floatCast(@max(end, 1e-3));
-            if (is_drop) sample.ledge = @floatCast(end);
+            for (&sample.ledges, ledges) |*ledge, away| if (away < far_off) {
+                ledge.away = @floatCast(away);
+            };
         }
     }
 
@@ -1348,10 +1388,19 @@ const Filling = struct {
         } else unreachable; // They are beside each other.
         const column = [2]i32{ filling.sheet.at[0] * sheet_quads + to[0], filling.sheet.at[1] * sheet_quads + to[1] };
         const is_drop = hit.links[way] == none and finder.endIn(column, hit.y) == .drop;
+        const ledge: ?u1 = if (is_drop) filling.ledgePast(hit, column, way) else null;
         const gone = if (is_drop or filling.turnsToLedge(from, way)) std.math.clamp(hit.exits[way], into_wall, spacing - into_wall) else spacing - into_wall;
         var at = placeOf(from);
         for (&at, ways[way]) |*value, step| value.* += gone * @as(f32, @floatFromInt(step));
-        return .{ .at = at, .is_drop = is_drop };
+        return .{ .at = at, .ledge = ledge };
+    }
+
+    /// Which of `Hit.ledges` the floor of `hit` ends at that `way`, `column` being the next one there; null for a wall.
+    fn ledgePast(filling: *const Filling, hit: *const Hit, column: [2]i32, way: usize) ?u1 {
+        return switch (filling.finder.endIn(column, hit.y)) {
+            .solid => null,
+            .drop => |down| Finder.ledgeOf(down + filling.finder.pastNarrow(column, hit.y, way)),
+        };
     }
 
     /// Whether the wall that way of the sample `at` gives way to a ledge right beside it: going on
@@ -1383,11 +1432,11 @@ const Filling = struct {
 
     /// Has the samples just past the floor's end take the distances of `findEnds`.
     fn takeEnds(filling: *Filling) void {
-        for (filling.samples, filling.known, filling.ends, filling.drops, &filling.walled) |*sample, known, end, is_drop, *walled| {
+        for (filling.samples, filling.known, filling.ends, filling.ends_at, &filling.past) |*sample, known, end, ends_at, *past| {
             if (!known or end >= far_off or sample.inside > 0) continue;
             sample.inside = @floatCast(-@max(end, into_wall));
-            if (is_drop) sample.ledge = sample.inside;
-            walled.* = !is_drop;
+            if (ends_at) |which| sample.ledges[which].away = sample.inside;
+            past.* = ends_at;
         }
     }
 
@@ -1400,9 +1449,9 @@ const Filling = struct {
         var count: f32 = 0;
         var height: f32 = 0;
         var inside: f32 = 0;
-        var ledge: f32 = 0;
-        var drop: f32 = 0;
-        var walls: f32 = 0;
+        var ledges: [2][2]f32 = @splat(@splat(0));
+        // Past each of `Hit.ledges`, and past walls.
+        var past: [3]u32 = @splat(0);
         for (ways, 0..) |to, way| {
             const there = [2]i32{ at[0] + to[0], at[1] + to[1] };
             if (@min(there[0], there[1]) < -1 or @max(there[0], there[1]) > sheet_quads + 1) continue;
@@ -1411,27 +1460,28 @@ const Filling = struct {
             const hit = &finder.hits[filling.sources[beside]];
             const sample = &filling.samples[beside];
             const axis: usize = if (to[0] != 0) 0 else 1;
-            const is_wall = if (is_first) finder.endIn(column, hit.y) == .solid else filling.walled[beside];
+            const end = if (is_first) filling.ledgePast(hit, column, way ^ 1) else filling.past[beside];
             // A wall may be thin, and is not to have any stick out behind it.
-            const gone: f32 = if (!is_first) spacing else if (is_wall) into_wall else @max(spacing - hit.exits[way ^ 1], into_wall);
+            const gone: f32 = if (!is_first) spacing else if (end == null) into_wall else @max(spacing - hit.exits[way ^ 1], into_wall);
             count += 1;
-            walls += @floatFromInt(@intFromBool(is_wall));
+            past[end orelse 2] += 1;
             height += filling.heights[beside] - hit.slope[axis] * spacing * @as(f32, @floatFromInt(to[axis]));
             // The floor's own say how far its end is, which that counts from.
             inside += (if (is_first) 0 else sample.inside) - gone;
-            ledge += if (is_wall) sample.ledge else (if (is_first) 0 else sample.ledge) - gone;
-            drop += sample.drop;
+            for (&ledges, &sample.ledges, [_]u1{ 0, 1 }) |*sum, *ledge, which| {
+                sum[0] += if (end != which) ledge.away else (if (is_first) 0 else ledge.away) - gone;
+                sum[1] += ledge.drop;
+            }
             filling.sources[index] = filling.sources[beside];
         }
         if (count == 0) return;
         filling.known[index] = true;
-        filling.walled[index] = walls * 2 > count;
+        filling.past[index] = if (past[2] > past[0] + past[1]) null else @intFromBool(past[1] > 0);
         filling.heights[index] = height / count;
         filling.samples[index] = .{
             .height = @floatCast(filling.heights[index] - filling.sheet.base),
             .inside = @floatCast(inside / count),
-            .ledge = @floatCast(ledge / count),
-            .drop = @floatCast(drop / count),
+            .ledges = .{ .{ .away = @floatCast(ledges[0][0] / count), .drop = @floatCast(ledges[0][1] / count) }, .{ .away = @floatCast(ledges[1][0] / count), .drop = @floatCast(ledges[1][1] / count) } },
             .light = Finder.lightOf(finder.hits[filling.sources[index]].uv),
         };
     }
@@ -1585,7 +1635,8 @@ fn sampleAt(found: *const SnowSheets, at: Vec3) ?Found {
         if (@min(x, z) < 0 or @max(x, z) >= sheet_quads) continue;
         const sample = ground.samplesOf(i)[LooseGround.sampleIndex(x, z)];
         const height = sheet.base + sample.height;
-        if (sample.inside > 0 and @abs(height - at.y) < 0.04) return .{ .sheet = i, .height = height, .inside = sample.inside, .ledge = sample.ledge, .drop = sample.drop };
+        const nearest = sample.ledges[@intFromBool(sample.ledges[1].away < sample.ledges[0].away)];
+        if (sample.inside > 0 and @abs(height - at.y) < 0.04) return .{ .sheet = i, .height = height, .inside = sample.inside, .ledge = nearest.away, .drop = nearest.drop };
     }
     return null;
 }
