@@ -171,6 +171,7 @@ Registered by `game_server.snow_cvars`, on the dedicated server and the client (
 | `sv_snow_temperature_follow_seconds` | 30 | How long surfaces take to get about as warm or cold as the air, s; metal takes less, stone more |
 | `sv_snow_footprints` | true | Whether players leave footprints, the same for everyone and kept through rounds; turning it off leaves those there are |
 | `sv_snow_footprint_depth` | 1 | Multiplies how deep footprints are, at most 2; running and landing press deeper than walking and crouching |
+| `sv_snow_footstep_height` | 0.4 | How high players lift their feet at most, m: their legs drag through deeper snow all the way from step to step, through less a part of it; 0 for never |
 | `sv_snow_print_fill` | 1 | Multiplies how fast falling snow fills in footprints and craters, at most 10; 0 keeps them until the snow melts |
 | `sv_snow_frost` | 1 | Multiplies how much frost the cold brings on what is outdoors, at most 2; 0 for none. Grass is white at -5 degrees Celsius, stone at -20 |
 | `sv_snow_frost_seconds` | 240 | How long the cold takes to bring frost back to where a blast took it off, s |

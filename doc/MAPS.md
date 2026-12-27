@@ -114,6 +114,7 @@ What falls while the air is under 0 degrees stays on the ground, and melts above
 | `color` | Float Array of 3 | 0.86, 0.89, 0.94 | Linear |
 | `footprints` | Boolean | true | Whether players leave footprints |
 | `footprint_depth` | Float | 1 | Multiplies how deep they are, at most 2 |
+| `footstep_height` | Float | 0.4 | How high players lift their feet, m; their legs drag through deeper snow |
 | `print_fill` | Float | 1 | Multiplies how fast falling snow fills in footprints and craters, at most 10; 0 keeps them until the snow melts |
 | `frost` | Float | 1 | Multiplies how much frost the cold brings on what is outdoors, at most 2; 0 for none |
 | `frost_seconds` | Float | 240 | How long the cold takes to bring frost back to where a blast took it off, s |

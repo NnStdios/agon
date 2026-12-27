@@ -437,11 +437,16 @@ fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState, collision
         player.footsteps = .{};
         return;
     }
-    const ground = if (world.snow.cover.deepest() > 0 and state.on_ground) world.groundUnder(state.position, collision) else state.position.y;
+    const params = world.currentSnowParams();
+    const depth = world.snow.cover.deepest();
+    const ground: Footsteps.Ground = .{
+        .height = if (depth > 0 and state.on_ground) world.groundUnder(state.position, collision) else state.position.y,
+        .snow_depth = depth,
+        .lift = params.footstep_height,
+    };
     const prints = player.footsteps.step(state, InputCommand.yawToRadians(player.input.yaw), ground, world.tickSeconds());
     // What moves keeps no snow, so it takes no prints.
-    if (prints.count == 0 or world.snow.cover.deepest() == 0 or state.ground_mover != 0) return;
-    const params = world.currentSnowParams();
+    if (prints.count == 0 or depth == 0 or state.ground_mover != 0) return;
     if (!params.footprints) return;
     for (prints.slice()) |foot| {
         var print = foot;

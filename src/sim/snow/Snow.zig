@@ -40,6 +40,9 @@ pub const Params = struct {
     footprints: bool = true,
     /// Multiplies how deep footprints are, 0 to 2.
     footprint_depth: f32 = 1,
+    /// How high players lift their feet at most, m: their legs drag through deeper snow all the way from
+    /// step to step, through less a part of it. 0 for never.
+    footstep_height: f32 = 0.4,
     /// Multiplies how fast falling snow fills in prints of any kind, 0 to 10; 0 keeps them until it melts.
     print_fill: f32 = 1,
     /// Multiplies how much frost the cold brings, 0 to 2; 0 for none.
@@ -55,6 +58,7 @@ pub const Params = struct {
     pub const frost_max = 2;
     pub const sun_warmth_max = 40;
     pub const footprint_depth_max = 2;
+    pub const footstep_height_max = 2;
     pub const print_fill_max = 10;
     pub const seconds_min = 1;
     pub const seconds_max = 36000;
@@ -67,6 +71,7 @@ pub const Params = struct {
         result.depth_min = within(params.depth_min, 0, result.depth_max);
         for ([_]*f32{ &result.fill_seconds, &result.melt_seconds, &result.temperature_follow_seconds, &result.frost_seconds }) |seconds| seconds.* = within(seconds.*, seconds_min, seconds_max);
         result.footprint_depth = within(params.footprint_depth, 0, footprint_depth_max);
+        result.footstep_height = within(params.footstep_height, 0, footstep_height_max);
         result.print_fill = within(params.print_fill, 0, print_fill_max);
         result.frost = within(params.frost, 0, frost_max);
         result.sun_warmth = within(params.sun_warmth, 0, sun_warmth_max);
@@ -114,6 +119,7 @@ const Properties = struct {
     temperature_follow_seconds: f32 = defaults.temperature_follow_seconds,
     footprints: bool = defaults.footprints,
     footprint_depth: f32 = defaults.footprint_depth,
+    footstep_height: f32 = defaults.footstep_height,
     print_fill: f32 = defaults.print_fill,
     frost: f32 = defaults.frost,
     frost_seconds: f32 = defaults.frost_seconds,
@@ -136,6 +142,7 @@ const Properties = struct {
             .temperature_follow_seconds = said.temperature_follow_seconds,
             .footprints = said.footprints,
             .footprint_depth = said.footprint_depth,
+            .footstep_height = said.footstep_height,
             .print_fill = said.print_fill,
             .frost = said.frost,
             .frost_seconds = said.frost_seconds,

@@ -1429,10 +1429,9 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
     - Grenades: a wider crater, its edge ragged, with snow strewn round it in rays (`blast` in `snow.slang`), somewhat less than was taken away, as some melts. Fire is another thing: it melts, without a rim.
     - Round the crater, small holes from what the blast threw out; farther off it shakes loose snow down from ledges, branches, and roofs, with 13.20c's slabs (the human's idea).
     - Bullets make small holes, and knife slashes a cut (`groove`); surfing scrapes a track along the ramp, through frost too. All by `World.pressSnow`, and shapes for `snow_press`.
-    - Legs drag lines from step to step (`groove`): none in thin snow, more of the way the deeper it is, all of it when it is over the knee. From what depth on, and how much, are cvars.
-    - Steps follow how one moves, not a fixed distance: setting off, a short last step where one stops, feet side by side after it, shorter ones turning and sideways, and no two quite alike. The human misses the step where one stops most (2026-12-27); stairs feel right and stay as they are. Crouching and walking are to look clearly different, in depth and in how far apart steps are.
+    - Legs drag lines from step to step, more of the way the deeper the snow is, up to `sv_snow_footstep_height`. Done 2026-12-27.
+    - Steps follow how one moves: setting off, stopping with the feet side by side, turning, going sideways or backward, crouching, and no two alike. Done 2026-12-27; stairs are as they were.
     - Easy for whatever comes next: one call, in the game and for scripts, that has any body or collider leave its own outline where it lands or slides, by its size, weight, and speed. A dropped magazine is to need no more than that; show it with one on the playground.
-    - Snow shows 1 to 4 s after a map does, on a laptop, as finding where it lies takes that long on one thread. Spread `SnowReach` and `SnowSheets` over cores, by surface, or have the map build keep what does not depend on the wind.
     - A puff of snow in the air for each, by how hard: steps, landings, bullets, slashes, blasts. The client plays it for prints that are new, not for old ones it is told of late, so `PrintSync` has to say which.
   - Done when: each can be seen on the playground; a full server's worth of prints costs what 13.10 reported.
 
