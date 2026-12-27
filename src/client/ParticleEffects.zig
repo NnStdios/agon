@@ -59,7 +59,7 @@ const FileEmitter = struct {
             if (!std.math.isFinite(value)) return false;
         }
         if (emitter.collision) |collision| {
-            if (!(collision.bounce >= 0 and collision.bounce <= 1 and collision.friction >= 0 and std.math.isFinite(collision.friction))) return false;
+            if (!(collision.bounce >= 0 and collision.bounce <= 1 and collision.friction >= 0 and std.math.isFinite(collision.friction) and collision.standoff >= 0 and std.math.isFinite(collision.standoff))) return false;
         }
         if (emitter.fade) |fade| {
             if (!(fade.reach > 0 and fade.exponent > 0 and std.math.isFinite(fade.reach) and std.math.isFinite(fade.exponent))) return false;
