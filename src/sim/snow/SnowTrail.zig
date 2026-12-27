@@ -39,6 +39,8 @@ pub const Thing = struct {
     share: f32 = 1,
     /// What it leaves straight below it; null is by its outline.
     shape: ?SnowPrint.Shape = null,
+    /// Whether it is as wide at the front as in its middle, as part of a wide edge is: nothing is left standing beside its end.
+    flat: bool = false,
     detail: Detail = .{},
 };
 
@@ -80,6 +82,8 @@ const widen_most = 0.6;
 const rim_least = 0.15;
 const rim_most = 0.7;
 const track_rim = 0.25;
+/// How much longer than its way the track of something flat is, m: its ends slope over that.
+const flat_over = 0.14;
 
 /// Call every tick. The print it leaves now, if any, in snow `snow_depth` m deep on ground `ground` m high.
 pub fn step(trail: *SnowTrail, thing: *const Thing, ground: f32, snow_depth: f32) ?Mark {
@@ -151,7 +155,7 @@ fn track(thing: *const Thing, from: Vec3, ground: f32) SnowPrint {
     const way = thing.foot.sub(from);
     const level = std.math.hypot(way.x, way.z);
     // Straight down it leaves its outline, as deep as it got.
-    if (level < thing.width / 4) {
+    if (!thing.flat and level < thing.width / 4) {
         var hole = outline(thing, ground, 0);
         hole.rim = track_rim;
         return hole;
@@ -164,12 +168,12 @@ fn track(thing: *const Thing, from: Vec3, ground: f32) SnowPrint {
     return .{
         .position = .{ .x = middle.x, .y = ground, .z = middle.z },
         .half_width = half(width),
-        .half_length = half(level + width),
+        .half_length = half(level + if (thing.flat) @min(width, flat_over) else width),
         .turn = turnOf(heading),
         .share = thing.share,
         .over = .{ overAt(from.y, ground), overAt(thing.foot.y, ground) },
         .rim = track_rim,
-        .shape = .groove,
+        .shape = if (thing.flat) .block else .groove,
     };
 }
 

@@ -57,7 +57,7 @@ pub fn thingAt(plough: *const MoverPlough, lane: usize, movers: *const Movers, i
     const now = movers.pose(index, tick).apply(local);
     const velocity = movers.pose(index, tick +% 1).apply(local).sub(now).scale(1 / tick_seconds);
     if (std.math.hypot(velocity.x, velocity.z) < speed_least) return null;
-    return .{ .foot = now, .velocity = velocity, .width = 2 * apart, .mass_kilograms = mass_kilograms };
+    return .{ .foot = now, .velocity = velocity, .width = 2 * apart, .mass_kilograms = mass_kilograms, .flat = true };
 }
 
 const testing = std.testing;
