@@ -19,7 +19,7 @@ pub const StatsOverlay = @This();
 /// How long frames are counted before the averages are refreshed.
 const window_ns = std.time.ns_per_s / 2;
 const panel_width = 260;
-/// Wider, as the names of what the GPU does are longer.
+/// Wider, as the names of what the GPU does are longer; it is as wide as the longest if that is more.
 const profile_width = 300;
 /// Below the console, which covers the overlay while open.
 const z_index = 50;
@@ -97,12 +97,13 @@ pub fn declare(overlay: *const StatsOverlay, layout: *Ui, player: sim.PlayerStat
 pub fn declareProfile(layout: *Ui, profile: *const FrameProfile) void {
     const theme = &layout.theme;
     var panel = w.panel(theme, .{
-        .width = .{ .fixed = profile_width },
+        .width = .fit,
         .floating = .{ .anchor = .left_top, .offset = .{ @floatFromInt(theme.gap), @floatFromInt(theme.gap) }, .z_index = z_index },
     });
     panel.padding = theme.control_padding;
     panel.gap = 0;
     w.box(panel)({
+        w.box(.{ .width = .{ .fixed = profile_width } })({});
         row(layout, "Frame", layout.print("{d:.3} ms", .{profile.frame_ms}));
         for (std.enums.values(FrameProfile.Zone)) |zone| {
             row(layout, zoneName(zone), layout.print("{d:.3} ms", .{profile.zone_ms.get(zone)}));
@@ -155,7 +156,7 @@ fn zoneName(zone: FrameProfile.Zone) []const u8 {
 }
 
 fn row(layout: *Ui, name: []const u8, value: []const u8) void {
-    w.box(.{ .direction = .row, .width = .grow, .align_y = .center })({
+    w.box(.{ .direction = .row, .width = .grow, .align_y = .center, .gap = layout.theme.gap })({
         w.label(layout, name, .dim);
         w.spacer();
         w.label(layout, value, .body);
