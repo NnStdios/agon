@@ -112,18 +112,54 @@ const ways = [4][2]i32{ .{ -1, 0 }, .{ 1, 0 }, .{ 0, -1 }, .{ 0, 1 } };
 
 /// Finds them. Only reads `map` and `reach`, during the call.
 pub fn init(gpa: std.mem.Allocator, map: format.Map, reach: *const SnowReach) std.mem.Allocator.Error!SnowSheets {
-    var arena_state: std.heap.ArenaAllocator = .init(gpa);
-    defer arena_state.deinit();
-    var finder: Finder = .{ .arena = arena_state.allocator(), .map = map, .reach = reach };
-    try finder.look();
-    try finder.findShelter(gpa);
-    finder.findFloors();
-    finder.link();
-    finder.findByWalls();
-    try finder.findTaking();
-    finder.findEnds();
-    return finder.cut(gpa);
+    var begun: Begun = try .init(gpa, map, reach);
+    defer begun.deinit();
+    var shelter: SnowShelter = try .init(gpa, map, begun.spots);
+    defer shelter.deinit();
+    return begun.finish(shelter.open);
 }
+
+/// Floors of which it is not known yet which ways are open, as one `SnowShelter` can find that for others, too. Free with `deinit`.
+pub const Begun = struct {
+    gpa: std.mem.Allocator,
+    arena: *std.heap.ArenaAllocator,
+    finder: Finder,
+    /// From where to look for the open air.
+    spots: []const SnowShelter.Spot,
+
+    /// Only reads `map` and `reach`, until `finish`. Of `reach` it needs only what is there from the start.
+    pub fn init(gpa: std.mem.Allocator, map: format.Map, reach: *const SnowReach) std.mem.Allocator.Error!Begun {
+        const arena = try gpa.create(std.heap.ArenaAllocator);
+        errdefer gpa.destroy(arena);
+        arena.* = .init(gpa);
+        errdefer arena.deinit();
+        var finder: Finder = .{ .arena = arena.allocator(), .map = map, .reach = reach };
+        try finder.look();
+        const spots = try finder.spotsOnFloors();
+        return .{ .gpa = gpa, .arena = arena, .finder = finder, .spots = spots };
+    }
+
+    pub fn deinit(begun: *Begun) void {
+        begun.arena.deinit();
+        begun.gpa.destroy(begun.arena);
+    }
+
+    /// `open` is what `SnowShelter` has for `spots`.
+    pub fn finish(begun: *Begun, open: []const u32) std.mem.Allocator.Error!SnowSheets {
+        const finder = &begun.finder;
+        var next: usize = 0;
+        for (finder.hits) |*hit| if (hit.kind == .floor) {
+            hit.open = open[next];
+            next += 1;
+        };
+        finder.findFloors();
+        finder.link();
+        finder.findByWalls();
+        try finder.findTaking();
+        finder.findEnds();
+        return finder.cut(begun.gpa);
+    }
+};
 
 pub fn deinit(sheets: *SnowSheets) void {
     sheets.gpa.free(sheets.ground.sheets);
@@ -657,9 +693,8 @@ const Finder = struct {
     }
 
     /// Finds from which ways snow gets to each spot that could be a floor.
-    fn findShelter(finder: *Finder, gpa: std.mem.Allocator) std.mem.Allocator.Error!void {
+    fn spotsOnFloors(finder: *Finder) std.mem.Allocator.Error![]const SnowShelter.Spot {
         var spots: std.ArrayList(SnowShelter.Spot) = .empty;
-        defer spots.deinit(gpa);
         for (0..finder.count[1]) |z| for (0..finder.count[0]) |x| {
             const column = [2]i32{ @intCast(x), @intCast(z) };
             const place = finder.placeOf(column);
@@ -667,16 +702,10 @@ const Finder = struct {
                 hit.set = SnowShelter.setAt(x, z);
                 const position: Vec3 = .{ .x = place[0], .y = hit.y, .z = place[1] };
                 hit.holds = finder.reach.holdsAt(position, hit.slope);
-                try spots.append(gpa, .onFloor(position, hit.slope, hit.set));
+                try spots.append(finder.arena, .onFloor(position, hit.slope, hit.set));
             };
         };
-        var shelter: SnowShelter = try .init(gpa, finder.map, spots.items);
-        defer shelter.deinit();
-        var next: usize = 0;
-        for (finder.hits) |*hit| if (hit.kind == .floor) {
-            hit.open = shelter.open[next];
-            next += 1;
-        };
+        return spots.items;
     }
 
     /// Finds which floors go on into which.

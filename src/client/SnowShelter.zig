@@ -27,7 +27,7 @@ const side_most = 2048;
 const clearance = 0.02;
 /// Of what has holes, such as a net, how much is not hole.
 const holed_cover = 0.35;
-const threads_most = 6;
+const threads_most = 8;
 
 gpa: std.mem.Allocator,
 /// By spot, a bit for each way of its set that is open.
@@ -71,7 +71,20 @@ pub fn init(gpa: std.mem.Allocator, map: format.Map, spots: []const Spot) error{
     @memset(open, 0);
     var triangles = try findTriangles(gpa, map);
     defer triangles.deinit(gpa);
-    var job: Job = .{ .gpa = gpa, .triangles = triangles.items, .spots = spots, .open = open };
+    // Together by set, as each way looks only from those of one.
+    const order = try gpa.alloc(u32, spots.len);
+    defer gpa.free(order);
+    var job: Job = .{ .gpa = gpa, .triangles = triangles.items, .spots = spots, .open = open, .sets = undefined };
+    var first: usize = 0;
+    for (&job.sets, 0..) |*set_spots, set| {
+        var count: usize = 0;
+        for (spots, 0..) |*spot, i| if (spot.set == set) {
+            order[first + count] = @intCast(i);
+            count += 1;
+        };
+        set_spots.* = order[first..][0..count];
+        first += count;
+    }
     if (spots.len > 0) job.run();
     if (job.failed.load(.monotonic)) return error.OutOfMemory;
     return .{ .gpa = gpa, .open = open };
@@ -169,6 +182,8 @@ const Job = struct {
     gpa: std.mem.Allocator,
     triangles: []const Triangle,
     spots: []const Spot,
+    /// By set, which spots are of it.
+    sets: [set_count][]const u32,
     /// Written by all threads.
     open: []u32,
     next: std.atomic.Value(usize) = .init(0),
@@ -199,11 +214,11 @@ const Job = struct {
     fn look(job: *Job, way: usize, heights: *std.ArrayList(f32)) error{OutOfMemory}!void {
         const direction = directionOf(way);
         const lean = [2]f32{ direction.x / direction.y, direction.z / direction.y };
-        const set = way % set_count;
+        const set = job.sets[way % set_count];
         var image: Image = .{ .lean = lean };
         var low: [2]f32 = @splat(std.math.floatMax(f32));
         var high: [2]f32 = @splat(-std.math.floatMax(f32));
-        for (job.spots) |*spot| if (spot.set == set) for (image.placeOf(spot.position), &low, &high) |value, *least, *most| {
+        for (set) |i| for (image.placeOf(job.spots[i].position), &low, &high) |value, *least, *most| {
             least.* = @min(least.*, value);
             most.* = @max(most.*, value);
         };
@@ -218,8 +233,8 @@ const Job = struct {
         @memset(image.heights, -std.math.floatMax(f32));
         for (job.triangles) |*triangle| image.draw(triangle);
         const bit = @as(u32, 1) << @intCast(way / set_count);
-        for (job.spots, job.open) |*spot, *open| if (spot.set == set and image.isOpen(spot)) {
-            _ = @atomicRmw(u32, open, .Or, bit, .monotonic);
+        for (set) |i| if (image.isOpen(&job.spots[i])) {
+            _ = @atomicRmw(u32, &job.open[i], .Or, bit, .monotonic);
         };
     }
 };

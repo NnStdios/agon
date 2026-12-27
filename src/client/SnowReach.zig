@@ -86,6 +86,15 @@ free: []const sim.EntityBox,
 
 /// Finds it for `map`, whose lightmap has `lightmap_size` texels each way; only reads them, during the call.
 pub fn init(gpa: std.mem.Allocator, map: format.Map, lightmap_size: [2]u32) error{OutOfMemory}!SnowReach {
+    var begun = try begin(gpa, map, lightmap_size);
+    errdefer begun.deinit();
+    var shelter: SnowShelter = try .init(gpa, map, begun.spots.items);
+    defer shelter.deinit();
+    return begun.finish(shelter.open);
+}
+
+/// All of `init` but which ways are open, which one `SnowShelter` can find for others, too. Only reads `map`, until it is finished.
+pub fn begin(gpa: std.mem.Allocator, map: format.Map, lightmap_size: [2]u32) error{OutOfMemory}!Begun {
     const heat: sim.HeatClasses = .of(map);
     const classes = try gpa.alloc(u8, map.surfaces.len);
     errdefer gpa.free(classes);
@@ -114,10 +123,76 @@ pub fn init(gpa: std.mem.Allocator, map: format.Map, lightmap_size: [2]u32) erro
     @memset(surfaces, no_surface);
     @memset(holds, -1);
     @memset(open, 0);
-    var reach: SnowReach = .{ .gpa = gpa, .size = .{ lightmap_size[0] * finer, lightmap_size[1] * finer }, .surfaces = surfaces, .holds = holds, .open = open, .facing = facing, .frost = frost, .movers = movers, .holding = &.{}, .classes = classes, .warm = warm, .free = free };
-    try reach.look(map);
-    return reach;
+    const reach: SnowReach = .{ .gpa = gpa, .size = .{ lightmap_size[0] * finer, lightmap_size[1] * finer }, .surfaces = surfaces, .holds = holds, .open = open, .facing = facing, .frost = frost, .movers = movers, .holding = &.{}, .classes = classes, .warm = warm, .free = free };
+    var begun: Begun = .{ .reach = reach };
+    errdefer begun.freeSpots();
+    try begun.look(map);
+    return begun;
 }
+
+/// One that is not finished. `finish` it, or free it with `deinit`.
+pub const Begun = struct {
+    reach: SnowReach,
+    /// From where to look for the open air: the texels' first, then the movers'.
+    spots: std.ArrayList(SnowShelter.Spot) = .empty,
+    /// The texels the spots are for.
+    places: std.ArrayList(u32) = .empty,
+    /// Where the spots are on their faces: right at an edge what is open could not be told.
+    positions: std.ArrayList(Vec3) = .empty,
+    holding: std.ArrayList(Holding) = .empty,
+
+    pub fn deinit(begun: *Begun) void {
+        begun.freeSpots();
+        begun.reach.deinit();
+    }
+
+    fn freeSpots(begun: *Begun) void {
+        const gpa = begun.reach.gpa;
+        begun.spots.deinit(gpa);
+        begun.places.deinit(gpa);
+        begun.positions.deinit(gpa);
+        begun.holding.deinit(gpa);
+    }
+
+    /// Finds what every texel is on, how much holds there, and the spots to look from.
+    fn look(begun: *Begun, map: format.Map) error{OutOfMemory}!void {
+        const reach = &begun.reach;
+        const gpa = reach.gpa;
+        const triangles = try nearestTriangles(gpa, map, reach.size, reach.surfaces);
+        defer gpa.free(triangles);
+        for (triangles, reach.surfaces, reach.holds, 0..) |first_index, surface, *hold, texel| {
+            if (surface == no_surface) continue;
+            const material = map.surfaces[surface].material;
+            if (material != format.none and !takesSnow(map.materials[material])) continue;
+            const column = texel % reach.size[0];
+            const row = texel / reach.size[0];
+            const triangle: Triangle = .init(map, map.indices[first_index..][0..3].*, reach.size);
+            const middle: Vec2 = .{ .x = @as(f32, @floatFromInt(column)) + 0.5, .y = @as(f32, @floatFromInt(row)) + 0.5 };
+            const nearest = triangle.nearest(middle);
+            const left = leftBy(nearest.position, reach.warm, reach.free);
+            if (left == 0 or nearest.normal.y < facing_least) continue;
+            hold.* = steepnessHolds(nearest.up) * left;
+            for (&reach.facing[texel], [_]f32{ nearest.normal.x, nearest.normal.y, nearest.normal.z }) |*along, value| along.* = @intFromFloat(@round(value * 127 * (left - hold.*)));
+            try begun.spots.append(gpa, .init(triangle.withinEdges(middle), nearest.normal, SnowShelter.setAt(column, row)));
+            try begun.places.append(gpa, @intCast(texel));
+            try begun.positions.append(gpa, nearest.position);
+            if (hold.* > 0) try begun.holding.append(gpa, .{ .texel = @intCast(texel), .position = triangle.wouldBe(middle), .nearest = nearest.position });
+        }
+        for (map.movers) |mover| try begun.spots.appendSlice(gpa, &spotsOn(map, mover));
+    }
+
+    /// `open` is what `SnowShelter` has for `spots`. Leaves nothing in `begun` to free, but if it fails.
+    pub fn finish(begun: *Begun, open: []const u32) error{OutOfMemory}!SnowReach {
+        const reach = &begun.reach;
+        const texels = begun.places.items;
+        for (texels, open[0..texels.len]) |texel, ways_open| reach.open[texel] = ways_open;
+        @memcpy(std.mem.sliceAsBytes(reach.movers), std.mem.sliceAsBytes(open[texels.len..]));
+        try reach.findFrost(begun.spots.items[0..texels.len], texels, begun.positions.items);
+        reach.holding = try begun.holding.toOwnedSlice(reach.gpa);
+        begun.freeSpots();
+        return reach.*;
+    }
+};
 
 pub fn deinit(reach: *SnowReach) void {
     reach.gpa.free(reach.surfaces);
@@ -130,47 +205,6 @@ pub fn deinit(reach: *SnowReach) void {
     reach.gpa.free(reach.warm);
     reach.gpa.free(reach.free);
     reach.gpa.free(reach.classes);
-}
-
-/// Finds what every texel is on, how much holds there, and which ways it is open.
-fn look(reach: *SnowReach, map: format.Map) error{OutOfMemory}!void {
-    const gpa = reach.gpa;
-    const triangles = try nearestTriangles(gpa, map, reach.size, reach.surfaces);
-    defer gpa.free(triangles);
-    var spots: std.ArrayList(SnowShelter.Spot) = .empty;
-    defer spots.deinit(gpa);
-    var places: std.ArrayList(u32) = .empty;
-    defer places.deinit(gpa);
-    var holding: std.ArrayList(Holding) = .empty;
-    defer holding.deinit(gpa);
-    // Where the spots are on their faces: right at an edge what is open could not be told.
-    var positions: std.ArrayList(Vec3) = .empty;
-    defer positions.deinit(gpa);
-    for (triangles, reach.surfaces, reach.holds, 0..) |first_index, surface, *hold, texel| {
-        if (surface == no_surface) continue;
-        const material = map.surfaces[surface].material;
-        if (material != format.none and !takesSnow(map.materials[material])) continue;
-        const column = texel % reach.size[0];
-        const row = texel / reach.size[0];
-        const triangle: Triangle = .init(map, map.indices[first_index..][0..3].*, reach.size);
-        const middle: Vec2 = .{ .x = @as(f32, @floatFromInt(column)) + 0.5, .y = @as(f32, @floatFromInt(row)) + 0.5 };
-        const nearest = triangle.nearest(middle);
-        const left = leftBy(nearest.position, reach.warm, reach.free);
-        if (left == 0 or nearest.normal.y < facing_least) continue;
-        hold.* = steepnessHolds(nearest.up) * left;
-        for (&reach.facing[texel], [_]f32{ nearest.normal.x, nearest.normal.y, nearest.normal.z }) |*along, value| along.* = @intFromFloat(@round(value * 127 * (left - hold.*)));
-        try spots.append(gpa, .init(triangle.withinEdges(middle), nearest.normal, SnowShelter.setAt(column, row)));
-        try places.append(gpa, @intCast(texel));
-        try positions.append(gpa, nearest.position);
-        if (hold.* > 0) try holding.append(gpa, .{ .texel = @intCast(texel), .position = triangle.wouldBe(middle), .nearest = nearest.position });
-    }
-    for (map.movers) |mover| try spots.appendSlice(gpa, &spotsOn(map, mover));
-    var shelter: SnowShelter = try .init(gpa, map, spots.items);
-    defer shelter.deinit();
-    for (places.items, shelter.open[0..places.items.len]) |texel, open| reach.open[texel] = open;
-    @memcpy(std.mem.sliceAsBytes(reach.movers), std.mem.sliceAsBytes(shelter.open[places.items.len..]));
-    try reach.findFrost(spots.items[0..places.items.len], places.items, positions.items);
-    reach.holding = try holding.toOwnedSlice(gpa);
 }
 
 /// Works out `frost` for `texels`, at `positions` on the faces of `spots`.

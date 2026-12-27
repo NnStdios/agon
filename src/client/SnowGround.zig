@@ -348,13 +348,8 @@ fn work(ground: *SnowGround) void {
     const start = std.Io.Timestamp.now(ground.io, .awake);
     if (ground.shape_texels == null and ground.shapes == null) ground.shape_texels = snow_shapes.imageTexels(ground.gpa) catch |err| return noneWorkedOut(err);
     if (ground.reach == null) {
-        ground.reach = SnowReach.init(ground.gpa, ground.map, ground.lightmap_size.?) catch |err| return noneWorkedOut(err);
-        log.debug(.client, "how snow gets to {d} by {d} spots of the map was found in {d:.1} ms", .{ ground.reach.?.size[0], ground.reach.?.size[1], millisecondsSince(ground.io, start) });
-        ground.sheets = SnowSheets.init(ground.gpa, ground.map, &ground.reach.?) catch |err| none: {
-            log.warn(.client, "finding the floors that snow lies on: {t}", .{err});
-            break :none null;
-        };
-        if (ground.sheets) |*sheets| log.debug(.client, "snow can lie on {d} sheets of floor, found in {d:.1} ms", .{ sheets.ground.sheets.len, millisecondsSince(ground.io, start) });
+        ground.find() catch |err| return noneWorkedOut(err);
+        log.debug(.client, "how snow gets to {d} by {d} spots of the map and {d} sheets of floor was found in {d:.1} ms", .{ ground.reach.?.size[0], ground.reach.?.size[1], if (ground.sheets) |*sheets| sheets.ground.sheets.len else 0, millisecondsSince(ground.io, start) });
     }
     const reach = &ground.reach.?;
     const shading = std.Io.Timestamp.now(ground.io, .awake);
@@ -362,6 +357,44 @@ fn work(ground: *SnowGround) void {
     if (ground.sheets) |*sheets| ground.shareOut(sheets, reach) catch |err| return noneWorkedOut(err);
     log.debug(.client, "where snow lies was worked out in {d:.1} ms", .{millisecondsSince(ground.io, shading)});
 }
+
+/// Finds where snow gets in the map and the floors it can lie on.
+fn find(ground: *SnowGround) error{OutOfMemory}!void {
+    const gpa = ground.gpa;
+    var begun = try SnowReach.begin(gpa, ground.map, ground.lightmap_size.?);
+    errdefer begun.deinit();
+    var floors: SnowSheets.Begun = try .init(gpa, ground.map, &begun.reach);
+    defer floors.deinit();
+    // The map is seen from everywhere snow comes from once for both, as that takes the longest.
+    const spots = try std.mem.concat(gpa, SnowShelter.Spot, &.{ begun.spots.items, floors.spots });
+    defer gpa.free(spots);
+    const texel_spots = begun.spots.items.len;
+    var shelter: SnowShelter = try .init(gpa, ground.map, spots);
+    defer shelter.deinit();
+    var finishing: FloorsFinishing = .{ .floors = &floors, .open = shelter.open[texel_spots..] };
+    // Without a thread it only takes longer.
+    const thread: ?std.Thread = std.Thread.spawn(.{}, FloorsFinishing.run, .{&finishing}) catch null;
+    const finished = begun.finish(shelter.open[0..texel_spots]);
+    if (thread) |one| one.join() else finishing.run();
+    ground.reach = finished catch |err| {
+        if (finishing.sheets) |*sheets| sheets.deinit() else |_| {}
+        return err;
+    };
+    ground.sheets = finishing.sheets catch |err| none: {
+        log.warn(.client, "finding the floors that snow lies on: {t}", .{err});
+        break :none null;
+    };
+}
+
+const FloorsFinishing = struct {
+    floors: *SnowSheets.Begun,
+    open: []const u32,
+    sheets: error{OutOfMemory}!SnowSheets = error.OutOfMemory,
+
+    fn run(finishing: *FloorsFinishing) void {
+        finishing.sheets = finishing.floors.finish(finishing.open);
+    }
+};
 
 /// Works out how much lies on each of `sheets`, and has what is painted agree.
 fn shareOut(ground: *SnowGround, sheets: *const SnowSheets, reach: *const SnowReach) error{OutOfMemory}!void {
