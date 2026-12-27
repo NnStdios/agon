@@ -34,6 +34,8 @@ const share_least = 0.25;
 /// Nothing may stand this far up the wind, m, looked for this far over the snow.
 const open_least = 3;
 const open_over = 0.4;
+/// How long it goes on at least before it may meet a wall, s: right before one little is picked up, or it would gather there.
+const free_seconds = 0.6;
 /// The size of a gust, m.
 const gust_size = 7;
 /// Snow no wetter than this blows, degrees Celsius.
@@ -73,6 +75,8 @@ pub fn update(drift: *SnowDrift, weather: *const sim.Weather, ground: *const Sno
         if (depth < share_least * deepest) continue;
         const over = under.point.add(.{ .x = 0, .y = depth, .z = 0 });
         if (collision.castRay(over.add(.{ .x = 0, .y = open_over, .z = 0 }), wind.normalized().scale(-open_least)) != null) continue;
+        const goes = wind.scale(slowed * free_seconds);
+        if (collision.castRay(over.add(.{ .x = 0, .y = open_over, .z = 0 }), goes)) |wall| if (random.float(f32) * goes.length() > wall.point.sub(over).length()) continue;
         effects.playAs(path, particles, lights, over.add(.{ .x = 0, .y = start_over, .z = 0 }), .{ .velocity = wind.scale(slowed) });
     }
 }
