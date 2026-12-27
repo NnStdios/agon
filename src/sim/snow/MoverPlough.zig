@@ -49,15 +49,20 @@ pub fn init(start: core.math.Pose, vertices: []const Vec3) MoverPlough {
 /// What the part of its edge in front of trail `lane` is like on tick `tick`, or null while mover
 /// `index` of `movers`, which it is of, does not move sideways.
 pub fn thingAt(plough: *const MoverPlough, lane: usize, movers: *const Movers, index: usize, tick: u32, tick_seconds: f32) ?SnowTrail.Thing {
+    const now = movers.pose(index, tick);
+    return plough.thingIn(lane, now, now, movers.pose(index, tick +% 1), tick_seconds);
+}
+
+/// The same of one that is in `pose` and goes from `from` to `to` in `seconds`.
+pub fn thingIn(plough: *const MoverPlough, lane: usize, pose: core.math.Pose, from: core.math.Pose, to: core.math.Pose, seconds: f32) ?SnowTrail.Thing {
     const length = plough.edge[1].sub(plough.edge[0]).length();
     const apart = length / @as(f32, @floatFromInt(plough.count));
     // Each is as wide as two, as snow slides into a track from both sides; the outer ones end where it does.
     const share = if (plough.count < 3) (@as(f32, @floatFromInt(lane)) + 0.5) * apart / length else (apart + @as(f32, @floatFromInt(lane)) * (length - 2 * apart) / @as(f32, @floatFromInt(plough.count - 1))) / length;
     const local = plough.edge[0].add(plough.edge[1].sub(plough.edge[0]).scale(share));
-    const now = movers.pose(index, tick).apply(local);
-    const velocity = movers.pose(index, tick +% 1).apply(local).sub(now).scale(1 / tick_seconds);
+    const velocity = to.apply(local).sub(from.apply(local)).scale(1 / seconds);
     if (std.math.hypot(velocity.x, velocity.z) < speed_least) return null;
-    return .{ .foot = now, .velocity = velocity, .width = 2 * apart, .mass_kilograms = mass_kilograms, .flat = true };
+    return .{ .foot = pose.apply(local), .velocity = velocity, .width = 2 * apart, .mass_kilograms = mass_kilograms, .flat = true };
 }
 
 const testing = std.testing;

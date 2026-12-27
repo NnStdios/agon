@@ -16,6 +16,7 @@ const MapView = @import("MapView.zig");
 const MirrorWalls = @import("MirrorWalls.zig");
 const ParticleCollisions = @import("ParticleCollisions.zig");
 const SnowBlasts = @import("SnowBlasts.zig");
+const SnowPloughs = @import("SnowPloughs.zig");
 const SnowThings = @import("SnowThings.zig");
 const SnowSurface = @import("SnowSurface.zig");
 const SnowGround = @import("SnowGround.zig");
@@ -43,6 +44,7 @@ particle_collisions: ParticleCollisions,
 snow: SnowGround,
 snow_surface: SnowSurface,
 snow_blasts: SnowBlasts,
+snow_ploughs: SnowPloughs,
 snow_things: SnowThings,
 /// What lies over the surfaces, in the order of `overlays` in build.zig. Filled in each frame.
 overlays: [2]renderer.Overlay,
@@ -82,6 +84,8 @@ pub fn init(scene: *MapScene, app: *App, map: sim.Map) !void {
     scene.snow_surface = .init(gpa);
     scene.snow_blasts = .{ .gpa = gpa };
     scene.snow_things = try .init(gpa, data);
+    errdefer scene.snow_things.deinit();
+    scene.snow_ploughs = try .init(gpa, data);
     scene.overlays = @splat(.{});
     scene.is_loaded = true;
 }
@@ -93,6 +97,7 @@ pub fn deinit(scene: *MapScene, app: *App) void {
     const gfx = &app.gfx;
     scene.snow_surface.deinit(gfx);
     scene.snow_blasts.deinit(gfx);
+    scene.snow_ploughs.deinit();
     scene.snow_things.deinit();
     scene.snow.deinit(gfx);
     scene.particle_collisions.deinit();

@@ -335,6 +335,7 @@ pub fn main(init: std.process.Init) u8 {
         };
         scene.view.addLights(draw_list) catch return outOfMemory();
         drawMovers(draw_list, session, &scene, step.alpha) catch return outOfMemory();
+        if (cvars.boolean("render_snow") and cvars.boolean("render_snow_surface")) ploughSnow(gfx, session, &scene, step.alpha, eye, frame.dt) catch return outOfMemory();
         moveSoundBodies(sound, session, step.alpha);
         scene.models.draw(gfx, draw_list, &scene.view, &scene.snow, frame.dt) catch return outOfMemory();
         drawOtherPlayers(draw_list, session, player_mesh, &scene.view) catch return outOfMemory();
@@ -498,6 +499,16 @@ fn drawMovers(list: *renderer.DrawList, session: *const netcode.ServerSession, s
         const drawn = mesh orelse continue;
         const light = scene.view.lightAt(pose.apply(scene.movers.middles[i]));
         try list.drawMesh(scene.snow_things.onMover(&scene.snow, i, pose, light).onto(LightProbes.Light.onto(light, .{ .mesh = drawn, .transform = MapMovers.transform(pose), .parts = parts })));
+    }
+}
+
+/// Has the map's movers push the snow aside where `drawMovers` shows them.
+fn ploughSnow(gfx: *renderer.Renderer, session: *const netcode.ServerSession, scene: *MapScene, alpha: f32, eye: core.math.Vec3, seconds: f32) std.mem.Allocator.Error!void {
+    const movers = if (session.movers) |*movers| movers else return;
+    const tick = if (session.prediction) |*prediction| prediction.next_tick else return;
+    for (movers.states, 0..) |state, i| {
+        const pose = if (state.broken) null else sim.Movers.blend(movers.pose(i, tick -% 1), movers.pose(i, tick), alpha);
+        try scene.snow_ploughs.follow(gfx, &scene.snow_surface, &scene.snow, &scene.map.collision, i, pose, eye, seconds);
     }
 }
 
