@@ -15,7 +15,7 @@ pub const SnowBores = @This();
 /// The most that are drawn; the newest.
 pub const count_max = 1024;
 /// None is seen from farther, m.
-const distance_max = 40;
+const distance_max = 80;
 /// This much snow on top closes one, m. Must match `closes` in the shader.
 const closes = 0.035;
 /// How far round its way it is looked up, of its half width, for its lip. Must match `lip_ends` in the shader.
@@ -281,7 +281,8 @@ test "every spot round where a shot goes in finds it, the newest first" {
     defer bores.deinit();
     const gun: sim.WeaponDefinition.Stats = .{ .snow_mark_width_metres = 0.05 };
     for ([_]Vec3{ .{ .x = 0.3, .y = -0.4, .z = -1.2 }, .{ .x = 0, .y = -1, .z = 0 } }, 0..) |direction, i| {
-        const print = sim.shot_mark.ofShot(&gun, direction.normalized(), .{ .x = 3, .y = 1, .z = -2 }, 1, 0.5).?;
+        const end: Vec3 = .{ .x = 3, .y = 1, .z = -2 };
+        const print = sim.shot_mark.ofShot(&gun, .{ .start = end.sub(direction.scale(0.75 / -direction.y)), .end = end, .ground = 1 }).?;
         const way = sim.shot_mark.wayOf(&print);
         try bores.kept.insert(testing.allocator, 0, .{ .slot = 0, .told = @intCast(i + 1), .way = way, .half_width = print.half_width, .fallen = 0, .mouth = way.at(0.8) });
     }

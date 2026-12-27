@@ -46,9 +46,10 @@ pub const SnowPrint = extern struct {
         block,
         /// A lump of snow lying there, which presses nothing in: as high as `share` and `rim` of the depth.
         lump,
-        /// All of a shot's way through, down to where it ends at its front end; see `shot_mark.wayOf`.
+        /// A straight part of a shot's way through, which it leaves at its front end; see `shot_mark.wayOf`.
         bore,
         /// What a shot knocks off a wall or the like: a ball, as a blast, that leaves floors alone. Takes frost off, too.
+        /// It is turned the way the wall faces.
         knock,
         _,
     };
@@ -75,7 +76,7 @@ pub const SnowPrint = extern struct {
         for (print.over) |over| try inRange(@abs(over), over_max);
         switch (print.shape) {
             .bowl, .sole, .groove, .blast, .block, .lump, .knock => {},
-            .bore => if (!(print.over[0] > print.over[1] and print.over[1] >= 0)) return error.InvalidPrint,
+            .bore => if (!(@min(print.over[0], print.over[1]) >= 0)) return error.InvalidPrint,
             _ => return error.InvalidPrint,
         }
     }
@@ -130,8 +131,8 @@ pub const SnowPrint = extern struct {
     pub fn hides(print: *const SnowPrint, other: *const SnowPrint) bool {
         const offset = other.position.sub(print.position);
         if (@abs(offset.y) > floor_apart) return false;
-        // What is on walls has nothing to do with what is on floors.
-        if ((print.shape == .knock) != (other.shape == .knock)) return false;
+        // What is on walls has nothing to do with what is on floors, and hides others only together (`SnowPrints`).
+        if (print.shape == .knock or other.shape == .knock) return false;
         // Nothing is hidden by what lies on it or did not get as low.
         if (print.shape == .lump or @max(print.over[0], print.over[1]) > @min(other.over[0], other.over[1]) + over_apart) return false;
         const reach = @min(print.half_width, print.half_length);

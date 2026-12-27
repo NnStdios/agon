@@ -3,7 +3,10 @@
 //! pile them up, and past the limit it takes the oldest's.
 
 const std = @import("std");
+const core = @import("core");
 const SnowPrint = @import("SnowPrint.zig").SnowPrint;
+
+const Vec3 = core.math.Vec3;
 
 /// Free with `deinit`.
 pub const SnowPrints = @This();
@@ -92,8 +95,66 @@ pub fn melt(all: *SnowPrints) void {
     all.epoch +%= 1;
 }
 
+/// The most knocks near a new one that are looked at.
+const near_max = 128;
+/// More than this many near each other are not left, as each pixel there looks at all of them.
+const near_kept = 24;
+/// Knocks have torn edges. Of its size, how far out one clears all for sure, and as far out as that others
+/// have to for nothing of it to be seen.
+const knock_clears = 0.55;
+const knock_seen = 0.7;
+/// Two this near each other, m, look the same.
+const knock_same = 0.01;
+
+/// The slot of the knock near `print`, one too, of which nothing is seen any more once that is there, as newer
+/// ones together clear all it did, or where there are many, of which least is. Null while there is none.
+fn coveredKnock(all: *const SnowPrints, print: *const SnowPrint) ?usize {
+    var near: [near_max]usize = undefined;
+    var count: usize = 0;
+    for (all.prints.items, 0..) |*other, slot| {
+        if (other.shape != .knock or other.position.sub(print.position).length() > other.half_width + print.half_width) continue;
+        near[count] = slot;
+        count += 1;
+        if (count == near_max) break;
+    }
+    var least: ?usize = null;
+    var least_seen: u32 = if (count >= near_kept) std.math.maxInt(u32) else 1;
+    for (near[0..count]) |slot| {
+        const seen = all.seenOf(slot, near[0..count], print);
+        if (seen >= least_seen) continue;
+        least_seen = seen;
+        least = slot;
+    }
+    return least;
+}
+
+/// At how many places the knock in `slot` still shows that it was there.
+fn seenOf(all: *const SnowPrints, slot: usize, near: []const usize, newest: *const SnowPrint) u32 {
+    const knock = &all.prints.items[slot];
+    if (knock.position.sub(newest.position).length() < knock_same and knock.half_width <= newest.half_width) return 0;
+    const heading = knock.turn * std.math.tau;
+    const side: Vec3 = .{ .x = @cos(heading), .y = 0, .z = -@sin(heading) };
+    const around = 12;
+    var seen: u32 = 0;
+    for (0..2 * around) |i| {
+        const angle = std.math.tau * @as(f32, @floatFromInt(i % around)) / around;
+        const out = knock.half_width * @as(f32, if (i < around) knock_seen else knock_seen / 2.0);
+        const at = knock.position.add(side.scale(@cos(angle) * out)).add(.{ .x = 0, .y = @sin(angle) * out, .z = 0 });
+        if (clears(newest, at)) continue;
+        for (near) |other| {
+            if (all.serials.items[other] > all.serials.items[slot] and clears(&all.prints.items[other], at)) break;
+        } else seen += 1;
+    }
+    return seen;
+}
+
+fn clears(knock: *const SnowPrint, at: Vec3) bool {
+    return at.sub(knock.position).length() < knock.half_width * knock_clears;
+}
+
 /// The slot `print` takes over; null for one more.
 fn slotFor(all: *const SnowPrints, print: *const SnowPrint) ?usize {
+    if (print.shape == .knock) if (all.coveredKnock(print)) |slot| return slot;
     for (all.prints.items, 0..) |*other, slot| if (print.hides(other)) return slot;
     if (all.prints.items.len < count_max) return null;
     return std.mem.findMin(u32, all.serials.items);
@@ -123,6 +184,30 @@ test "a crater leaves the one beside it that it only partly covers" {
     defer all.deinit(testing.allocator);
     for ([_]f32{ 0, 0.6, 0.62 }) |x| _ = all.add(testing.allocator, .{ .position = .{ .x = x, .y = 0, .z = 0 }, .half_width = 1.2, .half_length = 1.2, .share = 1 });
     try testing.expectEqual(2, all.prints.items.len);
+}
+
+fn knockAt(x: f32, y: f32) SnowPrint {
+    return .{ .position = .{ .x = x, .y = y, .z = 0 }, .half_width = 0.2, .half_length = 0.2, .share = 1, .shape = .knock };
+}
+
+test "knocks on a wall add up, over and beside each other, until others cover one" {
+    var all: SnowPrints = .{};
+    defer all.deinit(testing.allocator);
+    for ([_][2]f32{ .{ 0, 1 }, .{ 0, 1.1 }, .{ 0, 1.4 }, .{ 0.06, 1 } }, 1..) |at, count| {
+        _ = all.add(testing.allocator, knockAt(at[0], at[1]));
+        try testing.expectEqual(count, all.prints.items.len);
+    }
+    // The very same again takes its place.
+    _ = all.add(testing.allocator, knockAt(0, 1.4));
+    try testing.expectEqual(4, all.prints.items.len);
+    // Many shots at one place do not pile up.
+    var random: std.Random.DefaultPrng = .init(1);
+    for (0..400) |_| {
+        const x = (random.random().float(f32) - 0.5) * 0.3;
+        const y = 1.2 + (random.random().float(f32) - 0.5) * 0.3;
+        _ = all.add(testing.allocator, knockAt(x, y));
+    }
+    try testing.expect(all.prints.items.len <= 2 * near_kept);
 }
 
 test "once the snow is gone only blasts are left, for the frost, and it says so once" {

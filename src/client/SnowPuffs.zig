@@ -61,7 +61,7 @@ const start_over = 0.05;
 const splash_over = 0.02;
 const splash_speed = 1.4;
 /// None is seen from farther, m.
-const distance_max = 50;
+const distance_max = 80;
 
 preloaded: bool = false,
 

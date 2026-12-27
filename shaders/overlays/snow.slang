@@ -68,7 +68,7 @@ struct Print
 struct Bucket
 {
     // Two in each.
-    uint prints[8];
+    uint prints[16];
 };
 
 static const uint small_buckets = 4096;
@@ -243,7 +243,7 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
     float blown = 0.0;
     // Nobody walks on walls.
     bool level = input.normal.y >= 0.3;
-    for (uint i = 0; i < 16; i++)
+    for (uint i = 0; i < 32; i++)
     {
         uint index = (bucket.prints[i >> 1] >> ((i & 1) * 16)) & 0xffff;
         if (index == 0xffff)

@@ -32,7 +32,7 @@ pub const SnowPrintTable = extern struct {
     const distance_max = 80;
 
     /// The prints whose places share a number, so also some from elsewhere.
-    const Bucket = [16]u16;
+    const Bucket = [32]u16;
     const none = std.math.maxInt(u16);
 
     const Print = extern struct {
@@ -92,6 +92,7 @@ pub const SnowPrintTable = extern struct {
         const reach = reachFor(slots, eye);
         var counts: [3]u32 = @splat(0);
         var count: u16 = 0;
+        var ages: [count_max]u32 = undefined;
         var wiping: [wiping_max]Wiping = undefined;
         var wiping_count: usize = 0;
         // Blasts first: they are to have room in the buckets, whatever else is there.
@@ -112,8 +113,10 @@ pub const SnowPrintTable = extern struct {
                 }
             } else if (isWiped(wiping[0..wiping_count], print, seen.told.items[i], cover)) continue;
             table.list[count] = .of(&shown);
+            // Blasts stay, whatever comes after them.
+            ages[count] = if (is_blast) std.math.maxInt(u32) else seen.told.items[i];
             const large = @max(print.half_width, print.half_length) > large_half;
-            if (large) enter(&table.large, large_cell, print, count) else enter(&table.small, small_cell, print, count);
+            if (large) enter(&table.large, large_cell, print, count, &ages) else enter(&table.small, small_cell, print, count, &ages);
             counts[@intFromBool(large)] += 1;
             if (!large and print.isBall()) counts[2] += 1;
             count += 1;
@@ -164,7 +167,8 @@ pub const SnowPrintTable = extern struct {
         return distance_max;
     }
 
-    fn enter(buckets: []Bucket, cell: f32, print: *const sim.SnowPrint, index: u16) void {
+    /// Has all buckets `print` gets to hold `index`, in place of the oldest by `ages` where one is full.
+    fn enter(buckets: []Bucket, cell: f32, print: *const sim.SnowPrint, index: u16, ages: *const [count_max]u32) void {
         const half = std.math.hypot(print.half_width, print.half_length) * rim_reach;
         const out = if (print.half_width == print.half_length) print.half_width * rim_reach else half;
         var x = cellOf(print.position.x - out, cell);
@@ -172,11 +176,16 @@ pub const SnowPrintTable = extern struct {
             var z = cellOf(print.position.z - out, cell);
             while (z <= cellOf(print.position.z + out, cell)) : (z += 1) {
                 const bucket = &buckets[bucketOf(x, z) & (buckets.len - 1)];
+                var oldest = &bucket[0];
                 for (bucket) |*entry| {
                     if (entry.* == index) break;
-                    if (entry.* != none) continue;
-                    entry.* = index;
-                    break;
+                    if (entry.* == none) {
+                        entry.* = index;
+                        break;
+                    }
+                    if (ages[entry.*] < ages[oldest.*]) oldest = entry;
+                } else if (ages[oldest.*] < ages[index]) {
+                    oldest.* = index;
                 }
             }
         }
@@ -240,6 +249,18 @@ test "a print in thin snow does not open up in what falls later" {
     cover.fallen = 0.06;
     cover.depths[0] = 0.11;
     try testing.expectEqual([3]u32{ 0, 0, 0 }, try filled(table, &.{landing}, &cover));
+}
+
+test "where too many are in one place the newest are drawn" {
+    const table = try testing.allocator.create(SnowPrintTable);
+    defer testing.allocator.destroy(table);
+    var slots: [48]?sim.SnowPrint = undefined;
+    for (&slots, 0..) |*slot, i| slot.* = .{ .position = .{ .x = 0.1, .y = 0.1 * @as(f32, @floatFromInt(i)), .z = 0.1 }, .half_width = 0.05, .half_length = 0.05, .share = 1, .shape = .knock };
+    var cover: sim.SnowCover = .{};
+    cover.depths[0] = 0.1;
+    _ = try filled(table, &slots, &cover);
+    const bucket = table.small[SnowPrintTable.bucketOf(0, 0) & (SnowPrintTable.small_buckets - 1)];
+    for (bucket) |index| try testing.expect(index >= slots.len - bucket.len);
 }
 
 test "with too many it takes the nearest" {

@@ -260,9 +260,7 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
     server.listener.full = server.freeSlot() == null;
 }
 
-/// Snow that shots leave marks in lies on what faces up at least this much.
-const snowy_up = 0.6;
-/// How far before a wall that a shot hits the floor under it is looked for, m.
+/// How far before what a blade hits the floor under it is looked for, m.
 const wall_apart = 0.02;
 
 /// Judges each shot fired this tick, turning hits into events scripts read.
@@ -306,31 +304,33 @@ fn resolveShot(server: *Server, shooter: sim.PlayerId) void {
 /// Leaves what a shot from `eye` along `direction` that got to `hit`, or as far as it reaches, does to the snow on its way.
 fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, eye: core.math.Vec3, direction: core.math.Vec3, hit: ?sim.Hitscan.Hit, seed: u64) void {
     const world = &server.world;
-    if (hit) |one| {
-        if (one.player != null or one.mover != null) return;
-        if (one.normal.y < snowy_up) {
-            const knock = sim.shot_mark.ofKnock(stats, one.point, one.normal) orelse return;
-            world.pressSnow(knock) catch |err| log.warn(.server, "a shot knocks no snow off: {t}", .{err});
-        }
+    const on_map = if (hit) |one| one.player == null and one.mover == null else false;
+    if (on_map and hit.?.normal.y < sim.ShotWay.snowy_up) {
+        if (sim.shot_mark.ofKnock(stats, hit.?.point, hit.?.normal)) |knock| server.pressMark(knock);
     }
     const depth = world.snow.cover.deepest();
     if (depth == 0) return;
-    const is_blade = stats.snow_slash_length_metres > 0;
     const end = if (hit) |one| one.point else eye.add(direction.scale(stats.range_metres));
-    const is_on_floor = if (hit) |one| one.normal.y >= snowy_up else false;
-    const floor = if (is_on_floor) end else under: {
-        // Before a wall, a shot goes through what lies there.
-        if (hit == null and !is_blade) return;
-        const from = end.sub(direction.scale(wall_apart));
-        const under = server.collision.castRay(from, .{ .x = 0, .y = -depth, .z = 0 }) orelse return;
-        if (under.normal.y < snowy_up) return;
-        break :under under.point;
-    };
-    const print = (if (is_blade)
-        sim.shot_mark.ofSlash(stats, direction, end, floor.y, depth, seed)
-    else
-        sim.shot_mark.ofShot(stats, direction, end, floor.y, depth)) orelse return;
-    world.pressSnow(print) catch |err| log.warn(.server, "a shot leaves no mark in the snow: {t}", .{err});
+    if (stats.snow_slash_length_metres > 0) {
+        const is_on_floor = on_map and hit.?.normal.y >= sim.ShotWay.snowy_up;
+        const floor = if (is_on_floor) end else under: {
+            const from = end.sub(direction.scale(wall_apart));
+            const under = server.collision.castRay(from, .{ .x = 0, .y = -depth, .z = 0 }) orelse return;
+            if (under.normal.y < sim.ShotWay.snowy_up) return;
+            break :under under.point;
+        };
+        if (sim.shot_mark.ofSlash(stats, direction, end, floor.y, depth, seed)) |cut| server.pressMark(cut);
+        return;
+    }
+    if (stats.snow_mark_width_metres <= 0) return;
+    // Drifts and rims are higher than the rest.
+    const reach = @min(depth * sim.shot_mark.higher_most, sim.SnowPrint.over_max);
+    var way: sim.ShotWay = .{ .collision = server.collision, .from = eye, .direction = direction, .length = end.sub(eye).length(), .reach = reach };
+    while (way.next()) |stretch| if (sim.shot_mark.ofShot(stats, stretch)) |print| server.pressMark(print);
+}
+
+fn pressMark(server: *Server, print: sim.SnowPrint) void {
+    server.world.pressSnow(print) catch |err| log.warn(.server, "a shot leaves no mark in the snow: {t}", .{err});
 }
 
 fn sendWeapons(server: *Server, client: *Client) error{OutOfMemory}!void {

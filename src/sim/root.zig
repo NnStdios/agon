@@ -21,6 +21,8 @@ pub const HeatClasses = @import("snow/HeatClasses.zig");
 pub const SnowPrint = @import("snow/SnowPrint.zig").SnowPrint;
 /// What shots and slashes leave in snow.
 pub const shot_mark = @import("snow/shot_mark.zig");
+/// Where a shot could go through snow.
+pub const ShotWay = @import("snow/ShotWay.zig");
 /// Every one of a map.
 pub const SnowPrints = @import("snow/SnowPrints.zig");
 pub const SnowTrail = @import("snow/SnowTrail.zig");
