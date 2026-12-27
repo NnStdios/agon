@@ -18,7 +18,7 @@ pub const SnowDrift = @This();
 const path = "/assets/effects/snow_drift.zon";
 const billow_path = "/assets/effects/snow_billow.zon";
 /// Of the places in the hardest gust, how many have a billow.
-const billow_share = 0.09;
+const billow_share = 0.14;
 /// How far off the eye none starts, m, as it would hide all else.
 const billow_least = 3.5;
 /// The wind that picks up the first of it and the one that picks up the most, m/s.

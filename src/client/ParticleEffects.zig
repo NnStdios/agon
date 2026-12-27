@@ -40,6 +40,7 @@ const FileEmitter = struct {
     size_end: Range,
     color_start: renderer.DrawList.Color,
     color_end: renderer.DrawList.Color,
+    appear_share: f32 = 0,
     gravity: f32 = 0,
     drag: f32 = 0,
     landed_seconds: f32 = 0,
@@ -51,7 +52,7 @@ const FileEmitter = struct {
     fn valid(emitter: FileEmitter) bool {
         if (emitter.count == 0 or emitter.count > count_max) return false;
         if (!(emitter.lifetime_seconds.min > 0)) return false;
-        if (!(emitter.flatness >= 0 and emitter.flatness <= 1)) return false;
+        if (!(emitter.flatness >= 0 and emitter.flatness <= 1 and emitter.appear_share >= 0 and emitter.appear_share <= 1)) return false;
         for ([_]Range{ emitter.lifetime_seconds, emitter.speed, emitter.start_radius, emitter.size_start, emitter.size_end, emitter.spin }) |range| {
             if (!std.math.isFinite(range.min) or !std.math.isFinite(range.max) or range.min > range.max) return false;
         }
@@ -80,6 +81,7 @@ const FileEmitter = struct {
             .size_end = emitter.size_end,
             .color_start = emitter.color_start,
             .color_end = emitter.color_end,
+            .appear_share = emitter.appear_share,
             .gravity = emitter.gravity,
             .drag = emitter.drag,
             .landed_seconds = emitter.landed_seconds,
