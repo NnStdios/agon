@@ -16,6 +16,7 @@ const Snow = @import("snow/Snow.zig");
 const SnowPrint = @import("snow/SnowPrint.zig").SnowPrint;
 const SnowPrints = @import("snow/SnowPrints.zig");
 const SnowTrail = @import("snow/SnowTrail.zig");
+const thrown_clods = @import("snow/thrown_clods.zig");
 const Footsteps = @import("snow/Footsteps.zig");
 const HeatClasses = @import("snow/HeatClasses.zig");
 const Map = @import("Map.zig");
@@ -110,6 +111,9 @@ snow: Snow,
 snow_started: bool = false,
 /// What was pressed into it. Add with `pressSnow`.
 snow_prints: SnowPrints = .{},
+/// Blasts whose clods the next tick lets come down; those past the last throw none.
+throwing: [throwing_max]SnowPrint = undefined,
+throwing_count: usize = 0,
 /// How it behaves; the map's.
 snow_params: Snow.Params,
 /// What the server operator has in place of `snow_params`, or null.
@@ -393,6 +397,7 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
         bodies.step(&world.ecs, if (world.movers) |*movers| movers else null, world.tick_count, world.tickSeconds(), world.movement.gravity);
         for (bodies.live.items) |*live| world.leaveTrail(&live.trail, world.ecs.get(live.entity, .body).?, collision); // `step` keeps only those that have one
     }
+    world.landClods(collision);
     world.letSnow();
     world.tick_count +%= 1;
 }
@@ -416,6 +421,8 @@ fn currentSnowParams(world: *const World) Snow.Params {
     return world.snow_params_override orelse world.snow_params;
 }
 
+const throwing_max = 16;
+
 /// Feet rest a little above or in what they stand on, m.
 const ground_margin = 0.05;
 
@@ -432,6 +439,20 @@ pub fn pressSnow(world: *World, print: SnowPrint) SnowPrint.Error!void {
     made.frosted = cover.frosted;
     made.depth = cover.deepest();
     world.snow_prints.add(world.gpa, made);
+    if (made.shape != .blast or made.depth == 0 or world.throwing_count == throwing_max) return;
+    world.throwing[world.throwing_count] = made;
+    world.throwing_count += 1;
+}
+
+fn landClods(world: *World, collision: *const CollisionWorld) void {
+    defer world.throwing_count = 0;
+    for (world.throwing[0..world.throwing_count], 0..) |*blast, i| {
+        const seed = std.hash.int(@as(u64, world.tick_count) << 8 | i);
+        for (0..thrown_clods.count) |index| {
+            const hole = thrown_clods.land(collision, blast, index, seed) orelse continue;
+            world.pressSnow(hole) catch |err| core.log.warn(.sim, "a clod leaves no hole in the snow: {t}", .{err});
+        }
+    }
 }
 
 fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState, collision: *const CollisionWorld) void {

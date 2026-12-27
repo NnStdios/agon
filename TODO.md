@@ -1427,7 +1427,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
 - [ ] **13.12 What throws snow about**
   - Do:
     - Grenades: a wider crater, its edge ragged, with snow strewn round it in rays (`blast` in `snow.slang`), somewhat less than was taken away, as some melts. Fire is another thing: it melts, without a rim.
-    - Round the crater, small holes from what the blast threw out; farther off it shakes loose snow down from ledges, branches, and roofs, with 13.20c's slabs (the human's idea).
+    - Round the crater, small holes from what the blast threw out: done 2026-12-27 (`thrown_clods.zig`). Farther off it shakes loose snow down from ledges, branches, and roofs, with 13.20c's slabs (the human's idea).
     - Bullets make small holes, and knife slashes a cut. Done 2026-12-27 (`shot_mark.zig`, sizes in `weapons.zon`), but not on walls, whose frost only blasts take off, nor on movers. Surfing scrapes a track along the ramp, through frost too. All by `World.pressSnow`, and shapes for `snow_press`.
     - Legs drag lines from step to step, more of the way the deeper the snow is, up to `sv_snow_footstep_height`. Done 2026-12-27.
     - Steps follow how one moves: setting off, stopping with the feet side by side, turning, going sideways or backward, crouching, and no two alike. Done 2026-12-27; stairs are as they were.

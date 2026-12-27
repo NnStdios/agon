@@ -116,6 +116,7 @@ test {
     _ = SnowCover;
     _ = SnowPrints;
     _ = SnowTrail;
+    _ = @import("snow/thrown_clods.zig");
     _ = @import("snow/Footsteps.zig");
     _ = HeatClasses;
     _ = @import("TestLevel.zig");

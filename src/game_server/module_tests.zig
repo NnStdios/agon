@@ -539,7 +539,10 @@ test "a grenade thrown with the real modules flies, bounces on the map, reaches 
     try testing.expectEqual(0, world.bodies.?.live.items.len);
     try game.runTicks(16);
     for (game.clients[1].interpolation().entities()) |entry| try testing.expect(entry.components.body == null);
-    const crater = world.snow_prints.prints.getLast();
+    // The grenade's own track is there, too, and the holes of what it threw out.
+    const crater = for (world.snow_prints.prints.items) |print| {
+        if (print.shape == .blast) break print;
+    } else return error.NoCrater;
     try testing.expectEqual(.blast, crater.shape);
     try testing.expectEqual(1.6, crater.half_width);
 }
