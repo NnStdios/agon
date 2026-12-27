@@ -18,6 +18,8 @@ const crouch_at = 0.35;
 const stand_at = 0.25;
 /// How far over the height taken for standing a head on tiptoe gets, m. Higher, the player had not stood.
 const tiptoe_max = 0.12;
+/// How long a head higher than that takes to count as standing, as after putting the headset on.
+const rise_seconds = 2;
 /// A crouch of the simulated player too small to see, m.
 const drop_min = 0.01;
 
@@ -64,10 +66,12 @@ pub fn lookYaw(body: *const Body, head: Pose) f32 {
 }
 
 /// Follows the real head: whether it crouches, and where the player stands
-/// once they are farther than `lean_max` from where they did, m.
-pub fn follow(body: *Body, head: Pose, lean_max: f32) void {
+/// once they are farther than `lean_max` from where they did, m. Call once a
+/// frame, `seconds` after the last.
+pub fn follow(body: *Body, head: Pose, lean_max: f32, seconds: f32) void {
     if (body.standing_height == null) body.recenter(head);
-    body.standing_height = @max(body.standing_height.?, head.position.y - tiptoe_max);
+    const over = head.position.y - body.standing_height.?;
+    if (over > 0) body.standing_height.? += @max(over - tiptoe_max, over * @min(seconds / rise_seconds, 1));
     const lean = flat(head.position.sub(body.anchor));
     const distance = lean.length();
     if (distance > lean_max) body.anchor = body.anchor.add(lean.scale((distance - lean_max) / distance));
@@ -119,11 +123,11 @@ const test_eye: Eye = .{ .position = .{ .x = 10, .y = 1.3, .z = 5 }, .drop = 0 }
 
 test "the head is where the simulated eye is, plus how it leans, turned with the room" {
     var body: Body = .{ .yaw = std.math.pi / 2.0 };
-    body.follow(headAt(1, 1.7, 2, 0), 0.5);
+    body.follow(headAt(1, 1.7, 2, 0), 0.5, 0);
     try expectNear(test_eye.position, body.headPosition(headAt(1, 1.7, 2, 0), test_eye));
     // Ahead in the room is +X in the world.
     const leaning = headAt(1, 1.6, 2.3, 0);
-    body.follow(leaning, 0.5);
+    body.follow(leaning, 0.5, 0);
     const position = body.headPosition(leaning, test_eye);
     try expectNear(.{ .x = 10.3, .y = 1.2, .z = 5 }, position);
     try expectNear(position, body.origin(leaning, position).apply(leaning.position));
@@ -131,7 +135,7 @@ test "the head is where the simulated eye is, plus how it leans, turned with the
 
 test "turning keeps a leaning head where it is in the world" {
     var body: Body = .{ .yaw = 0.4 };
-    body.follow(headAt(0, 1.7, 0, 0), 0.5);
+    body.follow(headAt(0, 1.7, 0, 0), 0.5, 0);
     const head = headAt(0.3, 1.7, -0.2, 0.2);
     const before = body.headPosition(head, test_eye);
     body.turn(head, 1.1);
@@ -143,16 +147,16 @@ test "turning keeps a leaning head where it is in the world" {
 
 test "the body comes along once the head is out of reach" {
     var body: Body = .{ .yaw = 0 };
-    body.follow(headAt(0, 1.7, 0, 0), 0.5);
-    body.follow(headAt(0, 1.7, 2, 0), 0.5);
+    body.follow(headAt(0, 1.7, 0, 0), 0.5, 0);
+    body.follow(headAt(0, 1.7, 2, 0), 0.5, 0);
     try expectNear(test_eye.position.add(.{ .x = 0, .y = 0, .z = 0.5 }), body.headPosition(headAt(0, 1.7, 2, 0), test_eye));
 }
 
 test "crouching for real is seen once, and with a button it adds to the real head" {
     var body: Body = .{ .yaw = 0 };
-    body.follow(headAt(0, 1.7, 0, 0), 0.5);
+    body.follow(headAt(0, 1.7, 0, 0), 0.5, 0);
     const low = headAt(0, 1.2, 0, 0);
-    body.follow(low, 0.5);
+    body.follow(low, 0.5, 0);
     try testing.expect(body.crouches);
     try testing.expectApproxEqAbs(0.8, body.headPosition(low, test_eye).y, 1e-5);
     // The simulated player crouches after it, and the view stays.
@@ -160,7 +164,7 @@ test "crouching for real is seen once, and with a button it adds to the real hea
     try testing.expectApproxEqAbs(0.8, body.headPosition(low, crouched).y, 1e-5);
     // Standing up again it stays until the simulated player stands too.
     const upright = headAt(0, 1.7, 0, 0);
-    body.follow(upright, 0.5);
+    body.follow(upright, 0.5, 0);
     try testing.expect(!body.crouches);
     try testing.expectApproxEqAbs(1.3, body.headPosition(upright, crouched).y, 1e-5);
     try testing.expectApproxEqAbs(1.3, body.headPosition(upright, test_eye).y, 1e-5);
@@ -169,8 +173,11 @@ test "crouching for real is seen once, and with a button it adds to the real hea
 
 test "a headset put on after it was first seen lying lower counts the player as standing" {
     var body: Body = .{ .yaw = 0 };
-    body.follow(headAt(0, 0.7, 0, 0), 0.5);
-    body.follow(headAt(0, 1.7, 0, 0), 0.5);
+    body.follow(headAt(0, 0.7, 0, 0), 0.5, 0);
+    body.follow(headAt(0, 1.7, 0, 0), 0.5, 0);
     try testing.expect(!body.crouches);
     try testing.expectApproxEqAbs(1.7 - tiptoe_max, body.standing_height.?, 1e-5);
+    // What is left of it goes slowly, whatever the frame rate.
+    for (0..720) |_| body.follow(headAt(0, 1.7, 0, 0), 0.5, 1.0 / 72.0);
+    try testing.expectApproxEqAbs(1.7, body.standing_height.?, 1e-2);
 }

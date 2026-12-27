@@ -187,10 +187,15 @@ pub fn stop(game: *Vr) void {
 /// Null when the game should end.
 pub fn beginFrame(game: *Vr, app: *App, menu_open: bool) (std.mem.Allocator.Error || renderer.Renderer.DrawError)!?App.Frame {
     game.frame = if (game.shown) |*shown| try shown.beginFrame() else null;
+    // A headset nobody looks into says nothing of the player, who may play on in the window.
+    if (game.frame) |frame| if (!frame.visible) {
+        game.frame = null;
+    };
     const started = try app.beginFrame() orelse return null;
     const frame = game.frame orelse {
         app.ui_input.pointer = null;
         // Without focus or a headset nothing is held any more.
+        if (game.buttons.down.contains(.weapon_trigger)) try click(app, false);
         game.buttons.update(.empty, false, &app.commands, app.console.writer());
         return started;
     };
@@ -198,7 +203,7 @@ pub fn beginFrame(game: *Vr, app: *App, menu_open: bool) (std.mem.Allocator.Erro
     const weapon = shown.controllers.get(game.weaponHand());
     const free = shown.controllers.get(game.freeHand());
     const taken = menu_open or app.console.is_open;
-    game.body.follow(frame.head, number(&app.cvars, "vr_lean_distance_max"));
+    game.body.follow(frame.head, number(&app.cvars, "vr_lean_distance_max"), frame.period_seconds);
     if (!taken) game.turn(frame, weapon.stick[0], &app.cvars);
 
     if (menu_open and !game.menu_was_open) shown.recenterUi();

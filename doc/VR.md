@@ -34,6 +34,7 @@ Crouching for real crouches in the game. When the game thinks you stand while yo
 - Servers know nothing of headsets, so no protocol changed. A player there has one eye, over the middle of their box, and one way they look, along which shots go. Each frame the client finds what the weapon in the hand points at, map or player, and sends the look from that eye to there (`Vr.aim`). A red mark shows what the shot would hit, recoil included.
 - That look is only sent while a button other than jump, crouch, and walk is held, and 32 ticks longer. Otherwise the player looks where the head does, which is what strafe jumps and ladders go by. Moving is turned to match either way (`Vr.command`), so walking goes where the head looks while the weapon points elsewhere.
 - The real head moves around the simulated eye (`Body.zig`). It can lean `vr_lean_distance_max` away; farther, the player's place in the room comes along. It is kept out of walls. Leaning changes what you see, not where you can be hit or shoot from.
+- How high you stand is taken from the first look into the headset and rises with you over two seconds, so putting it on, or sitting down and pressing the free hand's stick, is enough. While nobody looks into the headset, the game is played in its window with the mouse.
 - `src/client/main.zig` talks to `vr/Vr.zig`, or to `vr/NoVr.zig` without `-Dvr`, which leaves the game as it was. `Sight` holds what a frame needs of the player's place: the view, the ears, and the weapon.
 
 ## Choices to review
