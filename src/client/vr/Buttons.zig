@@ -60,16 +60,16 @@ const Line = struct {
 
 lines: std.EnumArray(Button, Line) = .init(.{
     .weapon_trigger = .of("+attack"),
-    .weapon_squeeze = .of("+use"),
+    .weapon_squeeze = .of(""),
     .weapon_primary = .of("+jump"),
     .weapon_secondary = .of("+reload"),
     .weapon_menu = .of("vr_menu"),
     .weapon_stick = .of("+crouch"),
-    .weapon_stick_up = .of("vr_previous_weapon"),
-    .weapon_stick_down = .of("vr_next_weapon"),
-    .free_trigger = .of("+weapon_4"),
+    .weapon_stick_up = .of(""),
+    .weapon_stick_down = .of(""),
+    .free_trigger = .of("+use"),
     .free_squeeze = .of("+walk"),
-    .free_primary = .of("switch_debug_light"),
+    .free_primary = .of(""),
     .free_secondary = .of("vr_menu"),
     .free_menu = .of("vr_menu"),
     .free_stick = .of("vr_recenter"),
@@ -91,7 +91,7 @@ pub fn read(weapon: *const State, free: *const State, before: Set) Set {
             down.setPresent(@field(Button, hand[0] ++ name), @field(hand[1].buttons, name));
         }
     }
-    // Turning pushes the stick to a side, which must not change weapons too.
+    // Turning pushes the stick to a side, which must not be up or down too.
     const upright = @abs(weapon.stick[1]) > @abs(weapon.stick[0]);
     for ([_]Button{ .weapon_stick_up, .weapon_stick_down }, [_]f32{ weapon.stick[1], -weapon.stick[1] }) |button, pushed| {
         const enough: f32 = if (before.contains(button)) stick_release_at else stick_press_at;
@@ -115,6 +115,7 @@ pub fn update(buttons: *Buttons, down: Set, taken: bool, commands: *CommandRegis
     var started = pressed.iterator();
     while (started.next()) |button| {
         const line = buttons.lines.getPtr(button).text();
+        if (line.len == 0) continue;
         if (taken and !std.mem.eql(u8, line, "vr_menu")) continue;
         commands.execute(line, out);
         if (!taken) buttons.running.insert(button);

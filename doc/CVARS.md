@@ -236,8 +236,9 @@ Only in a build with `-Dvr`. Those the engine adds, such as `vr_resolution_scale
 | Cvar | Default | Meaning |
 |---|---|---|
 | `vr_left_handed` | off | Hold the weapon in the left hand; every button and stick changes sides with it |
-| `vr_turn_degrees` | 30 | How far a push of the stick turns (5 to 180) |
-| `vr_turn_speed` | 0 | Degrees a second the stick turns smoothly (to 720); 0 turns in steps |
+| `vr_belt` | on | Take weapons from your body by closing a fist there, and hold them for as long as it stays closed; off, one is always in hand |
+| `vr_turn_degrees` | 30 | How far a push of the stick turns while `vr_turn_speed` is 0 (5 to 180) |
+| `vr_turn_speed` | 180 | Degrees a second the stick turns smoothly (to 720); 0 turns in steps |
 | `vr_move_with_hand` | off | Move where the free hand points, not where the head looks |
 | `vr_narrow_sight` | 0 | How much the edges darken while you move or turn smoothly, which makes fewer people sick (to 1); 0 never |
 | `vr_lean_distance_max` | 0.5 | How far the head can lean away before the player comes along, m (to 2) |
@@ -263,7 +264,7 @@ Only in a build with `-Dvr`. Those the engine adds, such as `vr_resolution_scale
 | `technique_stop` | Client: stop it |
 | `+walk` | Walk slowly and quietly while held |
 | `vr_bind [button] [line]` | With `-Dvr`: make a controller's button run a console line (`doc/VR.md`) |
-| `vr_recenter` | With `-Dvr`: takes where you are, and how high your head is, as standing in the middle |
+| `vr_recenter` | With `-Dvr`: takes where you are, and how high your head is, as standing in the middle, and puts the UI ahead of you |
 | `vr_menu` | With `-Dvr`: open the menu, or go back in it, as Escape does |
 | `vr_next_weapon` `vr_previous_weapon` | With `-Dvr`: draw the next weapon you carry, or the one before |
 

@@ -92,6 +92,7 @@ pub const WeaponSet = @import("weapons/WeaponSet.zig");
 pub const WeaponState = @import("weapons/WeaponState.zig").WeaponState;
 
 /// Most view kick a weapon can build, deg.
+pub const weapon_slots_carried = @import("weapons/WeaponDefinition.zig").slots_carried;
 pub const weapon_recoil_degrees_max = @import("weapons/WeaponDefinition.zig").recoil_degrees_max;
 
 /// A tick of a player's weapons, and where a shot goes.

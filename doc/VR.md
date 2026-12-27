@@ -17,17 +17,19 @@ The weapon is in the right hand, or in the left one with `vr_left_handed`, which
 
 | Weapon hand | | Free hand | |
 |---|---|---|---|
-| Trigger | fire; click in menus | Trigger | draw the fourth weapon, such as grenades |
-| Grip | use | Grip | walk quietly |
+| Grip | take a weapon from the body, and hold it | Grip | walk quietly |
+| Trigger | fire; click in menus | Trigger | use |
 | Stick to a side | turn | Stick | move |
-| Stick up, down | previous, next weapon; scroll in menus | | |
+| Stick up, down | scroll in menus | | |
 | Stick click | crouch | Stick click | stand upright (`vr_recenter`) |
-| A | jump | X | next torch or lamp |
+| A | jump | X | nothing |
 | B | reload | Y, menu | menu |
 
 `vr_bind <button> <console line>` in `autoexec.cfg` changes any of them; `vr_bind` alone lists them. The keyboard and mouse keep working: the mouse turns the player too.
 
-Crouching for real crouches in the game. When the game thinks you stand while you sit, or the other way round, or the floor is off, stand or sit as you mean to play and click the free stick.
+Weapons hang on the body: the pistol at the hip of the weapon hand, the knife at the other hip, grenades in front between them, and the rifle at the shoulder of the weapon hand. Close a fist at one to take it, and open it to put it back. `vr_belt false` keeps one always in hand; bind `vr_next_weapon` then. A torch sits on the chest across from the rifle: pull the trigger of an empty hand at it. It shines where you look. Pale dots mark empty hands.
+
+Crouching by about 35 cm for real crouches in the game, and jumping for real jumps. When the game thinks you stand while you sit, or the other way round, or the floor is off, stand or sit as you mean to play and click the free stick, which also puts the UI ahead of you. The UI stays there, and comes along as the stick turns you.
 
 ## How it works
 
@@ -42,7 +44,7 @@ Crouching for real crouches in the game. When the game thinks you stand while yo
 - **A build option, off by default.** On by default every build would need the `openxr` package. The headset's settings, at the end of the Video tab, only exist with it.
 - **Shots go from the eye to what the hand points at,** not from the muzzle. It needs no change to servers, so both kinds of player can share one. The cost is that close to a corner the hand may see past what the eye does not, and the shot hits the corner; the red mark shows it.
 - **The red mark** (`vr_aim_mark`) replaces the crosshair. It is an advantage over iron sights, as the crosshair is; a server cannot tell.
-- **Turning in steps of 30 degrees.** `vr_turn_speed` turns smoothly, which makes more people sick.
+- **Turning smoothly,** 180 degrees a second, as the human liked best (2026-12-27). `vr_turn_speed 0` turns in steps of `vr_turn_degrees`, which makes fewer people sick.
 - **The edges stay bright while moving**, since it hides the sides in a shooter. Raise `vr_narrow_sight` to 0.5 or more if moving makes you sick; the HUD is never darkened.
 - **The eyes are as high as the game's,** 1.33 m over the feet as in CS, not as high as yours, so that you see what your shots can reach.
 - **Walking about the room does not move the player,** it only leans. Moving them would need the server to trust where the client says it is.

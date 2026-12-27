@@ -310,7 +310,7 @@ pub fn main(init: std.process.Init) u8 {
         sound.setListener(.{ .position = sight.head, .forward = sight.head_forward });
         script_presentation.view = .{ .position = eye, .direction = camera.forward() };
         script_presentation.usable = usableText(session, &scene.map, own_player, eye, camera.forward());
-        if (debug_light.carried(cvars, sight.hand, sight.hand_forward)) |light| draw_list.addLight(light) catch return outOfMemory();
+        if (debug_light.carried(cvars, sight.light, sight.light_forward)) |light| draw_list.addLight(light) catch return outOfMemory();
         scene.view.update(gfx);
         const no_snow: sim.SnowCover = .{};
         scene.snow_blasts.update(gfx, &scene.map.collision, &session.snow_prints, frame.dt) catch return outOfMemory();
@@ -352,7 +352,8 @@ pub fn main(init: std.process.Init) u8 {
         body_models.update(gfx, vfs, &session.body_kinds);
         if (session.interpolation) |*interpolation| body_models.draw(draw_list, interpolation, &scene.view, &scene.snow, &scene.snow_things) catch return outOfMemory();
         view_models.update(gfx, vfs, &session.weapons);
-        view_models.draw(draw_list, &session.weapons, own_player, .{
+        view_models.drawWorn(draw_list, own_player, sight.worn, scene.view.lightAt(eye)) catch return outOfMemory();
+        if (!sight.empty_handed) view_models.draw(draw_list, &session.weapons, own_player, .{
             .eye = eye,
             .forward = kicked_camera.forward(),
             .in_hand = sight.weapon,

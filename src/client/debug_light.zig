@@ -119,6 +119,12 @@ pub fn registerCommands(commands: *core.CommandRegistry) core.CommandRegistry.Er
     try commands.register(.{ .name = "switch_debug_light", .description = "carry the next light: torch, pinpoint, lamp, then none", .handler = switchLight });
 }
 
+/// Switches the light on or off, as a torch when it goes on.
+pub fn switchTorch(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
+    if (cvars.boolean("render_debug_light")) return cvars.set("render_debug_light", .{ .boolean = false });
+    try presets[0].turnOn(cvars);
+}
+
 /// Turns the next of `presets` on, or the light off after the last and after one set by hand.
 fn switchLight(commands: *core.CommandRegistry, _: ?*anyopaque, _: []const []const u8, out: *std.Io.Writer) core.CommandRegistry.RunError!void {
     const cvars = commands.cvars;

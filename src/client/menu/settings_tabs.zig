@@ -182,6 +182,7 @@ const headset = if (@import("build_options").vr) [_]Item{
     .{ .cvar = "vr_ui_distance" },
     .{ .cvar = "vr_ui_width" },
     .{ .cvar = "vr_left_handed" },
+    .{ .cvar = "vr_belt" },
     .{ .cvar = "vr_turn_degrees" },
     .{ .cvar = "vr_turn_speed" },
     .{ .cvar = "vr_narrow_sight" },

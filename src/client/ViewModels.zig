@@ -73,6 +73,18 @@ pub const View = struct {
     alpha: f32,
 };
 
+/// Adds the weapons `player` carries to `list` where `worn` says, by slot, each hangs.
+pub fn drawWorn(models: *ViewModels, list: *renderer.DrawList, player: sim.PlayerState, worn: [sim.weapon_slots_carried]?core.math.Pose, light: ?LightProbes.Light) std.mem.Allocator.Error!void {
+    if (player.dead) return;
+    var state = player;
+    for (worn, 0..) |place, slot| {
+        const index = state.weapon.carried(@intCast(slot)).weapon -% 1;
+        if (index >= models.weapons_seen) continue;
+        const model = if (models.models[index]) |*model| model else continue;
+        try model.draw(list, view_model.transformInHand(place orelse continue, .{}), light, .scene, .{});
+    }
+}
+
 /// Adds the model of the weapon `player` has in hand to `list`, in the
 /// held layer unless it is `in_hand`, and posed by `view_model`. Nothing for a dead player, an
 /// empty hand, or a weapon without a model.

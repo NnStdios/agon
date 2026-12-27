@@ -20,6 +20,11 @@ const stand_at = 0.25;
 const tiptoe_max = 0.12;
 /// How long a head higher than that takes to count as standing, as after putting the headset on.
 const rise_seconds = 2;
+/// A real jump: the head is this far over standing, m, and rises this fast, m/s.
+const jump_over = 0.06;
+const jump_speed = 0.8;
+/// No jump takes longer; a head that stays up that long had not stood.
+const jump_seconds_max = 0.8;
 /// A crouch of the simulated player too small to see, m.
 const drop_min = 0.01;
 
@@ -31,6 +36,12 @@ anchor: Vec3 = .zero,
 standing_height: ?f32 = null,
 /// The player crouches with their own legs.
 crouches: bool = false,
+/// The player is in the air by their own legs.
+jumps: bool = false,
+/// How long they have been, s.
+jump_seconds: f32 = 0,
+/// How high the head was at the last `follow`.
+height_before: ?f32 = null,
 /// The simulated player is lower because of that, which the real head already shows.
 crouch_seen: bool = false,
 
@@ -46,6 +57,8 @@ pub fn recenter(body: *Body, head: Pose) void {
     body.anchor = .{ .x = head.position.x, .y = 0, .z = head.position.z };
     body.standing_height = head.position.y;
     body.crouches = false;
+    body.jumps = false;
+    body.height_before = null;
 }
 
 /// Turns the room by `radians` around `head`, right when positive.
@@ -65,13 +78,22 @@ pub fn lookYaw(body: *const Body, head: Pose) f32 {
     return angles.wrapRadians(yawOf(head.rotation) + body.yaw);
 }
 
-/// Follows the real head: whether it crouches, and where the player stands
+/// Follows the real head: whether it crouches or jumps, and where the player stands
 /// once they are farther than `lean_max` from where they did, m. Call once a
 /// frame, `seconds` after the last.
 pub fn follow(body: *Body, head: Pose, lean_max: f32, seconds: f32) void {
     if (body.standing_height == null) body.recenter(head);
     const over = head.position.y - body.standing_height.?;
-    if (over > 0) body.standing_height.? += @max(over - tiptoe_max, over * @min(seconds / rise_seconds, 1));
+    const rise = if (seconds > 0) (head.position.y - (body.height_before orelse head.position.y)) / seconds else 0;
+    body.height_before = head.position.y;
+    if (body.jumps) {
+        body.jump_seconds += seconds;
+        body.jumps = over > jump_over / 2.0 and body.jump_seconds < jump_seconds_max;
+    } else if (over > jump_over and rise > jump_speed) {
+        body.jumps = true;
+        body.jump_seconds = 0;
+    }
+    if (over > 0 and !body.jumps) body.standing_height.? += @max(over - tiptoe_max, over * @min(seconds / rise_seconds, 1));
     const lean = flat(head.position.sub(body.anchor));
     const distance = lean.length();
     if (distance > lean_max) body.anchor = body.anchor.add(lean.scale((distance - lean_max) / distance));
@@ -180,4 +202,26 @@ test "a headset put on after it was first seen lying lower counts the player as 
     // What is left of it goes slowly, whatever the frame rate.
     for (0..720) |_| body.follow(headAt(0, 1.7, 0, 0), 0.5, 1.0 / 72.0);
     try testing.expectApproxEqAbs(1.7, body.standing_height.?, 1e-2);
+}
+
+test "a real jump is one, tiptoe is none, and neither changes how high the player stands" {
+    const seconds = 1.0 / 72.0;
+    var body: Body = .{ .yaw = 0 };
+    body.follow(headAt(0, 1.7, 0, 0), 0.5, 0);
+    // Slowly up onto the toes and back.
+    for (0..36) |i| {
+        body.follow(headAt(0, 1.7 + 0.08 * @as(f32, @floatFromInt(i)) / 36, 0, 0), 0.5, seconds);
+        try testing.expect(!body.jumps);
+    }
+    body.recenter(headAt(0, 1.7, 0, 0));
+    var begun: u32 = 0;
+    var time: f32 = 0;
+    while (time < 0.5) : (time += seconds) {
+        const was = body.jumps;
+        body.follow(headAt(0, 1.7 + @max(0, 2.2 * time - 4.9 * time * time), 0, 0), 0.5, seconds);
+        if (body.jumps and !was) begun += 1;
+    }
+    try testing.expectEqual(1, begun);
+    try testing.expect(!body.jumps);
+    try testing.expectApproxEqAbs(1.7, body.standing_height.?, 0.02);
 }

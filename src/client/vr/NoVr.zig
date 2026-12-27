@@ -42,7 +42,7 @@ pub fn command(_: *NoVr, from_keys: sim.InputCommand, _: f32, _: sim.PlayerState
 }
 
 pub fn sight(_: *NoVr, camera: Camera, kicked: Camera, eye: Vec3, _: *const physics.CollisionWorld, _: *const netcode.ServerSession, _: f32) Sight {
-    return .{ .camera = kicked.view(eye), .head = eye, .head_forward = camera.forward(), .hand = eye, .hand_forward = kicked.forward() };
+    return .{ .camera = kicked.view(eye), .head = eye, .head_forward = camera.forward(), .hand = eye, .hand_forward = kicked.forward(), .light = eye, .light_forward = kicked.forward() };
 }
 
 pub fn draw(_: *NoVr, _: *App, _: Sight) renderer.Renderer.DrawError!bool {

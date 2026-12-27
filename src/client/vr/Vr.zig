@@ -19,10 +19,12 @@ const ui = @import("ui");
 const vr = @import("vr");
 const App = @import("app").App;
 const AppVr = @import("app_vr").AppVr;
+const Belt = @import("Belt.zig");
 const Body = @import("Body.zig");
 const Buttons = @import("Buttons.zig");
 const Camera = @import("../Camera.zig");
 const Sight = @import("Sight.zig");
+const debug_light = @import("../debug_light.zig");
 
 const Pose = core.math.Pose;
 const Vec3 = core.math.Vec3;
@@ -54,6 +56,12 @@ const turn_again_at = 0.35;
 const scroll_lines_per_second = 12;
 const pointer_size = 14;
 const shot_vibration_seconds = 0.04;
+const grab_vibration_seconds = 0.03;
+/// How large an empty hand and the torch are marked, m.
+const hand_mark_size = 0.035;
+const hand_mark_color: renderer.DrawList.Color = .{ 0.9, 0.95, 1, 0.5 };
+const torch_on_color: renderer.DrawList.Color = .{ 1, 0.85, 0.5, 1 };
+const torch_off_color: renderer.DrawList.Color = .{ 0.35, 0.35, 0.35, 0.9 };
 /// Moving this fast, m/s, or turning at all darkens the edges as far as `vr_narrow_sight` goes.
 const narrow_speed = 3;
 /// How long the edges take to darken or clear all the way.
@@ -63,6 +71,8 @@ const players_max = 64;
 const weapon_change_ticks = 16;
 /// How long the look stays the weapon's once its trigger is let go, for what is thrown then.
 const aim_kept_ticks = 32;
+/// As a press of a key for a jump lasts, long enough for no lost packet to lose it.
+const jump_ticks = 8;
 
 headset: ?vr.Headset = null,
 /// Shows the game while there is a headset to show it in.
@@ -71,6 +81,14 @@ shown: ?AppVr = null,
 frame: ?vr.Session.Frame = null,
 buttons: Buttons = .{},
 body: Body = .{ .yaw = 0 },
+belt: Belt = .{},
+/// Which slots have a weapon, as of the last `sight`.
+carries: [Belt.slots]bool = @splat(false),
+/// The hand whose trigger switched the torch, until it is let go.
+torch_hand: ?Hand = null,
+/// The real jump under way was passed on, and its key is held for this many more ticks.
+jumped: bool = false,
+jump_ticks_left: u8 = 0,
 /// Where the player looked by the last `aim`; null before the first.
 aim_yaw: ?f32 = null,
 turned: bool = false,
@@ -123,9 +141,14 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .step = 5,
     });
     _ = try cvars.register(.{
+        .name = "vr_belt",
+        .description = "Take weapons from your body by closing a fist there, and hold them for as long as it stays closed; off, one is always in hand",
+        .default = .{ .boolean = true },
+    });
+    _ = try cvars.register(.{
         .name = "vr_turn_speed",
         .description = "Degrees a second the stick turns smoothly; 0 turns in steps of vr_turn_degrees, which makes fewer people sick",
-        .default = .{ .floating = 0 },
+        .default = .{ .floating = 180 },
         .min = 0,
         .max = 720,
         .step = 10,
@@ -176,9 +199,13 @@ pub fn start(game: *Vr, app: *App) core.CommandRegistry.Error!void {
     }
 }
 
-/// Stops showing it. Call before `App.deinit`.
+/// Stops showing it. Call before `App.deinit`. With the GPU lost this ends the program.
 pub fn stop(game: *Vr) void {
-    if (game.shown) |*shown| shown.deinit();
+    if (game.shown) |*shown| {
+        shown.deinit();
+        // The headset's software would never return from being let go, and the window stay.
+        if (shown.gpu_lost) std.c._exit(1);
+    }
     game.shown = null;
 }
 
@@ -208,15 +235,60 @@ pub fn beginFrame(game: *Vr, app: *App, menu_open: bool) (std.mem.Allocator.Erro
 
     if (menu_open and !game.menu_was_open) shown.recenterUi();
     game.menu_was_open = menu_open;
-    shown.ui_follows = !taken;
     app.ui_input.pointer = if (taken and weapon.aim != null) shown.uiPointer(weapon.aim.?) else null;
     const trigger_was = game.buttons.down.contains(.weapon_trigger);
     if (weapon.buttons.trigger != trigger_was and (taken or trigger_was)) try click(app, weapon.buttons.trigger and taken);
     if (taken) app.ui_input.wheel[1] += pastDeadZone(weapon.stick)[1] * scroll_lines_per_second * frame.period_seconds;
 
-    const down = Buttons.read(weapon, free, game.buttons.down);
+    var down = Buttons.read(weapon, free, game.buttons.down);
+    try game.useBelt(frame.head, taken, &down, &app.cvars);
     game.buttons.update(down, taken, &app.commands, app.console.writer());
     return started;
+}
+
+/// Takes and lets go of what the player wears, and switches their torch,
+/// whose trigger is left out of `down`.
+fn useBelt(game: *Vr, head: Pose, taken: bool, down: *Buttons.Set, cvars: *core.CvarRegistry) std.mem.Allocator.Error!void {
+    game.belt.follow(head);
+    const controllers = &game.shown.?.controllers;
+    const mirrored = game.weaponHand() == .left;
+    const weapon = controllers.get(game.weaponHand());
+    if (!weapon.buttons.squeeze) game.belt.holding = null;
+    if (!taken and weapon.pressed.squeeze and cvars.boolean("vr_belt")) if (weapon.grip) |grip| {
+        if (game.belt.take(head, grip.position, mirrored, game.carries)) {
+            game.draws(game.belt.holding.?);
+            controllers.vibrate(game.weaponHand(), 0.5, grab_vibration_seconds);
+        }
+    };
+
+    for ([_]Hand{ game.weaponHand(), game.freeHand() }, [_]Buttons.Button{ .weapon_trigger, .free_trigger }) |hand, trigger| {
+        const state = controllers.get(hand);
+        if (!state.buttons.trigger and game.torch_hand == hand) game.torch_hand = null;
+        const armed = hand == game.weaponHand() and !game.emptyHanded();
+        if (!taken and !armed and state.pressed.trigger) if (state.grip) |grip| {
+            if (game.belt.reachesTorch(head, grip.position, mirrored)) {
+                game.torch_hand = hand;
+                controllers.vibrate(hand, 0.5, grab_vibration_seconds);
+                debug_light.switchTorch(cvars) catch |err| switch (err) {
+                    error.OutOfMemory => |other| return other,
+                    else => unreachable, // the light's cvars are registered, and these values in their ranges
+                };
+            }
+        };
+        if (game.torch_hand == hand) down.remove(trigger);
+    }
+}
+
+/// Whether the player would have to take a weapon from their belt first.
+fn emptyHanded(game: *const Vr) bool {
+    const shown = &game.shown.?;
+    return game.belt.holding == null and shown.app.cvars.boolean("vr_belt") and shown.controllers.get(game.weaponHand()).grip != null;
+}
+
+/// Presses the key of `slot` for the next ticks.
+fn draws(game: *Vr, slot: u8) void {
+    game.weapon_slot = slot;
+    game.weapon_ticks_left = weapon_change_ticks;
 }
 
 /// Whether the frame is shown in the headset.
@@ -274,11 +346,27 @@ pub fn command(game: *Vr, from_keys: InputCommand, aim_yaw: f32, player: sim.Pla
     result.side = InputCommand.axisFromFloat(moved[0]);
     result.forward = InputCommand.axisFromFloat(moved[1]);
     if (game.body.crouches) result.buttons.crouch = true;
+    if (game.body.jumps and !game.jumped) {
+        game.jump_ticks_left = jump_ticks;
+        result.presses.jump +|= 1;
+    }
+    game.jumped = game.body.jumps;
+    if (game.jump_ticks_left > 0) {
+        game.jump_ticks_left -= 1;
+        result.buttons.jump = true;
+    }
+    if (game.emptyHanded()) {
+        result.buttons.attack = false;
+        result.buttons.attack2 = false;
+        result.buttons.reload = false;
+    }
     if (game.weapon_step) |step| {
         game.weapon_step = null;
-        game.weapon_slot = nextSlot(player.weapon, if (step == .next) 1 else slots - 1);
-        game.weapon_ticks_left = weapon_change_ticks;
+        game.draws(nextSlot(player.weapon, if (step == .next) 1 else slots - 1));
+        if (game.belt.holding != null) game.belt.holding = game.weapon_slot;
     }
+    // The server may have changed it, as by giving the player another.
+    if (game.belt.holding) |slot| if (game.weapon_ticks_left == 0 and player.weapon.held != slot) game.draws(slot);
     if (game.weapon_ticks_left > 0) {
         game.weapon_ticks_left -= 1;
         switch (game.weapon_slot) {
@@ -296,7 +384,7 @@ pub fn command(game: *Vr, from_keys: InputCommand, aim_yaw: f32, player: sim.Pla
 /// the tick before to the latest, with the simulated player's eye at `eye`
 /// looking as `camera`, and as `kicked` with the recoil of their weapon.
 pub fn sight(game: *Vr, camera: Camera, kicked: Camera, eye: Vec3, collision: *const physics.CollisionWorld, session: *const netcode.ServerSession, alpha: f32) Sight {
-    const frame = game.frame orelse return .{ .camera = kicked.view(eye), .head = eye, .head_forward = camera.forward(), .hand = eye, .hand_forward = kicked.forward() };
+    const frame = game.frame orelse return .{ .camera = kicked.view(eye), .head = eye, .head_forward = camera.forward(), .hand = eye, .hand_forward = kicked.forward(), .light = eye, .light_forward = kicked.forward() };
     const shown = &game.shown.?;
     const origin = game.placeRoom(collision, session, eye, alpha);
     const head = within(origin, frame.head);
@@ -306,6 +394,10 @@ pub fn sight(game: *Vr, camera: Camera, kicked: Camera, eye: Vec3, collision: *c
         .head_forward = forwardOf(head),
         .hand = head.position,
         .hand_forward = kicked.forward(),
+        .empty_handed = game.emptyHanded(),
+        // The torch is worn, and turned to where the player looks.
+        .light = origin.apply(game.belt.torch(frame.head, game.weaponHand() == .left)),
+        .light_forward = forwardOf(head),
     };
     if (game.weaponAim()) |hand| {
         const pointer = within(origin, hand);
@@ -314,7 +406,15 @@ pub fn sight(game: *Vr, camera: Camera, kicked: Camera, eye: Vec3, collision: *c
         seen.hand_forward = forwardOf(pointer);
         seen.weapon = .{ .position = origin.apply(grip.position), .rotation = pointer.rotation };
     }
-    if (shown.app.cvars.boolean("vr_aim_mark")) seen.aimed_at = pointedAt(eye, kicked.forward(), collision, session);
+    if (session.prediction) |*prediction| {
+        var weapon = prediction.current.weapon;
+        for (&game.carries, 0..) |*carried, slot| carried.* = weapon.carried(@intCast(slot)).weapon != 0;
+    }
+    if (shown.app.cvars.boolean("vr_belt")) for (&seen.worn, game.carries, 0..) |*place, carried, slot| {
+        const worn = game.belt.worn(frame.head, @intCast(slot), game.weaponHand() == .left) orelse continue;
+        if (carried) place.* = within(origin, worn);
+    };
+    if (shown.app.cvars.boolean("vr_aim_mark") and !seen.empty_handed) seen.aimed_at = pointedAt(eye, kicked.forward(), collision, session);
     game.narrow(frame, eye);
     if (session.prediction) |*prediction| game.feelShot(prediction.current.weapon.shots_fired);
     return seen;
@@ -343,6 +443,13 @@ pub fn draw(game: *Vr, app: *App, seen: Sight) AppVr.DrawError!bool {
         const size = from_head.length() * mark_size;
         try app.draw_list.drawSprite(.{ .position = seen.head.add(from_head.scale(1 - mark_ahead_share)), .size = .{ size, size }, .color = mark_color });
     }
+    const origin = game.body.origin(frame.head, seen.head);
+    try app.draw_list.drawSprite(.{ .position = seen.light, .size = @splat(hand_mark_size), .color = if (app.cvars.boolean("render_debug_light")) torch_on_color else torch_off_color });
+    for ([_]Hand{ game.weaponHand(), game.freeHand() }) |hand| {
+        if (hand == game.weaponHand() and !seen.empty_handed) continue;
+        const grip = shown.controllers.get(hand).grip orelse continue;
+        try app.draw_list.drawSprite(.{ .position = origin.apply(grip.position), .size = @splat(hand_mark_size), .color = hand_mark_color });
+    }
     if (app.ui_input.pointer) |at| {
         const theme = &app.layout.theme;
         const half: f32 = pointer_size / 2.0;
@@ -354,7 +461,7 @@ pub fn draw(game: *Vr, app: *App, seen: Sight) AppVr.DrawError!bool {
             .floating = .{ .anchor = .left_top, .offset = .{ at[0] - half, at[1] - half }, .z_index = std.math.maxInt(i16) },
         })({});
     }
-    try shown.draw(frame, .{ .origin = game.body.origin(frame.head, seen.head), .near = near });
+    try shown.draw(frame, .{ .origin = origin, .near = near });
     return true;
 }
 
@@ -428,7 +535,7 @@ fn pointedAt(from: Vec3, forward: Vec3, collision: *const physics.CollisionWorld
     return if (ray.cast(collision, &hitboxes)) |hit| hit.point else null;
 }
 
-const slots = 5;
+const slots = Belt.slots;
 
 /// The slot `step` places on from the one in hand that has a weapon, going round.
 fn nextSlot(weapon: sim.WeaponState, step: u8) u8 {
@@ -481,7 +588,9 @@ const Command = core.CommandRegistry;
 
 fn cmdRecenter(_: *Command, ctx: ?*anyopaque, _: []const []const u8, _: *std.Io.Writer) Command.RunError!void {
     const game: *Vr = @ptrCast(@alignCast(ctx.?));
-    if (game.frame) |frame| game.body.recenter(frame.head);
+    const frame = game.frame orelse return;
+    game.body.recenter(frame.head);
+    game.shown.?.recenterUi();
 }
 
 /// As Escape does, whichever screen is open.
@@ -535,6 +644,7 @@ test "the stick goes round the weapons carried, past empty slots" {
 }
 
 test {
+    _ = Belt;
     _ = Body;
     _ = Buttons;
 }

@@ -1527,6 +1527,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - The human's graphics card hung once on `de_inferno_snow` while they looked at snow's edges up close (NVIDIA `Xid 109, CTX SWITCH TIMEOUT`, 2026-12-27); the cause is not known. The log now names the part of the frame it stops in ("the GPU stopped after"): look there if it happens again.
         It did the same day, running from CT to B after throwing a grenade (the same Xid), and that line was only in their terminal. On 2026-12-25 the same Xid came from a shader reading through an empty address. They play with traced glass and reflections, which the laptop's card cannot do. Grenades and walking on lavapipe with both on, and on the laptop's Intel card under GPU-assisted validation, did not find it: the latter reports the snow overlay's data at address 0 for a few pixels of walls, but also an unset `clamp_sampler`, which cannot be, so it is not to be trusted there. A third time, 2026-12-27 06:42. All three came after the build that made blasts balls, whose frost shader had a normal that is no number on faces looking straight down near a blast; with reflections traced, such a ray may hang the card. Fixed, and no ray without a proper direction is traced any more, but nothing proves that this was it. Next: if it happens again, `log.txt` or `log_last.txt` in the user data folder says what the card was doing and why it stopped.
         Twice more on 2026-12-27 (18:14 and 19:19), in test runs with nothing traced: so that is not the (only) cause. Both stopped in `loose_ground draw` after 20 s of running about, where a shader read an address there is nothing at. The same runs again did not. The log now also says which buffer such an address is in or past ("that is ..."): start from there.
+        Found, very likely, 2026-12-27: both later logs name addresses that are metres of snow laid, read as a tile's number. The pixels of the snow took the place of their tiles' list from a blended float, which is inexact up close, and read past the list. It is passed unblended now, and a number that is no tile's counts as none. Not made to happen on purpose, so watch for it.
     - c. Pressing: feet, balls, any body by its underside. Part is packed, part goes to the rim. The first step into deep snow does not reach the ground. Climbing a ladder knocks the snow off its rungs. Snow thrown up flies as particles and is added back where it lands.
       - How much is pushed aside goes by speed and weight: a walk, a run, a bunnyhop slide, and a fall from high up look different. Legs plough a trail through deep snow, with the lines of 13.12.
       - No limit one can notice on how many prints stay: near the view they live in the cells' heights only, and the list is for who joins late and for ground made anew. Now the graphics card is given 4096, the server keeps 8192, and the painted ones are the nearest 2048.
@@ -1535,6 +1536,17 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - Surfers scrape the ramp. A print is no grey stamp: it is a hole as deep as the foot went.
     - d. In reflections, and on what moves.
   - Done when: the places in the human's second set of pictures are right (trees, ledges, seams, heaps from near and far, ladders, balls); the cost is reported for painted, 20 cm, and 45 cm.
+
+- [ ] **13.24 Hands in a headset**
+  - The human's list after first playing in one (2026-12-27): "I just wanna be able to play with this for fun now", so simple first.
+  - Do:
+    - a. Weapons on a belt, held by a closed fist; a torch on the chest; a real jump; smooth turning by default; the UI stays put; no weapon changes on the stick. Done 2026-12-27 (`vr/Belt.zig`), waits for their look.
+    - b. Throwing by hand: a held grenade leaves the hand as fast and the way it moves when the fist opens, once the other hand has pulled its pin. The server has to be told that velocity, so `InputCommand` grows by it, with a limit the server sets.
+    - c. Any weapon let go in a swing is thrown, lies about as a body, and is picked up by a fist. Reloading by pulling the magazine out and the slide back.
+    - d. Snowballs: a fist in snow takes some and leaves a hole, both hands make a larger one, and it is thrown as in b.
+    - e. The knife cuts by being swung, not by the trigger.
+    - f. Ladders climbed hand over hand.
+  - Done when: the human has played with each and likes it.
 
 - [ ] **13.23 Both eyes of a headset at once** `PLAN FIRST`
   - Not before 13.20 is done, as it touches every pipeline and every shader that reads the scene's camera.
