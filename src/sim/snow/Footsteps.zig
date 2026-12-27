@@ -14,7 +14,7 @@ const Vec3 = core.math.Vec3;
 pub const Footsteps = @This();
 
 /// How far apart steps are, m, by the speed, m/s: this, plus this times it, plus this times its square.
-const strides = [3]f32{ 0.35, 0.07, 0.02 };
+const strides = [3]f32{ 0.42, 0.17, 0.017 };
 /// How long they are of that when crouching, going sideways, and going backward, and the first one from standing.
 const crouch_stride = 0.75;
 const sideways_stride = 0.7;
@@ -56,9 +56,12 @@ const run_share = 0.68;
 const land_speed_least = 2.0;
 const land_speed_most = 9.0;
 /// Half as wide as a leg drags, m, how much it presses down of the snow it goes through, and the shortest that is seen, m.
-const drag_half_width = 0.06;
-const drag_share = 0.6;
+const drag_half_width = 0.055;
+const drag_share = 0.5;
 const drag_least = 0.12;
+/// Snow less deep than this share of how high feet are lifted is stepped over, and from the other on they drag as much as they can.
+const drag_from = 0.25;
+const drag_all = 1.2;
 /// Feet farther apart than this have not stepped from one place to the other, m.
 const drag_most = 4.5;
 
@@ -212,15 +215,20 @@ fn setDown(steps: *Footsteps, made: SnowPrint, ground: Ground, prints: *Prints) 
 }
 
 /// What a foot lifted at `from` and set down at `to` drags through snow: it goes up and down in a bow, and
-/// what of that is not over the snow leaves a groove.
+/// what of that is not over the snow leaves a groove, which gets shallower the higher the foot is. Next to
+/// nothing in shallow snow, and a trench in deep.
 fn drag(from: Vec3, to: Vec3, share: f32, ground: Ground, prints: *Prints) void {
     const way = to.sub(from);
     const length = std.math.hypot(way.x, way.z);
     if (length > drag_most or length < drag_least or @abs(way.y) > tread_rise_least or ground.lift <= 0) return;
     const turn = std.math.atan2(way.x, way.z) / std.math.tau;
     const under = std.math.asin(@min(ground.snow_depth / ground.lift, 1)) / std.math.pi;
-    const ends: []const [2]f32 = if (under > 0.4) &.{.{ 0, 1 }} else &.{ .{ 0, under }, .{ 1 - under, 1 } };
-    for (ends) |part| {
+    const deep = std.math.clamp((ground.snow_depth / ground.lift - drag_from) / (drag_all - drag_from), 0, 1);
+    if (deep == 0) return;
+    // As high as it is lifted at both ends of each part: from the bottom to the top of its bow, or out of the snow.
+    const top = @min(ground.lift, ground.snow_depth);
+    const parts: []const [4]f32 = &.{ .{ 0, @min(under, 0.5), 0, top }, .{ 1 - @min(under, 0.5), 1, top, 0 } };
+    for (parts) |part| {
         const half = length * (part[1] - part[0]) / 2;
         if (half * 2 < drag_least) continue;
         prints.append(.{
@@ -228,7 +236,8 @@ fn drag(from: Vec3, to: Vec3, share: f32, ground: Ground, prints: *Prints) void 
             .half_width = drag_half_width,
             .half_length = half + drag_half_width,
             .turn = turn - @floor(turn),
-            .share = share * drag_share,
+            .share = share * drag_share * deep,
+            .over = .{ part[2] + way.y * (part[0] - part[1]) / 2, part[3] + way.y * (part[1] - part[0]) / 2 },
             .rim = 0.3,
             .shape = .groove,
         });
@@ -283,7 +292,7 @@ test "running steps deeper than walking, walking than crouching, and standing le
     const walk = printsOver(&steps, .{ .on_ground = true, .velocity = .{ .x = 0, .y = 0, .z = 3 } }, 256);
     const crouch = printsOver(&steps, .{ .on_ground = true, .crouch_amount = 1, .velocity = .{ .x = 0, .y = 0, .z = 2 } }, 256);
     try testing.expect(run.share > walk.share and walk.share > crouch.share);
-    try testing.expect(run.count >= 7 and run.count <= 9);
+    try testing.expect(run.count >= 5 and run.count <= 7);
     try testing.expect(printsOver(&steps, .{ .on_ground = true }, 64).count <= 2);
     try testing.expectEqual(0, printsOver(&steps, .{ .on_ground = true }, 256).count);
 }
@@ -325,7 +334,7 @@ test "every tread of a stair is stepped on, all of the foot on it, and a slope i
         const state: PlayerState = .{ .on_ground = true, .velocity = .{ .x = 0, .y = 0, .z = speed } };
         count += steps.step(&state, 0, .{ .height = @as(f32, @floatFromInt(i)) * speed * (1.0 / 64.0) }, 1.0 / 64.0).count;
     }
-    try testing.expect(count >= 3 and count <= 5);
+    try testing.expect(count >= 2 and count <= 4);
 }
 
 /// Walks 2 m along +Z at `speed`, stops, and stands a while; what was pressed goes to `out`.
@@ -360,15 +369,16 @@ test "where they stop both feet are side by side, and turning on the spot moves 
     try testing.expectEqual(2, count);
 }
 
-test "legs drag the whole way in snow over their lift, a part of it in less, and not at all in thin snow" {
+test "legs drag a trench through snow over their lift, less in less, and nothing in thin snow" {
     var room: [64]SnowPrint = undefined;
-    var dragged: [3]f32 = @splat(0);
-    for (&dragged, [_]f32{ 0.03, 0.25, 0.45 }) |*length, depth| {
+    var dragged: [4]f32 = @splat(0);
+    for (&dragged, [_]f32{ 0.03, 0.1, 0.25, 0.45 }) |*volume, depth| {
         for (walkAndStop(&room, 3, .{ .height = 0, .snow_depth = depth, .lift = 0.4 })) |print| {
             try print.validate();
-            if (print.shape == .groove) length.* += 2 * print.half_length;
+            if (print.shape == .groove) volume.* += 2 * print.half_length * print.share * depth;
         }
     }
     try testing.expectEqual(0, dragged[0]);
-    try testing.expect(dragged[1] > 0.3 and dragged[1] < 0.8 * dragged[2]);
+    try testing.expectEqual(0, dragged[1]);
+    try testing.expect(dragged[2] > 0 and dragged[2] < 0.25 * dragged[3]);
 }
