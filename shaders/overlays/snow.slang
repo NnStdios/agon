@@ -128,7 +128,7 @@ struct Reach
 // Must match `steepnessHolds` in src/client/SnowReach.zig.
 float steepnessHolds(float up)
 {
-    return smoothstep(0.574, 0.766, up);
+    return smoothstep(0.3, 0.74, up);
 }
 
 // The world has it in image 0, and what moves for all of it at once, `SnowGround.Coat.values`.
@@ -294,7 +294,9 @@ float3 leftAt(SurfaceInput input, Params p, float depth, float lying, float reac
     // Nor where there is too little for one, which would only close the gaps of thin snow.
     rim *= saturate((lying - closed_depth) / (2.0 * closed_depth));
     float left = 1.0 - pressed.x / depth + rim;
-    return float3(min(left, rise_max), 1.0 / (1.0 + narrow_shade * pressed.z), pressed.w);
+    // What is shallow for its width is open to nearly all of the sky.
+    float dark = narrow_shade * pressed.z * pressed.z / (1.0 + pressed.z);
+    return float3(min(left, rise_max), 1.0 / (1.0 + dark), pressed.w);
 }
 
 // Whitens what is cold and outdoors: `frost` is how much of it there is, 0 to 1, and
