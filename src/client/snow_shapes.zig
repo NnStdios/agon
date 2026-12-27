@@ -54,7 +54,7 @@ pub fn indexOf(print: *const sim.SnowPrint) u32 {
         .groove, .bore => @backingInt(Index.groove),
         .block => @backingInt(Index.block),
         .lump => @backingInt(Index.first_lump) + variantAt(print.position.x, print.position.z, lumps),
-        .blast => @backingInt(Index.first_blast) + variantAt(print.position.x, print.position.z, blasts),
+        .blast, .knock => @backingInt(Index.first_blast) + variantAt(print.position.x, print.position.z, blasts),
         .bowl, _ => @backingInt(Index.bowl),
     };
 }

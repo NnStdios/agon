@@ -8,7 +8,7 @@ const WeaponDefinition = @import("../weapons/WeaponDefinition.zig").WeaponDefini
 const Vec3 = core.math.Vec3;
 
 /// How far a shot bores through snow before what it leaves closes behind it, m.
-const bore_most = 0.3;
+const bore_most = 0.65;
 /// Flatter than this, as how much it goes down for each m, it only grazes the snow.
 const down_least = 0.03;
 /// A mark less long than this many times its width is round.
@@ -16,6 +16,9 @@ const round_most = 0.5;
 /// How far a slash turns from straight across at most, radians.
 const slash_turn = 0.7;
 const rim = 0.25;
+/// How far round what it hits on a wall a shot knocks snow off, of the width of its mark, and how far off the wall that is, m.
+const knock_wide = 2.8;
+const knock_off = 0.02;
 /// Less level than this, of its length, a shot goes straight down; half as long as its print is then at least, m.
 const level_least = 1e-3;
 const half_length_least = 0.001;
@@ -86,6 +89,14 @@ pub fn ofSlash(stats: *const WeaponDefinition.Stats, direction: Vec3, tip: Vec3,
     };
 }
 
+/// The print of a shot or a blade that hits something steep at `at`, which faces along `normal`, unit length;
+/// null for one that leaves none.
+pub fn ofKnock(stats: *const WeaponDefinition.Stats, at: Vec3, normal: Vec3) ?SnowPrint {
+    if (stats.snow_mark_width_metres <= 0) return null;
+    const half = stats.snow_mark_width_metres * knock_wide;
+    return .{ .position = at.add(normal.scale(knock_off)), .half_width = half, .half_length = half, .share = 1, .shape = .knock };
+}
+
 fn turnOf(heading: f32) f32 {
     const turn = heading / std.math.tau;
     return turn - @floor(turn);
@@ -98,19 +109,19 @@ test "a shot leaves a hole where it goes in, along its way, however deep the sno
     const down = ofShot(&gun, .{ .x = 0, .y = -1, .z = 0 }, .zero, 0.5).?;
     try down.validate();
     try testing.expectEqual(.bowl, boredIn(&down, 0.5).shape);
-    try testing.expectApproxEqAbs(0.2, boredIn(&down, 0.5).over[0], 1e-3);
-    // To the ground where it is less deep than in the open.
+    try testing.expectApproxEqAbs(1.5 - bore_most, boredIn(&down, 1.5).over[0], 1e-3);
+    // To the ground where it is less deep than that.
     try testing.expectApproxEqAbs(0, boredIn(&down, 0.2).over[0], 1e-3);
     const slanted: Vec3 = .{ .x = 0.8, .y = -0.6, .z = 0 };
-    const whole = ofShot(&gun, slanted, .zero, 0.5).?;
+    const whole = ofShot(&gun, slanted, .zero, 1.2).?;
     try whole.validate();
     try testing.expectApproxEqAbs(0, endOf(&whole).x, 1e-4);
-    const hole = boredIn(&whole, 0.3);
-    try testing.expectApproxEqAbs(-0.4 + 0.12, hole.position.x, 1e-3);
+    const hole = boredIn(&whole, 0.9);
+    try testing.expectApproxEqAbs(-1.2 + 0.8 * bore_most / 2.0, hole.position.x, 1e-3);
     try testing.expectApproxEqAbs(0.25, hole.turn, 1e-5);
     // It goes in at the back.
     try testing.expect(hole.over[0] > hole.over[1]);
-    try testing.expectApproxEqAbs(0.12, hole.over[1], 1e-3);
+    try testing.expectApproxEqAbs(0.9 - 0.6 * bore_most, hole.over[1], 1e-3);
     try testing.expectEqual(null, ofShot(&gun, .{ .x = 1, .y = 0, .z = 0 }, .zero, 0.3));
 }
 

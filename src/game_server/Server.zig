@@ -304,12 +304,18 @@ fn resolveShot(server: *Server, shooter: sim.PlayerId) void {
 /// Leaves what a shot from `eye` along `direction` that got to `hit`, or as far as it reaches, does to the snow on its way.
 fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, eye: core.math.Vec3, direction: core.math.Vec3, hit: ?sim.Hitscan.Hit, seed: u64) void {
     const world = &server.world;
+    if (hit) |one| {
+        if (one.player != null or one.mover != null) return;
+        if (one.normal.y < snowy_up) {
+            const knock = sim.shot_mark.ofKnock(stats, one.point, one.normal) orelse return;
+            return world.pressSnow(knock) catch |err| log.warn(.server, "a shot knocks no snow off: {t}", .{err});
+        }
+    }
     const depth = world.snow.cover.deepest();
     if (depth == 0) return;
-    if (hit) |one| if (one.player != null or one.mover != null) return;
     const is_blade = stats.snow_slash_length_metres > 0;
     const end = if (hit) |one| one.point else eye.add(direction.scale(stats.range_metres));
-    var ground: ?core.math.Vec3 = if (hit) |one| (if (one.normal.y >= snowy_up) one.point else null) else null;
+    var ground: ?core.math.Vec3 = if (hit) |one| one.point else null;
     if (hit == null and is_blade) {
         const under = server.collision.castRay(end, .{ .x = 0, .y = -depth, .z = 0 }) orelse return;
         if (under.normal.y >= snowy_up) ground = under.point;

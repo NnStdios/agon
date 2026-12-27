@@ -455,7 +455,7 @@ const foot_mass_kilograms = 5;
 
 /// Presses `print` into the snow for all players to see, or takes snow away
 /// or throws it up, whatever made it: the one way in for all that changes
-/// snow in a place. Where there is no snow it does nothing, but that a blast takes off
+/// snow in a place. Where there is no snow it does nothing, but that a ball takes off
 /// frost, and it lasts until new snow fills it in or all melts. Its `fallen`, `frosted`, and `depth` are filled in here.
 pub fn pressSnow(world: *World, print: SnowPrint) SnowPrint.Error!void {
     _ = try world.pressOrGrow(print, null);
@@ -465,7 +465,7 @@ pub fn pressSnow(world: *World, print: SnowPrint) SnowPrint.Error!void {
 fn pressOrGrow(world: *World, print: SnowPrint, grown: ?SnowPrints.Place) SnowPrint.Error!?SnowPrints.Place {
     try print.validate();
     const cover = &world.snow.cover;
-    if (cover.deepest() == 0 and (print.shape != .blast or cover.frostiest() == 0)) return null;
+    if (cover.deepest() == 0 and (!print.isBall() or cover.frostiest() == 0)) return null;
     var made = print;
     made.fallen = cover.fallen;
     made.frosted = cover.frosted;

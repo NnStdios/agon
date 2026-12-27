@@ -31,7 +31,8 @@ struct Params
     // `SnowCover.fallen` and `deepest`, m.
     float fallen;
     float deepest;
-    uint padding;
+    // How many of the small ones get to walls.
+    uint small_balls;
     // How much of the most snow the wind sticks to a wall facing it, as how long this is along its normal.
     float2 sticks;
     uint2 padding_2;
@@ -286,10 +287,10 @@ float3 leftAt(SurfaceInput input, Params p, float depth, float lying, float reac
     Prints* prints = &pointToParams<Data>(input).prints;
     float4 pressed = float4(0.0);
     float bared = 0.0;
-    // Walls are most of what is seen, and only blasts get to them, which are large.
+    // Walls are most of what is seen, and only balls get to them, most of which are large.
     if (p.print_counts.y > 0)
         pressed = pressedBy(input, p, &prints.large[bucketOf(input.position, large_cell) & (large_buckets - 1)], prints, depth, depth, reaches, bared);
-    if (p.print_counts.x > 0 && input.normal.y >= 0.3)
+    if (input.normal.y >= 0.3 ? p.print_counts.x > 0 : p.small_balls > 0)
     {
         float4 small = pressedBy(input, p, &prints.small[bucketOf(input.position, small_cell) & (small_buckets - 1)], prints, depth, depth - pressed.x, reaches, bared);
         pressed = float4(max(pressed.x, small.x), max(pressed.y, small.y), small.x > pressed.x ? small.zw : pressed.zw);

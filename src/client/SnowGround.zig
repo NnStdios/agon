@@ -47,7 +47,8 @@ const Params = extern struct {
     /// `sim.SnowCover.frosted`, `fallen`, and `deepest`, as smooth as `depths`.
     fallen: f32 = 0,
     deepest: f32 = 0,
-    padding: u32 = 0,
+    /// How many of the small ones get to walls.
+    small_balls: u32 = 0,
     /// `SnowReach.sticksAt` the wind there is, for what moves.
     sticks: [2]f32 = @splat(0),
     padding_2: [2]u32 = @splat(0),
@@ -217,6 +218,7 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
 pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const netcode.SeenPrints, blasts: *const SnowBlasts, cover: *const sim.SnowCover, eye: Vec3) void {
     if (prints.slots.items.len == 0 or (cover.deepest() == 0 and cover.frostiest() == 0)) {
         ground.params.print_counts = @splat(0);
+        ground.params.small_balls = 0;
         ground.pressed.clearRetainingCapacity();
         return;
     }
@@ -232,7 +234,9 @@ pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const ne
     shown.fallen = ground.params.fallen;
     shown.depths = ground.params.depths;
     shown.frosted = ground.params.frosted;
-    ground.params.print_counts = data.prints.fill(prints, blasts, ground.foundSheets(), ground.shares, &shown, eye);
+    const counts = data.prints.fill(prints, blasts, ground.foundSheets(), ground.shares, &shown, eye);
+    ground.params.print_counts = counts[0..2].*;
+    ground.params.small_balls = counts[2];
     const count = ground.params.print_counts[0] + ground.params.print_counts[1];
     ground.pressed.clearRetainingCapacity();
     ground.pressed.appendNTimes(ground.gpa, false, ground.map.surfaces.len) catch return;

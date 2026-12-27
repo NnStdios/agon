@@ -48,6 +48,8 @@ pub const SnowPrint = extern struct {
         lump,
         /// All of a shot's way through, down to the ground at its front end; `shot_mark.boredIn` is what is seen of it.
         bore,
+        /// What a shot knocks off a wall or the like: a ball, as a blast, that leaves floors alone. Takes frost off, too.
+        knock,
         _,
     };
 
@@ -72,10 +74,15 @@ pub const SnowPrint = extern struct {
         for ([_]f32{ print.turn, print.share, print.rim }) |value| try inRange(value, 1);
         for (print.over) |over| try inRange(@abs(over), over_max);
         switch (print.shape) {
-            .bowl, .sole, .groove, .blast, .block, .lump => {},
+            .bowl, .sole, .groove, .blast, .block, .lump, .knock => {},
             .bore => if (!(print.over[0] > 0)) return error.InvalidPrint,
             _ => return error.InvalidPrint,
         }
+    }
+
+    /// Whether it reaches as far up and down as to its sides, and walls.
+    pub fn isBall(print: *const SnowPrint) bool {
+        return print.shape == .blast or print.shape == .knock;
     }
 
     fn inRange(value: f32, limit: f32) Error!void {
@@ -123,6 +130,8 @@ pub const SnowPrint = extern struct {
     pub fn hides(print: *const SnowPrint, other: *const SnowPrint) bool {
         const offset = other.position.sub(print.position);
         if (@abs(offset.y) > floor_apart) return false;
+        // What is on walls has nothing to do with what is on floors.
+        if ((print.shape == .knock) != (other.shape == .knock)) return false;
         // Nothing is hidden by what lies on it or did not get as low.
         if (print.shape == .lump or @max(print.over[0], print.over[1]) > @min(other.over[0], other.over[1]) + over_apart) return false;
         const reach = @min(print.half_width, print.half_length);

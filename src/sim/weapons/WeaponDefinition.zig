@@ -54,7 +54,7 @@ pub const WeaponDefinition = extern struct {
         /// How fast the kick settles, deg/s.
         recoil_recovery_degrees_per_second: f32 = 8,
         /// How wide the mark is that a hit leaves in snow, m; 0 for none.
-        snow_mark_width_metres: f32 = 0.09,
+        snow_mark_width_metres: f32 = 0.06,
         /// How long the mark is across the way one looks, as a blade cuts it, m; 0 for a hole
         /// along the way of the shot.
         snow_slash_length_metres: f32 = 0,
