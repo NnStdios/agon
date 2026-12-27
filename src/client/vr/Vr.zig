@@ -3,9 +3,10 @@
 //! and shoots where that points.
 //!
 //! Servers know nothing of it: a player there has one eye and one way they
-//! look, from which shots go. So the look sent is the one from that eye to
-//! what the weapon points at, and moving is turned to match. The view leans
-//! and crouches with the real head around that eye (`Body.zig`).
+//! look, from which shots go. So the look sent while the weapon is used is the
+//! one from that eye to what it points at, with moving turned to match, and
+//! otherwise it is the head's, as jumps are strafed and ladders climbed by it.
+//! The view leans and crouches with the real head around that eye (`Body.zig`).
 
 const std = @import("std");
 const core = @import("core");
@@ -56,6 +57,8 @@ const shot_vibration_seconds = 0.04;
 const players_max = 64;
 /// As a short press of a key would last, so that no lost packet loses it.
 const weapon_change_ticks = 16;
+/// How long the look stays the weapon's once its trigger is let go, for what is thrown then.
+const aim_kept_ticks = 32;
 
 headset: ?vr.Headset = null,
 /// Shows the game while there is a headset to show it in.
@@ -73,6 +76,8 @@ weapon_step: ?enum { next, previous } = null,
 /// The slot being changed to, whose key is held for this many more ticks.
 weapon_slot: u8 = 0,
 weapon_ticks_left: u8 = 0,
+/// For this many more ticks the look sent is the weapon's.
+aim_ticks_left: u8 = 0,
 shots_seen: ?u8 = null,
 
 /// Finds a headset, unless the game was started with `--flat`, and returns
@@ -220,7 +225,8 @@ pub fn aim(game: *Vr, camera: *Camera, collision: *const physics.CollisionWorld,
 }
 
 /// Adds to `from_keys`, which looks toward `aim_yaw`, what the sticks and
-/// the real body do: moving, crouching, and changing weapons.
+/// the real body do: moving, crouching, and changing weapons. It looks where
+/// moving goes instead while the weapon is not used.
 pub fn command(game: *Vr, from_keys: InputCommand, aim_yaw: f32, player: sim.PlayerState) InputCommand {
     const frame = game.frame orelse return from_keys;
     const shown = &game.shown.?;
@@ -230,7 +236,20 @@ pub fn command(game: *Vr, from_keys: InputCommand, aim_yaw: f32, player: sim.Pla
     const by_hand = shown.app.cvars.boolean("vr_move_with_hand");
     const toward = if (by_hand and free.aim != null) Body.yawOf(free.aim.?.rotation) + game.body.yaw else game.body.lookYaw(frame.head);
     const keys: [2]f32 = .{ InputCommand.axisToFloat(from_keys.side), InputCommand.axisToFloat(from_keys.forward) };
-    const moved = turnedMove(.{ keys[0] + stick[0], keys[1] + stick[1] }, toward - aim_yaw);
+    const buttons = from_keys.buttons;
+    game.aim_ticks_left -|= 1;
+    var other = buttons;
+    other.jump = false;
+    other.crouch = false;
+    other.walk = false;
+    if (other != InputCommand.Buttons{}) game.aim_ticks_left = aim_kept_ticks;
+    var yaw = aim_yaw;
+    if (game.aim_ticks_left == 0) {
+        yaw = toward;
+        result.yaw = InputCommand.yawFromRadians(toward);
+        result.pitch = InputCommand.pitchFromRadians(std.math.asin(std.math.clamp(forwardOf(frame.head).y, -1, 1)));
+    }
+    const moved = turnedMove(.{ keys[0] + stick[0], keys[1] + stick[1] }, toward - yaw);
     result.side = InputCommand.axisFromFloat(moved[0]);
     result.forward = InputCommand.axisFromFloat(moved[1]);
     if (game.body.crouches) result.buttons.crouch = true;

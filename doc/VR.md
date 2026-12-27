@@ -17,12 +17,12 @@ The weapon is in the right hand, or in the left one with `vr_left_handed`, which
 
 | Weapon hand | | Free hand | |
 |---|---|---|---|
-| Trigger | fire; click in menus | Trigger | next torch or lamp |
+| Trigger | fire; click in menus | Trigger | draw the fourth weapon, such as grenades |
 | Grip | use | Grip | walk quietly |
 | Stick to a side | turn | Stick | move |
 | Stick up, down | previous, next weapon; scroll in menus | | |
 | Stick click | crouch | Stick click | stand upright (`vr_recenter`) |
-| A | jump | X | use |
+| A | jump | X | next torch or lamp |
 | B | reload | Y, menu | menu |
 
 `vr_bind <button> <console line>` in `autoexec.cfg` changes any of them; `vr_bind` alone lists them. The keyboard and mouse keep working: the mouse turns the player too.
@@ -32,7 +32,7 @@ Crouching for real crouches in the game. When the game thinks you stand while yo
 ## How it works
 
 - Servers know nothing of headsets, so no protocol changed. A player there has one eye, over the middle of their box, and one way they look, along which shots go. Each frame the client finds what the weapon in the hand points at, map or player, and sends the look from that eye to there (`Vr.aim`). A red mark shows what the shot would hit, recoil included.
-- Moving is turned to match (`Vr.command`), so walking goes where the head looks while the weapon points elsewhere.
+- That look is only sent while a button other than jump, crouch, and walk is held, and 32 ticks longer. Otherwise the player looks where the head does, which is what strafe jumps and ladders go by. Moving is turned to match either way (`Vr.command`), so walking goes where the head looks while the weapon points elsewhere.
 - The real head moves around the simulated eye (`Body.zig`). It can lean `vr_lean_distance_max` away; farther, the player's place in the room comes along. It is kept out of walls. Leaning changes what you see, not where you can be hit or shoot from.
 - `src/client/main.zig` talks to `vr/Vr.zig`, or to `vr/NoVr.zig` without `-Dvr`, which leaves the game as it was. `Sight` holds what a frame needs of the player's place: the view, the ears, and the weapon.
 
@@ -48,6 +48,5 @@ Crouching for real crouches in the game. When the game thinks you stand while yo
 
 ## Known limits
 
-- The air acceleration rule takes the turn of the look for the turn of the wish direction (`doc/MOVEMENT.md`). In a headset the look follows the weapon, so waving it in mid-air changes a strafe jump slightly. Fixing it needs a separate movement yaw in `InputCommand`.
-- Ladders climb by where the weapon points, as they do by the look.
+- The air acceleration rule takes the turn of the look for the turn of the wish direction (`doc/MOVEMENT.md`). While firing in a headset the look follows the weapon, so waving it in mid-air then changes a strafe jump slightly. Fixing that too needs a separate movement yaw in `InputCommand`.
 - `technique_play` turns the whole room, which is unpleasant to watch in a headset.
