@@ -33,9 +33,13 @@ const stray_share = 0.05;
 const frost_open = 0.4;
 /// Slower wind than the first, m/s, sticks no snow to walls, and any faster than the second no more of it.
 const sticks_from = 1;
-const sticks_all = 8;
+const sticks_all = 10;
 /// How many times more than its share sticks: streets shelter all walls a good deal.
-const sticks_more = 2.2;
+const sticks_more = 4.0;
+/// How far to the sides of a wall the wind wavers: the more, the more it leaves where it blows along. That such a wall is
+/// out of the way of half of what is blown past counts by itself. Must match
+/// `wavers` in shaders/overlays/snow.slang.
+const wavers = 2.0;
 /// How far round a triangle its texels take after it, texels, as filtering reads past its edges.
 const margin = 2;
 /// How many texels go along one of the lightmap's, and the most there may be
@@ -352,7 +356,7 @@ pub fn shade(reach: *const SnowReach, wind: Vec3, left: *const Left) error{OutOf
         const sun = if (left.sunned[texel[1]] < 1 or left.sunned_frost[texel[1]] < 1) @min(reach.smoothed(&left.sun, i), 1) else 0;
         const melted = std.math.lerp(1, left.sunned[texel[1]], sun);
         const share = if (hold > 0) hold * melted * withoutStrays(reach.smoothed(&snow, i)) else 0;
-        const against = (sticks[0] * @as(f32, @floatFromInt(facing[0])) + sticks[1] * @as(f32, @floatFromInt(facing[2]))) / 127;
+        const against = windOn(.{ @as(f32, @floatFromInt(facing[0])) / 127, @as(f32, @floatFromInt(facing[2])) / 127 }, sticks);
         const stuck = if (against > 0) @min(against * withoutStrays(reach.smoothed(&blown, i)), 1) * melted else 0;
         const frost = @as(f32, @floatFromInt(reach.frost[i])) / 255 * std.math.lerp(1, left.sunned_frost[texel[1]], sun);
         most_frost[surface] = @max(most_frost[surface], frost);
@@ -404,6 +408,15 @@ pub fn sticksAt(wind: Vec3) [2]f32 {
     const speed = std.math.hypot(wind.x, wind.z);
     const share = -sticks_more * smoothstep(sticks_from, sticks_all, speed) / @max(speed, 1e-3);
     return .{ wind.x * share, wind.z * share };
+}
+
+/// How much of that sticks to what faces along `normal`, x and z of its unit length.
+fn windOn(normal: [2]f32, sticks: [2]f32) f32 {
+    const strength = std.math.hypot(sticks[0], sticks[1]);
+    if (strength < 1e-4) return 0;
+    const against = (normal[0] * sticks[0] + normal[1] * sticks[1]) / strength;
+    // None on what faces away from it.
+    return strength * @min(against + wavers, wavers * (against + 1)) / (1 + wavers);
 }
 
 fn evenly(_: void, _: Vec3) f32 {
@@ -692,4 +705,8 @@ test "open ground keeps it all, a wall only frost, a warm spot and what refuses 
     // The wall faces +X: it gets some from there, and none from behind it or without wind.
     try testing.expect(into.most[1] > 0.1 and into.most[1] <= stuck_share);
     try testing.expectEqual(0, against.most[1]);
+    // One along the wind gets some, too, but less.
+    var along = try reach.shade(.{ .x = 0, .y = 0, .z = 6 }, &.init(.zero));
+    defer along.deinit(testing.allocator);
+    try testing.expect(along.most[1] > 0 and along.most[1] < into.most[1]);
 }

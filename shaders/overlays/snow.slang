@@ -105,6 +105,11 @@ static const float frost_depth = 0.03;
 // not enough to close all over. The share must match `stuck_share` in src/client/SnowReach.zig.
 static const float stuck_share = 0.3;
 static const float stuck_most = 0.013;
+// How far to the sides of a wall it wavers. Must match `wavers` in src/client/SnowReach.zig.
+static const float wavers = 2.0;
+// It comes in gusts, which leave less in some places than in others, so large, m.
+static const float gust_size = 1.7;
+static const float gust_least = 0.35;
 // How deep it is where the last gaps close, m.
 static const float closed_depth = 0.012;
 // What fell on top hides that what is under it was packed, m. Must match `packed_under` in loose_ground.slang of Ousia.
@@ -132,6 +137,16 @@ float steepnessHolds(float up)
     return smoothstep(0.3, 0.74, up);
 }
 
+// Must match `windOn` in src/client/SnowReach.zig.
+float windOn(float2 normal, float2 sticks)
+{
+    float strength = length(sticks);
+    if (strength < 1e-4)
+        return 0.0;
+    float against = max(dot(normal, sticks) / strength, -1.0);
+    return strength * min(against + wavers, wavers * (against + 1.0)) / (1.0 + wavers);
+}
+
 // The world has it in image 0, and what moves for all of it at once, `SnowGround.Coat.values`.
 Reach reachAt(SurfaceInput input, Params p)
 {
@@ -142,7 +157,7 @@ Reach reachAt(SurfaceInput input, Params p)
         reach.snow = input.values.x * holds;
         // What looks down sees less of the open air.
         reach.frost = input.values.y * lerp(0.3, 1.0, saturate(1.0 + input.normal.y));
-        reach.stuck = input.values.w * saturate(dot(input.normal.xz, p.sticks)) * (1.0 - holds);
+        reach.stuck = input.values.w * windOn(input.normal.xz, p.sticks) * (1.0 - holds);
         reach.heat_class = uint(input.values.z - 0.5);
         return reach;
     }
@@ -330,6 +345,8 @@ public struct Snow : IOverlay
     {
         Params p = readParams<Params>(input);
         Reach reach = reachAt(input, p);
+        if (reach.stuck > 0.0)
+            reach.stuck *= lerp(gust_least, 1.25, smoothstep(0.2, 0.8, noise(input.object_position / gust_size)));
         // Turned, as the cells of noise would else line up with floors and walls. The world has no other `object_position`.
         float3 at = mul(turn, input.object_position);
         float pixel = max(length(ddx(input.position)), length(ddy(input.position)));
