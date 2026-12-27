@@ -20,9 +20,11 @@ const stand_at = 0.25;
 const tiptoe_max = 0.12;
 /// How long a head higher than that takes to count as standing, as after putting the headset on.
 const rise_seconds = 2;
-/// A real jump: the head is this far over standing, m, and rises this fast, m/s.
-const jump_over = 0.06;
-const jump_speed = 0.8;
+/// How far under standing the head already counts as jumping when it rises fast enough, m: legs are straight
+/// as they leave the ground, and who only stands up is slow by then.
+const jump_under = 0.02;
+/// Who comes down is on the ground again this far over standing, m.
+const land_over = 0.01;
 /// No jump takes longer; a head that stays up that long had not stood.
 const jump_seconds_max = 0.8;
 /// A crouch of the simulated player too small to see, m.
@@ -78,25 +80,32 @@ pub fn lookYaw(body: *const Body, head: Pose) f32 {
     return angles.wrapRadians(yawOf(head.rotation) + body.yaw);
 }
 
-/// Follows the real head: whether it crouches or jumps, and where the player stands
-/// once they are farther than `lean_max` from where they did, m. Call once a
-/// frame, `seconds` after the last.
-pub fn follow(body: *Body, head: Pose, lean_max: f32, seconds: f32) void {
+/// What the player can set.
+pub const Limits = struct {
+    /// Farther than this from where they stood, m, the player comes along.
+    lean_distance_max: f32 = 0.5,
+    /// How fast the head at least rises in a jump, m/s.
+    jump_speed_min: f32 = 0.8,
+};
+
+/// Follows the real head: whether it crouches or jumps, and where the player
+/// stands. Call once a frame, `seconds` after the last.
+pub fn follow(body: *Body, head: Pose, limits: Limits, seconds: f32) void {
     if (body.standing_height == null) body.recenter(head);
     const over = head.position.y - body.standing_height.?;
     const rise = if (seconds > 0) (head.position.y - (body.height_before orelse head.position.y)) / seconds else 0;
     body.height_before = head.position.y;
     if (body.jumps) {
         body.jump_seconds += seconds;
-        body.jumps = over > jump_over / 2.0 and body.jump_seconds < jump_seconds_max;
-    } else if (over > jump_over and rise > jump_speed) {
+        body.jumps = (rise > 0 or over > land_over) and body.jump_seconds < jump_seconds_max;
+    } else if (over > -jump_under and rise > limits.jump_speed_min) {
         body.jumps = true;
         body.jump_seconds = 0;
     }
     if (over > 0 and !body.jumps) body.standing_height.? += @max(over - tiptoe_max, over * @min(seconds / rise_seconds, 1));
     const lean = flat(head.position.sub(body.anchor));
     const distance = lean.length();
-    if (distance > lean_max) body.anchor = body.anchor.add(lean.scale((distance - lean_max) / distance));
+    if (distance > limits.lean_distance_max) body.anchor = body.anchor.add(lean.scale((distance - limits.lean_distance_max) / distance));
     const lowered = body.standing_height.? - head.position.y;
     body.crouches = lowered > if (body.crouches) @as(f32, stand_at) else crouch_at;
 }
@@ -145,11 +154,11 @@ const test_eye: Eye = .{ .position = .{ .x = 10, .y = 1.3, .z = 5 }, .drop = 0 }
 
 test "the head is where the simulated eye is, plus how it leans, turned with the room" {
     var body: Body = .{ .yaw = std.math.pi / 2.0 };
-    body.follow(headAt(1, 1.7, 2, 0), 0.5, 0);
+    body.follow(headAt(1, 1.7, 2, 0), .{}, 0);
     try expectNear(test_eye.position, body.headPosition(headAt(1, 1.7, 2, 0), test_eye));
     // Ahead in the room is +X in the world.
     const leaning = headAt(1, 1.6, 2.3, 0);
-    body.follow(leaning, 0.5, 0);
+    body.follow(leaning, .{}, 0);
     const position = body.headPosition(leaning, test_eye);
     try expectNear(.{ .x = 10.3, .y = 1.2, .z = 5 }, position);
     try expectNear(position, body.origin(leaning, position).apply(leaning.position));
@@ -157,7 +166,7 @@ test "the head is where the simulated eye is, plus how it leans, turned with the
 
 test "turning keeps a leaning head where it is in the world" {
     var body: Body = .{ .yaw = 0.4 };
-    body.follow(headAt(0, 1.7, 0, 0), 0.5, 0);
+    body.follow(headAt(0, 1.7, 0, 0), .{}, 0);
     const head = headAt(0.3, 1.7, -0.2, 0.2);
     const before = body.headPosition(head, test_eye);
     body.turn(head, 1.1);
@@ -169,16 +178,16 @@ test "turning keeps a leaning head where it is in the world" {
 
 test "the body comes along once the head is out of reach" {
     var body: Body = .{ .yaw = 0 };
-    body.follow(headAt(0, 1.7, 0, 0), 0.5, 0);
-    body.follow(headAt(0, 1.7, 2, 0), 0.5, 0);
+    body.follow(headAt(0, 1.7, 0, 0), .{}, 0);
+    body.follow(headAt(0, 1.7, 2, 0), .{}, 0);
     try expectNear(test_eye.position.add(.{ .x = 0, .y = 0, .z = 0.5 }), body.headPosition(headAt(0, 1.7, 2, 0), test_eye));
 }
 
 test "crouching for real is seen once, and with a button it adds to the real head" {
     var body: Body = .{ .yaw = 0 };
-    body.follow(headAt(0, 1.7, 0, 0), 0.5, 0);
+    body.follow(headAt(0, 1.7, 0, 0), .{}, 0);
     const low = headAt(0, 1.2, 0, 0);
-    body.follow(low, 0.5, 0);
+    body.follow(low, .{}, 0);
     try testing.expect(body.crouches);
     try testing.expectApproxEqAbs(0.8, body.headPosition(low, test_eye).y, 1e-5);
     // The simulated player crouches after it, and the view stays.
@@ -186,7 +195,7 @@ test "crouching for real is seen once, and with a button it adds to the real hea
     try testing.expectApproxEqAbs(0.8, body.headPosition(low, crouched).y, 1e-5);
     // Standing up again it stays until the simulated player stands too.
     const upright = headAt(0, 1.7, 0, 0);
-    body.follow(upright, 0.5, 0);
+    body.follow(upright, .{}, 0);
     try testing.expect(!body.crouches);
     try testing.expectApproxEqAbs(1.3, body.headPosition(upright, crouched).y, 1e-5);
     try testing.expectApproxEqAbs(1.3, body.headPosition(upright, test_eye).y, 1e-5);
@@ -195,33 +204,49 @@ test "crouching for real is seen once, and with a button it adds to the real hea
 
 test "a headset put on after it was first seen lying lower counts the player as standing" {
     var body: Body = .{ .yaw = 0 };
-    body.follow(headAt(0, 0.7, 0, 0), 0.5, 0);
-    body.follow(headAt(0, 1.7, 0, 0), 0.5, 0);
+    body.follow(headAt(0, 0.7, 0, 0), .{}, 0);
+    body.follow(headAt(0, 1.7, 0, 0), .{}, 0);
     try testing.expect(!body.crouches);
     try testing.expectApproxEqAbs(1.7 - tiptoe_max, body.standing_height.?, 1e-5);
     // What is left of it goes slowly, whatever the frame rate.
-    for (0..720) |_| body.follow(headAt(0, 1.7, 0, 0), 0.5, 1.0 / 72.0);
+    for (0..720) |_| body.follow(headAt(0, 1.7, 0, 0), .{}, 1.0 / 72.0);
     try testing.expectApproxEqAbs(1.7, body.standing_height.?, 1e-2);
 }
 
 test "a real jump is one, tiptoe is none, and neither changes how high the player stands" {
     const seconds = 1.0 / 72.0;
     var body: Body = .{ .yaw = 0 };
-    body.follow(headAt(0, 1.7, 0, 0), 0.5, 0);
+    body.follow(headAt(0, 1.7, 0, 0), .{}, 0);
     // Slowly up onto the toes and back.
     for (0..36) |i| {
-        body.follow(headAt(0, 1.7 + 0.08 * @as(f32, @floatFromInt(i)) / 36, 0, 0), 0.5, seconds);
+        body.follow(headAt(0, 1.7 + 0.08 * @as(f32, @floatFromInt(i)) / 36, 0, 0), .{}, seconds);
         try testing.expect(!body.jumps);
     }
-    body.recenter(headAt(0, 1.7, 0, 0));
-    var begun: u32 = 0;
-    var time: f32 = 0;
-    while (time < 0.5) : (time += seconds) {
-        const was = body.jumps;
-        body.follow(headAt(0, 1.7 + @max(0, 2.2 * time - 4.9 * time * time), 0, 0), 0.5, seconds);
-        if (body.jumps and !was) begun += 1;
+    // 6 cm high, and 25 cm.
+    for ([_]f32{ 1.1, 2.2 }) |speed| {
+        body.recenter(headAt(0, 1.7, 0, 0));
+        var begun: u32 = 0;
+        var time: f32 = 0;
+        while (time < 0.6) : (time += seconds) {
+            const was = body.jumps;
+            body.follow(headAt(0, 1.7 + @max(0, speed * time - 4.9 * time * time), 0, 0), .{}, seconds);
+            if (body.jumps and !was) begun += 1;
+        }
+        try testing.expectEqual(1, begun);
+        try testing.expect(!body.jumps);
+        try testing.expectApproxEqAbs(1.7, body.standing_height.?, 0.02);
     }
-    try testing.expectEqual(1, begun);
-    try testing.expect(!body.jumps);
-    try testing.expectApproxEqAbs(1.7, body.standing_height.?, 0.02);
+}
+
+test "standing up from a crouch in a hurry is no jump" {
+    var body: Body = .{ .yaw = 0 };
+    body.follow(headAt(0, 1.7, 0, 0), .{}, 0);
+    const frames = 43; // 0.6 s
+    for (0..frames + 20) |i| {
+        const t = @min(@as(f32, @floatFromInt(i)) / frames, 1);
+        const risen = t * t * t * (10 - 15 * t + 6 * t * t);
+        body.follow(headAt(0, 1.2 + 0.5 * risen, 0, 0), .{}, 1.0 / 72.0);
+        try testing.expect(!body.jumps);
+    }
+    try testing.expect(!body.crouches);
 }

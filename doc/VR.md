@@ -27,9 +27,9 @@ The weapon is in the right hand, or in the left one with `vr_left_handed`, which
 
 `vr_bind <button> <console line>` in `autoexec.cfg` changes any of them; `vr_bind` alone lists them. The keyboard and mouse keep working: the mouse turns the player too.
 
-Weapons hang on the body: the pistol at the hip of the weapon hand, the knife at the other hip, grenades in front between them, and the rifle at the shoulder of the weapon hand. Close a fist at one to take it, and open it to put it back. `vr_belt false` keeps one always in hand; bind `vr_next_weapon` then. A torch sits on the chest across from the rifle: pull the trigger of an empty hand at it. It shines where you look. Pale dots mark empty hands.
+Weapons hang on the body: the pistol at the hip of the weapon hand, the knife at the other hip, grenades in front between them, and the rifle at the shoulder of the weapon hand. Close a fist at one to take it, and open it to put it back. `vr_belt false` keeps one always in hand; bind `vr_next_weapon` then. A torch sits on the chest across from the rifle: pull the trigger of an empty hand at it. It shines where you look. The belt faces where the head does, and stays where it is while you look down at it.
 
-Crouching by about 35 cm for real crouches in the game, and jumping for real jumps. When the game thinks you stand while you sit, or the other way round, or the floor is off, stand or sit as you mean to play and click the free stick, which also puts the UI ahead of you. The UI stays there, and comes along as the stick turns you.
+Crouching by about 35 cm for real crouches in the game, and jumping for real jumps. When the game thinks you stand while you sit, or the other way round, or the floor is off, stand or sit as you mean to play and click the free stick, which also puts the belt and the UI ahead of you; recentering in the headset's own way does the same. The UI stays there, and comes along as the stick turns you or as you walk off. For two seconds after the headset is put on it is wherever you look. When a real jump has to be too high or standing up jumps, change `vr_jump_speed_min`.
 
 ## How it works
 

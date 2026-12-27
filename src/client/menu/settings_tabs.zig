@@ -188,6 +188,7 @@ const headset = if (@import("build_options").vr) [_]Item{
     .{ .cvar = "vr_narrow_sight" },
     .{ .cvar = "vr_move_with_hand" },
     .{ .cvar = "vr_lean_distance_max" },
+    .{ .cvar = "vr_jump_speed_min" },
     .{ .cvar = "vr_aim_mark" },
 } else [_]Item{};
 

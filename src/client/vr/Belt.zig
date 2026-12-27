@@ -22,6 +22,10 @@ const reach = 0.17;
 /// How far the head turns before the body comes along, radians, so that the
 /// belt stays where it is while the player looks at either side of it.
 const neck_turn = std.math.degreesToRadians(40.0);
+/// How long the body takes to come most of the way to where the head faces, s, and how far down
+/// the head may look for that, as the sine: farther down it looks at the belt, which is to stay.
+const turn_seconds = 1;
+const look_down_most = 0.35;
 
 /// From the head of who has their weapon in the right hand: right, up, and ahead, m.
 /// The fifth slot has no place.
@@ -38,11 +42,17 @@ yaw: ?f32 = null,
 /// The slot of the weapon in the closed fist.
 holding: ?u8 = null,
 
-/// Turns the body after `head`. Call once a frame.
-pub fn follow(belt: *Belt, head: Pose) void {
+/// Turns the body after `head`. Call once a frame, `seconds` after the last.
+pub fn follow(belt: *Belt, head: Pose, seconds: f32) void {
     const looks = facing(head.rotation);
-    const ahead = angles.deltaRadians(belt.yaw orelse looks, looks);
-    belt.yaw = angles.wrapRadians(looks - std.math.clamp(ahead, -neck_turn, neck_turn));
+    const ahead = std.math.clamp(angles.deltaRadians(belt.yaw orelse looks, looks), -neck_turn, neck_turn);
+    const is_level = head.rotation.rotate(.{ .x = 0, .y = 0, .z = 1 }).y > -look_down_most;
+    belt.yaw = angles.wrapRadians(looks - ahead * if (is_level) @exp(-seconds / turn_seconds) else 1);
+}
+
+/// Has the body face where the head does at the next `follow`.
+pub fn recenter(belt: *Belt) void {
+    belt.yaw = null;
 }
 
 /// Takes the weapon a fist at `hand` closes on, of the slots that `carries`
@@ -101,20 +111,30 @@ fn headLooking(yaw: f32, down: f32) Pose {
 
 test "the belt stays while the head looks round and down at it, and comes along past that" {
     var belt: Belt = .{};
-    belt.follow(headLooking(0.5, 0));
+    belt.follow(headLooking(0.5, 0), 0);
     try testing.expectApproxEqAbs(0.5, belt.yaw.?, 1e-5);
     for ([_]f32{ 0.3, 1.2, std.math.pi / 2.0 }) |down| {
-        belt.follow(headLooking(0.9, down));
+        belt.follow(headLooking(0.9, down), if (down > 1) 5 else 0);
         try testing.expectApproxEqAbs(0.5, belt.yaw.?, 1e-4);
     }
-    belt.follow(headLooking(2, 0));
+    belt.follow(headLooking(2, 0), 0);
     try testing.expectApproxEqAbs(2 - neck_turn, belt.yaw.?, 1e-5);
+}
+
+test "the belt ends up straight ahead of who looks ahead, and at once when recentered" {
+    var belt: Belt = .{};
+    belt.follow(headLooking(0, 0), 0);
+    for (0..5 * 72) |_| belt.follow(headLooking(0.6, 0.1), 1.0 / 72.0);
+    try testing.expectApproxEqAbs(0.6, belt.yaw.?, 0.01);
+    belt.recenter();
+    belt.follow(headLooking(1, 1.2), 1.0 / 72.0);
+    try testing.expectApproxEqAbs(1, belt.yaw.?, 1e-4);
 }
 
 test "a fist takes the nearest weapon carried, and none out of reach" {
     var belt: Belt = .{};
     const head = headLooking(0, 0);
-    belt.follow(head);
+    belt.follow(head, 0);
     const right_hip = head.position.add(.{ .x = 0.24, .y = -0.65, .z = 0 });
     var carries: [slots]bool = @splat(true);
     try testing.expect(belt.take(head, right_hip, false, carries));

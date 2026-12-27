@@ -242,6 +242,7 @@ Only in a build with `-Dvr`. Those the engine adds, such as `vr_resolution_scale
 | `vr_move_with_hand` | off | Move where the free hand points, not where the head looks |
 | `vr_narrow_sight` | 0 | How much the edges darken while you move or turn smoothly, which makes fewer people sick (to 1); 0 never |
 | `vr_lean_distance_max` | 0.5 | How far the head can lean away before the player comes along, m (to 2) |
+| `vr_jump_speed_min` | 0.8 | How fast your head has to rise for a real jump to be one in the game, m/s (0.3 to 3); less takes smaller hops, and in the end standing up fast |
 | `vr_aim_mark` | on | Mark what the weapon points at |
 
 ## Commands
@@ -264,7 +265,7 @@ Only in a build with `-Dvr`. Those the engine adds, such as `vr_resolution_scale
 | `technique_stop` | Client: stop it |
 | `+walk` | Walk slowly and quietly while held |
 | `vr_bind [button] [line]` | With `-Dvr`: make a controller's button run a console line (`doc/VR.md`) |
-| `vr_recenter` | With `-Dvr`: takes where you are, and how high your head is, as standing in the middle, and puts the UI ahead of you |
+| `vr_recenter` | With `-Dvr`: takes where you are, and how high your head is, as standing in the middle, and puts the belt and the UI ahead of you |
 | `vr_menu` | With `-Dvr`: open the menu, or go back in it, as Escape does |
 | `vr_next_weapon` `vr_previous_weapon` | With `-Dvr`: draw the next weapon you carry, or the one before |
 

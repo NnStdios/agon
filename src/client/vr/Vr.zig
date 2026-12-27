@@ -58,10 +58,6 @@ const pointer_size = 14;
 const shot_vibration_seconds = 0.04;
 const grab_vibration_seconds = 0.03;
 /// How large an empty hand and the torch are marked, m.
-const hand_mark_size = 0.035;
-const hand_mark_color: renderer.DrawList.Color = .{ 0.9, 0.95, 1, 0.5 };
-const torch_on_color: renderer.DrawList.Color = .{ 1, 0.85, 0.5, 1 };
-const torch_off_color: renderer.DrawList.Color = .{ 0.35, 0.35, 0.35, 0.9 };
 /// Moving this fast, m/s, or turning at all darkens the edges as far as `vr_narrow_sight` goes.
 const narrow_speed = 3;
 /// How long the edges take to darken or clear all the way.
@@ -73,6 +69,8 @@ const weapon_change_ticks = 16;
 const aim_kept_ticks = 32;
 /// As a press of a key for a jump lasts, long enough for no lost packet to lose it.
 const jump_ticks = 8;
+/// More between two frames, s, is a pause.
+const frame_seconds_max = 0.1;
 
 headset: ?vr.Headset = null,
 /// Shows the game while there is a headset to show it in.
@@ -103,6 +101,8 @@ aim_ticks_left: u8 = 0,
 shots_seen: ?u8 = null,
 /// Where the simulated player's eye was drawn last; null before the first.
 eye_seen: ?Vec3 = null,
+/// When the frame before is seen, on the headset's clock, ns.
+time_before: ?i64 = null,
 /// How dark the edges are, as a share of `vr_narrow_sight`.
 narrowed: f32 = 0,
 
@@ -167,6 +167,14 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .step = 0.05,
     });
     _ = try cvars.register(.{
+        .name = "vr_jump_speed_min",
+        .description = "How fast your head has to rise for a real jump to be one in the game, m/s; less takes smaller hops, and in the end standing up fast",
+        .default = .{ .floating = 0.8 },
+        .min = 0.3,
+        .max = 3,
+        .step = 0.05,
+    });
+    _ = try cvars.register(.{
         .name = "vr_narrow_sight",
         .description = "How much the edges darken while you move or turn smoothly, which makes fewer people sick; 0 never darkens them",
         .default = .{ .floating = 0 },
@@ -217,6 +225,9 @@ pub fn beginFrame(game: *Vr, app: *App, menu_open: bool) (std.mem.Allocator.Erro
     // A headset nobody looks into says nothing of the player, who may play on in the window.
     if (game.frame) |frame| if (!frame.visible) {
         game.frame = null;
+        // It is put on anew, maybe by who stands elsewhere.
+        game.body.standing_height = null;
+        game.belt.recenter();
     };
     const started = try app.beginFrame() orelse return null;
     const frame = game.frame orelse {
@@ -230,7 +241,17 @@ pub fn beginFrame(game: *Vr, app: *App, menu_open: bool) (std.mem.Allocator.Erro
     const weapon = shown.controllers.get(game.weaponHand());
     const free = shown.controllers.get(game.freeHand());
     const taken = menu_open or app.console.is_open;
-    game.body.follow(frame.head, number(&app.cvars, "vr_lean_distance_max"), frame.period_seconds);
+    if (frame.recentered) {
+        game.body.recenter(frame.head);
+        game.belt.recenter();
+        game.aim_yaw = null;
+    }
+    // Some frames are not shown, and then more than a period went by.
+    const passed = if (game.time_before) |before| @as(f32, @floatFromInt(frame.time - before)) / std.time.ns_per_s else 0;
+    game.time_before = frame.time;
+    const seconds = std.math.clamp(passed, 0, frame_seconds_max);
+    game.body.follow(frame.head, .{ .lean_distance_max = number(&app.cvars, "vr_lean_distance_max"), .jump_speed_min = number(&app.cvars, "vr_jump_speed_min") }, seconds);
+    game.belt.follow(frame.head, seconds);
     if (!taken) game.turn(frame, weapon.stick[0], &app.cvars);
 
     if (menu_open and !game.menu_was_open) shown.recenterUi();
@@ -249,7 +270,6 @@ pub fn beginFrame(game: *Vr, app: *App, menu_open: bool) (std.mem.Allocator.Erro
 /// Takes and lets go of what the player wears, and switches their torch,
 /// whose trigger is left out of `down`.
 fn useBelt(game: *Vr, head: Pose, taken: bool, down: *Buttons.Set, cvars: *core.CvarRegistry) std.mem.Allocator.Error!void {
-    game.belt.follow(head);
     const controllers = &game.shown.?.controllers;
     const mirrored = game.weaponHand() == .left;
     const weapon = controllers.get(game.weaponHand());
@@ -444,12 +464,6 @@ pub fn draw(game: *Vr, app: *App, seen: Sight) AppVr.DrawError!bool {
         try app.draw_list.drawSprite(.{ .position = seen.head.add(from_head.scale(1 - mark_ahead_share)), .size = .{ size, size }, .color = mark_color });
     }
     const origin = game.body.origin(frame.head, seen.head);
-    try app.draw_list.drawSprite(.{ .position = seen.light, .size = @splat(hand_mark_size), .color = if (app.cvars.boolean("render_debug_light")) torch_on_color else torch_off_color });
-    for ([_]Hand{ game.weaponHand(), game.freeHand() }) |hand| {
-        if (hand == game.weaponHand() and !seen.empty_handed) continue;
-        const grip = shown.controllers.get(hand).grip orelse continue;
-        try app.draw_list.drawSprite(.{ .position = origin.apply(grip.position), .size = @splat(hand_mark_size), .color = hand_mark_color });
-    }
     if (app.ui_input.pointer) |at| {
         const theme = &app.layout.theme;
         const half: f32 = pointer_size / 2.0;
@@ -590,6 +604,7 @@ fn cmdRecenter(_: *Command, ctx: ?*anyopaque, _: []const []const u8, _: *std.Io.
     const game: *Vr = @ptrCast(@alignCast(ctx.?));
     const frame = game.frame orelse return;
     game.body.recenter(frame.head);
+    game.belt.recenter();
     game.shown.?.recenterUi();
 }
 

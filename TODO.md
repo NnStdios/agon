@@ -1546,6 +1546,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
     - d. Snowballs: a fist in snow takes some and leaves a hole, both hands make a larger one, and it is thrown as in b.
     - e. The knife cuts by being swung, not by the trigger.
     - f. Ladders climbed hand over hand.
+    - g. A grenade or a snowball in flight is caught by closing a fist on it, and thrown back; later weapons, too.
   - Done when: the human has played with each and likes it.
 
 - [ ] **13.23 Both eyes of a headset at once** `PLAN FIRST`
