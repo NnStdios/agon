@@ -515,7 +515,7 @@ fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState, collision
     const player = &world.players[id].?; // the caller has it
     if (state.dead) {
         player.footsteps = .{};
-        player.foot_trail = .{};
+        player.foot_trails = @splat(.{});
         return;
     }
     const params = world.currentSnowParams();
@@ -530,7 +530,7 @@ fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState, collision
     const prints = player.footsteps.step(state, InputCommand.yawToRadians(player.input.yaw), ground, world.tickSeconds());
     // What moves keeps no snow, so it takes no prints.
     if (depth == 0 or state.ground_mover != 0 or !params.footprints) {
-        player.foot_trail = .{};
+        player.foot_trails = @splat(.{});
         return;
     }
     for (prints.slice()) |foot| {
@@ -538,7 +538,9 @@ fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState, collision
         print.share = @min(foot.share * params.footprint_depth, 1);
         world.pressSnow(print) catch |err| core.log.warn(.sim, "a footprint is left out: {t}", .{err});
     }
-    if (player.footsteps.swing) |*swing| world.dragFoot(&player.foot_trail, swing, params.footprint_depth, collision) else player.foot_trail = .{};
+    for (&player.footsteps.swings, &player.foot_trails) |*swing, *trail| {
+        if (swing.*) |*foot| world.dragFoot(trail, foot, params.footprint_depth, collision) else trail.* = .{};
+    }
 }
 
 /// Where the next foot of a player in `state` comes down; null where they do not go on ahead of them, as at a ledge or a wall.
@@ -553,7 +555,7 @@ fn footingAhead(world: *const World, state: *const PlayerState, collision: *cons
     return .{ .height = hit.point.y, .ahead = ahead };
 }
 
-/// Has a lifted foot take the snow along that is deeper than it is lifted.
+/// Has a foot on its way take the snow along that is deeper than it is lifted.
 fn dragFoot(world: *World, trail: *SnowTrail, swing: *const Footsteps.Swing, deeper: f32, collision: *const CollisionWorld) void {
     // The ground may go up or down on its way, as on stairs.
     const height = world.groundUnder(swing.position, world.movement.step_height_max, collision);
