@@ -25,6 +25,9 @@ const shared_engine_layers = [_][]const u8{ "core", "physics", "ecs", "animation
 /// The engine layers only the client uses, never linked into the dedicated server.
 const client_engine_layers = [_][]const u8{ "platform", "renderer", "ui", "app", "audio", "steam_audio", "app_audio" };
 
+/// And those it uses with `-Dvr`.
+const headset_engine_layers = [_][]const u8{ "vr", "app_vr" };
+
 /// Every source model, converted by `assetc` at build time and installed
 /// under `ContentTools.data_dir` at the same path with the packed extension.
 const model_sources = [_][]const u8{ "assets/dev/test_model.glb", "assets/dev/test_crate.glb", "assets/dev/test_character.glb", "assets/dev/view_rifle.glb", "assets/dev/view_pistol.glb", "assets/dev/view_knife.glb", "assets/dev/grenade.glb", "assets/dev/magazine.glb", "assets/dev/openpbr_spheres.glb", "assets/dev/test_glass.glb", "assets/dev/test_relief.glb", "assets/dev/playground_materials.glb", "assets/dev/playground_glass.glb", "assets/dev/playground_skin.glb", "assets/dev/playground_ball.glb" };
@@ -63,10 +66,12 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const particles_limit = b.option(u32, "particles_limit", "The highest render_particles_max can go (default: Ousia's, 4000000)");
+    const vr = b.option(bool, "vr", "Play in a VR headset when one is connected; needs OpenXR's loader and headers, the package openxr or libopenxr-dev (default: off)") orelse false;
+    const client_layers: []const []const u8 = if (vr) &(client_engine_layers ++ headset_engine_layers) else &client_engine_layers;
     const engine = b.dependency("ousia", .{
         .target = target,
         .optimize = optimize,
-        .layers = @as([]const []const u8, &(shared_engine_layers ++ client_engine_layers)),
+        .layers = std.mem.concat(b.allocator, []const u8, &.{ &shared_engine_layers, client_layers }) catch @panic("OOM"),
         .particles_limit = particles_limit,
     });
 
@@ -93,7 +98,10 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     addSharedImports(client_mod, engine, &layer_mods);
-    for (client_engine_layers) |name| client_mod.addImport(name, engine.module(name));
+    for (client_layers) |name| client_mod.addImport(name, engine.module(name));
+    const client_options = b.addOptions();
+    client_options.addOption(bool, "vr", vr);
+    client_mod.addOptions("build_options", client_options);
     const content = ousia.contentTools(b, engine);
     const overlay_shaders = content.addOverlays("shaders/overlays", &overlays);
     client_mod.addImport("overlays", overlay_shaders.module);

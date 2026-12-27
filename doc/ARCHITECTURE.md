@@ -89,6 +89,8 @@ Exact names may change; the layering may not.
 - Simulation state is plain data without pointers so it can be sent, diffed, and stored.
 - Never read wall-clock time inside `sim`.
 
+- In a build with `-Dvr` the client plays in a headset (`src/client/vr/`, `doc/VR.md`). It only changes how the look and the movement in each `InputCommand` come about and where the scene is seen from, so servers and the simulation know nothing of it.
+
 ## Player movement
 
 - Movement is a pure-ish function: `(player state, input command, params, world) -> new player state`. It is cheap and repeatable, so the client can re-run it for prediction and reconciliation.

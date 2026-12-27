@@ -62,6 +62,9 @@ pub const View = struct {
     eye: Vec3,
     /// Unit length; where the view faces, recoil included.
     forward: Vec3,
+    /// How the hand itself holds the weapon, +Z along its barrel, as in a
+    /// headset; null holds it before the view.
+    in_hand: ?core.math.Pose = null,
     /// The light at the eye.
     light: ?LightProbes.Light,
     /// The server's tick length, s.
@@ -71,7 +74,7 @@ pub const View = struct {
 };
 
 /// Adds the model of the weapon `player` has in hand to `list`, in the
-/// held layer and posed by `view_model`. Nothing for a dead player, an
+/// held layer unless it is `in_hand`, and posed by `view_model`. Nothing for a dead player, an
 /// empty hand, or a weapon without a model.
 pub fn draw(models: *ViewModels, list: *renderer.DrawList, weapons: *const sim.WeaponSet, player: sim.PlayerState, view: View) std.mem.Allocator.Error!void {
     if (player.dead) return;
@@ -81,5 +84,6 @@ pub fn draw(models: *ViewModels, list: *renderer.DrawList, weapons: *const sim.W
     if (index >= models.weapons_seen) return;
     const model = if (models.models[index]) |*model| model else return;
     const pose = view_model.pose(state.weapon, definition.stats, view.tick_seconds, view.alpha);
+    if (view.in_hand) |hand| return model.draw(list, view_model.transformInHand(hand, pose), view.light, .scene, .{});
     try model.draw(list, view_model.transform(view.eye, view.forward, pose), view.light, .held, .{});
 }

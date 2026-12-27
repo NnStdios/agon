@@ -171,7 +171,21 @@ const video = [_]Item{
     .{ .cvar = "render_transparent_layers_max" },
     .{ .cvar = "render_effect_lights" },
     .{ .cvar = "render_warm_up" },
-};
+} ++ headset;
+
+const headset = if (@import("build_options").vr) [_]Item{
+    .{ .heading = "Headset" },
+    .{ .cvar = "vr_resolution_scale" },
+    .{ .cvar = "vr_refresh_rate" },
+    .{ .cvar = "vr_ui_distance" },
+    .{ .cvar = "vr_ui_width" },
+    .{ .cvar = "vr_left_handed" },
+    .{ .cvar = "vr_turn_degrees" },
+    .{ .cvar = "vr_turn_speed" },
+    .{ .cvar = "vr_move_with_hand" },
+    .{ .cvar = "vr_lean_distance_max" },
+    .{ .cvar = "vr_aim_mark" },
+} else [_]Item{};
 
 const mouse = [_]Item{
     .{ .cvar = "mouse_sensitivity" },

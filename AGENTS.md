@@ -171,5 +171,6 @@ When a file degrades mid-session - fragmented edits, stale compiler errors, read
 | `doc/ARCHITECTURE.md` | Module layout, layering rules, key decisions. |
 | `doc/CVARS.md` | The game's cvars and commands with their defaults, and the naming scheme. The engine's are in Ousia's. |
 | `doc/ZIG_NOTES.md` | Zig 0.17 gotchas. Read before coding, append when you learn something. |
+| `doc/VR.md` | Playing in a headset: controls, how it works, open choices. |
 | `UPSTREAM.md` | Bugs found in Agon's own dependencies. The engine's are in Ousia's. |
 | `CONTRIBUTING.md` | How human contributors and their agents work on this repo. |

@@ -8,11 +8,17 @@ const w = ui.widgets;
 const z_index = 10;
 const margin = 24;
 
+/// What to leave out.
+pub const Options = struct {
+    /// Off where the middle of the picture is not where shots go, as in a headset.
+    crosshair: bool = true,
+};
+
 /// Declares the HUD for `player`. Call between `Ui.begin` and `Ui.end`.
-pub fn declare(layout: *Ui, player: sim.PlayerState, weapons: *const sim.WeaponSet) void {
+pub fn declare(layout: *Ui, player: sim.PlayerState, weapons: *const sim.WeaponSet, options: Options) void {
     var state = player;
     w.box(.{ .floating = .{ .anchor = .center_center, .z_index = z_index } })({
-        w.label(layout, if (player.dead) "you died" else "+", .body);
+        w.label(layout, if (player.dead) "you died" else if (options.crosshair) "+" else "", .body);
     });
     var status = backed(layout);
     status.floating = .{ .anchor = .left_bottom, .offset = .{ margin, -margin }, .z_index = z_index };

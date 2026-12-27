@@ -229,6 +229,19 @@ read the same ones, so they apply both ways.
 | `technique_time_multiplier` | 0.5 | How fast time runs while `technique_play` plays a movement technique (0.05 to 1); 1 is real time |
 | `hud_frame_profile` | off | Show where each frame's time goes on the CPU and GPU in a corner, and write it to the log twice a second |
 
+## Headset
+
+Only in a build with `-Dvr`. Those the engine adds, such as `vr_resolution_scale`, are in Ousia's `doc/CVARS.md`.
+
+| Cvar | Default | Meaning |
+|---|---|---|
+| `vr_left_handed` | off | Hold the weapon in the left hand; every button and stick changes sides with it |
+| `vr_turn_degrees` | 30 | How far a push of the stick turns (5 to 180) |
+| `vr_turn_speed` | 0 | Degrees a second the stick turns smoothly (to 720); 0 turns in steps |
+| `vr_move_with_hand` | off | Move where the free hand points, not where the head looks |
+| `vr_lean_distance_max` | 0.5 | How far the head can lean away before the player comes along, m (to 2) |
+| `vr_aim_mark` | on | Mark what the weapon points at |
+
 ## Commands
 
 | Command | Meaning |
@@ -248,5 +261,9 @@ read the same ones, so they apply both ways.
 | `technique_play <technique> [air acceleration]` | Client, singleplayer only: watch a movement technique (`doc/MOVEMENT.md`) played with your own keys and view, at that air acceleration or `sv_air_acceleration`; any movement key stops it. While its display shows, R plays it again and Esc takes you back to where you were. With no technique it lists them. It starts at the map's `technique_place` for it, or where you stand |
 | `technique_stop` | Client: stop it |
 | `+walk` | Walk slowly and quietly while held |
+| `vr_bind [button] [line]` | With `-Dvr`: make a controller's button run a console line (`doc/VR.md`) |
+| `vr_recenter` | With `-Dvr`: takes where you are, and how high your head is, as standing in the middle |
+| `vr_menu` | With `-Dvr`: open the menu, or go back in it, as Escape does |
+| `vr_next_weapon` `vr_previous_weapon` | With `-Dvr`: draw the next weapon you carry, or the one before |
 
 Default binds are in `default.cfg`. The settings screen saves the cvars and binds changed from their defaults to `config.cfg` in the user data folder, run after `default.cfg` at startup, so a new default bind reaches every player.

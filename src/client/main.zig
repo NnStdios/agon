@@ -48,6 +48,7 @@ const MapMovers = @import("MapMovers.zig");
 const TechniqueDemo = @import("TechniqueDemo.zig");
 const technique_hud = @import("technique_hud.zig");
 const debug_light = @import("debug_light.zig");
+const Vr = if (@import("build_options").vr) @import("vr/Vr.zig") else @import("vr/NoVr.zig");
 
 const App = app_layer.App;
 const Bindings = app_layer.Bindings;
@@ -97,9 +98,12 @@ const app_config: App.Config = .{
 pub fn main(init: std.process.Init) u8 {
     const io = init.io;
     const gpa = std.heap.smp_allocator;
+    var vr: Vr = .{};
+    defer vr.disconnect();
     var app: App = undefined;
-    app.init(gpa, io, app_config) catch return 1;
+    app.init(gpa, io, vr.connect(gpa, init.minimal.args, app_config)) catch return 1;
     defer app.deinit();
+    defer vr.stop();
     const vfs = &app.folders.vfs;
     const gfx = &app.gfx;
     const draw_list = &app.draw_list;
@@ -121,6 +125,10 @@ pub fn main(init: std.process.Init) u8 {
     var link_requests: ServerLink.Requests = .{ .io = io };
     var technique_demo: TechniqueDemo = .{};
     registerCommands(&app.commands, &player_input, &link_requests, &technique_demo) catch |err| {
+        core.log.err(.client, "command registration failed: {}", .{err});
+        return 1;
+    };
+    vr.start(&app) catch |err| {
         core.log.err(.client, "command registration failed: {}", .{err});
         return 1;
     };
@@ -209,7 +217,7 @@ pub fn main(init: std.process.Init) u8 {
     var sky_names: [][]u8 = &.{};
     defer SkyImages.freeNames(gpa, sky_names);
     var menu_was_open = false;
-    while (app.beginFrame() catch return outOfMemory()) |frame| {
+    while (vr.beginFrame(&app, menu.isOpen()) catch |err| return cannotDraw(err)) |frame| {
         const input_started = probe.start();
         const sensitivity: Camera.Sensitivity = .fromCvars(cvars);
         for (app.events.items) |event| {
@@ -267,8 +275,9 @@ pub fn main(init: std.process.Init) u8 {
         if (step.dropped > 0) core.log.warn(.client, "fell behind, dropped {d} ticks", .{step.dropped});
         const ticks_started = probe.start();
         const panel_takes_fire = scene.panels.takesFire(player_input.isHeld(.attack) and !menu.isOpen() and !app.console.is_open);
+        vr.aim(&camera, &scene.map.collision, session, eyePosition(session, spawn.position, 1));
         for (0..step.ticks) |_| {
-            var command = player_input.takeCommand(camera.yaw, camera.pitch);
+            var command = vr.command(player_input.takeCommand(camera.yaw, camera.pitch), camera.yaw, ownPlayer(session, spawn.position));
             if (panel_takes_fire) command.buttons.attack = false;
             command = technique_demo.command(session, command);
             const before = ownPlayer(session, spawn.position);
@@ -296,11 +305,12 @@ pub fn main(init: std.process.Init) u8 {
         const own_player = ownPlayer(session, spawn.position);
         var kicked_camera = camera;
         kicked_camera.pitch += std.math.degreesToRadians(own_player.weapon.recoil_degrees);
-        draw_list.camera = kicked_camera.view(eye);
-        sound.setListener(.{ .position = eye, .forward = camera.forward() });
+        const sight = vr.sight(camera, kicked_camera, eye, &scene.map.collision, session, step.alpha);
+        draw_list.camera = sight.camera;
+        sound.setListener(.{ .position = sight.head, .forward = sight.head_forward });
         script_presentation.view = .{ .position = eye, .direction = camera.forward() };
         script_presentation.usable = usableText(session, &scene.map, own_player, eye, camera.forward());
-        if (debug_light.carried(cvars, eye, camera.forward())) |light| draw_list.addLight(light) catch return outOfMemory();
+        if (debug_light.carried(cvars, sight.hand, sight.hand_forward)) |light| draw_list.addLight(light) catch return outOfMemory();
         scene.view.update(gfx);
         const no_snow: sim.SnowCover = .{};
         scene.snow_blasts.update(gfx, &scene.map.collision, &session.snow_prints, frame.dt) catch return outOfMemory();
@@ -345,6 +355,7 @@ pub fn main(init: std.process.Init) u8 {
         view_models.draw(draw_list, &session.weapons, own_player, .{
             .eye = eye,
             .forward = kicked_camera.forward(),
+            .in_hand = sight.weapon,
             .light = scene.view.lightAt(eye),
             .tick_seconds = 1 / @as(f32, @floatFromInt(link.tickRate())),
             .alpha = step.alpha,
@@ -360,7 +371,7 @@ pub fn main(init: std.process.Init) u8 {
         particle_effects.update(gfx);
         if (cvars.boolean("render_snow") and cvars.boolean("render_weather")) snow_drift.update(&session.weather, &scene.snow, &scene.map.collision, &particles, &effect_lights, &particle_effects, eye, frame.dt);
         if (cvars.boolean("render_snow")) snow_puffs.update(&session.snow_prints, &scene.snow, &session.snow, &particles, &effect_lights, &particle_effects, eye);
-        shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, eye, kicked_camera.forward());
+        shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, sight.hand, sight.hand_forward);
         scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
         script_presentation.weather.update(&particles, &particle_effects, &scene.particle_collisions, &scene.view, session.weather, eye, cvars.boolean("render_weather"), frame.dt);
         particles.update(frame.dt);
@@ -377,8 +388,8 @@ pub fn main(init: std.process.Init) u8 {
         menu_was_open = menu.isOpen();
         const declare_started = probe.start();
         scene.panels.draw(&app, .{
-            .eye = eye,
-            .forward = camera.forward(),
+            .eye = sight.hand,
+            .forward = sight.hand_forward,
             .collision = &scene.map.collision,
             .remote = link.serverMovement() != null,
         }) catch |err| {
@@ -402,13 +413,14 @@ pub fn main(init: std.process.Init) u8 {
         }
         probe.stop(.ui_declare, declare_started);
         const overlay_started = probe.start();
-        Hud.declare(layout, own_player, &session.weapons);
+        Hud.declare(layout, own_player, &session.weapons, .{ .crosshair = !vr.isShowing() });
         technique_hud.declare(layout, &technique_demo, own_player, TechniqueDemo.playMultiplier(cvars));
         script_presentation.frame(&client_scripts.host, layout, frame.dt);
         if (cvars.boolean("hud_stats")) stats.declare(layout, ownPlayer(session, spawn.position));
         if (app.profile.enabled) StatsOverlay.declareProfile(layout, &app.profile);
         probe.stop(.ui_overlay, overlay_started);
-        if (!app.passes.isEmpty()) renderer.passes.standard(&app.passes, gfx, draw_list) catch |err| {
+        const in_headset = vr.draw(&app, sight) catch |err| return cannotDraw(err);
+        if (!in_headset and !app.passes.isEmpty()) renderer.passes.standard(&app.passes, gfx, draw_list) catch |err| {
             core.log.err(.client, "recording the frame failed: {t}", .{err});
             return 1;
         };
@@ -416,6 +428,7 @@ pub fn main(init: std.process.Init) u8 {
             core.log.err(.client, "drawing the frame failed: {t}", .{err});
             return 1;
         };
+        vr.endFrame();
         if (app.profile.windows_finished != windows_logged) {
             windows_logged = app.profile.windows_finished;
             StatsOverlay.logProfile(&app.profile, gfx.particleCounts());
@@ -440,6 +453,11 @@ fn changeMap(app: *App, link: *ServerLink, scene: *MapScene, map: sim.Map, clock
     app.clock = null;
     const seconds = @as(f64, @floatFromInt(started.untilNow(app.io, .awake).toNanoseconds())) / std.time.ns_per_s;
     core.log.info(.client, "now on {s}, changed in {d:.0} ms", .{ map.name, seconds * std.time.ms_per_s });
+}
+
+fn cannotDraw(err: anyerror) u8 {
+    core.log.err(.client, "drawing the frame failed: {t}", .{err});
+    return 1;
 }
 
 fn cannotShowMap(err: anyerror) u8 {
@@ -552,6 +570,7 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     try netcode.netcode_cvars.registerClient(cvars);
     try Camera.registerCvars(cvars);
     try debug_light.registerCvars(cvars);
+    try Vr.registerCvars(cvars);
     try StatsOverlay.registerCvars(cvars);
     try TechniqueDemo.registerCvars(cvars);
     try sim.Map.registerCvars(cvars);
@@ -741,6 +760,7 @@ test {
     _ = @import("MapModels.zig");
     _ = @import("WorldPanels.zig");
     _ = debug_light;
+    _ = Vr;
     _ = @import("MapSettings.zig");
     _ = @import("panel_presets.zig");
     _ = SkyImages;

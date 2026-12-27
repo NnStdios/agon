@@ -7,6 +7,7 @@ const sim = @import("sim");
 const Mat4 = core.math.Mat4;
 const Quat = core.math.Quat;
 const Vec3 = core.math.Vec3;
+const Placement = core.math.Pose;
 
 /// Where the model's origin (its grip) rests in view space, +X right, +Y up,
 /// +Z forward, m.
@@ -63,6 +64,15 @@ pub fn transform(eye: Vec3, forward: Vec3, held: Pose) Mat4 {
     return Mat4.fromQuat(tip).mul(.fromTranslation(offset)).mul(view.invert() orelse .fromTranslation(eye));
 }
 
+/// The transform of such a model with its grip in `hand`, which points it
+/// along +Z: it only tips, up as it kicks and down as it is lowered.
+pub fn transformInHand(hand: Placement, held: Pose) Mat4 {
+    const tip_degrees = lowered_degrees * held.lowered - held.recoil_degrees;
+    const tip: Quat = .fromAxisAngle(.{ .x = 1, .y = 0, .z = 0 }, std.math.degreesToRadians(tip_degrees));
+    const kick = @min(kick_metres_max, held.recoil_degrees * kick_metres_per_degree);
+    return Mat4.fromQuat(tip.mul(hand.rotation)).mul(.fromTranslation(hand.apply(.{ .x = 0, .y = 0, .z = -kick })));
+}
+
 const testing = std.testing;
 const test_tick_seconds = 1.0 / 128.0;
 const test_eye: Vec3 = .{ .x = 3, .y = 2, .z = 1 };
@@ -89,6 +99,15 @@ test "recoil pushes the weapon back, up to a limit" {
     try testing.expectApproxEqAbs(test_eye.z + rest.z - 2 * kick_metres_per_degree, kicked.z, 1e-4);
     const most = transform(test_eye, ahead, .{ .recoil_degrees = 90 }).transformPoint(.zero);
     try testing.expectApproxEqAbs(test_eye.z + rest.z - kick_metres_max, most.z, 1e-4);
+}
+
+test "a weapon in a real hand points where that does, kicks up, and lowers its muzzle" {
+    const hand: Placement = .{ .position = test_eye, .rotation = .fromAxisAngle(.{ .x = 0, .y = 1, .z = 0 }, std.math.pi / 2.0) };
+    const ready = transformInHand(hand, .{});
+    try expectNear(test_eye, ready.transformPoint(.zero));
+    try expectNear(.{ .x = 1, .y = 0, .z = 0 }, ready.transformDir(ahead));
+    try testing.expect(transformInHand(hand, .{ .recoil_degrees = 3 }).transformDir(ahead).y > 0.05);
+    try testing.expect(transformInHand(hand, .{ .lowered = 1 }).transformDir(ahead).y < -0.5);
 }
 
 test "a lowered weapon drops and tips its muzzle down" {
