@@ -1438,6 +1438,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
 - [ ] **13.13 Snow on what moves** `PLAN FIRST`
   - Do: crates, doors, lifts, and bodies get snow on what faces up, and frost. They have none as snow is looked up by the map's lightmap, which only what never moves has. What a map starts with can be found by the bake, at its first place; others may ask what particles ask, whether there is open air above. It goes when they break, tip over, or are used.
   - Built 2026-12-27: movers, bodies, and the map's models are painted with snow and frost (`SnowThings.zig`, `SnowGround.Coat`). Movers have what gets to them where they start and lose it as they go or tip over; it gathers again as more falls. Bodies start without any.
+  - Built 2026-12-27: moving doors and other movers push the snow aside along their lower edge (`MoverPlough.zig`), and a wind over 4 m/s blows loose snow along the ground (`SnowDrift.zig`, `snow_drift.zon`); both are in the playground's snow field.
   - Do: deep snow on what stands still until it breaks, as on the crates beside it: sheets for such movers in `SnowSheets`, lit as the floor under them, whose shares go to 0 when they break. Bodies of what they are made of, for their heat class, which is the plain one now. Players, too, if the human wants it.
   - Done when: the breakable crates on converted maps look like the others beside them.
 

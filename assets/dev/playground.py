@@ -1173,6 +1173,23 @@ def build_snow_field(field):
     for x, y in ((-12, 12), (12, 12), (-12, 30), (12, 30)):
         field.cylinder("LampPost", (x, y + 0.5, 0), 0.06, 4.7, paint.metal, sides=10)
         field.night_lamp(x, y, 4.5, 150)
+    # A door on its own, in the open, to push the snow both ways.
+    for low, high in ((-6.2, -6), (-4.8, -4.6)):
+        field.box("DoorPost", (low, 7.9, 0), (high, 8.1, 2.35), paint.concrete)
+    field.box("DoorLintel", (-6.2, 7.9, 2.15), (-4.6, 8.1, 2.35), paint.concrete)
+    field.box("Door", (-5.98, 7.95, 0.02), (-4.82, 8.05, 2.13), paint.wood, pivot=(-5.98, 8, 0.02), **{"class": "door", "turn_degrees": 95.0, "travel_seconds": 0.6, "opens_on_touch": True, "swings_away": True})
+    field.panel(
+        "Snow and wind",
+        "A strong wind picks loose snow up and blows it low over the ground, in gusts. Walls keep it off.\nWalk into the door from either side: it pushes the snow aside. Shoot the ground at a slant, drop a magazine by reloading, and cut with the knife from near and far.",
+        (-2.6, 5.5, 0),
+        turn=0.35,
+        cvars=("sv_weather_wind_speed", "sv_weather_wind_azimuth_degrees", "render_weather"),
+        presets=(
+            ("Still", f"{COLD}; sv_weather_wind_speed 0"),
+            ("Windy", f"{COLD}; sv_weather_wind_speed 8"),
+            ("Storm", f"{COLD}; sv_weather_wind_speed 14"),
+        ),
+    )
     field.panel(
         "Deep snow",
         "Deep snow has a surface of its own on every floor of the map: every centimetre near you has its own height. Feet press it down, and what is too steep slides.\nWalk, run, jump, and throw grenades. Look at a print from close up, with the sun low or a torch from the side. Each switch takes one part of it away.",
