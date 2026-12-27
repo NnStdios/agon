@@ -10,6 +10,7 @@ const MaterialTextures = @import("MaterialTextures.zig");
 const format = core.model_format;
 const Animation = @import("animation").Animation;
 const LightProbes = @import("LightProbes.zig");
+const SnowGround = @import("SnowGround.zig");
 const Part = renderer.DrawList.Part;
 const Mat4 = core.math.Mat4;
 
@@ -158,10 +159,10 @@ pub fn update(animated: *AnimatedModel, seconds: f32) void {
 }
 
 /// Adds the model in its current pose to `list`, placed by `transform`,
-/// lit by `light` (the fixed light when null), and in `layer` (see `DrawList.MeshDraw`).
-pub fn draw(animated: *AnimatedModel, list: *renderer.DrawList, transform: Mat4, light: ?LightProbes.Light, layer: renderer.DrawList.Layer) std.mem.Allocator.Error!void {
+/// lit by `light` (the fixed light when null), in `layer` (see `DrawList.MeshDraw`), and with `coat` on it.
+pub fn draw(animated: *AnimatedModel, list: *renderer.DrawList, transform: Mat4, light: ?LightProbes.Light, layer: renderer.DrawList.Layer, coat: SnowGround.Coat) std.mem.Allocator.Error!void {
     if (animated.static_mesh) |mesh| {
-        try list.drawMesh(LightProbes.Light.onto(light, .{ .mesh = mesh, .transform = transform, .parts = animated.static_parts, .layer = layer }));
+        try list.drawMesh(coat.onto(LightProbes.Light.onto(light, .{ .mesh = mesh, .transform = transform, .parts = animated.static_parts, .layer = layer })));
     }
     if (animated.skinned.len == 0) return;
     animated.animation.pose(animated.model, animated.poses, animated.scratch_poses);
@@ -169,6 +170,6 @@ pub fn draw(animated: *AnimatedModel, list: *renderer.DrawList, transform: Mat4,
         const skin = animated.model.skins[entry.skin];
         const joints = animated.joint_matrices[0..skin.joint_count];
         Animation.jointMatrices(animated.model, skin, animated.poses, animated.node_matrices, joints);
-        try list.drawSkinned(LightProbes.Light.onto(light, .{ .mesh = entry.mesh, .transform = transform, .parts = entry.parts, .layer = layer }), joints);
+        try list.drawSkinned(coat.onto(LightProbes.Light.onto(light, .{ .mesh = entry.mesh, .transform = transform, .parts = entry.parts, .layer = layer })), joints);
     }
 }

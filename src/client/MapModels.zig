@@ -4,8 +4,11 @@
 const std = @import("std");
 const core = @import("core");
 const renderer = @import("renderer");
+const sim = @import("sim");
 const AnimatedModel = @import("AnimatedModel.zig");
 const MapView = @import("MapView.zig");
+const SnowGround = @import("SnowGround.zig");
+const SnowThings = @import("SnowThings.zig");
 
 const Mat4 = core.math.Mat4;
 const Vec3 = core.math.Vec3;
@@ -81,14 +84,15 @@ fn freeAll(gpa: std.mem.Allocator, gfx: *renderer.Renderer, placed: *std.ArrayLi
     placed.deinit(gpa);
 }
 
-/// Moves the models on by `seconds` and adds them to `list`.
-pub fn draw(models: *MapModels, gfx: *renderer.Renderer, list: *renderer.DrawList, map_view: *const MapView, seconds: f32) std.mem.Allocator.Error!void {
+/// Moves the models on by `seconds` and adds them to `list`, with what `snow` puts on them.
+pub fn draw(models: *MapModels, gfx: *renderer.Renderer, list: *renderer.DrawList, map_view: *const MapView, snow: *const SnowGround, seconds: f32) std.mem.Allocator.Error!void {
     models.seconds = @mod(models.seconds + seconds, blend_cycle_seconds);
     for (models.placed) |*item| {
         item.model.pollTextures(gfx);
         if (item.blends) item.model.animation.blend = blendAt(models.seconds);
         item.model.update(seconds);
-        try item.model.draw(list, item.transform, map_view.lightAt(item.light_position), .scene);
+        const light = map_view.lightAt(item.light_position);
+        try item.model.draw(list, item.transform, light, .scene, snow.coatFor(sim.HeatClasses.plain, SnowThings.reaching(light), 1));
     }
 }
 

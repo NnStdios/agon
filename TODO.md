@@ -1438,6 +1438,8 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
 
 - [ ] **13.13 Snow on what moves** `PLAN FIRST`
   - Do: crates, doors, lifts, and bodies get snow on what faces up, and frost. They have none as snow is looked up by the map's lightmap, which only what never moves has. What a map starts with can be found by the bake, at its first place; others may ask what particles ask, whether there is open air above. It goes when they break, tip over, or are used.
+  - Built 2026-12-27: movers, bodies, and the map's models are painted with snow and frost (`SnowThings.zig`, `SnowGround.Coat`). Movers have what gets to them where they start and lose it as they go or tip over; it gathers again as more falls. Bodies start without any.
+  - Do: deep snow on what stands still until it breaks, as on the crates beside it: sheets for such movers in `SnowSheets`, lit as the floor under them, whose shares go to 0 when they break. Bodies of what they are made of, for their heat class, which is the plain one now. Players, too, if the human wants it.
   - Done when: the breakable crates on converted maps look like the others beside them.
 
 - [ ] **13.14 Snow in reflections** `PLAN FIRST`
@@ -1512,7 +1514,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
         Done 2026-12-27 ("Blasts that are stopped" in the research; `SnowBlasts.zig`, `physics.Spread` in Ousia). Waits for their look.
       - From afar, snow on a crate hung over the edge with a gap (the human's pictures, 2026-12-27). Done 2026-12-27: how far off a coarser mesh is, is worked out from the floor's real shape (`LooseGroundOutline.errorOf`), so crates keep a fine one farther away; the gap was in pictures before and is not after.
       - A crater grows outward as the search for its shape goes on, instead of appearing whole at the end of it (the human's idea). Done 2026-12-27: it opens with the first frame of the search and grows in the few frames that takes, its rim last.
-      - Smoke and fire spread by `physics.Spread` too: smoke fills the open by how far it is until it is used up, fire goes along floors, each with parameters of its own. Neither goes through walls or floors then.
+      - (Waits for smoke and fire grenades, which there are none of yet.) Smoke and fire spread by `physics.Spread` too: smoke fills the open by how far it is until it is used up, fire goes along floors, each with parameters of its own. Neither goes through walls or floors then.
       - A blast takes frost off only where snow lies on the ground, as prints are kept for snow alone, and only snowfall brings it back.
       - Frost goes on under pipes and tanks, less the further down a face looks (done 2026-12-27), but each flat face still has its own amount: blend it across the edge between two faces.
       - Wind plasters snow on the walls it blows at, and frost on upright walls is stronger. Done 2026-12-27: patches from about 3 m/s on, thickest in the open (`SnowReach.shade`).

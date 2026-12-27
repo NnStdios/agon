@@ -32,6 +32,9 @@ struct Params
     float fallen;
     float deepest;
     uint padding;
+    // How much of the most snow the wind sticks to a wall facing it, as how long this is along its normal.
+    float2 sticks;
+    uint2 padding_2;
 };
 
 // The rest must match src/client/SnowPrintTable.zig.
@@ -105,25 +108,53 @@ static const float edge = 0.12;
 
 static const float3x3 turn = float3x3(0.36, 0.48, -0.8, -0.8, 0.6, 0.0, 0.48, 0.64, 0.6);
 
-uint heatClassAt(SurfaceInput input, Params p)
+// What of snow and frost gets to a spot.
+struct Reach
 {
+    // The share of what lies in the open.
+    float snow;
+    // Of the frost there can be.
+    float frost;
+    // Of the most that the wind sticks to walls.
+    float stuck;
+    uint heat_class;
+};
+
+// Must match `steepnessHolds` in src/client/SnowReach.zig.
+float steepnessHolds(float up)
+{
+    return smoothstep(0.574, 0.766, up);
+}
+
+// The world has it in image 0, and what moves for all of it at once, `SnowGround.Coat.values`.
+Reach reachAt(SurfaceInput input, Params p)
+{
+    Reach reach;
+    if (input.values.z > 0.0)
+    {
+        float holds = steepnessHolds(input.normal.y);
+        reach.snow = input.values.x * holds;
+        // What looks down sees less of the open air.
+        reach.frost = input.values.y * lerp(0.3, 1.0, saturate(1.0 + input.normal.y));
+        reach.stuck = input.values.w * saturate(dot(input.normal.xz, p.sticks)) * (1.0 - holds);
+        reach.heat_class = uint(input.values.z - 0.5);
+        return reach;
+    }
+    float4 texel = readImage(input, 0, input.lightmap_uv);
+    reach.snow = texel.r;
+    reach.frost = texel.b;
+    reach.stuck = texel.a;
     // At a texel's middle, as a class between two others is neither.
-    float2 texel = (floor(input.lightmap_uv * p.texels) + 0.5) / p.texels;
-    return min(uint(readImageAt(input, 0, texel).g * 255.0 + 0.5), 15u);
+    float2 middle = (floor(input.lightmap_uv * p.texels) + 0.5) / p.texels;
+    reach.heat_class = min(uint(readImageAt(input, 0, middle).g * 255.0 + 0.5), 15u);
+    return reach;
 }
 
-float frostAt(SurfaceInput input, Params p)
+// How deep it is, m: what lies there, and what the wind stuck to it.
+float depthOf(Params p, Reach reach)
 {
-    return p.frosts[heatClassAt(input, p)];
-}
-
-// How deep it is at a spot of which `reach` is what image 0 has, m.
-float depthAt(SurfaceInput input, Params p, float reach)
-{
-    if (reach <= 0.0)
-        return 0.0;
-    uint heat_class = heatClassAt(input, p);
-    return reach * p.depths[heat_class];
+    float open = p.depths[reach.heat_class];
+    return reach.snow * open + reach.stuck * min(stuck_share * open, stuck_most);
 }
 
 // What `depth` is once the patches are taken out that began without snow.
@@ -250,12 +281,6 @@ float3 leftAt(SurfaceInput input, Params p, float depth, float lying, float reac
     return float3(min(left, rise_max), 1.0 / (1.0 + narrow_shade * pressed.z), pressed.w);
 }
 
-// How deep it is where `reach` is what image 0 has, m: what lies there, and what the wind stuck to it.
-float depthOf(SurfaceInput input, Params p, float4 reach)
-{
-    return depthAt(input, p, reach.r) + (reach.a > 0.0 ? reach.a * min(depthAt(input, p, stuck_share), stuck_most) : 0.0);
-}
-
 // Whitens what is cold and outdoors: `frost` is how much of it there is, 0 to 1, and
 // `upright` how much of that a wall gets on top, which no snow hides.
 void applyFrost(inout Surface s, float frost, float upright, float3 at, float dent)
@@ -266,8 +291,8 @@ void applyFrost(inout Surface s, float frost, float upright, float3 at, float de
     float2 broad = noisePair(at * 1.3);
     float2 fine = noisePair(at.zxy * 17.0);
     float2 needles = noisePair(at.yzx * float3(61.0, 143.0, 61.0));
-    float gap = 0.15 + 0.35 * broad.x + 0.3 * fine.x + 0.2 * needles.x - 0.5 * dent - 0.15 * upright;
-    float covered = frost * lerp(0.8, 0.95, upright) * smoothstep(gap - 0.3, gap + 0.3, 1.3 * frost) * (0.65 + 0.35 * needles.y);
+    float gap = 0.15 + 0.35 * broad.x + 0.3 * fine.x + 0.2 * needles.x - 0.5 * dent - 0.05 * upright;
+    float covered = frost * lerp(0.8, 0.88, upright) * smoothstep(gap - 0.3, gap + 0.3, 1.3 * frost) * (0.65 + 0.35 * needles.y);
     s.base_color = lerp(s.base_color, frost_color, covered);
     s.roughness = lerp(s.roughness, 0.6, covered);
     s.metalness *= 1.0 - covered;
@@ -279,19 +304,19 @@ public struct Snow : IOverlay
     public static void apply(SurfaceInput input, inout Surface s)
     {
         Params p = readParams<Params>(input);
-        float4 texel = readImage(input, 0, input.lightmap_uv);
-        // Turned, as the cells of noise would else line up with floors and walls.
-        float3 at = mul(turn, input.position);
+        Reach reach = reachAt(input, p);
+        // Turned, as the cells of noise would else line up with floors and walls. The world has no other `object_position`.
+        float3 at = mul(turn, input.object_position);
         float pixel = max(length(ddx(input.position)), length(ddy(input.position)));
-        float depth = pastBare(p, depthOf(input, p, texel), input.position, pixel);
+        float depth = pastBare(p, depthOf(p, reach), input.object_position, pixel);
         // Frost comes back as fast everywhere, snow by how much of it gets there.
-        float reaches = lerp(1.0, texel.r, saturate(depth / frost_depth));
+        float reaches = lerp(1.0, reach.snow, saturate(depth / frost_depth));
         float3 left = leftAt(input, p, max(depth, frost_depth), depth, reaches);
         // Snow gathers in the joints and dents of a normal map before it does on their sides.
         float dent = 1.0 - saturate(dot(s.normal, input.normal));
         float filled = depth * left.x / closed_depth;
         if (filled < 1.0)
-            applyFrost(s, texel.b * frostAt(input, p) * saturate(left.x), saturate(1.0 - 1.5 * abs(input.normal.y)), at, dent);
+            applyFrost(s, reach.frost * p.frosts[reach.heat_class] * saturate(left.x), saturate(1.0 - 1.5 * abs(input.normal.y)), at, dent);
         if (filled < 0.05)
             return;
 
@@ -318,7 +343,7 @@ public struct Snow : IOverlay
         float3 lies = normalize(lerp(s.normal, input.normal, saturate(filled)));
         SnowLook look = { p.color, p.bumpiness, p.sparkle, p.grained != 0 };
         SnowGrid grid = snowGrid(input.normal);
-        SnowSkin skin = snowSkin(look, grid, snowPlace(grid, input.position), lies, pixel, pressed * exp(-fresh / packed_under));
+        SnowSkin skin = snowSkin(look, grid, snowPlace(grid, input.object_position), lies, pixel, pressed * exp(-fresh / packed_under));
         s.normal = normalize(lerp(s.normal, skin.normal, covered));
         s.base_color = lerp(s.base_color, skin.color * left.y, covered);
         s.roughness = lerp(s.roughness, skin.roughness, covered);

@@ -81,5 +81,5 @@ pub fn draw(models: *ViewModels, list: *renderer.DrawList, weapons: *const sim.W
     if (index >= models.weapons_seen) return;
     const model = if (models.models[index]) |*model| model else return;
     const pose = view_model.pose(state.weapon, definition.stats, view.tick_seconds, view.alpha);
-    try model.draw(list, view_model.transform(view.eye, view.forward, pose), view.light, .held);
+    try model.draw(list, view_model.transform(view.eye, view.forward, pose), view.light, .held, .{});
 }

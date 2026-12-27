@@ -300,6 +300,7 @@ pub fn main(init: std.process.Init) u8 {
         scene.snow_blasts.update(gfx, &scene.map.collision, &session.snow_prints) catch return outOfMemory();
         scene.snow.updatePrints(&scene.view, &session.snow_prints, &scene.snow_blasts, &session.snow, eye);
         scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, cvars.boolean("render_snow_surface_grain"), frame.dt);
+        scene.snow_things.frame(&scene.snow);
         scene.overlays = .{ scene.snow.overlay(&scene.snow_blasts), .{} };
         draw_list.overlays = &scene.overlays;
         var world = scene.view.world();
@@ -327,12 +328,12 @@ pub fn main(init: std.process.Init) u8 {
             return 1;
         };
         scene.view.addLights(draw_list) catch return outOfMemory();
-        drawMovers(draw_list, session, &scene.movers, &scene.view, step.alpha) catch return outOfMemory();
+        drawMovers(draw_list, session, &scene, step.alpha) catch return outOfMemory();
         moveSoundBodies(sound, session, step.alpha);
-        scene.models.draw(gfx, draw_list, &scene.view, frame.dt) catch return outOfMemory();
+        scene.models.draw(gfx, draw_list, &scene.view, &scene.snow, frame.dt) catch return outOfMemory();
         drawOtherPlayers(draw_list, session, player_mesh, &scene.view) catch return outOfMemory();
         body_models.update(gfx, vfs, &session.body_kinds);
-        if (session.interpolation) |*interpolation| body_models.draw(draw_list, interpolation, &scene.view) catch return outOfMemory();
+        if (session.interpolation) |*interpolation| body_models.draw(draw_list, interpolation, &scene.view, &scene.snow, &scene.snow_things) catch return outOfMemory();
         view_models.update(gfx, vfs, &session.weapons);
         view_models.draw(draw_list, &session.weapons, own_player, .{
             .eye = eye,
@@ -480,15 +481,15 @@ fn drawOtherPlayers(list: *renderer.DrawList, session: *const netcode.ServerSess
 
 /// Draws the map's movers where they are on the player's predicted tick, so
 /// one being ridden keeps still under the camera.
-fn drawMovers(list: *renderer.DrawList, session: *const netcode.ServerSession, map_movers: *const MapMovers, map_view: *const MapView, alpha: f32) std.mem.Allocator.Error!void {
+fn drawMovers(list: *renderer.DrawList, session: *const netcode.ServerSession, scene: *MapScene, alpha: f32) std.mem.Allocator.Error!void {
     const movers = if (session.movers) |*movers| movers else return;
     const tick = if (session.prediction) |*prediction| prediction.next_tick else return;
-    for (map_movers.meshes, map_movers.mover_parts, movers.states, 0..) |mesh, parts, state, i| {
+    for (scene.movers.meshes, scene.movers.mover_parts, movers.states, 0..) |mesh, parts, state, i| {
         if (state.broken) continue;
         const pose = sim.Movers.blend(movers.pose(i, tick -% 1), movers.pose(i, tick), alpha);
         const drawn = mesh orelse continue;
-        const light = map_view.lightAt(pose.apply(map_movers.middles[i]));
-        try list.drawMesh(LightProbes.Light.onto(light, .{ .mesh = drawn, .transform = MapMovers.transform(pose), .parts = parts }));
+        const light = scene.view.lightAt(pose.apply(scene.movers.middles[i]));
+        try list.drawMesh(scene.snow_things.onMover(&scene.snow, i, pose, light).onto(LightProbes.Light.onto(light, .{ .mesh = drawn, .transform = MapMovers.transform(pose), .parts = parts })));
     }
 }
 

@@ -73,6 +73,9 @@ open: []u32,
 /// there: nothing where it lies instead.
 facing: [][3]i8,
 holding: []const Holding,
+/// By mover of the map, what is open to it where it starts, as `open`: to four spots on top, one of each
+/// set, and to the middles of its sides, as the top of a door is in its frame.
+movers: [][2][4]u32,
 /// Per surface of the map, its heat class.
 classes: []u8,
 warm: []const WarmSpot,
@@ -100,10 +103,12 @@ pub fn init(gpa: std.mem.Allocator, map: format.Map, lightmap_size: [2]u32) erro
     const facing = try gpa.alloc([3]i8, count);
     errdefer gpa.free(facing);
     @memset(facing, @splat(0));
+    const movers = try gpa.alloc([2][4]u32, map.movers.len);
+    errdefer gpa.free(movers);
     @memset(surfaces, no_surface);
     @memset(holds, -1);
     @memset(open, 0);
-    var reach: SnowReach = .{ .gpa = gpa, .size = .{ lightmap_size[0] * finer, lightmap_size[1] * finer }, .surfaces = surfaces, .holds = holds, .open = open, .facing = facing, .holding = &.{}, .classes = classes, .warm = warm, .free = free };
+    var reach: SnowReach = .{ .gpa = gpa, .size = .{ lightmap_size[0] * finer, lightmap_size[1] * finer }, .surfaces = surfaces, .holds = holds, .open = open, .facing = facing, .movers = movers, .holding = &.{}, .classes = classes, .warm = warm, .free = free };
     try reach.look(map);
     return reach;
 }
@@ -113,6 +118,7 @@ pub fn deinit(reach: *SnowReach) void {
     reach.gpa.free(reach.holds);
     reach.gpa.free(reach.open);
     reach.gpa.free(reach.facing);
+    reach.gpa.free(reach.movers);
     reach.gpa.free(reach.holding);
     reach.gpa.free(reach.warm);
     reach.gpa.free(reach.free);
@@ -147,10 +153,38 @@ fn look(reach: *SnowReach, map: format.Map) error{OutOfMemory}!void {
         try places.append(gpa, @intCast(texel));
         if (hold.* > 0) try holding.append(gpa, .{ .texel = @intCast(texel), .position = triangle.wouldBe(middle), .nearest = nearest.position });
     }
+    for (map.movers) |mover| try spots.appendSlice(gpa, &spotsOn(map, mover));
     var shelter: SnowShelter = try .init(gpa, map, spots.items);
     defer shelter.deinit();
-    for (places.items, shelter.open) |texel, open| reach.open[texel] = open;
+    for (places.items, shelter.open[0..places.items.len]) |texel, open| reach.open[texel] = open;
+    @memcpy(std.mem.sliceAsBytes(reach.movers), std.mem.sliceAsBytes(shelter.open[places.items.len..]));
     reach.holding = try holding.toOwnedSlice(gpa);
+}
+
+/// Four spots at the height of the top of `mover` where it starts, each amid a quarter of its box, and four amid its sides.
+fn spotsOn(map: format.Map, mover: format.Mover) [8]SnowShelter.Spot {
+    const vertices = map.mover_vertices[mover.first_vertex..][0..mover.vertex_count];
+    if (vertices.len == 0) return @splat(.init(mover.start.position, .{ .x = 0, .y = 1, .z = 0 }, 0));
+    var box: core.math.Aabb = .{ .min = mover.start.apply(vertices[0].position), .max = mover.start.apply(vertices[0].position) };
+    for (vertices[1..]) |vertex| {
+        const position = mover.start.apply(vertex.position);
+        box = box.merged(.{ .min = position, .max = position });
+    }
+    const size = box.max.sub(box.min);
+    const middle = box.min.add(size.scale(0.5));
+    var spots: [8]SnowShelter.Spot = undefined;
+    for (spots[0..4], spots[4..], 0..) |*top, *side, i| {
+        const set: u2 = @intCast(i);
+        top.* = .init(.{
+            .x = box.min.x + size.x * @as(f32, if (i & 1 == 0) 0.25 else 0.75),
+            .y = box.max.y,
+            .z = box.min.z + size.z * @as(f32, if (i & 2 == 0) 0.25 else 0.75),
+        }, .{ .x = 0, .y = 1, .z = 0 }, set);
+        const way: f32 = if (i & 1 == 0) 1 else -1;
+        const out: Vec3 = if (i & 2 == 0) .{ .x = way, .y = 0, .z = 0 } else .{ .x = 0, .y = 0, .z = way };
+        side.* = .init(middle.add(.{ .x = out.x * size.x / 2, .y = 0, .z = out.z * size.z / 2 }), out, set);
+    }
+    return spots;
 }
 
 /// The share that stays of what lands at `position` on a floor that rises by `slope`, m per m along x and z.
@@ -195,6 +229,16 @@ fn stuckOf(texel: [4]u8) f32 {
 /// Must match the one in `shaders/overlays/snow.slang`.
 const stuck_share = 0.3;
 
+/// How much gets to a thing as a whole, each 0 to 1.
+pub const OnThing = struct {
+    /// The share of the snow in the open that lies on what is level.
+    snow: f32 = 0,
+    /// Of what frost there can be.
+    frost: f32 = 0,
+    /// The share of the most that the wind sticks to a side it blows at.
+    stuck: f32 = 0,
+};
+
 /// What `shade` makes. Free with `deinit`.
 pub const Shaded = struct {
     /// Per texel, four bytes: the share of the snow on open, level ground
@@ -204,8 +248,11 @@ pub const Shaded = struct {
     /// Per surface of the map, the most any of its texels has, 0 to 1: of snow, and of frost.
     most: []f32,
     most_frost: []f32,
+    /// By mover of the map, on top of it where it starts.
+    movers: []OnThing,
 
     pub fn deinit(shaded: *Shaded, gpa: std.mem.Allocator) void {
+        gpa.free(shaded.movers);
         gpa.free(shaded.texels);
         gpa.free(shaded.most);
         gpa.free(shaded.most_frost);
@@ -221,13 +268,26 @@ pub fn shade(reach: *const SnowReach, wind: Vec3) error{OutOfMemory}!Shaded {
     errdefer gpa.free(most);
     @memset(most, 0);
     const most_frost = try gpa.alloc(f32, reach.classes.len);
+    errdefer gpa.free(most_frost);
+    const movers = try gpa.alloc(OnThing, reach.movers.len);
     @memset(most_frost, 0);
     const snow: SnowShelter.Shares = .init(comingFrom(wind), comesFrom);
     // Frost needs no wind, only the open air.
     const air: SnowShelter.Shares = .init({}, evenly);
     const blown: SnowShelter.Shares = .init(comingFrom(wind), blownFrom);
-    const speed = std.math.hypot(wind.x, wind.z);
-    const sticks = smoothstep(sticks_from, sticks_all, speed) / @max(127 * speed, 1);
+    const sticks = sticksAt(wind);
+    for (movers, reach.movers) |*on, spots| {
+        on.* = .{};
+        for (spots[0], spots[1], 0..) |top, side, i| {
+            const set: u2 = @intCast(i);
+            on.snow += 0.25 * snow.of(top, set);
+            on.frost += 0.25 * air.of(top, set);
+            on.stuck = @max(on.stuck, blown.of(side, set));
+        }
+        // By the side that is the most open, as all of it has the same.
+        for (spots[1], 0..) |side, set| on.frost = @max(on.frost, air.of(side, @intCast(set)));
+        on.* = .{ .snow = withoutStrays(on.snow), .frost = @min(on.frost / frost_open, 1), .stuck = withoutStrays(on.stuck) };
+    }
     for (texels, reach.surfaces, reach.holds, reach.facing, 0..) |*texel, surface, hold, facing, i| {
         texel.* = @splat(0);
         if (surface == no_surface) continue;
@@ -235,15 +295,23 @@ pub fn shade(reach: *const SnowReach, wind: Vec3) error{OutOfMemory}!Shaded {
         if (hold < 0) continue;
         const share = if (hold > 0) hold * withoutStrays(reach.smoothed(&snow, i)) else 0;
         const frost = @min(reach.smoothed(&air, i) / frost_open, 1);
-        const against = -sticks * (wind.x * @as(f32, @floatFromInt(facing[0])) + wind.z * @as(f32, @floatFromInt(facing[2])));
-        const stuck = if (against > 0) @min(sticks_more * against * withoutStrays(reach.smoothed(&blown, i)), 1) else 0;
+        const against = (sticks[0] * @as(f32, @floatFromInt(facing[0])) + sticks[1] * @as(f32, @floatFromInt(facing[2]))) / 127;
+        const stuck = if (against > 0) @min(against * withoutStrays(reach.smoothed(&blown, i)), 1) else 0;
         most_frost[surface] = @max(most_frost[surface], frost);
         texel[0] = @intFromFloat(@round(@min(share, 1) * 255));
         texel[2] = @intFromFloat(@round(frost * 255));
         texel[3] = @intFromFloat(@round(stuck * 255));
         most[surface] = @max(most[surface], share, stuckOf(texel.*));
     }
-    return .{ .texels = texels, .most = most, .most_frost = most_frost };
+    return .{ .texels = texels, .most = most, .most_frost = most_frost, .movers = movers };
+}
+
+/// How much of the most snow `wind`, m/s, sticks to a wall that faces it, as how long this is along
+/// the wall's normal, x and z; more than 1 is all.
+pub fn sticksAt(wind: Vec3) [2]f32 {
+    const speed = std.math.hypot(wind.x, wind.z);
+    const share = -sticks_more * smoothstep(sticks_from, sticks_all, speed) / @max(speed, 1e-3);
+    return .{ wind.x * share, wind.z * share };
 }
 
 fn evenly(_: void, _: Vec3) f32 {
@@ -318,7 +386,7 @@ fn texelAt(coordinate: f32, count: u32) usize {
     return @intFromFloat(std.math.clamp(@floor(coordinate), 0, @as(f32, @floatFromInt(count - 1))));
 }
 
-fn takesSnow(material: core.material_format.Material) bool {
+pub fn takesSnow(material: core.material_format.Material) bool {
     return material.no_overlays == 0;
 }
 
@@ -326,7 +394,7 @@ pub fn steepnessHolds(up: f32) f32 {
     return smoothstep(holds_none, holds_all, up);
 }
 
-fn smoothstep(from: f32, to: f32, x: f32) f32 {
+pub fn smoothstep(from: f32, to: f32, x: f32) f32 {
     const t = std.math.clamp((x - from) / (to - from), 0, 1);
     return t * t * (3 - 2 * t);
 }

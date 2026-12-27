@@ -47,6 +47,9 @@ const Params = extern struct {
     fallen: f32 = 0,
     deepest: f32 = 0,
     padding: u32 = 0,
+    /// `SnowReach.sticksAt` the wind there is, for what moves.
+    sticks: [2]f32 = @splat(0),
+    padding_2: [2]u32 = @splat(0),
 };
 
 /// All that `snow.slang` reads. `prints` is left out while there are none.
@@ -102,6 +105,8 @@ shares_version: u32 = 0,
 most: []f32 = &.{},
 /// The same of frost.
 most_frost: []f32 = &.{},
+/// Per mover of the map, what gets to it where it starts. Empty until known.
+on_movers: []SnowReach.OnThing = &.{},
 image: ?Texture = null,
 /// What the worker made in its first run, until `shapes` has it.
 shape_texels: ?[]u8 = null,
@@ -152,6 +157,7 @@ pub fn deinit(ground: *SnowGround, gfx: *renderer.Renderer) void {
     if (ground.shapes) |shapes| gfx.destroyTexture(shapes);
     ground.gpa.free(ground.most);
     ground.gpa.free(ground.most_frost);
+    ground.gpa.free(ground.on_movers);
     if (ground.data) |data| ground.gpa.destroy(data);
 }
 
@@ -183,6 +189,7 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
     ground.params.bumpiness = cover.look.bumpiness;
     ground.params.sparkle = cover.look.sparkle;
     ground.params.grained = @intFromBool(grained);
+    ground.params.sticks = SnowReach.sticksAt(cover.wind);
     if (most_depth > 0 or most_frost > 0 or cover.deepest() > 0) ground.follow(cover.wind);
     for (view.surfaces, view.map_surfaces) |*surface, index| {
         const shown = ground.shows(index) and !surface.material.isTransparent();
@@ -249,6 +256,30 @@ pub fn fallen(ground: *const SnowGround) f32 {
 pub fn foundSheets(ground: *const SnowGround) ?*const SnowSheets {
     if (ground.shares.len == 0) return null;
     return if (ground.sheets) |*sheets| sheets else null;
+}
+
+/// What a mesh is drawn with for its snow and frost.
+pub const Coat = struct {
+    overlays: Overlay.Set = .empty,
+    values: [4]f32 = @splat(0),
+
+    /// `draw` with it on.
+    pub fn onto(coat: Coat, draw: renderer.DrawList.MeshDraw) renderer.DrawList.MeshDraw {
+        var coated = draw;
+        coated.overlays = coat.overlays;
+        coated.values = coat.values;
+        return coated;
+    }
+};
+
+/// That of a thing of heat class `class` which `on` of it gets to, and which has `amount` of that by now, 0 to 1.
+pub fn coatFor(ground: *const SnowGround, class: u8, on: SnowReach.OnThing, amount: f32) Coat {
+    if (ground.image == null) return .{};
+    const snow = on.snow * amount;
+    if (snow * ground.params.depths[class] <= depth_seen and on.frost * ground.params.frosts[class] <= frost_seen) return .{};
+    var result: Coat = .{ .values = .{ snow, on.frost, @floatFromInt(class + 1), on.stuck * amount } };
+    result.overlays.set(overlay_index);
+    return result;
 }
 
 /// Whether any snow can be seen on the map's surface `index`.
@@ -350,6 +381,8 @@ fn takeShaded(ground: *SnowGround, gfx: *renderer.Renderer) void {
     defer ground.gpa.free(shaded.texels);
     ground.gpa.free(ground.most);
     ground.gpa.free(ground.most_frost);
+    ground.gpa.free(ground.on_movers);
+    ground.on_movers = shaded.movers;
     ground.most = shaded.most;
     ground.most_frost = shaded.most_frost;
     const width, const height = ground.reach.?.size;
