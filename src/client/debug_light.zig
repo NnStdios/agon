@@ -25,34 +25,6 @@ const torch_crossing = 10;
 /// Share of the cone at full strength; the rest fades out.
 const cone_full_share = 0.6;
 
-/// What `switch_debug_light` goes through, then off. `assets/dev/playground.py` has buttons for the same.
-const presets = [_]Preset{
-    .{ .name = "torch", .shape = .torch, .strength = defaults.strength, .cone_degrees = defaults.cone_degrees },
-    .{ .name = "pinpoint", .shape = .torch, .strength = 5, .cone_degrees = 6 },
-    .{ .name = "lamp", .shape = .lamp, .strength = 5 },
-};
-
-const Preset = struct {
-    name: []const u8,
-    shape: Shape,
-    strength: f64,
-    /// Null for a shape without one.
-    cone_degrees: ?f64 = null,
-
-    fn isOn(preset: Preset, cvars: *const core.CvarRegistry) bool {
-        const cone = if (preset.cone_degrees) |degrees| number(cvars, "render_debug_light_cone_degrees") == @as(f32, @floatCast(degrees)) else true;
-        return cone and cvars.integer("render_debug_light_shape") == @backingInt(preset.shape) and
-            number(cvars, "render_debug_light_strength") == @as(f32, @floatCast(preset.strength));
-    }
-
-    fn turnOn(preset: Preset, cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
-        try cvars.set("render_debug_light_shape", .{ .integer = @backingInt(preset.shape) });
-        try cvars.set("render_debug_light_strength", .{ .floating = preset.strength });
-        if (preset.cone_degrees) |degrees| try cvars.set("render_debug_light_cone_degrees", .{ .floating = degrees });
-        try cvars.set("render_debug_light", .{ .boolean = true });
-    }
-};
-
 const color_names = [_][:0]const u8{ "render_debug_light_color_red", "render_debug_light_color_green", "render_debug_light_color_blue" };
 
 /// Registers the light's cvars.
@@ -114,29 +86,25 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     }
 }
 
-/// Registers `switch_debug_light`.
+/// Registers `switch_torch`.
 pub fn registerCommands(commands: *core.CommandRegistry) core.CommandRegistry.Error!void {
-    try commands.register(.{ .name = "switch_debug_light", .description = "carry the next light: torch, pinpoint, lamp, then none", .handler = switchLight });
+    try commands.register(.{ .name = "switch_torch", .description = "switch the torch on, or whichever light is carried off", .handler = switchByCommand });
 }
 
-/// Switches the light on or off, as a torch when it goes on.
+/// Switches the light off, or on as a torch, whatever it was before.
 pub fn switchTorch(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     if (cvars.boolean("render_debug_light")) return cvars.set("render_debug_light", .{ .boolean = false });
-    try presets[0].turnOn(cvars);
+    try cvars.set("render_debug_light_shape", .{ .integer = @backingInt(Shape.torch) });
+    try cvars.set("render_debug_light_strength", .{ .floating = defaults.strength });
+    try cvars.set("render_debug_light_cone_degrees", .{ .floating = defaults.cone_degrees });
+    try cvars.set("render_debug_light", .{ .boolean = true });
 }
 
-/// Turns the next of `presets` on, or the light off after the last and after one set by hand.
-fn switchLight(commands: *core.CommandRegistry, _: ?*anyopaque, _: []const []const u8, out: *std.Io.Writer) core.CommandRegistry.RunError!void {
-    const cvars = commands.cvars;
-    const next: usize = if (!cvars.boolean("render_debug_light")) 0 else for (presets, 1..) |preset, after| {
-        if (preset.isOn(cvars)) break after;
-    } else presets.len;
-    const set = if (next < presets.len) presets[next].turnOn(cvars) else cvars.set("render_debug_light", .{ .boolean = false });
-    set catch |err| switch (err) {
+fn switchByCommand(commands: *core.CommandRegistry, _: ?*anyopaque, _: []const []const u8, _: *std.Io.Writer) core.CommandRegistry.RunError!void {
+    switchTorch(commands.cvars) catch |err| switch (err) {
         error.UnknownName => unreachable, // `registerCvars` registers every name set
         else => |other| return other,
     };
-    try out.print("light: {s}\n", .{if (next < presets.len) presets[next].name else "off"});
 }
 
 /// The light as carried by who looks along `forward` from `eye`, or null when
@@ -181,24 +149,18 @@ test "the torch is held right below the view, whichever way it looks" {
     try std.testing.expectEqual(eye, torchPosition(eye, .{ .x = 0, .y = -1, .z = 0 }));
 }
 
-test "switching goes through every light, then off, and turns one set by hand off" {
+test "switching turns whichever light is on off, and only the torch on" {
     var cvars: core.CvarRegistry = .init(std.testing.allocator);
     defer cvars.deinit();
     try registerCvars(&cvars);
-    var commands: core.CommandRegistry = .init(std.testing.allocator, &cvars);
-    defer commands.deinit();
-    try registerCommands(&commands);
-    var discard: std.Io.Writer.Discarding = .init(&.{});
-    for (0..2) |_| {
-        for (presets) |preset| {
-            commands.execute("switch_debug_light", &discard.writer);
-            try std.testing.expect(cvars.boolean("render_debug_light") and preset.isOn(&cvars));
-        }
-        commands.execute("switch_debug_light", &discard.writer);
-        try std.testing.expect(!cvars.boolean("render_debug_light"));
-    }
     try cvars.set("render_debug_light", .{ .boolean = true });
-    try cvars.set("render_debug_light_strength", .{ .floating = 7 });
-    commands.execute("switch_debug_light", &discard.writer);
-    try std.testing.expect(!cvars.boolean("render_debug_light"));
+    try cvars.set("render_debug_light_shape", .{ .integer = @backingInt(Shape.lamp) });
+    try cvars.set("render_debug_light_strength", .{ .floating = 5 });
+    for (0..2) |_| {
+        try switchTorch(&cvars);
+        try std.testing.expectEqual(null, carried(&cvars, .zero, .{ .x = 0, .y = 0, .z = 1 }));
+        try switchTorch(&cvars);
+        const light = carried(&cvars, .zero, .{ .x = 0, .y = 0, .z = 1 }).?;
+        try std.testing.expect(light.spot != null and light.intensity == defaults.strength);
+    }
 }
