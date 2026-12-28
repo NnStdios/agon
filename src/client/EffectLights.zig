@@ -21,6 +21,8 @@ pub const Flash = struct {
     intensity: f32,
     /// Distance at which it has faded to nothing, m.
     range: f32,
+    /// How large what shines is, m; see `renderer.DrawList.Light`.
+    radius: f32 = 0,
     /// How long it takes to fade out, seconds.
     lifetime_seconds: f32,
 
@@ -31,6 +33,7 @@ pub const Flash = struct {
         }
         if (!std.math.isFinite(flash.intensity) or flash.intensity < 0) return false;
         return std.math.isFinite(flash.range) and flash.range > 0 and
+            std.math.isFinite(flash.radius) and flash.radius >= 0 and
             std.math.isFinite(flash.lifetime_seconds) and flash.lifetime_seconds > 0;
     }
 };
@@ -88,6 +91,7 @@ pub fn draw(effect_lights: *const EffectLights, list: *renderer.DrawList) std.me
             .color = light.flash.color,
             .intensity = light.flash.intensity * fade(light),
             .range = light.flash.range,
+            .radius = light.flash.radius,
         });
     }
 }
@@ -136,6 +140,7 @@ test "a flash with a bad value is refused" {
     const bad = [_]Flash{
         .{ .intensity = -1, .range = 4, .lifetime_seconds = 0.1 },
         .{ .intensity = 8, .range = 0, .lifetime_seconds = 0.1 },
+        .{ .intensity = 8, .range = 4, .radius = -1, .lifetime_seconds = 0.1 },
         .{ .intensity = 8, .range = 4, .lifetime_seconds = 0 },
         .{ .intensity = std.math.inf(f32), .range = 4, .lifetime_seconds = 0.1 },
         .{ .color = .{ 1, -1, 1 }, .intensity = 8, .range = 4, .lifetime_seconds = 0.1 },

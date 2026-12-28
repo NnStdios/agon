@@ -50,5 +50,5 @@
             .collision = .{ .bounce = 0.3, .friction = 0.4 },
         },
     },
-    .light = .{ .color = .{ 1, 0.62, 0.32 }, .intensity = 200, .range = 12, .lifetime_seconds = 0.25 },
+    .light = .{ .color = .{ 1, 0.62, 0.32 }, .intensity = 200, .range = 12, .radius = 0.5, .lifetime_seconds = 0.25 },
 }
