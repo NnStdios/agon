@@ -600,6 +600,22 @@ test "the operator's starting depth lies from the first tick on" {
     try testing.expectEqual(0.05, game.clients[0].session.snow.deepest());
 }
 
+test "the first print of all is news to a client who was there" {
+    var game: TestGame = undefined;
+    try game.init(128, 1, .{});
+    defer game.deinit();
+    game.server.world.snow_params.depth_start = 0.08;
+    game.server.world.snow_params.footprints = false;
+    try game.runTicks(16);
+    const seen = &game.clients[0].session.snow_prints;
+    try testing.expectEqual(0, seen.slots.items.len);
+    const near = game.server.world.playerState(0).?.position;
+    try game.server.world.pressSnow(.{ .position = near, .half_width = 1.2, .half_length = 1.2, .share = 1, .shape = .blast });
+    try game.runTicks(16);
+    try testing.expect(seen.fresh_count > 0);
+    try testing.expectEqual(.blast, seen.fresh[0].print.shape);
+}
+
 test "a client that joins late is told of the prints there are, and clearing them clears them for all" {
     var game: TestGame = undefined;
     try game.init(128, 1, .{});

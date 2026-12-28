@@ -26,7 +26,7 @@ const hidden_near = 1.5;
 
 /// By slot, the serial of the print it was sent last.
 sent: std.ArrayList(u32) = .empty,
-/// Which it has all been offered up to.
+/// Which it has all been offered up to: those after it are new to it.
 offered: u32 = 0,
 epoch: u8 = 0,
 /// Whether it was looked for any before: what there is for one that has just joined is not new.
@@ -36,6 +36,11 @@ next: usize = 0,
 
 pub fn deinit(sync: *PrintSync, gpa: std.mem.Allocator) void {
     sync.sent.deinit(gpa);
+}
+
+/// Call while there are no prints, in place of `take`: the first there will be is new to this client.
+pub fn begin(sync: *PrintSync) void {
+    sync.begun = true;
 }
 
 /// The prints to send now, on tick `tick`, to a client who sees from `view`;
@@ -55,9 +60,11 @@ pub fn take(sync: *PrintSync, gpa: std.mem.Allocator, prints: *const SnowPrints,
     try sync.sent.appendNTimes(gpa, 0, count - sync.sent.items.len);
     if (sync.offered != prints.newest) {
         for (prints.serials.items, 0..) |serial, slot| {
-            if (serial > sync.offered) _ = sync.offer(prints, slot, view, &batch, was_begun and !prints.grown.items[slot]);
+            if (serial <= sync.offered or sync.sent.items[slot] == serial) continue;
+            _ = sync.offer(prints, slot, view, &batch, was_begun and !prints.grown.items[slot]);
         }
-        sync.offered = prints.newest;
+        // With no room left the rest is offered again, still as new; but not to one that has just joined.
+        if (batch.count < Batch.count_max or !was_begun) sync.offered = prints.newest;
     }
     if (tick % look_ticks == 0) {
         var checked: usize = 0;
@@ -137,6 +144,24 @@ test "a blast is sent at once, seen or not" {
     _ = prints.add(testing.allocator, blast);
     const batch = (try sync.take(testing.allocator, &prints, 1, HalfView{ .x_max = 5 })).?;
     try testing.expect(batch.count == 1 and batch.items[0].fresh);
+}
+
+test "more new ones at once than there is room for are all new when they arrive" {
+    var prints: SnowPrints = .{};
+    defer prints.deinit(testing.allocator);
+    var sync: PrintSync = .{};
+    defer sync.deinit(testing.allocator);
+    try testing.expectEqual(null, try sync.take(testing.allocator, &prints, 0, HalfView{ .x_max = 1000 }));
+    const count = 2 * Batch.count_max + 3;
+    for (0..count) |i| _ = prints.add(testing.allocator, printAt(@floatFromInt(i)));
+    var got: usize = 0;
+    for (1..4) |tick| {
+        const batch = (try sync.take(testing.allocator, &prints, @intCast(tick), HalfView{ .x_max = 1000 })).?;
+        for (batch.items[0..batch.count]) |item| try testing.expect(item.fresh);
+        got += batch.count;
+    }
+    try testing.expectEqual(count, got);
+    try testing.expectEqual(null, try sync.take(testing.allocator, &prints, 8, HalfView{ .x_max = 1000 }));
 }
 
 test "one that joins late gets all old ones bit by bit, and hears when they are cleared" {

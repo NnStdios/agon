@@ -370,7 +370,7 @@ fn sendSnowIfChanged(server: *Server) error{OutOfMemory}!void {
 /// Sends the prints in the snow that `client` came to see.
 fn sendPrints(server: *Server, client: *Client, id: sim.PlayerId) error{OutOfMemory}!void {
     const prints = &server.world.snow_prints;
-    if (prints.prints.items.len == 0 and prints.epoch == client.prints.epoch) return;
+    if (prints.prints.items.len == 0 and prints.epoch == client.prints.epoch) return client.prints.begin();
     const view = server.line_of_sight.groundView(&server.world.movement, server.world.playerState(id).?.*, server.viewOf(id).lookahead_seconds);
     const batch = try client.prints.take(server.gpa, prints, server.world.tick_count, view) orelse return;
     try send(client, .{ .snow_prints = batch });
