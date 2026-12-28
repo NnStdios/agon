@@ -95,10 +95,11 @@ fn checkEdges(gpa: std.mem.Allocator, map: *const sim.Map, snow: *const SnowBore
     var places: std.AutoArrayHashMapUnmanaged([3]i32, u32) = .empty;
     defer places.deinit(gpa);
     for (ground.sheets, ground.outlines, 0..) |*sheet, *outline, i| {
-        if (outline.rims == 0) continue;
+        const rims = outline.rims[0] | outline.rims[1];
+        if (rims == 0) continue;
         const corner = ground.cornerOf(sheet);
         for (0..64) |block| {
-            if (outline.rims >> @intCast(block) & 1 == 0) continue;
+            if (rims >> @intCast(block) & 1 == 0) continue;
             for (0..across * across) |spot| {
                 const x = corner[0] + 2 * ground.spacing * @as(f32, @floatFromInt(block % 8)) + edge_step * (@as(f32, @floatFromInt(spot % across)) + 0.5);
                 const z = corner[1] + 2 * ground.spacing * @as(f32, @floatFromInt(block / 8)) + edge_step * (@as(f32, @floatFromInt(spot / across)) + 0.5);
@@ -200,7 +201,7 @@ fn spotOnSnow(sheets: *const SnowSheets, samples: []const u8, random: std.Random
     const x = random.uintAtMost(u8, LooseGround.sheet_quads);
     const z = random.uintAtMost(u8, LooseGround.sheet_quads);
     const index = i * LooseGround.samples_per_sheet + LooseGround.sampleIndex(x, z);
-    if (samples[index] < 20 or ground.samples[index].inside <= 0) return null;
+    if (samples[index] < 20 or ground.samples[index].insideOf() <= 0) return null;
     const corner = ground.cornerOf(&ground.sheets[i]);
     const spacing = ground.sheetSize() / LooseGround.sheet_quads;
     return .{ .x = corner[0] + @as(f32, @floatFromInt(x)) * spacing, .y = ground.sheets[i].base + ground.samples[index].height, .z = corner[1] + @as(f32, @floatFromInt(z)) * spacing };
