@@ -127,6 +127,8 @@ const Kept = struct {
     fallen: f32,
     /// As `Bore.depth`.
     depth: f32,
+    /// How high what the snow lies on is where it ends, world m.
+    ground: f32,
     /// Where it goes through snow, as far as any lies on its way.
     passes: Passes,
     /// How many others went in near it, each counted the less the farther off it was.
@@ -143,6 +145,18 @@ const Kept = struct {
         const own: f32 = if (random % tumbles_one_in == 0) tumbled else varies;
         // The snow that falls out is what others opened: areas add up, not widths.
         return one.half_width * own * @sqrt(1 + loosened * one.others);
+    }
+
+    /// Where it ends as it is cut: right over the ground, for its bottom to be snow, and not the bright floor.
+    fn cutEnd(one: *const Kept) [3]f32 {
+        const way = &one.way;
+        const out = way.out();
+        const wide = one.drawnHalfWidth() + over_ground;
+        const lacks = one.ground + wide - way.end.y;
+        const under = @max(one.ground - way.end.y, 0);
+        const back = if (way.goes_on or lacks <= 0 or out.y <= 0) 0 else @min(lacks / out.y, back_most * wide + under / out.y, 0.9 * way.start.sub(way.end).length());
+        const end = way.end.add(out.scale(back));
+        return .{ end.x, end.y, end.z };
     }
 
     /// Whether nothing is left of it in what `other` tore open.
@@ -281,13 +295,16 @@ pub fn tunnels(bores: *SnowBores, fallen: f32) std.mem.Allocator.Error![]const r
         try bores.cut.append(bores.gpa, .{
             .from = .{ way.start.x, way.start.y, way.start.z },
             .half_width = half_width,
-            .to = .{ way.end.x, way.end.y, way.end.z },
+            .to = one.cutEnd(),
             .is_closed = @intFromBool(!way.goes_on),
         });
     }
     return bores.cut.items;
 }
 
+/// How far over the ground one that is cut ends, m, and how far before it meets the ground that may be, of half its width.
+const over_ground = 0.02;
+const back_most = 4;
 /// How much narrower one gets for each metre that falls in the open, and how narrow it is, m, when it is gone.
 const closes_by = 0.6;
 const closed = 0.003;
@@ -396,7 +413,7 @@ fn take(bores: *SnowBores, prints: *const netcode.SeenPrints, cover: *const sim.
         if (snow.loose.laid - print.fallen >= closes) continue;
         const way = sim.shot_mark.wayOf(print);
         changed = true;
-        var one: Kept = .{ .slot = @intCast(index), .told = told, .way = way, .half_width = print.half_width, .fallen = print.fallen, .depth = print.depth, .passes = passesOf(&way, snow) };
+        var one: Kept = .{ .slot = @intCast(index), .told = told, .way = way, .half_width = print.half_width, .fallen = print.fallen, .depth = print.depth, .ground = groundUnder(&way, snow) orelse print.position.y, .passes = passesOf(&way, snow) };
         if (bores.loosen(&one)) try bores.kept.append(bores.gpa, one);
     }
     for (prints.slots.items, prints.told.items) |*slot, told| {
@@ -502,6 +519,18 @@ pub fn passesOf(way: *const sim.shot_mark.Way, snow: anytype) Passes {
     return passes;
 }
 
+/// How high what snow lies on is where a shot ends, world m, which may be over that end: what is only drawn, such
+/// as a drift, is shot through. Null where none is or the shot comes from under it.
+fn groundUnder(way: *const sim.shot_mark.Way, snow: anytype) ?f32 {
+    const lying = snow.topAt(way.end) orelse return null;
+    if (lying.floor >= way.start.y) return null;
+    if (lying.floor <= way.end.y) return lying.floor;
+    // It slopes: where the shot meets it, it may be higher than over the shot's end.
+    const share = (lying.floor - way.end.y) / (way.start.y - way.end.y);
+    const met = snow.topAt(way.end.add(way.start.sub(way.end).scale(share))) orelse return lying.floor;
+    return if (met.floor < way.start.y) @max(lying.floor, met.floor) else lying.floor;
+}
+
 /// How far over the snow a shot is after `share` of its way, m, below 0 in it; far over where none is.
 fn overSnow(way: *const sim.shot_mark.Way, snow: anytype, share: f32) f32 {
     const at = way.at(1 - share);
@@ -584,7 +613,7 @@ test "every spot round where a shot goes in finds it, the newest first" {
         const end: Vec3 = .{ .x = 3, .y = 1, .z = -2 };
         const print = sim.shot_mark.ofShot(&gun, .{ .start = end.sub(direction.scale(0.75 / -direction.y)), .end = end, .ground = 1, .goes_on = false }).?;
         const way = sim.shot_mark.wayOf(&print);
-        try bores.kept.insert(testing.allocator, 0, .{ .slot = 0, .told = @intCast(i + 1), .way = way, .half_width = print.half_width, .fallen = 0, .depth = 0.5, .passes = .{ .items = @splat(.{ .mouth = way.at(0.8), .end = way.end, .is_open = false }), .count = 1 } });
+        try bores.kept.insert(testing.allocator, 0, .{ .slot = 0, .told = @intCast(i + 1), .way = way, .half_width = print.half_width, .fallen = 0, .ground = 0, .depth = 0.5, .passes = .{ .items = @splat(.{ .mouth = way.at(0.8), .end = way.end, .is_open = false }), .count = 1 } });
     }
     bores.eye = .{ .x = 3, .y = 1, .z = -2 };
     try bores.fill(0);
@@ -671,9 +700,29 @@ comptime {
     std.debug.assert(@sizeOf(Bore) == 36);
 }
 
+test "a hole that is cut ends in snow right over the ground, and one into a wall at the wall" {
+    var one = boreAlong(.{ .start = .{ .x = 0, .y = 2, .z = 0 }, .end = .{ .x = 1, .y = 1, .z = 0 } }, 1);
+    one.ground = 1;
+    const wide = one.drawnHalfWidth();
+    const end = one.cutEnd();
+    try testing.expectApproxEqAbs(1 + wide + over_ground, end[1], 1e-4);
+    // Still on its way.
+    try testing.expectApproxEqAbs(2 - end[1], end[0], 1e-4);
+    one.ground = 0;
+    try testing.expectEqual(1, one.cutEnd()[0]);
+    // Through a drift that is only drawn.
+    one.ground = 1.5;
+    try testing.expectApproxEqAbs(1.5 + wide + over_ground, one.cutEnd()[1], 1e-4);
+
+    const heaps: TestHeaps = .{};
+    try testing.expectEqual(0, groundUnder(&.{ .start = .{ .x = 0, .y = 2, .z = 0 }, .end = .{ .x = 1.5, .y = -0.01, .z = 0 } }, &heaps).?);
+    try testing.expectEqual(null, groundUnder(&.{ .start = .{ .x = 0, .y = -1, .z = 0 }, .end = .{ .x = 1.5, .y = -0.5, .z = 0 } }, &heaps));
+    try testing.expectEqual(null, groundUnder(&.{ .start = .{ .x = 0, .y = 2, .z = 0 }, .end = .{ .x = 0.5, .y = 0, .z = 0 } }, &heaps));
+}
+
 fn boreAlong(way: sim.shot_mark.Way, told: u32) Kept {
     const heaps: TestHeaps = .{};
-    return .{ .slot = told, .told = told, .way = way, .half_width = 0.03, .fallen = 0, .depth = 0.5, .passes = passesOf(&way, &heaps) };
+    return .{ .slot = told, .told = told, .way = way, .half_width = 0.03, .fallen = 0, .depth = 0.5, .ground = 0, .passes = passesOf(&way, &heaps) };
 }
 
 /// `count` shots 0.7 m high, each `beside` m to the side of the opening's middle, as many times as wide as it is then; how wide that gets.
