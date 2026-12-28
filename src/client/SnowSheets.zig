@@ -545,6 +545,8 @@ const Hit = struct {
     const Kind = enum {
         /// Faces down.
         under,
+        /// Faces down and can be seen through, such as a ladder's rungs: only tells that what is over it ends.
+        sheer,
         /// Faces up, but is too steep.
         bare,
         /// Faces up, but is of what takes no snow, such as a sign.
@@ -552,6 +554,10 @@ const Hit = struct {
         /// Faces up and could take snow, but is under something that lies on it.
         buried,
         floor,
+
+        fn facesDown(kind: Kind) bool {
+            return kind == .under or kind == .sheer;
+        }
     };
 
     fn isHigher(_: void, a: Hit, b: Hit) bool {
@@ -659,10 +665,11 @@ const Finder = struct {
     fn overFaces(finder: *Finder, taker: anytype) std.mem.Allocator.Error!void {
         for (finder.map.surfaces, 0..) |surface, number| {
             if (number >= std.math.maxInt(u16)) break;
-            const kind = finder.kindOf(surface) orelse continue;
+            const kind = finder.kindOf(surface);
             var i: u32 = 0;
             while (i + 3 <= surface.index_count) : (i += 3) {
                 const face = Face.init(finder.map, finder.map.indices[surface.first_index + i ..][0..3].*, @intCast(number), kind) orelse continue;
+                if (kind == .sheer and face.kind != .sheer) continue;
                 const low = finder.columnBefore(face.low);
                 const high = finder.columnBefore(face.high);
                 var z = low[1];
@@ -678,11 +685,11 @@ const Finder = struct {
         }
     }
 
-    /// Of its faces that look up and are not steep; null for what snow sees through.
-    fn kindOf(finder: *const Finder, surface: format.Surface) ?Hit.Kind {
+    /// Of its faces that look up and are not steep; `sheer` for what snow falls through.
+    fn kindOf(finder: *const Finder, surface: format.Surface) Hit.Kind {
         if (surface.material == format.none) return .floor;
         const material = finder.map.materials[surface.material];
-        if (material.alpha_mode != .@"opaque") return null;
+        if (material.alpha_mode != .@"opaque") return .sheer;
         return if (material.no_overlays == 0) .floor else .refusing;
     }
 
@@ -738,15 +745,17 @@ const Finder = struct {
             for (column, 0..) |*hit, i| {
                 if (hit.kind != .floor) continue;
                 var above = i;
+                var is_under = false;
                 // Snow covers thin things that take none, such as lines painted on a floor.
                 while (above > 0 and column[above - 1].y - hit.y < layer_most) : (above -= 1) {
                     if (column[above - 1].kind == .refusing) hit.is_covered = true;
+                    is_under = is_under or column[above - 1].kind != .sheer;
                     if (column[above - 1].kind == .floor) break;
                 } else {
-                    if (above < i and !hit.is_covered) hit.kind = .buried;
+                    if (is_under and !hit.is_covered) hit.kind = .buried;
                     if (above == 0 or hit.is_covered) continue;
                     // Without a face that looks down between, it is inside something, unless snow gets there.
-                    if (column[above - 1].kind != .under and hit.open == 0) hit.kind = .buried;
+                    if (!column[above - 1].kind.facesDown() and hit.open == 0) hit.kind = .buried;
                     continue;
                 }
                 hit.kind = .buried;
@@ -853,7 +862,7 @@ const Finder = struct {
                 continue;
             }
             if (above) |over| if (isSolidUnder(over, height)) return .{ .solid = over.y - height };
-            if (hit.kind == .under) continue;
+            if (hit.kind.facesDown()) continue;
             const down = @max(height - hit.y, 0);
             return .{ .drop = if (hit.kind == .floor) down else @max(down, drop_bare) };
         }
@@ -863,7 +872,11 @@ const Finder = struct {
 
     /// Whether `height` is inside what has `over` as its next face up.
     fn isSolidUnder(over: *const Hit, height: f32) bool {
-        return over.kind != .under or over.y - height < layer_most;
+        return switch (over.kind) {
+            .sheer => false,
+            .under => over.y - height < layer_most,
+            .bare, .refusing, .buried, .floor => true,
+        };
     }
 
     /// Works out how far every floor is from the next ledge and wall.
@@ -1224,6 +1237,7 @@ const Finder = struct {
         filling.findEnds();
         for (0..past_ends) |round| {
             const before = filling.known;
+            if (std.mem.findScalar(bool, &before, false) == null) break;
             for (0..LooseGround.samples_per_sheet) |i| {
                 if (!before[i]) filling.goOn(&before, i, round == 0);
             }
@@ -1276,8 +1290,9 @@ const Finder = struct {
     }
 };
 
-/// How many samples past its ends a floor goes on, so that coarser meshes have something to hold on to.
-const past_ends = 8;
+/// How many samples past its ends a floor goes on: over all of its sheet, as the corners of the coarsest
+/// meshes are that far apart, and one nothing is known at would lift the ground's edge toward it.
+const past_ends = 2 * sheet_side;
 /// What ends at a wall ends a little into it, m.
 const into_wall = 0.001;
 
@@ -1540,7 +1555,7 @@ const Face = struct {
             .area = (c[1].x - c[0].x) * (c[2].z - c[0].z) - (c[2].x - c[0].x) * (c[1].z - c[0].z),
             .slope = .{ -out.x / out.y, -out.z / out.y },
             .surface = surface,
-            .kind = if (out.y < 0) .under else if (out.y < floor_up * length) .bare else kind,
+            .kind = if (out.y < 0) (if (kind == .sheer) .sheer else .under) else if (out.y < floor_up * length or kind == .sheer) .bare else kind,
             .low = .{ @min(c[0].x, c[1].x, c[2].x), @min(c[0].z, c[1].z, c[2].z) },
             .high = .{ @max(c[0].x, c[1].x, c[2].x), @max(c[0].z, c[1].z, c[2].z) },
         };
@@ -1601,8 +1616,8 @@ const Built = struct {
     indices: std.ArrayList(u32) = .empty,
     surfaces: std.ArrayList(format.Surface) = .empty,
 
-    /// The second takes no snow.
-    const materials = [_]core.material_format.Material{ .{}, .{ .no_overlays = 1 } };
+    /// The second takes no snow, and the third has holes.
+    const materials = [_]core.material_format.Material{ .{}, .{ .no_overlays = 1 }, .{ .alpha_mode = .mask } };
     const places = 8;
 
     fn deinit(built: *Built) void {
@@ -1946,6 +1961,32 @@ test "what comes in at a door fades to all sides, also beside its frame" {
         if (i % across == across - 1) continue;
         try testing.expect(@abs(now[i] - now[i + 1]) < 0.08);
     }
+}
+
+test "a crate ends at a ledge also where the top of a ladder, whose rungs are seen through, is high over what is beside it" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addFloor(0, .{ 0, 0 }, .{ 4, 4 });
+    try built.addFloor(1, .{ 1, 1 }, .{ 2, 3 });
+    try built.addFloor(5, .{ 2.01, 0 }, .{ 2.2, 4 });
+    // Facing down, as it leans.
+    try built.add(.{ .x = 2.01, .y = 4.5, .z = 0 }, .{ .x = 0, .y = 0, .z = 4 }, .{ .x = 0.19, .y = 0.4, .z = 0 });
+    built.surfaces.items[3].material = 2;
+    var found = try built.find();
+    defer found.deinit();
+    const near_end = sampleAt(&found, .{ .x = 1.95, .y = 1, .z = 2 }).?;
+    try testing.expect(near_end.ledge < 0.1);
+    try testing.expectApproxEqAbs(1, near_end.drop, 0.01);
+}
+
+test "all of a sheet knows how far it is past the floor's end, however small the floor" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addFloor(0, .{ 0, 0 }, .{ 4, 4 });
+    try built.addFloor(1, .{ 1, 1 }, .{ 1.4, 1.4 });
+    var found = try built.find();
+    defer found.deinit();
+    for (found.ground.samples) |*sample| try testing.expect(sample.inside > -far_off);
 }
 
 test "what a spot right by a wall sees of the open air is not taken for its own" {
