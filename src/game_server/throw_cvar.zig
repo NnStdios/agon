@@ -12,7 +12,7 @@ pub fn register(cvars: *CvarRegistry) CvarRegistry.Error!void {
         .name = name,
         .description = "How fast whoever throws by hand in a headset can throw, m/s; faster swings throw this fast. Throws by a button are the grenades module's",
         .flags = .initOne(.server),
-        .default = .{ .floating = 25 },
+        .default = .{ .floating = 30 },
         .min = 0,
         .max = 100,
         .step = 1,

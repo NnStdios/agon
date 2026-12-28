@@ -1228,7 +1228,7 @@ def build_snow_field(field):
         field.text(f"{away} m", (x, y - half - 0.006, height / 2 - 0.1), 0.34, paint.ink)
     field.panel(
         "Throwing",
-        "Hit the bins. In a headset: take a grenade from the front of your belt, pull its pin by closing the other hand on it, swing, and open your fist. With its pin in it only drops.\nWith a mouse: key 4 and fire. Looking higher throws farther.",
+        "Hit the bins. In a headset: take a grenade from the front of your belt with grip and trigger, pull its pin by closing the other hand on it, swing, and let go within 4 seconds. With its pin in it only drops.\nGuns and the knife fly too: open your fist in a swing. Pick anything up by closing an empty hand on it.\nWith a mouse: key 4 and fire. Looking higher throws farther.",
         (13.6, 5.5, 0),
         turn=0.35,
         cvars=("sv_throw_speed_max", "sv_gravity"),

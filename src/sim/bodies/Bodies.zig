@@ -60,8 +60,16 @@ pub fn deinit(bodies: *Bodies) void {
     bodies.gpa.free(bodies.mover_hulls);
 }
 
-/// Makes `entity` a body of `definition`, the kind at index `kind`, centred
-/// on `position` and moving at `velocity`: it gets a `body` component, which
+/// How a body sets off.
+pub const Motion = struct {
+    /// m/s.
+    velocity: Vec3 = .zero,
+    /// How fast it turns about each axis of the world, radians/s.
+    spin: Vec3 = .zero,
+};
+
+/// Makes `entity` a body of `definition`, the kind at index `kind`, at
+/// `pose` and moving as `motion` says: it gets a `body` component, which
 /// `step` keeps up to date. Destroying the entity removes the body. An
 /// entity that is already a body starts over as this one.
 pub fn spawn(
@@ -70,22 +78,36 @@ pub fn spawn(
     entity: Entity,
     kind: u8,
     definition: *const BodyDefinition,
-    position: Vec3,
-    velocity: Vec3,
+    pose: core.math.Pose,
+    motion: Motion,
 ) Ecs.AddError!void {
     try bodies.live.ensureUnusedCapacity(bodies.gpa, 1);
-    try ecs.add(entity, .body, .{ .kind = kind, .position = position, .velocity = velocity });
+    try ecs.add(entity, .body, .{ .kind = kind, .position = pose.position, .rotation = pose.rotation, .velocity = motion.velocity });
     if (bodies.indexOf(entity)) |index| bodies.world.removeBody(bodies.live.swapRemove(index).body);
     const stats = definition.stats;
-    bodies.live.appendAssumeCapacity(.{ .entity = entity, .body = bodies.world.addDynamicSphere(.{
-        .center = position,
-        .velocity = velocity,
-        .radius = stats.radius_metres,
-        .mass = stats.mass_kilograms,
-        .bounce = stats.bounce,
-        .friction = stats.friction,
-        .rolling_resistance = stats.rolling_resistance,
-    }) });
+    bodies.live.appendAssumeCapacity(.{
+        .entity = entity,
+        .body = if (stats.isBox()) bodies.world.addDynamicHull(.{
+            .pose = pose,
+            .points = &stats.boxCorners(),
+            .velocity = motion.velocity,
+            .spin = motion.spin,
+            .mass = stats.mass_kilograms,
+            .bounce = stats.bounce,
+            .friction = stats.friction,
+        }) catch unreachable // a checked box spans a volume
+        else bodies.world.addDynamicSphere(.{
+            .center = pose.position,
+            .rotation = pose.rotation,
+            .velocity = motion.velocity,
+            .spin = motion.spin,
+            .radius = stats.radius_metres,
+            .mass = stats.mass_kilograms,
+            .bounce = stats.bounce,
+            .friction = stats.friction,
+            .rolling_resistance = stats.rolling_resistance,
+        }),
+    });
 }
 
 /// Puts `entity`'s body at `position` at once; false when it is not a body.
@@ -168,7 +190,7 @@ test "a spawned body falls as gravity says, lands on the map, and its component 
     defer bodies.deinit();
 
     const entity = try ecs.create();
-    try bodies.spawn(&ecs, entity, 3, &grenade, v(1, 5, 2), v(0.5, 0, 0));
+    try bodies.spawn(&ecs, entity, 3, &grenade, .{ .position = v(1, 5, 2) }, .{ .velocity = v(0.5, 0, 0) });
     try testing.expectEqual(BodyState{ .kind = 3, .position = v(1, 5, 2), .velocity = v(0.5, 0, 0) }, ecs.get(entity, .body).?.*);
 
     for (0..64) |_| bodies.step(&ecs, null, 0, test_tick_seconds, test_gravity);
@@ -193,7 +215,7 @@ test "gravity changed between ticks changes how bodies fall" {
     var bodies = try init(testing.allocator, &collision, null, test_gravity);
     defer bodies.deinit();
     const entity = try ecs.create();
-    try bodies.spawn(&ecs, entity, 0, &grenade, .zero, .zero);
+    try bodies.spawn(&ecs, entity, 0, &grenade, .{ .position = .zero }, .{ .velocity = .zero });
     for (0..128) |_| bodies.step(&ecs, null, 0, test_tick_seconds, 5);
     try testing.expectApproxEqAbs(-5, ecs.get(entity, .body).?.velocity.y, 0.01);
 }
@@ -208,16 +230,16 @@ test "a destroyed entity's body is gone at the next step, and a respawned one st
 
     const first = try ecs.create();
     const second = try ecs.create();
-    try bodies.spawn(&ecs, first, 0, &grenade, .zero, .zero);
-    try bodies.spawn(&ecs, second, 0, &grenade, v(5, 0, 0), .zero);
-    try bodies.spawn(&ecs, second, 0, &grenade, v(9, 0, 0), .zero);
+    try bodies.spawn(&ecs, first, 0, &grenade, .{ .position = .zero }, .{ .velocity = .zero });
+    try bodies.spawn(&ecs, second, 0, &grenade, .{ .position = v(5, 0, 0) }, .{ .velocity = .zero });
+    try bodies.spawn(&ecs, second, 0, &grenade, .{ .position = v(9, 0, 0) }, .{ .velocity = .zero });
     try testing.expectEqual(2, bodies.live.items.len);
 
     ecs.destroy(first);
     bodies.step(&ecs, null, 0, test_tick_seconds, test_gravity);
     try testing.expectEqual(1, bodies.live.items.len);
     try testing.expectApproxEqAbs(9, ecs.get(second, .body).?.position.x, 1e-4);
-    try testing.expectError(error.StaleEntity, bodies.spawn(&ecs, first, 0, &grenade, .zero, .zero));
+    try testing.expectError(error.StaleEntity, bodies.spawn(&ecs, first, 0, &grenade, .{}, .{}));
     try testing.expectEqual(1, bodies.live.items.len);
 }
 
@@ -230,7 +252,7 @@ test "a body is placed and sent off by hand, and an entity that is no body is re
     defer bodies.deinit();
     const entity = try ecs.create();
     const other = try ecs.create();
-    try bodies.spawn(&ecs, entity, 0, &grenade, .zero, .zero);
+    try bodies.spawn(&ecs, entity, 0, &grenade, .{ .position = .zero }, .{ .velocity = .zero });
 
     try testing.expect(bodies.setPosition(&ecs, entity, v(1, 2, 3)));
     try testing.expect(bodies.setVelocity(&ecs, entity, v(0, 0, 1.28)));
@@ -266,7 +288,7 @@ test "a body rides a rising mover, and falls through once the mover is broken" {
     defer bodies.deinit();
 
     const entity = try ecs.create();
-    try bodies.spawn(&ecs, entity, 0, &grenade, v(0, half.y + grenade.stats.radius_metres, 0), .zero);
+    try bodies.spawn(&ecs, entity, 0, &grenade, .{ .position = v(0, half.y + grenade.stats.radius_metres, 0) }, .{ .velocity = .zero });
     var tick: u32 = 0;
     while (tick < 256) : (tick += 1) bodies.step(&ecs, &movers, tick, test_tick_seconds, test_gravity);
     try testing.expectApproxEqAbs(half.y + grenade.stats.radius_metres, ecs.get(entity, .body).?.position.y, 0.01);

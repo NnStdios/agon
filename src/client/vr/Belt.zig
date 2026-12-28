@@ -1,6 +1,6 @@
 //! What a headset's player wears: each weapon at its place on the body, to be
 //! taken by closing a fist there and held for as long as it stays closed, and
-//! a torch on the chest that a hand's trigger switches.
+//! a torch on the shoulder that a hand's trigger switches.
 
 const std = @import("std");
 const core = @import("core");
@@ -35,7 +35,7 @@ const weapon_places = [_]Vec3{
     .{ .x = -0.24, .y = -0.65, .z = 0.05 },
     .{ .x = 0, .y = -0.6, .z = 0.2 },
 };
-const torch_place: Vec3 = .{ .x = -0.17, .y = -0.3, .z = 0.14 };
+const torch_place: Vec3 = .{ .x = -0.2, .y = -0.2, .z = 0.02 };
 
 /// Which way the body faces, radians; null before the first `follow`.
 yaw: ?f32 = null,
@@ -55,17 +55,17 @@ pub fn recenter(belt: *Belt) void {
     belt.yaw = null;
 }
 
-/// Takes the weapon a fist at `hand` closes on, of the slots that `carries`
-/// has. True when there was one.
-pub fn take(belt: *Belt, head: Pose, hand: Vec3, mirrored: bool, carries: [slots]bool) bool {
+/// The slot of the nearest weapon that `hand` reaches, of those that `carries` has.
+pub fn reached(belt: *const Belt, head: Pose, hand: Vec3, mirrored: bool, carries: [slots]bool) ?u8 {
     var nearest: f32 = reach;
+    var found: ?u8 = null;
     for (weapon_places, carries[0..weapon_places.len], 0..) |place, carried, slot| {
         const distance = belt.at(head, place, mirrored).sub(hand).length();
         if (!carried or distance > nearest) continue;
         nearest = distance;
-        belt.holding = @intCast(slot);
+        found = @intCast(slot);
     }
-    return nearest < reach;
+    return found;
 }
 
 /// Whether `hand` is where the weapon of `slot` hangs.
@@ -136,21 +136,18 @@ test "the belt ends up straight ahead of who looks ahead, and at once when recen
     try testing.expectApproxEqAbs(1, belt.yaw.?, 1e-4);
 }
 
-test "a fist takes the nearest weapon carried, and none out of reach" {
+test "a hand reaches the nearest weapon carried, and none far off" {
     var belt: Belt = .{};
     const head = headLooking(0, 0);
     belt.follow(head, 0);
     const right_hip = head.position.add(.{ .x = 0.24, .y = -0.65, .z = 0 });
     var carries: [slots]bool = @splat(true);
-    try testing.expect(belt.take(head, right_hip, false, carries));
-    try testing.expectEqual(1, belt.holding.?);
+    try testing.expectEqual(1, belt.reached(head, right_hip, false, carries));
+    belt.holding = 1;
     try testing.expectEqual(null, belt.worn(head, 1, false));
     // Left-handed, the knife hangs there.
-    try testing.expect(belt.take(head, right_hip, true, carries));
-    try testing.expectEqual(2, belt.holding.?);
-    belt.holding = null;
+    try testing.expectEqual(2, belt.reached(head, right_hip, true, carries));
     carries[1] = false;
-    try testing.expect(!belt.take(head, right_hip, false, carries));
-    try testing.expect(!belt.take(head, head.position, false, @splat(true)));
-    try testing.expectEqual(null, belt.holding);
+    try testing.expectEqual(null, belt.reached(head, right_hip, false, carries));
+    try testing.expectEqual(null, belt.reached(head, head.position, false, @splat(true)));
 }

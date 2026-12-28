@@ -48,6 +48,7 @@ const encodings: Encodings = .{
             .action_ticks_left = .exact,
             .reloading = .exact,
             .trigger_down = .exact,
+            .taken = .exact,
             .shots_fired = .exact,
             .recoil_degrees = recoil,
         },
@@ -487,7 +488,7 @@ test "a delta sends only the fields that changed and rebuilds the rest from the 
     moved.player_state.?.position.y = 2.5;
     const back, const moved_bits = try deltaRoundTrip(moved, base);
     try testing.expectEqual(moved, back);
-    const leaf_count = 44;
+    const leaf_count = 45;
     try testing.expectEqual(presence_bits + 1 + leaf_count + 23, moved_bits);
 }
 

@@ -495,9 +495,9 @@ test "a grenade thrown with the real modules flies, bounces on the map, reaches 
     try game.server.useScripts(&scripts);
     const world = &game.server.world;
     try testing.expectEqual(4, world.weapons.count);
-    try testing.expectEqual(1, world.body_kinds.count);
+    try testing.expectEqual(4, world.body_kinds.count);
     try game.runTicks(64);
-    try testing.expectEqual(1, game.clients[1].session.body_kinds.count);
+    try testing.expectEqual(4, game.clients[1].session.body_kinds.count);
     try testing.expectEqual(4, game.clients[1].session.weapons.count);
 
     game.clients[0].input = .{ .buttons = .{ .weapon_4 = true } };
@@ -551,46 +551,148 @@ test "a grenade thrown with the real modules flies, bounces on the map, reaches 
     }
 }
 
+/// A server with the weapons and the grenades, and a player with a hand of their own.
+const HandGame = struct {
+    cvars: core.CvarRegistry,
+    game: TestGame,
+    vfs: core.Vfs,
+    scripts: modules.ServerScripts,
+
+    /// Where the hand is from the eye.
+    const at: core.math.Pose = .{ .position = .{ .x = 0.4, .y = -0.25, .z = 0.5 } };
+
+    fn init(hands: *HandGame) !void {
+        hands.cvars = .init(testing.allocator);
+        try modules.ServerScripts.registerCvars(&hands.cvars);
+        try hands.cvars.setFromString("sv_modules", "weapons grenades");
+        try hands.game.init(128, 1, .{});
+        hands.vfs = .init(testing.allocator);
+        try hands.scripts.init(testing.allocator, io, &.{.{ .parent = std.Io.Dir.cwd(), .sub_path = "modules" }}, &hands.vfs, &hands.game.server.world, &hands.cvars, "");
+        try hands.game.server.useScripts(&hands.scripts);
+        hands.game.server.world.throw_speed_max = 10;
+        try hands.game.runTicks(64);
+    }
+
+    fn deinit(hands: *HandGame) void {
+        hands.scripts.deinit();
+        hands.vfs.deinit();
+        hands.game.deinit();
+        hands.cvars.deinit();
+    }
+
+    fn does(hands: *HandGame, input: sim.InputCommand, ticks: u32) !void {
+        hands.game.clients[0].input = input;
+        try hands.game.runTicks(ticks);
+    }
+
+    fn throwsAt(hands: *HandGame, kind: sim.HandUse.Kind, speed: f32) !void {
+        const is_shot = hands.weapon().held == 3;
+        hands.game.clients[0].input = .{ .buttons = .{ .attack = is_shot }, .hand = .init(kind, at, .{ .x = 0, .y = 0, .z = speed }) };
+        while (hands.body() == null) try hands.game.runTicks(1);
+        hands.game.clients[0].input = .{};
+    }
+
+    fn weapon(hands: *HandGame) *sim.WeaponState {
+        return &hands.game.server.world.playerState(0).?.weapon;
+    }
+
+    fn body(hands: *HandGame) ?sim.Entity {
+        var query = hands.game.server.world.ecs.query(&.{.body});
+        return query.next();
+    }
+
+    fn bursts(hands: *HandGame) usize {
+        return hands.game.clients[0].session.effects_count;
+    }
+};
+
 test "a grenade let go of by hand leaves the hand as it moved, no faster than allowed, and goes off only without its pin" {
-    var cvars = core.CvarRegistry.init(testing.allocator);
-    defer cvars.deinit();
-    try modules.ServerScripts.registerCvars(&cvars);
-    try cvars.setFromString("sv_modules", "weapons grenades");
+    var hands: HandGame = undefined;
+    try hands.init();
+    defer hands.deinit();
+    const world = &hands.game.server.world;
+    try hands.does(.{ .buttons = .{ .weapon_4 = true } }, 96);
 
-    var game: TestGame = undefined;
-    try game.init(128, 1, .{});
-    defer game.deinit();
-    var vfs = core.Vfs.init(testing.allocator);
-    defer vfs.deinit();
-    var scripts: modules.ServerScripts = undefined;
-    try scripts.init(testing.allocator, io, &.{.{ .parent = std.Io.Dir.cwd(), .sub_path = "modules" }}, &vfs, &game.server.world, &cvars, "");
-    defer scripts.deinit();
-    try game.server.useScripts(&scripts);
-    const world = &game.server.world;
-    world.throw_speed_max = 10;
-    const client = &game.clients[0];
-    try game.runTicks(64);
-    client.input = .{ .buttons = .{ .weapon_4 = true } };
-    try game.runTicks(96);
-
-    const hand: core.math.Vec3 = .{ .x = 0.4, .y = -0.25, .z = 0.5 };
-    for ([_]sim.HandThrow.Kind{ .safe, .primed }, [_]f32{ 3, 40 }, [_]f32{ 3, 10 }) |kind, claimed, flown| {
-        client.input = .{ .buttons = .{ .attack = true }, .throw = .init(kind, hand, .{ .x = 0, .y = 0, .z = claimed }) };
-        while (world.ecs.countOf(.body) == 0) try game.runTicks(1);
-        client.input = .{};
-        var query = world.ecs.query(&.{.body});
-        const grenade = query.next().?;
+    for ([_]sim.HandUse.Kind{ .lets_go, .lets_go_primed }, [_]f32{ 3, 40 }, [_]f32{ 3, 10 }) |kind, claimed, flown| {
+        try hands.throwsAt(kind, claimed);
+        const grenade = hands.body().?;
         const thrown = world.ecs.get(grenade, .body).?.*;
-        const state = game.serverState(client);
+        const state = world.playerState(0).?;
         const eye = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
         try testing.expectApproxEqAbs(flown, thrown.velocity.z, 0.01);
-        try testing.expectApproxEqAbs(0, thrown.position.sub(eye).sub(hand).length(), 0.02);
-        try game.runTicks(300);
-        try testing.expectEqual(kind == .safe, world.ecs.isAlive(grenade));
-        try testing.expectEqual(@intFromBool(kind == .primed), client.session.effects_count);
-        if (kind == .safe) world.ecs.destroy(grenade);
-        try game.runTicks(8);
+        try testing.expectApproxEqAbs(0, thrown.position.sub(eye).sub(HandGame.at.position).length(), 0.02);
+        try hands.game.runTicks(5 * 128);
+        try testing.expectEqual(kind == .lets_go, world.ecs.isAlive(grenade));
+        try testing.expectEqual(@intFromBool(kind == .lets_go_primed), hands.bursts());
+        if (kind == .lets_go) world.ecs.destroy(grenade);
+        try hands.game.runTicks(8);
     }
+}
+
+test "a grenade's fuse runs from its pin on, in the hand, in the air, and in the hand that picks it up" {
+    var hands: HandGame = undefined;
+    try hands.init();
+    defer hands.deinit();
+    try hands.does(.{ .buttons = .{ .weapon_4 = true } }, 96);
+    const holds: sim.InputCommand = .{ .hand = .init(.holds_primed, HandGame.at, .zero) };
+    const rounds = hands.weapon().fourth.magazine + hands.weapon().fourth.reserve;
+
+    try hands.does(holds, 4 * 128 - 16);
+    try testing.expectEqual(0, hands.bursts());
+    try hands.does(holds, 32);
+    try testing.expectEqual(1, hands.bursts());
+    try testing.expectEqual(rounds - 1, hands.weapon().fourth.magazine + hands.weapon().fourth.reserve);
+
+    // The next one: thrown down after two seconds, taken up a second later, and held on to.
+    try hands.does(.{}, 256);
+    try hands.does(holds, 256);
+    hands.game.clients[0].input = .{ .buttons = .{ .attack = true }, .hand = .init(.lets_go_primed, .{ .position = .{ .x = 0, .y = -1.1, .z = 0.4 } }, .zero) };
+    try hands.game.runTicks(32);
+    try testing.expect(hands.body() != null);
+    try hands.does(.{}, 96);
+    const taken = hands.weapon().taken;
+    try hands.does(.{ .hand = .init(.grabs, .{ .position = .{ .x = 0, .y = -1.9, .z = 0.4 } }, .zero) }, 16);
+    try testing.expectEqual(null, hands.body());
+    try testing.expect(hands.weapon().taken != taken);
+    try testing.expect(hands.weapon().tookPrimed());
+    const before = hands.bursts();
+    try hands.does(holds, 160);
+    try testing.expectEqual(before + 1, hands.bursts());
+}
+
+test "a gun thrown by hand lies about with its rounds, is picked up, and comes back when nobody does" {
+    var hands: HandGame = undefined;
+    try hands.init();
+    defer hands.deinit();
+    try hands.does(.{ .buttons = .{ .weapon_1 = true } }, 160);
+    try hands.does(.{ .buttons = .{ .attack = true } }, 20);
+    try hands.does(.{}, 8);
+    const left = hands.weapon().first;
+    try testing.expect(left.magazine < 30);
+
+    try hands.throwsAt(.lets_go, 0.5);
+    try testing.expectEqual(0, hands.weapon().first.weapon);
+    try hands.game.runTicks(256);
+    // Out of reach first, then where it lies.
+    try hands.does(.{ .hand = .init(.grabs, HandGame.at, .zero) }, 16);
+    try testing.expect(hands.body() != null);
+    try hands.does(.{}, 16);
+    const world = &hands.game.server.world;
+    const state = world.playerState(0).?;
+    const eye = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
+    const lying = world.ecs.get(hands.body().?, .body).?.*;
+    const lies_at = lying.position;
+    try testing.expectApproxEqAbs(1, @abs(lying.rotation.rotate(.{ .x = 1, .y = 0, .z = 0 }).y), 0.05);
+    try hands.does(.{ .hand = .init(.grabs, .{ .position = lies_at.sub(eye) }, .zero) }, 16);
+    try testing.expectEqual(null, hands.body());
+    try testing.expectEqual(left, hands.weapon().first);
+    try testing.expectEqual(0, hands.weapon().held);
+
+    try hands.does(.{}, 16);
+    try hands.throwsAt(.lets_go, 8);
+    try hands.game.runTicks(31 * 128);
+    try testing.expectEqual(null, hands.body());
+    try testing.expectEqual(1 + world.weapons.find("rifle").?, hands.weapon().first.weapon);
 }
 
 test "the sky cvars replace the map's sky until a game mode changes it, and off brings the map's back" {

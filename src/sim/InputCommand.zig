@@ -7,7 +7,7 @@ const core = @import("core");
 const BitWriter = core.BitWriter;
 const BitReader = core.BitReader;
 const Vec3 = core.math.Vec3;
-const HandThrow = @import("HandThrow.zig").HandThrow;
+const HandUse = @import("HandUse.zig").HandUse;
 
 /// Plain data; the client builds one per tick and the server applies it on
 /// `tick`. Angles and axes are stored already quantized, so a command reads
@@ -36,20 +36,20 @@ pub const InputCommand = extern struct {
     /// How far behind `view_snapshot_tick` the client drew other players,
     /// in `view_delay_step_seconds`; negative while extrapolating past it.
     view_delay: i16 = 0,
-    /// What a hand lets go of while `attack` is pressed for it; none for
-    /// whoever throws by a button.
-    throw: HandThrow = .{},
+    /// What a hand in a headset does; none for whoever plays without one.
+    /// What is thrown leaves it when `attack` is pressed as well.
+    hand: HandUse = .{},
 
     /// Bumped whenever the wire layout changes; the network protocol
     /// version includes it, so it is not sent per command.
-    pub const wire_version: u16 = 6;
+    pub const wire_version: u16 = 7;
 
     /// Size of the wire form.
-    pub const wire_bits = 32 + 3 * 8 + 16 + 16 + 16 + 8 + 32 + 16 + @bitSizeOf(HandThrow);
+    pub const wire_bits = 32 + 3 * 8 + 16 + 16 + 16 + 8 + 32 + 16 + @bitSizeOf(HandUse);
 
     /// The most bits `writeDelta` writes, when every field changes.
     pub const delta_bits_max = 3 * (1 + 8) + 2 * changeBitsMax(u16) + (1 + button_bits) +
-        (1 + @bitSizeOf(Presses)) + changeBitsMax(u32) + changeBitsMax(u16) + (1 + HandThrow.used_bits);
+        (1 + @bitSizeOf(Presses)) + changeBitsMax(u32) + changeBitsMax(u16) + (1 + hand_motion_bits) + (1 + hand_turn_bits);
 
     /// One `view_delay` step, s: 1/8 ms, so the delay reaches +/-4 s.
     pub const view_delay_step_seconds: f32 = 1.0 / 8000.0;
@@ -89,6 +89,10 @@ pub const InputCommand = extern struct {
     /// The bits of `Buttons` that are not reserved.
     const button_bits = @bitSizeOf(Buttons) - @bitSizeOf(@FieldType(Buttons, "reserved"));
     const ButtonBits = @Int(.unsigned, button_bits);
+
+    /// Its kind, velocity, and offset, and apart from them its rotation, as most hands send neither.
+    const hand_motion_bits = @bitOffsetOf(HandUse, "turn_x");
+    const hand_turn_bits = HandUse.used_bits - hand_motion_bits;
 
     /// Movement axis value for `value` in -1..1 (clamped).
     pub fn axisFromFloat(value: f32) i8 {
@@ -152,7 +156,8 @@ pub const InputCommand = extern struct {
         w.writeBits(@as(u8, @bitCast(cmd.presses)), 8) catch unreachable;
         w.writeBits(cmd.view_snapshot_tick, 32) catch unreachable;
         w.writeBits(@as(u16, @bitCast(cmd.view_delay)), 16) catch unreachable;
-        w.writeBits(@as(u64, @bitCast(cmd.throw)), 64) catch unreachable;
+        const hand: [2]u64 = @bitCast(cmd.hand);
+        for (hand) |half| w.writeBits(half, 64) catch unreachable;
     }
 
     /// Reads one command written by `write`. On error the reader is left
@@ -172,7 +177,7 @@ pub const InputCommand = extern struct {
             .presses = @bitCast(@as(u8, @intCast(try r.readBits(8)))),
             .view_snapshot_tick = @intCast(try r.readBits(32)),
             .view_delay = @bitCast(@as(u16, @intCast(try r.readBits(16)))),
-            .throw = @bitCast(try r.readBits(64)),
+            .hand = @bitCast([2]u64{ try r.readBits(64), try r.readBits(64) }),
         };
         if (!cmd.isValid()) return error.InvalidCommand;
         return cmd;
@@ -195,7 +200,8 @@ pub const InputCommand = extern struct {
         try writeRaw(w, @as(u8, @bitCast(previous.presses)), @as(u8, @bitCast(cmd.presses)));
         try writeChange(u32, w, previous.viewLag(), cmd.viewLag());
         try writeChange(u16, w, @bitCast(previous.view_delay), @bitCast(cmd.view_delay));
-        try writeRaw(w, previous.throwBits(), cmd.throwBits());
+        try writeRaw(w, previous.handMotion(), cmd.handMotion());
+        try writeRaw(w, previous.handTurn(), cmd.handTurn());
     }
 
     /// Reads one command written by `writeDelta` against the same `previous`,
@@ -212,7 +218,8 @@ pub const InputCommand = extern struct {
         const presses = try readRaw(r, @as(u8, @bitCast(previous.presses)));
         const view_lag = try readChange(u32, r, previous.viewLag());
         const view_delay = try readChange(u16, r, @bitCast(previous.view_delay));
-        const throw = try readRaw(r, previous.throwBits());
+        const hand_motion = try readRaw(r, previous.handMotion());
+        const hand_turn = try readRaw(r, previous.handTurn());
         const cmd: InputCommand = .{
             .tick = tick,
             .forward = forward,
@@ -224,16 +231,16 @@ pub const InputCommand = extern struct {
             .presses = @bitCast(presses),
             .view_snapshot_tick = tick -% view_lag,
             .view_delay = @bitCast(view_delay),
-            .throw = @bitCast(@as(u64, throw)),
+            .hand = @bitCast(@as(u128, hand_turn) << hand_motion_bits | hand_motion),
         };
         if (!cmd.isValid()) return error.InvalidCommand;
         return cmd;
     }
 
-    /// False when an axis is -128, a reserved button bit is set, or the throw is none there is.
+    /// False when an axis is -128, a reserved button bit is set, or a hand does nothing there is.
     pub fn isValid(cmd: InputCommand) bool {
         const min = std.math.minInt(i8);
-        return cmd.forward != min and cmd.side != min and cmd.up != min and cmd.buttons.reserved == 0 and cmd.throw.isValid();
+        return cmd.forward != min and cmd.side != min and cmd.up != min and cmd.buttons.reserved == 0 and cmd.hand.isValid();
     }
 
     const axis_max: f32 = std.math.maxInt(i8);
@@ -250,8 +257,12 @@ pub const InputCommand = extern struct {
         return @truncate(@as(u16, @bitCast(cmd.buttons)));
     }
 
-    fn throwBits(cmd: InputCommand) @Int(.unsigned, HandThrow.used_bits) {
-        return @truncate(@as(u64, @bitCast(cmd.throw)));
+    fn handMotion(cmd: InputCommand) @Int(.unsigned, hand_motion_bits) {
+        return @truncate(@as(u128, @bitCast(cmd.hand)));
+    }
+
+    fn handTurn(cmd: InputCommand) @Int(.unsigned, hand_turn_bits) {
+        return @truncate(@as(u128, @bitCast(cmd.hand)) >> hand_motion_bits);
     }
 
     /// Widths, bits, a changed value's difference may be sent in; one too
@@ -317,8 +328,8 @@ pub const InputCommand = extern struct {
 };
 
 comptime {
-    std.debug.assert(InputCommand.wire_bits == 28 * 8);
-    std.debug.assert(InputCommand.delta_bits_max == 204);
+    std.debug.assert(InputCommand.wire_bits == 36 * 8);
+    std.debug.assert(InputCommand.delta_bits_max == 236);
 }
 
 fn roundTrip(cmd: InputCommand) !InputCommand {
@@ -345,7 +356,7 @@ test "commands round-trip bit-identically, extremes included" {
             .presses = .{ .jump = 15, .crouch = 1 },
             .view_snapshot_tick = std.math.maxInt(u32),
             .view_delay = std.math.minInt(i16),
-            .throw = .init(.primed, .{ .x = -9, .y = 9, .z = 0.1 }, .{ .x = -900, .y = 900, .z = 1 }),
+            .hand = .init(.lets_go_primed, .{ .position = .{ .x = -9, .y = 9, .z = 0.1 }, .rotation = .fromAxisAngle(.{ .x = 0.6, .y = 0, .z = 0.8 }, -2) }, .{ .x = -900, .y = 900, .z = 1 }),
         },
         .{ .tick = 1, .forward = -127, .side = 127, .pitch = std.math.maxInt(i16), .buttons = .{ .crouch = true, .walk = true, .use = true, .attack2 = true }, .view_delay = std.math.maxInt(i16) },
     };
@@ -387,8 +398,8 @@ test "out-of-range fields are rejected on read" {
         .{ .forward = -128 },
         .{ .up = -128 },
         .{ .buttons = .{ .reserved = 1 } },
-        .{ .throw = .{ .kind = @fromBackingInt(3) } },
-        .{ .throw = .{ .reserved = 1 } },
+        .{ .hand = .{ .kind = @fromBackingInt(5) } },
+        .{ .hand = .{ .reserved = 1 } },
     };
     for (bad) |cmd| {
         var buf: [InputCommand.wire_bits / 8]u8 = undefined;
@@ -440,7 +451,7 @@ const far: InputCommand = .{
     .presses = .{ .jump = 15, .crouch = 15 },
     .view_snapshot_tick = 1 + (1 << 31),
     .view_delay = std.math.minInt(i16),
-    .throw = .init(.primed, .zero, .{ .x = -128, .y = 0, .z = 1 }),
+    .hand = .init(.lets_go_primed, .{}, .{ .x = -64, .y = 0, .z = 1 }),
 };
 
 test "an unchanged command costs a bit per field" {
@@ -448,7 +459,7 @@ test "an unchanged command costs a bit per field" {
     var next = cmd;
     next.tick = 10;
     next.view_snapshot_tick = 5;
-    try testing.expectEqual(10, try deltaRoundTrip(next, cmd));
+    try testing.expectEqual(11, try deltaRoundTrip(next, cmd));
 }
 
 test "deltas round-trip bit-identically, every field changing as far as it can" {
@@ -461,7 +472,7 @@ test "deltas round-trip bit-identically, every field changing as far as it can" 
 
 test "a changed value takes the narrowest width that holds its difference, wrapping" {
     const base: InputCommand = .{ .tick = 100, .yaw = 65530, .pitch = -3, .view_snapshot_tick = 90, .view_delay = 0 };
-    const unchanged_rest = 9;
+    const unchanged_rest = 10;
     for ([_]i32{ 3, -4, 4, -32, 31, 32, 511, -512, 512, -32768 }, [_]u8{ 3, 3, 6, 6, 6, 10, 10, 10, 16, 16 }) |difference, width| {
         var cmd = base;
         cmd.yaw = base.yaw +% @as(u16, @bitCast(@as(i16, @intCast(difference))));
@@ -471,7 +482,7 @@ test "a changed value takes the narrowest width that holds its difference, wrapp
     late.view_snapshot_tick = 0;
     late.view_delay = std.math.maxInt(i16);
     late.pitch = 3;
-    try testing.expectEqual(7 + (3 + 10) + (3 + 6) + (3 + 16), try deltaRoundTrip(late, base));
+    try testing.expectEqual(8 + (3 + 10) + (3 + 6) + (3 + 16), try deltaRoundTrip(late, base));
 }
 
 test "a truncated delta fails and leaves the reader where it was" {

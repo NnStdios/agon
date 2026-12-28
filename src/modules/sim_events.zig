@@ -14,6 +14,16 @@ const args_max = 4;
 pub fn dispatch(host: *Host, event: sim.events.Event) void {
     var buffer: [args_max]host_api.Value = undefined;
     switch (event) {
+        // Scripts know weapons by name.
+        .weapon_dropped => |dropped| {
+            const definition = host.world().weapons.get(dropped.weapon) orelse return;
+            host.dispatch(.weapon_dropped, &.{
+                .{ .integer = dropped.player },
+                .{ .string = sim.WeaponDefinition.text(&definition.name) },
+                .{ .integer = dropped.magazine },
+                .{ .integer = dropped.reserve },
+            });
+        },
         inline else => |fields, tag| host.dispatch(@field(host_api.Event, @tagName(tag)), argsOf(fields, &buffer)),
     }
 }

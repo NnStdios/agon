@@ -25,6 +25,7 @@ pub fn step(state: *WeaponState, cmd: InputCommand, set: *const WeaponSet, tick_
 
     const definition = set.get(state.inHand().weapon -% 1) orelse return;
     const stats = definition.stats;
+    if (cmd.hand.kind == .lets_go and stats.fired_by == .trigger) return drop(state);
     state.recoil_degrees = @max(0, state.recoil_degrees - stats.recoil_recovery_degrees_per_second * tick_seconds);
     if (state.reloading and state.action_ticks_left == 0) finishReload(state, stats.magazine, set.infinite_ammo);
     if (state.action_ticks_left > 0) return;
@@ -36,12 +37,53 @@ pub fn step(state: *WeaponState, cmd: InputCommand, set: *const WeaponSet, tick_
         state.action_ticks_left = MovementParams.ticks(stats.reload_seconds, tick_seconds);
         return;
     }
-    if (!cmd.buttons.attack or empty or state.cooldown_ticks_left > 0) return;
-    if (stats.trigger == .single and trigger_was_down) return;
-    if (stats.magazine > 0 and set.infinite_ammo != .magazine) held.magazine -= 1;
+    if (empty or state.cooldown_ticks_left > 0) return;
+    if (!cmd.buttons.attack or (stats.trigger == .single and trigger_was_down)) return;
+    fire(state, &stats, set.infinite_ammo, tick_seconds);
+}
+
+/// Has what is in hand go off now, whatever its trigger does; nothing for empty hands.
+pub fn setOff(state: *WeaponState, set: *const WeaponSet, tick_seconds: f32) void {
+    const definition = set.get(state.inHand().weapon -% 1) orelse return;
+    if (definition.stats.magazine > 0 and state.inHand().magazine == 0) return;
+    fire(state, &definition.stats, set.infinite_ammo, tick_seconds);
+}
+
+fn fire(state: *WeaponState, stats: *const WeaponDefinition.Stats, infinite_ammo: WeaponSet.InfiniteAmmo, tick_seconds: f32) void {
+    if (stats.magazine > 0 and infinite_ammo != .magazine) state.inHand().magazine -= 1;
     state.shots_fired +%= 1;
     state.cooldown_ticks_left = MovementParams.ticks(stats.fire_interval_seconds, tick_seconds);
     state.recoil_degrees = @min(stats.recoil_max_degrees, state.recoil_degrees + stats.recoil_per_shot_degrees);
+}
+
+/// Leaves the hand empty, and what it held to the modules.
+fn drop(state: *WeaponState) void {
+    state.inHand().* = .{};
+    state.reloading = false;
+    state.action_ticks_left = 0;
+    state.recoil_degrees = 0;
+}
+
+/// Puts the weapon at `index` in `set` into a hand that took it up, with the rounds it has left,
+/// in place of what `state` had in its slot.
+pub fn take(state: *WeaponState, index: u8, definition: *const WeaponDefinition, magazine: u16, reserve: u16, primed: bool) void {
+    const slot: u8 = @intCast(definition.stats.slot);
+    state.carried(slot).* = .{
+        .weapon = index + 1,
+        .magazine = @min(magazine, @as(u16, @intCast(definition.stats.magazine))),
+        .reserve = reserve,
+    };
+    state.held = slot;
+    state.reloading = false;
+    state.action_ticks_left = 0;
+    state.cooldown_ticks_left = 0;
+    state.taken = ((state.taken | 1) +% 1) | @intFromBool(primed);
+}
+
+/// Whether what is in hand is thrown, and could be now, so that a hand can make it ready to go off.
+pub fn isThrowable(state: *WeaponState, set: *const WeaponSet) bool {
+    const definition = set.get(state.inHand().weapon -% 1) orelse return false;
+    return definition.stats.fired_by == .throw and state.inHand().magazine > 0 and state.action_ticks_left == 0 and state.cooldown_ticks_left == 0;
 }
 
 /// Puts a full `definition` at `index` in `state`, into its slot, and draws
@@ -249,4 +291,44 @@ test "the same seed scatters a shot the same way, inside its cone" {
         try testing.expect(direction.dot(view) >= cone_cos - 0.0001);
     }
     try testing.expect(shotDirection(cmd, 3, 0, 0).y > view.y);
+}
+
+test "a grenade that goes off in the hand uses up a round, and the next one needs a while" {
+    var set: WeaponSet = .{ .count = 1 };
+    set.definitions[0] = named("grenade", .{ .slot = 3, .fired_by = .throw, .magazine = 1, .reserve = 2, .reload_seconds = 0.5, .fire_interval_seconds = 0.5 });
+    var state: WeaponState = .{};
+    give(&state, 0, &set.definitions[0]);
+    try testing.expect(isThrowable(&state, &set));
+    setOff(&state, &set, test_tick_seconds);
+    try testing.expectEqual(0, state.inHand().magazine);
+    try testing.expectEqual(1, state.shots_fired);
+    try testing.expect(!isThrowable(&state, &set));
+    for (0..100) |_| step(&state, .{}, &set, test_tick_seconds);
+    try testing.expect(isThrowable(&state, &set));
+    set.infinite_ammo = .magazine;
+    setOff(&state, &set, test_tick_seconds);
+    try testing.expect(!isThrowable(&state, &set));
+}
+
+test "a gun let go of is gone, a grenade is not, and what is taken up is in hand with its rounds" {
+    var state = armed();
+    state.first.magazine = 2;
+    run(&state, .{ .hand = .{ .kind = .lets_go } }, 1);
+    try testing.expectEqual(WeaponState.Carried{}, state.first);
+    try testing.expectEqual(0, state.held);
+    take(&state, 1, &test_set.definitions[1], 5, 7, false);
+    try testing.expectEqual(1, state.held);
+    try testing.expectEqual(WeaponState.Carried{ .weapon = 2, .magazine = 5, .reserve = 7 }, state.second);
+    try testing.expect(state.taken != 0 and !state.tookPrimed());
+    for (0..200) |i| {
+        const before = state.taken;
+        take(&state, 1, &test_set.definitions[1], 5, 7, i % 3 == 0);
+        try testing.expect(state.taken != before);
+        try testing.expectEqual(i % 3 == 0, state.tookPrimed());
+    }
+
+    var set = test_set;
+    set.definitions[1].stats.fired_by = .throw;
+    step(&state, .{ .hand = .{ .kind = .lets_go } }, &set, test_tick_seconds);
+    try testing.expectEqual(2, state.second.weapon);
 }

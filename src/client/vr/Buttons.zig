@@ -72,7 +72,7 @@ lines: std.EnumArray(Button, Line) = .init(.{
     .free_primary = .of(""),
     .free_secondary = .of("vr_menu"),
     .free_menu = .of("vr_menu"),
-    .free_stick = .of("vr_recenter"),
+    .free_stick = .of(""),
 }),
 down: Set = .empty,
 /// Those whose line ran, and is to be undone when they are let go.

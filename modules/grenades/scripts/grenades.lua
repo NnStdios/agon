@@ -1,5 +1,6 @@
--- Hands every player grenades, turns each throw into a physics body, and
--- takes the body away when its fuse ends. See doc/HOST_API.md.
+-- Hands every player grenades, turns each throw into a physics body, has them
+-- go off when their fuse ends, in a hand too, and lets hands in a headset pick
+-- them up again. See doc/HOST_API.md.
 local weapon = "grenade"
 local body = "grenade"
 local burst = "/effects/grenade_burst.zon"
@@ -14,10 +15,14 @@ local throw_full_speed_degrees = 125
 -- How far below the eye a grenade starts, m. It must stay inside the
 -- thrower's own box, or a throw against a wall would start behind it.
 local throw_drop = 0.1
--- Time from the throw until the grenade is gone, s.
+-- Time from a throw by a button until the grenade goes off, s.
 local fuse_seconds = 1.5
+-- The same from when a hand in a headset pulls its pin, whether it lets go or not, s.
+local pin_seconds = 4
 -- How long one dropped with its pin in lies about, s.
 local dud_seconds = 20
+-- The most a player can pick up beside the one in hand.
+local reserve_max = 9
 
 -- What a grenade does to the snow round it: how far, m, and how much of what
 -- it blows away is strewn round.
@@ -25,6 +30,9 @@ local blast_radius = 1.9
 local blast_strewn = 0.5
 
 local entities = {}
+-- Every grenade that lies or flies about as `entity`, or is in the hand of
+-- `player` with its pin out, until it goes off or its `timer` takes it away.
+local loose = {}
 
 local function give(player)
     agon.player_give_weapon(player, weapon)
@@ -45,43 +53,102 @@ local function throwVelocity(direction)
     }
 end
 
+local function forget(grenade)
+    agon.timer_cancel(grenade.timer)
+    for i, other in ipairs(loose) do
+        if other == grenade then
+            table.remove(loose, i)
+            return
+        end
+    end
+end
+
+local function find(key, value)
+    for _, grenade in ipairs(loose) do
+        if grenade[key] == value then return grenade end
+    end
+end
+
+-- Has `grenade` go off, or only vanish if its pin is in, after `seconds`.
+local function start(grenade, seconds)
+    table.insert(loose, grenade)
+    grenade.timer = agon.timer_start(seconds, function()
+        local position
+        if grenade.player then
+            position = agon.player_hand_position(grenade.player)
+            agon.player_set_off_weapon(grenade.player)
+        else
+            position = agon.entity_position(grenade.entity)
+            agon.entity_destroy(grenade.entity)
+        end
+        forget(grenade)
+        if grenade.primed and position then
+            agon.effect_play(burst, position)
+            agon.snow_blast(position, blast_radius, 1, blast_strewn)
+        end
+    end)
+end
+
+-- One in the hand of who died or left is gone with them.
+local function dropHeld(player)
+    local grenade = find("player", player)
+    if grenade then forget(grenade) end
+end
+
 agon.event_subscribe("player_joined", function(player, entity)
     entities[player] = entity
     give(player)
 end)
 
 agon.event_subscribe("player_left", function(player)
+    dropHeld(player)
     entities[player] = nil
 end)
 
+agon.event_subscribe("player_died", dropHeld)
 agon.event_subscribe("player_spawned", give)
 
--- Where a grenade leaves `player`, how fast, and whether it goes off: out of
--- their hand if they threw it themselves, else as in CS 1.6.
-local function throwOf(player)
-    local velocity = agon.player_throw_velocity(player)
-    if velocity then
-        return agon.player_throw_position(player), velocity, agon.player_throw_primed(player)
+agon.event_subscribe("player_primed", function(player)
+    if agon.player_weapon(player) == weapon and not find("player", player) then
+        start({ player = player, primed = true }, pin_seconds)
     end
-    local start = agon.player_eye_position(player)
-    start.y = start.y - throw_drop
-    return start, throwVelocity(agon.player_view_direction(player)), true
-end
+end)
 
-agon.event_subscribe("player_fired", function(player)
-    if agon.player_weapon(player) ~= weapon then return end
-    local start, velocity, goes_off = throwOf(player)
+-- Throws one as in CS 1.6, for who has no hands of their own in the game.
+local function throwByButton(player)
+    local from = agon.player_eye_position(player)
+    from.y = from.y - throw_drop
+    local velocity = throwVelocity(agon.player_view_direction(player))
     local carried = agon.entity_velocity(entities[player])
     if carried then
         velocity.x, velocity.y, velocity.z = velocity.x + carried.x, velocity.y + carried.y, velocity.z + carried.z
     end
-    local grenade = agon.body_spawn(body, start, velocity)
-    agon.timer_start(goes_off and fuse_seconds or dud_seconds, function()
-        local position = agon.entity_position(grenade)
-        if goes_off and position then
-            agon.effect_play(burst, position)
-            agon.snow_blast(position, blast_radius, 1, blast_strewn)
-        end
-        agon.entity_destroy(grenade)
-    end)
+    start({ entity = agon.body_spawn(body, from, velocity), primed = true }, fuse_seconds)
+end
+
+agon.event_subscribe("player_fired", function(player)
+    if agon.player_weapon(player) ~= weapon then return end
+    local primed = agon.player_hand_primed(player)
+    if primed == nil then return throwByButton(player) end
+    local entity = agon.body_spawn_thrown(body, player)
+    local held = find("player", player)
+    if held then
+        held.player, held.entity = nil, entity
+    else
+        start({ entity = entity, primed = primed }, primed and pin_seconds or dud_seconds)
+    end
+end)
+
+agon.event_subscribe("player_grabbed", function(player)
+    local entity = agon.player_hand_body(player)
+    local grenade = entity and find("entity", entity)
+    if not grenade then return end
+    local carried = (agon.player_weapon_magazine(player, weapon) or 0) + (agon.player_weapon_reserve(player, weapon) or 0)
+    agon.entity_destroy(entity)
+    agon.player_take_weapon(player, weapon, 1, math.min(carried, reserve_max), grenade.primed)
+    if grenade.primed then
+        grenade.entity, grenade.player = nil, player
+    else
+        forget(grenade)
+    end
 end)

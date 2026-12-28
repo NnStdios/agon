@@ -20,9 +20,9 @@ const Connection = @import("net").Connection;
 /// packet are referenced, so a lost packet breaks nothing.
 pub const InputSender = @This();
 
-/// The most commands one packet carries; `read` refuses more. 40 ms of
+/// The most commands one packet carries; `read` refuses more. 34 ms of
 /// commands at 1000 Hz, and as many as fit when all of every one changes.
-pub const commands_max = 40;
+pub const commands_max = 34;
 
 /// The largest packet `write` produces, bytes, when every field of every
 /// command changes. It fits `Connection.unreliable_size_max`.
@@ -231,7 +231,7 @@ fn worstCommand(tick: u32) InputCommand {
         .presses = .{ .jump = 15, .crouch = 15 },
         .view_snapshot_tick = tick +% (1 << 31),
         .view_delay = std.math.minInt(i16),
-        .throw = .init(.primed, .{ .x = 1, .y = 1, .z = 1 }, .{ .x = -5, .y = 5, .z = 5 }),
+        .hand = .init(.lets_go_primed, .{ .position = .{ .x = 1, .y = 1, .z = 1 } }, .{ .x = -5, .y = 5, .z = 5 }),
     };
 }
 

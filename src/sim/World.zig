@@ -4,6 +4,7 @@
 const std = @import("std");
 const Entity = @import("ecs").Entity;
 const InputCommand = @import("InputCommand.zig").InputCommand;
+const HandUse = @import("HandUse.zig").HandUse;
 const components = @import("components.zig");
 const Event = @import("events.zig").Event;
 const EventRecord = @import("events.zig").Record;
@@ -30,10 +31,12 @@ const crouch = @import("movement/crouch.zig");
 const riding = @import("movement/riding.zig");
 const use_target = @import("use.zig");
 const core = @import("core");
+const Pose = core.math.Pose;
 const Vec3 = core.math.Vec3;
 const PlayerMover = @import("movement/PlayerMover.zig");
 const PlayerState = @import("movement/PlayerState.zig").PlayerState;
 const WeaponSet = @import("weapons/WeaponSet.zig");
+const firing = @import("weapons/firing.zig");
 const Bodies = @import("bodies/Bodies.zig");
 const BodySet = @import("bodies/BodySet.zig");
 const BodyState = @import("bodies/BodyState.zig").BodyState;
@@ -90,6 +93,10 @@ pub const Player = struct {
     entity: Entity,
     /// The command applied on the latest tick.
     input: InputCommand = .{},
+    /// Their hand closed with it, to take something up.
+    grabs: bool = false,
+    /// It holds something it made ready to go off.
+    primed: bool = false,
     /// How far their view was kicked up as they fired last, by the shots before that one, deg.
     shot_recoil_degrees: f32 = 0,
     footsteps: Footsteps = .{},
@@ -133,7 +140,7 @@ weapons: WeaponSet = .{},
 /// a `bodies.zon`.
 body_kinds: BodySet = .{},
 /// How fast a hand in a headset can throw, m/s.
-throw_speed_max: f32 = 25,
+throw_speed_max: f32 = 30,
 /// What `playEffect` was asked for since the server last sent them on; more are left out.
 effects: [effects_max]EffectPlay = undefined,
 effects_count: usize = 0,
@@ -396,8 +403,10 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
     for (world.players, inputs) |*slot, input| {
         if (slot.*) |*player| {
             const was_using = player.input.buttons.use;
+            const was_grabbing = player.input.hand.kind == .grabs;
             player.input = input orelse repeated(player.input);
             player.input.tick = world.tick_count;
+            player.grabs = player.input.hand.kind == .grabs and !was_grabbing;
             if (player.input.buttons.use and !was_using) world.use(player.*, collision);
             world.touchMovers(player.*, collision);
         }
@@ -408,12 +417,19 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
         if (slot) |player| {
             const id: PlayerId = @intCast(i);
             const state = world.ecs.get(player.entity, .player_state).?; // `addPlayer` always adds it
-            const shots_before = state.weapon.shots_fired;
-            const recoil_before = state.weapon.recoil_degrees;
+            var before = state.weapon;
             state.* = mover.step(state.*, player.input);
-            if (state.weapon.shots_fired != shots_before) {
-                world.players[i].?.shot_recoil_degrees = recoil_before;
+            if (state.weapon.shots_fired != before.shots_fired) {
+                world.players[i].?.shot_recoil_degrees = before.recoil_degrees;
                 world.recordExtra(.{ .player_fired = .{ .player = id } });
+            }
+            const holds_primed = player.input.hand.kind == .holds_primed;
+            world.players[i].?.primed = holds_primed and (player.primed or firing.isThrowable(&state.weapon, &world.weapons));
+            if (world.players[i].?.primed and !player.primed) world.recordExtra(.{ .player_primed = .{ .player = id } });
+            if (player.grabs and !state.dead) world.recordExtra(.{ .player_grabbed = .{ .player = id } });
+            const held = before.carried(state.weapon.held).*;
+            if (held.weapon != 0 and state.weapon.inHand().weapon == 0) {
+                world.recordExtra(.{ .weapon_dropped = .{ .player = id, .weapon = held.weapon - 1, .magazine = held.magazine, .reserve = held.reserve } });
             }
             const box = crouch.box(&world.movement, state.crouch_amount);
             world.leavePrints(id, state, collision);
@@ -458,37 +474,74 @@ pub fn playEffect(world: *World, effect: EffectPlay) void {
     world.effects_count += 1;
 }
 
-/// Something a player's own hand let go of.
-pub const Thrown = struct {
-    /// m.
-    position: Vec3,
-    /// m/s, the player's own movement left out.
+/// What a player's own hand does.
+pub const HandState = struct {
+    kind: HandUse.Kind,
+    /// Where it is, and how what it holds or held is turned.
+    pose: Pose,
+    /// How it moved as it let go, m/s, the player's own movement left out.
     velocity: Vec3,
-    /// It was made ready to go off.
-    primed: bool,
 };
 
-/// What `id` threw by hand with their latest command, no faster than `throw_speed_max` and not from
-/// behind a wall, whatever they claim. Null when they threw nothing that way.
-pub fn thrownByHand(world: *World, id: PlayerId) ?Thrown {
-    const throw = (world.players[id] orelse return null).input.throw;
-    if (throw.kind == .none) return null;
+/// What the hand of `id` did with their latest command, no faster than `throw_speed_max` and not
+/// from behind a wall, whatever they claim. Null when it did nothing, as for whoever plays without a headset.
+pub fn handState(world: *World, id: PlayerId) ?HandState {
+    const hand = (world.players[id] orelse return null).input.hand;
+    if (hand.kind == .none) return null;
     const state = world.playerState(id).?; // the slot is taken
     const eye = state.position.add(.{ .x = 0, .y = crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
-    const offset = throw.offset();
-    const free = if (world.map_collision) |collision| if (collision.castBox(thrown_box, eye, offset)) |hit| hit.fraction else 1 else 1;
-    const velocity = throw.velocity();
+    const position = if (world.map_collision) |collision| handPosition(collision, eye, hand.offset()) else eye.add(hand.offset());
+    const velocity = hand.velocity();
     const speed = velocity.length();
     return .{
-        .position = eye.add(offset.scale(free)),
+        .kind = hand.kind,
+        .pose = .{ .position = position, .rotation = hand.rotation() },
         .velocity = if (speed > world.throw_speed_max) velocity.scale(world.throw_speed_max / speed) else velocity,
-        .primed = throw.kind == .primed,
     };
 }
 
+/// Where a hand `offset` from the eye at `eye` is, held back by walls and floors.
+pub fn handPosition(collision: *const CollisionWorld, eye: Vec3, offset: Vec3) Vec3 {
+    return eye.add(offset.scale(if (collision.castBox(hand_box, eye, offset)) |hit| hit.fraction else 1));
+}
+
+/// Makes `entity` a body of the kind at `kind` that the hand of `id`, which must have let go of
+/// it, sends off: as it was turned there, tumbling as a thrown thing does, and with the player's own movement.
+pub fn spawnThrown(world: *World, entity: Entity, kind: u8, id: PlayerId, hand: *const HandState) Ecs.AddError!void {
+    const velocity = hand.velocity.add(world.playerState(id).?.velocity);
+    const tumbling = Vec3.cross(.{ .x = 0, .y = 1, .z = 0 }, hand.velocity).scale(1.0 / throwing_arm_length);
+    const spin = tumbling.scale(@min(1, tumble_speed_max / @max(tumbling.length(), tumble_speed_max)));
+    try world.bodies.?.spawn(&world.ecs, entity, kind, world.body_kinds.get(kind).?, hand.pose, .{ .velocity = velocity, .spin = spin });
+}
+
+/// The body the hand at `hand` closes round: the nearest within `hand_reach` and not behind a wall.
+pub fn bodyAtHand(world: *World, hand: Vec3) ?Entity {
+    const bodies = if (world.bodies) |*bodies| bodies else return null;
+    var nearest: f32 = hand_reach;
+    var found: ?Entity = null;
+    for (bodies.live.items) |live| {
+        const state = world.ecs.get(live.entity, .body) orelse continue; // destroyed this tick
+        const at = world.body_kinds.definitions[state.kind].stats.nearestPoint(.{ .position = state.position, .rotation = state.rotation }, hand);
+        const way = at.sub(hand);
+        if (way.length() >= nearest) continue;
+        if (world.map_collision) |collision| if (collision.castRay(hand, way.scale(seen_share)) != null) continue;
+        nearest = way.length();
+        found = live.entity;
+    }
+    return found;
+}
+
+/// How far from a hand something lies that it can still close round, m.
+pub const hand_reach = 0.25;
+/// How much of the way there has to be free: what lies on the ground may sink into it a little.
+const seen_share = 0.8;
+/// How far from the middle of its swing a hand is, m, by which what it throws tumbles.
+const throwing_arm_length = 0.6;
+/// radians/s.
+const tumble_speed_max = 20;
 const effects_max = 32;
-/// Room left between what is thrown and a wall, m.
-const thrown_box: CollisionWorld.Box = .{ .half_extents = .{ .x = 0.05, .y = 0.05, .z = 0.05 } };
+/// Room left between a hand and a wall, m.
+const hand_box: CollisionWorld.Box = .{ .half_extents = .{ .x = 0.05, .y = 0.05, .z = 0.05 } };
 const throwing_max = 16;
 const flying_max = 512;
 
@@ -645,7 +698,7 @@ fn leaveTrail(world: *World, trail: *SnowTrail, body: *const BodyState, collisio
     const stats = &world.body_kinds.definitions[body.kind].stats;
     const ahead = body.rotation.rotate(.{ .x = 0, .y = 0, .z = 1 });
     world.markSnow(trail, &.{
-        .foot = body.position.sub(.{ .x = 0, .y = stats.radius_metres, .z = 0 }),
+        .foot = stats.lowestPoint(.{ .position = body.position, .rotation = body.rotation }),
         .velocity = body.velocity,
         .width = if (stats.snow_print_width_metres > 0) stats.snow_print_width_metres else 2 * stats.radius_metres,
         .length = stats.snow_print_length_metres,

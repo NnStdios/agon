@@ -31,6 +31,10 @@ pub const WeaponState = extern struct {
     reloading: bool = false,
     /// Attack was held last tick, so a single-shot weapon waits for a release.
     trigger_down: bool = false,
+    /// Changes when a hand took something up off the ground, which is how whoever's hand it is
+    /// learns of it: twice how often, wrapping, plus one if that was about to go off. One number,
+    /// as every field costs each player's snapshot a bit.
+    taken: u8 = 0,
     /// Shots so far, wrapping: how others learn of a shot, and the spread's seed.
     shots_fired: u8 = 0,
     /// View kick built up by firing, deg.
@@ -46,6 +50,11 @@ pub const WeaponState = extern struct {
             4 => &state.fifth,
             else => unreachable, // `firing` only stores checked slots
         };
+    }
+
+    /// Whether what a hand took up last was about to go off.
+    pub fn tookPrimed(state: *const WeaponState) bool {
+        return state.taken & 1 != 0;
     }
 
     /// The weapon in hand.

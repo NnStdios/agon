@@ -1,0 +1,56 @@
+// The weapons as they lie about once a hand let go of them, each named as in
+// weapons.zon, whose models they use: the boxes are round those, whose origin
+// is where the hand holds them. Field meanings are on `BodyDefinition.Stats`.
+.{
+    .version = 1,
+    .bodies = .{
+        .{
+            .name = "rifle",
+            .model = "/assets/dev/view_rifle.oum",
+            .stats = .{
+                .box_width_metres = 0.035,
+                .box_height_metres = 0.155,
+                .box_length_metres = 0.63,
+                .box_up_metres = -0.047,
+                .box_ahead_metres = 0.125,
+                .mass_kilograms = 3.5,
+                .bounce = 0.2,
+                .friction = 0.6,
+                .snow_print_width_metres = 0.14,
+                .snow_print_length_metres = 0.63,
+            },
+        },
+        .{
+            .name = "pistol",
+            .model = "/assets/dev/view_pistol.oum",
+            .stats = .{
+                .box_width_metres = 0.03,
+                .box_height_metres = 0.135,
+                .box_length_metres = 0.197,
+                .box_up_metres = -0.047,
+                .box_ahead_metres = 0.057,
+                .mass_kilograms = 0.9,
+                .bounce = 0.25,
+                .friction = 0.5,
+                .snow_print_width_metres = 0.12,
+                .snow_print_length_metres = 0.2,
+            },
+        },
+        .{
+            .name = "knife",
+            .model = "/assets/dev/view_knife.oum",
+            .stats = .{
+                .box_width_metres = 0.03,
+                .box_height_metres = 0.055,
+                .box_length_metres = 0.32,
+                .box_up_metres = -0.01,
+                .box_ahead_metres = 0.095,
+                .mass_kilograms = 0.3,
+                .bounce = 0.3,
+                .friction = 0.5,
+                .snow_print_width_metres = 0.05,
+                .snow_print_length_metres = 0.32,
+            },
+        },
+    },
+}
