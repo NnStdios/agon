@@ -370,9 +370,9 @@ pub fn asSeen(sheets: *const SnowSheets, samples: []const u8, print: *const sim.
 /// How high a floor and the snow on it are, m.
 pub const Lying = struct { floor: f32, top: f32 };
 
-/// The snow over or under `at`, of which each sample has its share of `samples` of `depth` m, and less
-/// near a ledge; null where none lies on a floor that near.
-pub fn topAt(sheets: *const SnowSheets, samples: []const u8, at: Vec3, depth: f32) ?Lying {
+/// The snow over or under `at` as it is drawn untouched, of which each sample has its share of `samples` of what
+/// lies in the open by `loose`, and less near a ledge; null where none lies on a floor that near.
+pub fn topAt(sheets: *const SnowSheets, samples: []const u8, at: Vec3, loose: *const LooseGround.State) ?Lying {
     const ground = &sheets.ground;
     var highest: ?Lying = null;
     const first, const end = sheets.sheetsOver(at);
@@ -385,24 +385,30 @@ pub fn topAt(sheets: *const SnowSheets, samples: []const u8, at: Vec3, depth: f3
         const part = [2]f32{ across - low[0], along - low[1] };
         var weight: f32 = 0;
         var floor: f32 = 0;
-        var top: f32 = 0;
-        for ([_][2]u1{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |step| {
+        var share: f32 = 0;
+        var weights: [4]f32 = @splat(0);
+        var corners: [4]*const Sample = undefined;
+        for ([_][2]u1{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }, &weights, &corners) |step, *of, *to| {
             const x = @as(i32, @intFromFloat(low[0])) + step[0];
             const z = @as(i32, @intFromFloat(low[1])) + step[1];
             const index = i * LooseGround.samples_per_sheet + LooseGround.sampleIndex(x, z);
             const sample = &ground.samples[index];
             if (samples[index] == 0 or sample.inside <= 0) continue;
             const own = (if (step[0] == 1) part[0] else 1 - part[0]) * (if (step[1] == 1) part[1] else 1 - part[1]);
-            const height = sheet.base + sample.height;
-            const full = @as(f32, @floatFromInt(samples[index])) / 255 * LooseGround.share_most * depth;
+            of.* = own;
+            to.* = sample;
             weight += own;
-            floor += own * height;
-            top += own * (height + full * LooseGround.Outline.shareAt(sample, full));
+            floor += own * (sheet.base + sample.height);
+            share += own * @as(f32, @floatFromInt(samples[index])) / 255 * LooseGround.share_most;
         }
         // Past where the floor ends.
         if (weight < 0.5) continue;
         floor /= weight;
-        top /= weight;
+        const full = loose.depthAt(share / weight, .{ .x = at.x, .y = floor, .z = at.z });
+        var top = floor;
+        for (weights, corners) |own, sample| if (own > 0) {
+            top += own / weight * full * LooseGround.Outline.shareAt(sample, full);
+        };
         if (floor > at.y + drift_most or top < at.y - drift_most) continue;
         if (highest == null or top > highest.?.top) highest = .{ .floor = floor, .top = @max(floor, top) };
     }
@@ -2011,7 +2017,7 @@ test "snow on a crate is a heap that ends at its rim, and what goes through it f
     const depth = 0.5 / @as(f32, LooseGround.share_most);
     const topOver = struct {
         fn topOver(sheets: *const SnowSheets, samples: []const u8, x: f32) ?f32 {
-            return if (sheets.topAt(samples, .{ .x = x, .y = 2.2, .z = 2 }, depth)) |lying| lying.top else null;
+            return if (sheets.topAt(samples, .{ .x = x, .y = 2.2, .z = 2 }, &.{ .depth = depth, .unevenness = 0 })) |lying| lying.top else null;
         }
     }.topOver;
     try testing.expectApproxEqAbs(2.5, topOver(&found, shares_there, 2).?, 0.01);

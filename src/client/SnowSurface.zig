@@ -108,16 +108,11 @@ pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.Draw
     surface.shares_version = ground.shares_version;
     if (settings.fine_cell_size > 0) gfx.setLooseGroundFineness(finenessOf(settings.fine_cell_size));
     try surface.pressNew(gfx, prints, blasts, sheets, ground.shares);
-    gfx.stepLooseGround(seconds, .{
-        .depth = ground.deepest(),
-        .laid = ground.fallen(),
-        .bare_share = cover.bare_share,
-        .bare_depth = cover.bare_depth,
-        .bare_seed = cover.bare_seed,
-        .settles = settings.settles,
-        .fine = settings.fine_cell_size > 0,
-        .shades = settings.shades,
-    });
+    var lying = ground.asLoose();
+    lying.settles = settings.settles;
+    lying.fine = settings.fine_cell_size > 0;
+    lying.shades = settings.shades;
+    gfx.stepLooseGround(seconds, lying);
     surface.params = .{
         .color = cover.look.color,
         .bumpiness = cover.look.bumpiness,

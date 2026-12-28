@@ -293,7 +293,12 @@ pub fn topNear(ground: *const SnowGround, at: Vec3, below: f32) ?Top {
 /// The deep snow as it is drawn; null as `foundSheets`.
 pub fn asDrawn(ground: *const SnowGround) ?SnowBores.Snow {
     const sheets = ground.foundSheets() orelse return null;
-    return .{ .sheets = sheets, .shares = ground.shares, .shares_version = ground.shares_version, .deepest = ground.deepest(), .fallen = ground.fallen() };
+    return .{ .sheets = sheets, .shares = ground.shares, .shares_version = ground.shares_version, .loose = ground.asLoose() };
+}
+
+/// How it lies, as the renderer is to draw it.
+pub fn asLoose(ground: *const SnowGround) renderer.LooseGround.State {
+    return .{ .depth = ground.deepest(), .laid = ground.fallen(), .bare_share = ground.params.bare_share, .bare_depth = ground.params.bare_depth, .bare_seed = ground.params.bare_seed };
 }
 
 /// The floors it can lie on; null until they are known, and where there are none.

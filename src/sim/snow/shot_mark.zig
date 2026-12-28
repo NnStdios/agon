@@ -15,8 +15,8 @@ const round_most = 0.5;
 /// How far a slash turns from straight across at most, radians.
 const slash_turn = 0.7;
 const rim = 0.25;
-/// How much higher than most of it snow may be piled up.
-pub const higher_most = 1.5;
+/// How much higher than most of it snow may be piled up, as by walls. Must match `share_most` in LooseGround.zig of Ousia.
+pub const higher_most = 2;
 /// How much more snow than a shot starts in, m, still counts as it going in from outside.
 const start_slack = 0.01;
 /// How far round what it hits on a wall a shot straight at it knocks snow off, of the width of its mark, and how far off the wall that is, m.
