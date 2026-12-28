@@ -68,6 +68,11 @@ pub fn take(belt: *Belt, head: Pose, hand: Vec3, mirrored: bool, carries: [slots
     return nearest < reach;
 }
 
+/// Whether `hand` is where the weapon of `slot` hangs.
+pub fn reachesPlace(belt: *const Belt, head: Pose, hand: Vec3, slot: u8, mirrored: bool) bool {
+    return slot < weapon_places.len and belt.at(head, weapon_places[slot], mirrored).sub(hand).length() < reach;
+}
+
 /// Whether `hand` can switch the torch.
 pub fn reachesTorch(belt: *const Belt, head: Pose, hand: Vec3, mirrored: bool) bool {
     return belt.torch(head, mirrored).sub(hand).length() < reach;

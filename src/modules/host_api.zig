@@ -171,6 +171,8 @@ pub const Error = error{
     InvalidPrint,
     /// A weather value that is not finite or past its limit, or a name that is no file name.
     InvalidWeather,
+    /// An effect with no path or one too long, or a place that is not finite.
+    InvalidEffect,
     /// The sky already holds `sim.Sky.layers_max` layers.
     SkyFull,
     /// The sky has no layer of the kind the function changes there.
@@ -204,6 +206,7 @@ pub fn errorMessage(err: Error) []const u8 {
         error.InvalidPrint => "a hollow in the snow is over 0 and at most 16 m wide and long, and its depth and rim are from 0 to 1",
         error.InvalidWeather => "a weather value must be a finite number inside its limits, and a name only letters, digits, _, and -",
         error.InvalidSky => "a sky value must be a finite number from 0 to its limit, the sun direction not zero, an image name a file name, and the sky may hold one atmosphere",
+        error.InvalidEffect => "an effect needs a path of at most 55 bytes and a place made of finite numbers",
         error.SkyFull => "a sky holds at most 8 layers",
         error.UnknownSkyLayer => "the sky has no layer of that kind there",
     };
@@ -408,6 +411,30 @@ pub const functions = [_]Function{
         .params = &.{.{ .name = "player", .type = .integer }},
         .result = .vec3,
         .impl = playerViewDirection,
+    },
+    .{
+        .name = "player_throw_velocity",
+        .doc = "In player_fired: how fast and which way the player's hand let go of what it held, in m/s, at most sv_throw_speed_max; nil when it was no throw by hand, as from a mouse.",
+        .sides = .server,
+        .params = &.{.{ .name = "player", .type = .integer }},
+        .result = .vec3,
+        .impl = playerThrowVelocity,
+    },
+    .{
+        .name = "player_throw_position",
+        .doc = "In player_fired: where the player's hand let go, in metres, never behind a wall; nil when it was no throw by hand.",
+        .sides = .server,
+        .params = &.{.{ .name = "player", .type = .integer }},
+        .result = .vec3,
+        .impl = playerThrowPosition,
+    },
+    .{
+        .name = "player_throw_primed",
+        .doc = "In player_fired: whether the player made what they threw by hand ready to go off, as by pulling its pin; nil when it was no throw by hand.",
+        .sides = .server,
+        .params = &.{.{ .name = "player", .type = .integer }},
+        .result = .boolean,
+        .impl = playerThrowPrimed,
     },
     .{
         .name = "mover_break",
@@ -684,8 +711,8 @@ pub const functions = [_]Function{
     },
     .{
         .name = "effect_play",
-        .doc = "Starts a particle effect file at a point in the world, in metres; an effect not loaded yet shows nothing the first time.",
-        .sides = .client,
+        .doc = "Starts a particle effect file at a point in the world, in metres: from a server script for all players, carried by the wind, from a client script for this one. Called on the client, an effect not loaded yet shows nothing the first time.",
+        .sides = .both,
         .params = &.{ .{ .name = "path", .type = .string }, .{ .name = "position", .type = .vec3 } },
         .result = null,
         .impl = effectPlay,
@@ -984,6 +1011,24 @@ fn playerViewDirection(host: *Host, caller: Caller, args: []const Value) Error!?
     _ = caller;
     const id = (try playerArgument(host, args[0])).id;
     return .{ .vec3 = host.world().players[id].?.input.viewDirection() }; // `playerArgument` found the slot taken
+}
+
+fn playerThrowVelocity(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const thrown = host.world().thrownByHand((try playerArgument(host, args[0])).id) orelse return null;
+    return .{ .vec3 = thrown.velocity };
+}
+
+fn playerThrowPosition(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const thrown = host.world().thrownByHand((try playerArgument(host, args[0])).id) orelse return null;
+    return .{ .vec3 = thrown.position };
+}
+
+fn playerThrowPrimed(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const thrown = host.world().thrownByHand((try playerArgument(host, args[0])).id) orelse return null;
+    return .{ .boolean = thrown.primed };
 }
 
 fn moverBreak(host: *Host, caller: Caller, args: []const Value) Error!?Value {
@@ -1323,7 +1368,10 @@ fn hudText(host: *Host, caller: Caller, args: []const Value) Error!?Value {
 
 fn effectPlay(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
-    host.side.client.presentation.effectPlay(args[0].string, args[1].vec3);
+    switch (host.side) {
+        .client => |*client| client.presentation.effectPlay(args[0].string, args[1].vec3),
+        .server => host.world().playEffect(try .init(args[0].string, args[1].vec3)),
+    }
     return null;
 }
 

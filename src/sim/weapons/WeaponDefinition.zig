@@ -58,6 +58,15 @@ pub const WeaponDefinition = extern struct {
         /// How long the mark is across the way one looks, as a blade cuts it, m; 0 for a hole
         /// along the way of the shot.
         snow_slash_length_metres: f32 = 0,
+        fired_by: FiredBy = .trigger,
+    };
+
+    /// What sets it off when a hand in a headset holds it. The mouse fires either by its button.
+    pub const FiredBy = enum(u32) {
+        trigger,
+        /// The hand lets go of it, and the other hand pulls its pin before.
+        throw,
+        _,
     };
 
     pub const Trigger = enum(u32) {
@@ -86,6 +95,7 @@ pub const WeaponDefinition = extern struct {
         if (text(&definition.name).len == 0) return error.InvalidWeapon;
         if (stats.slot >= slots_carried) return error.InvalidWeapon;
         if (stats.trigger != .single and stats.trigger != .automatic) return error.InvalidWeapon;
+        if (stats.fired_by != .trigger and stats.fired_by != .throw) return error.InvalidWeapon;
         if (stats.damage > damage_max) return error.InvalidWeapon;
         if (stats.magazine > rounds_max or stats.reserve > rounds_max) return error.InvalidWeapon;
         try inRange(stats.head_damage_multiplier, 0, 100);

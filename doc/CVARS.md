@@ -111,6 +111,7 @@ Set them in `server.cfg` (in the game folder or `server_data/`), with
 | `sv_interest_distance_max` | 200 | Players further away than this are not sent to a client, m; read at start-up |
 | `sv_ground_fog` | on | Let clients draw the map's ground fog, for those who turned `render_ground_fog` on; off removes it for everyone, live. A rule for honest clients, as a changed one can ignore it. The client registers it too, for singleplayer |
 | `sv_infinite_ammo` | 0 | What of every weapon's rounds never runs out, grenades too: 0 is nothing, 1 the magazine, so nothing is reloaded, 2 the reserve, so weapons still reload. As CS:GO's |
+| `sv_throw_speed_max` | 25 | How fast whoever throws by hand in a headset can throw, m/s; faster swings throw this fast, so no changed client throws across the map. Throws by a button are the `grenades` module's, at most 22. Applies live |
 | `sv_map` | playground | The map played: the name of a file in `zig-out/data/maps`, without its extension; `zig build map` puts your own there (`doc/MAPS.md`). Setting it in singleplayer changes the map at once; one that cannot be played is logged, and the current one goes on. On someone else's server it takes effect on leaving. A dedicated server reads it at start-up. If it cannot be played at start-up, the log says so and the playground is played |
 | `sv_modules` | (empty) | Ids of the modules the server runs, separated by spaces (`sv_modules "weapons health use_hint"`); their dependencies load too. `default.cfg` sets exactly that for singleplayer; a dedicated server sets it in `server.cfg` or `AGON_SV_MODULES`. The modules a map comes with (`doc/MAPS.md`) load too. A missing or broken module stops the server from starting. Read at start-up |
 | `sv_script_instructions_per_tick_max` | 1000000 | Script instructions one module may run per tick before it is stopped with an error; read at start-up |
@@ -243,6 +244,7 @@ Only in a build with `-Dvr`. Those the engine adds, such as `vr_resolution_scale
 | `vr_narrow_sight` | 0 | How much the edges darken while you move or turn smoothly, which makes fewer people sick (to 1); 0 never |
 | `vr_lean_distance_max` | 0.5 | How far the head can lean away before the player comes along, m (to 2) |
 | `vr_jump_speed_min` | 0.8 | How fast your head has to rise for a real jump to be one in the game, m/s (0.3 to 3); less takes smaller hops, and in the end standing up fast |
+| `vr_throw_speed_multiplier` | 1.4 | How much faster what you throw flies than your hand moved (0.5 to 4). Things fall at `sv_gravity`, twice as fast as real ones, which 1.4 makes up for: a throw goes as far as it would for real |
 | `vr_aim_mark` | on | Mark what the weapon points at |
 
 ## Commands

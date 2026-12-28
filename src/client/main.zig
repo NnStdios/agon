@@ -43,6 +43,7 @@ const overlay_shaders = @import("overlays");
 const MapView = @import("MapView.zig");
 const LightProbes = @import("LightProbes.zig");
 const MapReflections = @import("MapReflections.zig");
+const ServerEffects = @import("ServerEffects.zig");
 const SkyImages = @import("SkyImages.zig");
 const MapMovers = @import("MapMovers.zig");
 const TechniqueDemo = @import("TechniqueDemo.zig");
@@ -156,6 +157,7 @@ pub fn main(init: std.process.Init) u8 {
     defer body_models.deinit(gfx);
     var shot_effects: ShotEffects = .{};
     var snow_puffs: SnowPuffs = .{};
+    var server_effects: ServerEffects = .{};
     var snow_drift: SnowDrift = .{};
     var particles: Particles = .init(gfx, particles_seed);
     var effect_lights: EffectLights = .{};
@@ -258,6 +260,7 @@ pub fn main(init: std.process.Init) u8 {
         if (game_changed) {
             shot_effects = .{};
             snow_puffs = .{};
+            server_effects = .{};
             snow_drift = .{};
             view_models.clear(gfx);
             body_models.clear(gfx);
@@ -372,6 +375,7 @@ pub fn main(init: std.process.Init) u8 {
         particle_effects.update(gfx);
         if (cvars.boolean("render_snow") and cvars.boolean("render_weather")) snow_drift.update(&session.weather, &scene.snow, &scene.map.collision, &particles, &effect_lights, &particle_effects, eye, frame.dt);
         if (cvars.boolean("render_snow")) snow_puffs.update(&session.snow_prints, &scene.snow, &session.snow, &scene.map.collision, session.weather.wind, &particles, &effect_lights, &particle_effects, eye);
+        server_effects.update(session, &scene.map.collision, &particles, &effect_lights, &particle_effects, frame.dt);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, sight.hand, sight.hand_forward);
         scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
         script_presentation.weather.update(&particles, &particle_effects, &scene.particle_collisions, &scene.view, session.weather, eye, cvars.boolean("render_weather"), frame.dt);

@@ -22,6 +22,7 @@ const Footsteps = @import("snow/Footsteps.zig");
 const HeatClasses = @import("snow/HeatClasses.zig");
 const Map = @import("Map.zig");
 const Areas = @import("Areas.zig");
+const EffectPlay = @import("EffectPlay.zig").EffectPlay;
 const EntityBox = @import("EntityBox.zig");
 const MapEntities = @import("MapEntities.zig");
 const Movers = @import("Movers.zig");
@@ -131,6 +132,13 @@ weapons: WeaponSet = .{},
 /// Every kind of physics body on this server; empty until a module brings
 /// a `bodies.zon`.
 body_kinds: BodySet = .{},
+/// How fast a hand in a headset can throw, m/s.
+throw_speed_max: f32 = 25,
+/// What `playEffect` was asked for since the server last sent them on; more are left out.
+effects: [effects_max]EffectPlay = undefined,
+effects_count: usize = 0,
+/// The map geometry, or null when the world was given none.
+map_collision: ?*const CollisionWorld = null,
 /// The physics bodies, or null when the world was given no `body_collision`.
 bodies: ?Bodies = null,
 /// Where players start and respawn; not empty. Borrowed.
@@ -160,6 +168,7 @@ events: std.ArrayList(EventRecord) = .empty,
 pub fn init(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!World {
     var world = try initPlayers(gpa, config);
     errdefer world.deinit();
+    world.map_collision = config.body_collision;
     if (config.body_collision) |collision| world.bodies = try .init(gpa, collision, config.movers, config.movement.gravity);
     const source = config.movers orelse return world;
     world.movers = try .init(gpa, source, world.tickSeconds());
@@ -442,6 +451,44 @@ fn currentSnowParams(world: *const World) Snow.Params {
     return world.snow_params_override orelse world.snow_params;
 }
 
+/// Has everyone see `effect` once.
+pub fn playEffect(world: *World, effect: EffectPlay) void {
+    if (world.effects_count == effects_max) return;
+    world.effects[world.effects_count] = effect;
+    world.effects_count += 1;
+}
+
+/// Something a player's own hand let go of.
+pub const Thrown = struct {
+    /// m.
+    position: Vec3,
+    /// m/s, the player's own movement left out.
+    velocity: Vec3,
+    /// It was made ready to go off.
+    primed: bool,
+};
+
+/// What `id` threw by hand with their latest command, no faster than `throw_speed_max` and not from
+/// behind a wall, whatever they claim. Null when they threw nothing that way.
+pub fn thrownByHand(world: *World, id: PlayerId) ?Thrown {
+    const throw = (world.players[id] orelse return null).input.throw;
+    if (throw.kind == .none) return null;
+    const state = world.playerState(id).?; // the slot is taken
+    const eye = state.position.add(.{ .x = 0, .y = crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
+    const offset = throw.offset();
+    const free = if (world.map_collision) |collision| if (collision.castBox(thrown_box, eye, offset)) |hit| hit.fraction else 1 else 1;
+    const velocity = throw.velocity();
+    const speed = velocity.length();
+    return .{
+        .position = eye.add(offset.scale(free)),
+        .velocity = if (speed > world.throw_speed_max) velocity.scale(world.throw_speed_max / speed) else velocity,
+        .primed = throw.kind == .primed,
+    };
+}
+
+const effects_max = 32;
+/// Room left between what is thrown and a wall, m.
+const thrown_box: CollisionWorld.Box = .{ .half_extents = .{ .x = 0.05, .y = 0.05, .z = 0.05 } };
 const throwing_max = 16;
 const flying_max = 512;
 

@@ -13,6 +13,7 @@
             .stats = .{
                 .slot = 3,
                 .trigger = .single,
+                .fired_by = .throw,
                 .damage = 0,
                 .fire_interval_seconds = 0.5,
                 .reload_seconds = 0.8,

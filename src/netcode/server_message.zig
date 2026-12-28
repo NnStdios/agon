@@ -16,6 +16,7 @@ pub const Kind = enum(u8) {
     snow = 7,
     snow_prints = 8,
     infinite_ammo = 9,
+    effect = 10,
     _,
 };
 
@@ -42,6 +43,8 @@ pub const Message = union(enum) {
     snow: sim.SnowCover,
     /// Prints in the snow that the client can see now, sent as they are made or come into sight.
     snow_prints: SnowPrints,
+    /// A particle effect to show now.
+    effect: sim.EffectPlay,
 
     pub const Weapon = struct { index: u8, definition: sim.WeaponDefinition };
     pub const Body = struct { index: u8, definition: sim.BodyDefinition };
@@ -63,6 +66,7 @@ const body_size = 1 + @sizeOf(sim.BodyDefinition);
 const sky_size = @sizeOf(sim.Sky);
 const weather_size = @sizeOf(sim.Weather);
 const snow_size = @sizeOf(sim.SnowCover);
+const effect_size = @sizeOf(sim.EffectPlay);
 const snow_print_size = @sizeOf(sim.SnowPrints.Slot) + print_wire.size;
 /// In a slot, which are fewer.
 const fresh_bit = 1 << 15;
@@ -72,7 +76,7 @@ comptime {
 }
 
 /// Largest encoded message, bytes.
-pub const size_max = 1 + @max(movement_wire.size, weapon_size, body_size, sky_size, weather_size, snow_size, 1 + snow_print_size * Message.SnowPrints.count_max);
+pub const size_max = 1 + @max(movement_wire.size, weapon_size, body_size, sky_size, weather_size, snow_size, effect_size, 1 + snow_print_size * Message.SnowPrints.count_max);
 
 pub const DecodeError = error{
     /// An unknown kind, a wrong length, or a value `movement_wire` refuses; drop the server.
@@ -133,6 +137,11 @@ pub fn encode(message: Message, out: *[size_max]u8) []u8 {
                 print_wire.write(&item.print, at[2..]);
             }
             return out[0 .. 2 + prints.count * snow_print_size];
+        },
+        .effect => |effect| {
+            out[0] = @backingInt(Kind.effect);
+            @memcpy(out[1..][0..effect_size], std.mem.asBytes(&effect));
+            return out[0 .. 1 + effect_size];
         },
     }
 }
@@ -195,6 +204,12 @@ pub fn decode(bytes: []const u8) DecodeError!Message {
             }
             return .{ .snow_prints = prints };
         },
+        .effect => {
+            if (bytes.len != 1 + effect_size) return error.Malformed;
+            const effect = std.mem.bytesToValue(sim.EffectPlay, bytes[1..]);
+            effect.validate() catch return error.Malformed;
+            return .{ .effect = effect };
+        },
         _ => return error.Malformed,
     }
 }
@@ -206,6 +221,19 @@ test "a movement message survives encoding and decoding" {
     const params: sim.MovementParams = .{ .gravity = 12, .auto_bunnyhop = true };
     const decoded = try decode(encode(.{ .movement = params }, &buffer));
     try testing.expectEqual(params, decoded.movement);
+}
+
+test "an effect survives encoding and decoding, and a bad one is refused" {
+    var buffer: [size_max]u8 = undefined;
+    var effect: sim.EffectPlay = try .init("/effects/burst.zon", .{ .x = 1, .y = -2, .z = 3 });
+    const decoded = (try decode(encode(.{ .effect = effect }, &buffer))).effect;
+    try testing.expectEqualStrings("/effects/burst.zon", decoded.pathText());
+    try testing.expectEqual(effect.position, decoded.position);
+    effect.path = @splat('x');
+    try testing.expectError(error.Malformed, decode(encode(.{ .effect = effect }, &buffer)));
+    effect = try .init("/a", .zero);
+    effect.position.y = std.math.nan(f32);
+    try testing.expectError(error.Malformed, decode(encode(.{ .effect = effect }, &buffer)));
 }
 
 test "an empty, unknown, cut-short, or overlong message is refused" {

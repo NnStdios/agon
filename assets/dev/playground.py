@@ -1213,9 +1213,33 @@ def build_snow_field(field):
         ),
     )
 
+    # Bins to throw into, their middles as far from the line as they say.
+    left, line, half, rim = 16.5, 6, 0.8, 0.06
+    field.box("ThrowLine", (left - 1.2, line - 0.05, 0), (left + 1.2, line + 0.05, 0.012), paint.sign, no_collision=True)
+    for i, away in enumerate(THROWS):
+        x, y, height = left + (0.5 if i % 2 else -0.5) * 1.4, line + away, 0.7
+        for low, high in (
+            ((x - half, y - half), (x + half, y - half + rim)),
+            ((x - half, y + half - rim), (x + half, y + half)),
+            ((x - half, y - half + rim), (x - half + rim, y + half - rim)),
+            ((x + half - rim, y - half + rim), (x + half, y + half - rim)),
+        ):
+            field.box("Bin", (*low, 0), (*high, height), paint.wood)
+        field.text(f"{away} m", (x, y - half - 0.006, height / 2 - 0.1), 0.34, paint.ink)
+    field.panel(
+        "Throwing",
+        "Hit the bins. In a headset: take a grenade from the front of your belt, pull its pin by closing the other hand on it, swing, and open your fist. With its pin in it only drops.\nWith a mouse: key 4 and fire. Looking higher throws farther.",
+        (13.6, 5.5, 0),
+        turn=0.35,
+        cvars=("sv_throw_speed_max", "sv_gravity"),
+        presets=(("Grenades without end", "sv_infinite_ammo 2"), ("As many as carried", "sv_infinite_ammo 0")),
+    )
+
 
 # How wide the way into the snow field is to each side, m.
 FIELD_DOOR = 2.5
+# How far away the bins to throw into are, m.
+THROWS = (4, 8, 12, 18)
 COLD = "sv_weather_override true; sv_weather_temperature -5; sv_snow_override true; sv_snow_fill_seconds 1"
 
 

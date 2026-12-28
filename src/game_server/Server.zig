@@ -245,6 +245,7 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
     try server.sendSkyIfChanged();
     try server.sendWeatherIfChanged();
     try server.sendSnowIfChanged();
+    try server.sendEffects();
     server.world.clearEvents();
     try server.snapshot.capture(server.gpa, &server.world);
     server.hitboxes.record(&server.world);
@@ -364,6 +365,17 @@ fn sendSnowIfChanged(server: *Server) error{OutOfMemory}!void {
     for (server.clients) |*slot| {
         const client = &(slot.* orelse continue);
         try send(client, .{ .snow = cover.* });
+    }
+}
+
+fn sendEffects(server: *Server) error{OutOfMemory}!void {
+    const world = &server.world;
+    defer world.effects_count = 0;
+    for (world.effects[0..world.effects_count]) |effect| {
+        for (server.clients) |*slot| {
+            const client = &(slot.* orelse continue);
+            try send(client, .{ .effect = effect });
+        }
     }
 }
 

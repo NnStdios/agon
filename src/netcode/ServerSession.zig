@@ -66,6 +66,9 @@ weather: sim.Weather = .{},
 snow: sim.SnowCover = .{},
 /// The prints in it that this player has seen the place of.
 snow_prints: SeenPrints = .{},
+/// Effects to show, as many as came since the client last set `effects_count` to 0; more are left out.
+effects: [effects_max]sim.EffectPlay = undefined,
+effects_count: usize = 0,
 /// Whether the server lets clients draw the map's ground fog.
 ground_fog: bool = false,
 /// The server's weapons, as received.
@@ -84,6 +87,8 @@ ladders: []const sim.EntityBox = &.{},
 /// their states.
 movers: ?sim.Movers = null,
 buffer: [Transport.max_packet_size]u8 = undefined,
+
+const effects_max = 32;
 
 /// Why a session left over the server's welcome.
 pub const WelcomeProblem = union(enum) {
@@ -285,6 +290,10 @@ fn takeMessages(session: *ServerSession) std.mem.Allocator.Error!void {
             .weather => |weather| session.weather = weather,
             .snow => |snow| session.snow = snow,
             .snow_prints => |prints| try session.snow_prints.take(session.gpa, &prints),
+            .effect => |effect| if (session.effects_count < effects_max) {
+                session.effects[session.effects_count] = effect;
+                session.effects_count += 1;
+            },
             .ground_fog => |allowed| session.ground_fog = allowed,
             .infinite_ammo => |infinite_ammo| session.weapons.infinite_ammo = infinite_ammo,
             .weapon => |weapon| {

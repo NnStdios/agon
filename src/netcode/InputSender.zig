@@ -20,9 +20,9 @@ const Connection = @import("net").Connection;
 /// packet are referenced, so a lost packet breaks nothing.
 pub const InputSender = @This();
 
-/// The most commands one packet carries; `read` refuses more. 60 ms of
-/// commands at 1000 Hz.
-pub const commands_max = 60;
+/// The most commands one packet carries; `read` refuses more. 40 ms of
+/// commands at 1000 Hz, and as many as fit when all of every one changes.
+pub const commands_max = 40;
 
 /// The largest packet `write` produces, bytes, when every field of every
 /// command changes. It fits `Connection.unreliable_size_max`.
@@ -163,7 +163,7 @@ fn pushTicks(sender: *InputSender, first: u32, count: u32) void {
 test "the redundancy covers the same time at any tick rate, within what a packet carries" {
     try testing.expectEqual(8, InputSender.init(.{}, 128).commands_per_packet);
     try testing.expectEqual(4, InputSender.init(.{}, 64).commands_per_packet);
-    try testing.expectEqual(60, InputSender.init(.{}, 1000).commands_per_packet);
+    try testing.expectEqual(commands_max, InputSender.init(.{}, 1000).commands_per_packet);
     try testing.expectEqual(commands_max, InputSender.init(.{ .redundancy_seconds = 1 }, 1000).commands_per_packet);
     try testing.expectEqual(1, InputSender.init(.{}, 1).commands_per_packet);
     try testing.expectEqual(1, InputSender.init(.{ .redundancy_seconds = 0 }, 128).commands_per_packet);
@@ -231,6 +231,7 @@ fn worstCommand(tick: u32) InputCommand {
         .presses = .{ .jump = 15, .crouch = 15 },
         .view_snapshot_tick = tick +% (1 << 31),
         .view_delay = std.math.minInt(i16),
+        .throw = .init(.primed, .{ .x = 1, .y = 1, .z = 1 }, .{ .x = -5, .y = 5, .z = 5 }),
     };
 }
 

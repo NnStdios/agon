@@ -30,6 +30,8 @@ pub const MoverPlough = @import("snow/MoverPlough.zig");
 
 /// One player's input for one tick, with its wire form.
 pub const InputCommand = @import("InputCommand.zig").InputCommand;
+pub const HandThrow = @import("HandThrow.zig").HandThrow;
+pub const EffectPlay = @import("EffectPlay.zig").EffectPlay;
 
 /// What happened in the world, as plain data stamped with its tick.
 pub const events = @import("events.zig");
@@ -132,6 +134,8 @@ test {
     _ = @import("bodies/BodyDefinition.zig");
     _ = @import("bodies/BodySet.zig");
     _ = @import("InputCommand.zig");
+    _ = @import("HandThrow.zig");
+    _ = @import("EffectPlay.zig");
     _ = @import("HitboxHistory.zig");
     _ = @import("Hitscan.zig");
     _ = @import("MovementParams.zig");

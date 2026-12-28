@@ -11,6 +11,7 @@ const ParticleEffects = @import("ParticleEffects.zig");
 const Particles = @import("Particles.zig");
 const SnowBores = @import("SnowBores.zig");
 const SnowGround = @import("SnowGround.zig");
+const sheltered_wind = @import("sheltered_wind.zig");
 
 const Vec3 = core.math.Vec3;
 
@@ -66,17 +67,6 @@ const blast_felt = 2.0;
 /// How far off the middle its snow is looked for, in how far it digs, and in how many ways each.
 const blast_rings = [_]f32{ 0.35, 0.75 };
 const blast_ways: usize = 8;
-/// Over the ground the wind is slowed to this share of it.
-const wind_slowed = 0.75;
-/// How far up the wind something may stand that keeps it off, m, how many ways that is looked for, over how
-/// much of a turn, and how far over the snow.
-const shelter_reach = 6.0;
-const shelter_ways: usize = 5;
-const shelter_turn = 0.25;
-const shelter_over = 1;
-/// What a roof up to so far over it, m, leaves of the wind.
-const roof_reach = 12;
-const roofed = 0.3;
 /// How far over the snow they start, m, so that what goes down is seen, too.
 const start_over: f32 = 0.05;
 /// How far over where a shot goes in, m, and how fast snow is thrown up there, m/s.
@@ -104,13 +94,13 @@ pub fn update(puffs: *SnowPuffs, prints: *netcode.SeenPrints, ground: *const Sno
         const left = prints.leftUnder(print, fresh.told, cover);
         if (kind == .blast) {
             const blown = blownBy(print, ground, collision, left) orelse continue;
-            effects.playAs(kind.path(), particles, lights, blown.from, .{ .amount = blown.amount, .wind = windAt(collision, blown.from, wind) });
+            effects.playAs(kind.path(), particles, lights, blown.from, .{ .amount = blown.amount, .wind = sheltered_wind.at(collision, blown.from, wind) });
             continue;
         }
         const depth = ground.depthNear(print.position, 0) * left;
         var thrown = thrownBy(kind, print, depth) orelse continue;
         const from = print.position.add(.{ .x = 0, .y = depth + start_over, .z = 0 }).add(thrown.ahead);
-        thrown.how.wind = windAt(collision, from, wind);
+        thrown.how.wind = sheltered_wind.at(collision, from, wind);
         effects.playAs(kind.path(), particles, lights, from, thrown.how);
     }
 }
@@ -146,24 +136,6 @@ fn blownBy(print: *const sim.SnowPrint, ground: anytype, collision: *const physi
     const depth = sum / weights * left;
     if (depth < blast_least) return null;
     return .{ .from = from, .amount = std.math.lerp(blast_amount_least, 1.0, shareBetween(depth, blast_least, blast_all)) };
-}
-
-/// How the air moves at `at`, m/s, in a `wind` that blows in the open.
-fn windAt(collision: *const physics.CollisionWorld, at: Vec3, wind: Vec3) Vec3 {
-    const speed = wind.length();
-    if (speed < 0.1) return .zero;
-    const from = at.add(.{ .x = 0, .y = shelter_over, .z = 0 });
-    const against = wind.scale(-shelter_reach / speed);
-    var open: f32 = 0;
-    for (0..shelter_ways) |i| {
-        const turn = (@as(f32, @floatFromInt(i)) / @as(f32, shelter_ways - 1) - 0.5) * shelter_turn * std.math.tau;
-        const way: Vec3 = .{ .x = against.x * @cos(turn) + against.z * @sin(turn), .y = 0, .z = against.z * @cos(turn) - against.x * @sin(turn) };
-        const share = if (collision.castRay(from, way)) |wall| wall.point.sub(from).length() / shelter_reach else 1;
-        // Right behind a wall there is hardly any.
-        open += share * share;
-    }
-    const over = collision.castRay(from, .{ .x = 0, .y = roof_reach, .z = 0 });
-    return wind.scale(wind_slowed * open / @as(f32, shelter_ways) * @as(f32, if (over == null) 1 else roofed));
 }
 
 const Thrown = struct {
@@ -213,7 +185,7 @@ fn splash(_: *const SnowPuffs, print: *const sim.SnowPrint, ground: *const SnowG
     if (left <= 0) return;
     const out = sim.shot_mark.wayOf(print).out();
     // Back the way it came, and up.
-    effects.playAs(Kind.hit.path(), particles, lights, at.add(.{ .x = 0, .y = splash_over, .z = 0 }), .{ .velocity = out.scale(splash_speed / 2.0).add(.{ .x = 0, .y = splash_speed, .z = 0 }), .wind = windAt(collision, at, wind) });
+    effects.playAs(Kind.hit.path(), particles, lights, at.add(.{ .x = 0, .y = splash_over, .z = 0 }), .{ .velocity = out.scale(splash_speed / 2.0).add(.{ .x = 0, .y = splash_speed, .z = 0 }), .wind = sheltered_wind.at(collision, at, wind) });
 }
 
 /// Null for what throws none up.
@@ -242,22 +214,6 @@ test "legs throw snow the way they go, only where it is deep, and a small hop th
     hop.share = 1;
     try testing.expect(small < 0.2 and thrownBy(.landing, &hop, 0.3).?.how.amount == 1);
     try testing.expectEqual(null, thrownBy(.step, &hop, 0.05));
-}
-
-test "a wall up the wind and a roof keep the wind off, one down the wind does not" {
-    const testing = std.testing;
-    var open: physics.CollisionWorld = .init(testing.allocator);
-    defer open.deinit();
-    const wind: Vec3 = .{ .x = 8, .y = 0, .z = 0 };
-    try testing.expectApproxEqAbs(8 * wind_slowed, windAt(&open, .zero, wind).x, 1e-3);
-    // Faces +X, up the wind of what is at x = 0 and down that of what is at x = -4.
-    var walled: physics.CollisionWorld = .init(testing.allocator);
-    defer walled.deinit();
-    try walled.addMesh(&.{ .{ .x = -2, .y = 0, .z = -50 }, .{ .x = -2, .y = 0, .z = 50 }, .{ .x = -2, .y = 50, .z = 50 }, .{ .x = -2, .y = 50, .z = -50 } }, &.{ .{ 0, 2, 1 }, .{ 0, 3, 2 }, .{ 0, 1, 2 }, .{ 0, 2, 3 } });
-    const behind = windAt(&walled, .zero, wind);
-    try testing.expect(behind.x > 0 and behind.x < 2);
-    try testing.expectApproxEqAbs(8 * wind_slowed, windAt(&walled, .{ .x = -4, .y = 0, .z = 0 }, wind).x, 1e-3);
-    try testing.expectEqual(Vec3.zero, windAt(&open, .zero, .zero));
 }
 
 test "a blast throws snow that lies beside it or under it, but none from behind a wall or far below" {

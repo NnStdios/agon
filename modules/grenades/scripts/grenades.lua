@@ -2,6 +2,7 @@
 -- takes the body away when its fuse ends. See doc/HOST_API.md.
 local weapon = "grenade"
 local body = "grenade"
+local burst = "/effects/grenade_burst.zon"
 -- The hardest throw, m/s. Grenades fall as fast as players do, which is
 -- faster than in CS 1.6, so this is higher than its 14 m/s to reach as far.
 local throw_speed_max = 22
@@ -15,6 +16,8 @@ local throw_full_speed_degrees = 125
 local throw_drop = 0.1
 -- Time from the throw until the grenade is gone, s.
 local fuse_seconds = 1.5
+-- How long one dropped with its pin in lies about, s.
+local dud_seconds = 20
 
 -- What a grenade does to the snow round it: how far, m, and how much of what
 -- it blows away is strewn round.
@@ -53,19 +56,32 @@ end)
 
 agon.event_subscribe("player_spawned", give)
 
-agon.event_subscribe("player_fired", function(player)
-    if agon.player_weapon(player) ~= weapon then return end
+-- Where a grenade leaves `player`, how fast, and whether it goes off: out of
+-- their hand if they threw it themselves, else as in CS 1.6.
+local function throwOf(player)
+    local velocity = agon.player_throw_velocity(player)
+    if velocity then
+        return agon.player_throw_position(player), velocity, agon.player_throw_primed(player)
+    end
     local start = agon.player_eye_position(player)
     start.y = start.y - throw_drop
-    local velocity = throwVelocity(agon.player_view_direction(player))
+    return start, throwVelocity(agon.player_view_direction(player)), true
+end
+
+agon.event_subscribe("player_fired", function(player)
+    if agon.player_weapon(player) ~= weapon then return end
+    local start, velocity, goes_off = throwOf(player)
     local carried = agon.entity_velocity(entities[player])
     if carried then
         velocity.x, velocity.y, velocity.z = velocity.x + carried.x, velocity.y + carried.y, velocity.z + carried.z
     end
     local grenade = agon.body_spawn(body, start, velocity)
-    agon.timer_start(fuse_seconds, function()
+    agon.timer_start(goes_off and fuse_seconds or dud_seconds, function()
         local position = agon.entity_position(grenade)
-        if position then agon.snow_blast(position, blast_radius, 1, blast_strewn) end
+        if goes_off and position then
+            agon.effect_play(burst, position)
+            agon.snow_blast(position, blast_radius, 1, blast_strewn)
+        end
         agon.entity_destroy(grenade)
     end)
 end)

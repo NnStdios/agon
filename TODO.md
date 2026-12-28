@@ -1542,7 +1542,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - Do:
     - a. Weapons on a belt, held by a closed fist; a torch on the chest; a real jump; smooth turning by default; the UI stays put; no weapon changes on the stick. Done 2026-12-27 (`vr/Belt.zig`), waits for their look.
     - b. Throwing by hand: a held grenade leaves the hand as fast and the way it moves when the fist opens, once the other hand has pulled its pin. The server has to be told that velocity, so `InputCommand` grows by it, with a limit the server sets.
-      A grenade gets a small burst of its own (flash and smoke), as one that goes off indoors or high in the air shows nothing today.
+      A grenade gets a small burst of its own (flash and smoke), as one that goes off indoors or high in the air shows nothing today. Done 2026-12-28 (`vr/Swing.zig`, `sim/HandThrow.zig`), waits for their look. Still to do: the pin seen in the other hand, and a sound for it and for the burst.
     - c. Any weapon let go in a swing is thrown, lies about as a body, and is picked up by a fist. Reloading by pulling the magazine out and the slide back.
     - d. Snowballs: a fist in snow takes some and leaves a hole, both hands make a larger one, and it is thrown as in b.
     - e. The knife cuts by being swung, not by the trigger.

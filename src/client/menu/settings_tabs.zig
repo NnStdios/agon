@@ -189,6 +189,7 @@ const headset = if (@import("build_options").vr) [_]Item{
     .{ .cvar = "vr_move_with_hand" },
     .{ .cvar = "vr_lean_distance_max" },
     .{ .cvar = "vr_jump_speed_min" },
+    .{ .cvar = "vr_throw_speed_multiplier" },
     .{ .cvar = "vr_aim_mark" },
 } else [_]Item{};
 
@@ -304,6 +305,7 @@ const other = [_]Item{
     .{ .cvar = "sv_cheats" },
     .{ .cvar = "sv_ground_fog" },
     .{ .cvar = "sv_infinite_ammo" },
+    .{ .cvar = "sv_throw_speed_max" },
     .{ .cvar = "sv_map" },
     .{ .cvar = "sv_modules" },
     .{ .cvar = "sv_script_instructions_per_tick_max" },

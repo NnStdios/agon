@@ -545,6 +545,52 @@ test "a grenade thrown with the real modules flies, bounces on the map, reaches 
     } else return error.NoCrater;
     try testing.expectEqual(.blast, crater.shape);
     try testing.expectEqual(1.9, crater.half_width);
+    for (game.clients[0..2]) |*client| {
+        try testing.expectEqual(1, client.session.effects_count);
+        try testing.expectEqualStrings("/effects/grenade_burst.zon", client.session.effects[0].pathText());
+    }
+}
+
+test "a grenade let go of by hand leaves the hand as it moved, no faster than allowed, and goes off only without its pin" {
+    var cvars = core.CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try modules.ServerScripts.registerCvars(&cvars);
+    try cvars.setFromString("sv_modules", "weapons grenades");
+
+    var game: TestGame = undefined;
+    try game.init(128, 1, .{});
+    defer game.deinit();
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var scripts: modules.ServerScripts = undefined;
+    try scripts.init(testing.allocator, io, &.{.{ .parent = std.Io.Dir.cwd(), .sub_path = "modules" }}, &vfs, &game.server.world, &cvars, "");
+    defer scripts.deinit();
+    try game.server.useScripts(&scripts);
+    const world = &game.server.world;
+    world.throw_speed_max = 10;
+    const client = &game.clients[0];
+    try game.runTicks(64);
+    client.input = .{ .buttons = .{ .weapon_4 = true } };
+    try game.runTicks(96);
+
+    const hand: core.math.Vec3 = .{ .x = 0.4, .y = -0.25, .z = 0.5 };
+    for ([_]sim.HandThrow.Kind{ .safe, .primed }, [_]f32{ 3, 40 }, [_]f32{ 3, 10 }) |kind, claimed, flown| {
+        client.input = .{ .buttons = .{ .attack = true }, .throw = .init(kind, hand, .{ .x = 0, .y = 0, .z = claimed }) };
+        while (world.ecs.countOf(.body) == 0) try game.runTicks(1);
+        client.input = .{};
+        var query = world.ecs.query(&.{.body});
+        const grenade = query.next().?;
+        const thrown = world.ecs.get(grenade, .body).?.*;
+        const state = game.serverState(client);
+        const eye = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
+        try testing.expectApproxEqAbs(flown, thrown.velocity.z, 0.01);
+        try testing.expectApproxEqAbs(0, thrown.position.sub(eye).sub(hand).length(), 0.02);
+        try game.runTicks(300);
+        try testing.expectEqual(kind == .safe, world.ecs.isAlive(grenade));
+        try testing.expectEqual(@intFromBool(kind == .primed), client.session.effects_count);
+        if (kind == .safe) world.ecs.destroy(grenade);
+        try game.runTicks(8);
+    }
 }
 
 test "the sky cvars replace the map's sky until a game mode changes it, and off brings the map's back" {
