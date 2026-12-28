@@ -113,7 +113,7 @@ Set them in `server.cfg` (in the game folder or `server_data/`), with
 | `sv_infinite_ammo` | 0 | What of every weapon's rounds never runs out, grenades too: 0 is nothing, 1 the magazine, so nothing is reloaded, 2 the reserve, so weapons still reload. As CS:GO's |
 | `sv_throw_speed_max` | 30 | How fast whoever throws by hand in a headset can throw, m/s; faster swings throw this fast, so no changed client throws across the map. Throws by a button are the `grenades` module's, at most 22. Applies live |
 | `sv_drop_speed` | 8 | How fast a gun flies that is dropped by a tap of `+drop`, m/s, on top of the player's own speed. Applies live |
-| `sv_drop_speed_max` | 11 | The same with the key held for 0.45 s, when it drops by itself; at or below `sv_drop_speed` holding it changes nothing. Applies live |
+| `sv_drop_speed_max` | 11 | The same with the key held for 0.45 s or longer before it is let go; at or below `sv_drop_speed` holding it changes nothing. Applies live |
 | `sv_map` | playground | The map played: the name of a file in `zig-out/data/maps`, without its extension; `zig build map` puts your own there (`doc/MAPS.md`). Setting it in singleplayer changes the map at once; one that cannot be played is logged, and the current one goes on. On someone else's server it takes effect on leaving. A dedicated server reads it at start-up. If it cannot be played at start-up, the log says so and the playground is played |
 | `sv_modules` | (empty) | Ids of the modules the server runs, separated by spaces (`sv_modules "weapons health use_hint"`); their dependencies load too. `default.cfg` sets exactly that for singleplayer; a dedicated server sets it in `server.cfg` or `AGON_SV_MODULES`. The modules a map comes with (`doc/MAPS.md`) load too. A missing or broken module stops the server from starting. Read at start-up |
 | `sv_script_instructions_per_tick_max` | 1000000 | Script instructions one module may run per tick before it is stopped with an error; read at start-up |
@@ -262,7 +262,7 @@ Only in a build with `-Dvr`. Those the engine adds, such as `vr_resolution_scale
 | `+move_left` `+move_right` | Strafe while held |
 | `+attack` `+reload` | Fire while held; reload |
 | `+attack2` | Throw a grenade a short way (bound to the right mouse button); it flies when the button comes up, `+attack` far, and both together in between |
-| `+drop` | Drop the gun in hand, farther the longer it is held (bound to G); walk over one to take it |
+| `+drop` | Drop the gun in hand when the key is let go, farther the longer it was held (bound to G); drawing another weapon first keeps it. Walk over one to take it |
 | `+weapon_1` `+weapon_2` `+weapon_3` `+weapon_4` `+weapon_5` | Draw the weapon in that slot |
 | `+jump` | Jump; a mouse-wheel bind gives one press per notch |
 | `+use` | Use the door or elevator looked at within reach, or else the one stood on (bound to E) |

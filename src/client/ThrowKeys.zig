@@ -1,7 +1,7 @@
 //! Grenades thrown and weapons dropped by keys. A grenade flies when the last
 //! button comes up, by which were held: `attack` throws far, `attack2` a short
-//! way, both together in between. A weapon is dropped at a tap, and farther the
-//! longer its key is held.
+//! way, both together in between. A weapon is dropped when its key comes up,
+//! farther the longer it was held, unless another was drawn meanwhile.
 
 const std = @import("std");
 const sim = @import("sim");
@@ -16,7 +16,7 @@ pub const ThrowKeys = @This();
 const both_strength = 0.5;
 /// How long after both were held one can still be, s, as two fingers never come up at once.
 const together_seconds = 0.12;
-/// Shorter presses of the drop key than the first of these are taps, s, and at the second the weapon drops by itself.
+/// Shorter presses of the drop key than the first of these are taps, s, and longer ones than the second drop no farther.
 const tap_seconds = 0.15;
 const full_seconds = 0.45;
 /// How long the key of the weapon drawn after a drop is held, so that no lost packet loses it.
@@ -26,8 +26,8 @@ const draw_ticks = 16;
 winding: ?struct { slot: u8, strength: f32 = 1 } = null,
 together_ticks_left: u32 = 0,
 was_down: bool = false,
-/// For how long the drop key was held; null while it is up, and once it dropped something.
-drop_ticks: ?u32 = null,
+/// The weapon about to be dropped, by its slot, and for how long the key was held.
+dropping: ?struct { slot: u8, ticks: u32 = 0 } = null,
 drop_was_down: bool = false,
 throwing: ?Throwing = null,
 /// The slot drawn after a drop, for `draw_ticks_left` more.
@@ -99,15 +99,16 @@ fn wind(keys: *ThrowKeys, cmd: *const InputCommand, slot: u8, can_throw: bool, t
 }
 
 fn drop(keys: *ThrowKeys, is_down: bool, slot: u8, can_drop: bool, tick_seconds: f32) void {
-    if (!can_drop) keys.drop_ticks = null else if (is_down and !keys.drop_was_down) keys.drop_ticks = 0;
+    if (!can_drop or (keys.dropping != null and keys.dropping.?.slot != slot)) keys.dropping = null;
+    if (can_drop and is_down and !keys.drop_was_down) keys.dropping = .{ .slot = slot };
     keys.drop_was_down = is_down;
-    const ticks = keys.drop_ticks orelse return;
-    const seconds = @as(f32, @floatFromInt(ticks)) * tick_seconds;
-    if (is_down and seconds < full_seconds) {
-        keys.drop_ticks = ticks + 1;
+    const dropping = if (keys.dropping) |*dropping| dropping else return;
+    if (is_down) {
+        dropping.ticks +|= 1;
         return;
     }
-    keys.drop_ticks = null;
+    const seconds = @min(@as(f32, @floatFromInt(dropping.ticks)) * tick_seconds, full_seconds);
+    keys.dropping = null;
     keys.throwing = .{ .slot = slot, .is_shot = false, .hand = .ofButton((seconds - tap_seconds) / (full_seconds - tap_seconds)) };
 }
 
@@ -201,4 +202,18 @@ test "a gun is dropped once for each press, farther when held, and the knife is 
         try testing.expectEqual(3, player.weapon.inHand().weapon);
         try testing.expectEqual(0, player.weapon.shots_fired);
     }
+}
+
+test "a held drop key drops nothing until it comes up, and nothing at all once another weapon is drawn" {
+    var player: TestPlayer = .init(0);
+    player.holds(.{}, true, false, 400);
+    try testing.expectEqual(2, player.weapon.first.weapon);
+    player.holds(.{ .weapon_3 = true }, true, false, 4);
+    player.holds(.{ .weapon_1 = true }, true, false, 4);
+    player.holds(.{}, true, false, 200);
+    player.holds(.{}, false, false, 100);
+    try testing.expectEqual(2, player.weapon.first.weapon);
+    player.holds(.{}, true, false, 4);
+    player.holds(.{}, false, false, 100);
+    try testing.expectEqual(0, player.weapon.first.weapon);
 }
