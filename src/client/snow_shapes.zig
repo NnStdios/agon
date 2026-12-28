@@ -12,9 +12,11 @@ const Texels = [Shape.side * Shape.side]Shape.Texel;
 const blasts = 6;
 /// The same of lumps.
 const lumps = 3;
-const Index = enum(u32) { bowl, sole, groove, block, first_lump, first_blast = 4 + lumps };
+/// The same of what shots chip off walls.
+const chips = 4;
+const Index = enum(u32) { bowl, sole, groove, block, first_lump, first_blast = 4 + lumps, first_chip = 4 + lumps + blasts };
 /// Must match `shapes` in shaders/overlays/snow.slang.
-const count = @backingInt(Index.first_blast) + blasts;
+const count = @backingInt(Index.first_chip) + chips;
 const image_width = count * Shape.side;
 
 /// Gives `gfx` all of them.
@@ -54,7 +56,8 @@ pub fn indexOf(print: *const sim.SnowPrint) u32 {
         .groove, .bore => @backingInt(Index.groove),
         .block => @backingInt(Index.block),
         .lump => @backingInt(Index.first_lump) + variantAt(print.position.x, print.position.z, lumps),
-        .blast, .knock => @backingInt(Index.first_blast) + variantAt(print.position.x, print.position.z, blasts),
+        .blast => @backingInt(Index.first_blast) + variantAt(print.position.x, print.position.z, blasts),
+        .knock => @backingInt(Index.first_chip) + variantAt(print.position.x + print.position.y, print.position.z, chips),
         .bowl, _ => @backingInt(Index.bowl),
     };
 }
@@ -70,7 +73,8 @@ fn texelOf(which: u32, at: [2]f32) Shape.Texel {
         @backingInt(Index.groove) => groove(at),
         @backingInt(Index.block) => block(at),
         @backingInt(Index.first_lump)...@backingInt(Index.first_blast) - 1 => lump(at, @floatFromInt(which)),
-        else => blast(at, @floatFromInt(which)),
+        @backingInt(Index.first_blast)...@backingInt(Index.first_chip) - 1 => blast(at, @floatFromInt(which)),
+        else => chip(at, @floatFromInt(which)),
     };
     return .{ .pressed = byte(pressed), .rim = byte(rim) };
 }
@@ -136,6 +140,17 @@ fn blast(at: [2]f32, seed: f32) Profile {
     const broken = smoothstep(0.38 + 0.5 * @max(past, 0), 0.52 + 0.5 * @max(past, 0), pieces);
     const thrown = smoothstep(-0.1, 0.06, past) * @exp(-@max(past, 0) * std.math.lerp(7, 2, much)) * (0.12 + 0.35 * much + 0.75 * broken);
     return .{ 1 - smoothstep(-0.32, 0, past), thrown * (1 - smoothstep(1.15, 1.45, out)) };
+}
+
+/// A piece broken off a thin crust, bare in its middle and only cracked at its edge, with a few flakes gone round it.
+fn chip(at: [2]f32, seed: f32) Profile {
+    const out = std.math.hypot(at[0], at[1]);
+    const way = [2]f32{ at[0] / @max(out, 1e-3), at[1] / @max(out, 1e-3) };
+    const far = 0.62 + 0.4 * (noise(way[0] * 1.9 + 19 * seed, way[1] * 1.9 + 300) - 0.5) + 0.12 * (noise(way[0] * 6 + 7 * seed, way[1] * 6 + 340) - 0.5);
+    const bare = 1 - smoothstep(far - 0.14, far + 0.02, out);
+    const cracked = 0.45 * (1 - smoothstep(far, far + 0.45, out));
+    const flakes = smoothstep(0.7, 0.8, noise(at[0] * 6 + 37 * seed, at[1] * 6 + 380)) * (1 - smoothstep(0.8, 1.05, out));
+    return .{ @max(bare, cracked, 0.7 * flakes), 0 };
 }
 
 fn smoothstep(low: f32, high: f32, value: f32) f32 {

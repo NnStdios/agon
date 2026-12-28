@@ -112,7 +112,7 @@ fn coveredKnock(all: *const SnowPrints, print: *const SnowPrint) ?usize {
     var near: [near_max]usize = undefined;
     var count: usize = 0;
     for (all.prints.items, 0..) |*other, slot| {
-        if (other.shape != .knock or other.position.sub(print.position).length() > other.half_width + print.half_width) continue;
+        if (other.shape != .knock or other.position.sub(print.position).length() > other.half_length + print.half_length) continue;
         near[count] = slot;
         count += 1;
         if (count == near_max) break;
@@ -131,15 +131,14 @@ fn coveredKnock(all: *const SnowPrints, print: *const SnowPrint) ?usize {
 /// At how many places the knock in `slot` still shows that it was there.
 fn seenOf(all: *const SnowPrints, slot: usize, near: []const usize, newest: *const SnowPrint) u32 {
     const knock = &all.prints.items[slot];
-    if (knock.position.sub(newest.position).length() < knock_same and knock.half_width <= newest.half_width) return 0;
-    const heading = knock.turn * std.math.tau;
-    const side: Vec3 = .{ .x = @cos(heading), .y = 0, .z = -@sin(heading) };
+    if (knock.position.sub(newest.position).length() < knock_same and knock.half_width <= newest.half_width and knock.half_length <= newest.half_length) return 0;
+    const axes = axesOf(knock);
     const around = 12;
     var seen: u32 = 0;
     for (0..2 * around) |i| {
         const angle = std.math.tau * @as(f32, @floatFromInt(i % around)) / around;
-        const out = knock.half_width * @as(f32, if (i < around) knock_seen else knock_seen / 2.0);
-        const at = knock.position.add(side.scale(@cos(angle) * out)).add(.{ .x = 0, .y = @sin(angle) * out, .z = 0 });
+        const out = @as(f32, if (i < around) knock_seen else knock_seen / 2.0);
+        const at = knock.position.add(axes[0].scale(@cos(angle) * out * knock.half_length)).add(axes[1].scale(@sin(angle) * out * knock.half_width));
         if (clears(newest, at)) continue;
         for (near) |other| {
             if (all.serials.items[other] > all.serials.items[slot] and clears(&all.prints.items[other], at)) break;
@@ -148,8 +147,23 @@ fn seenOf(all: *const SnowPrints, slot: usize, near: []const usize, newest: *con
     return seen;
 }
 
+/// Along its length and across it, on a wall that stands straight.
+fn axesOf(knock: *const SnowPrint) [2]Vec3 {
+    const heading = knock.turn * std.math.tau;
+    const up = knock.riseOfKnock();
+    const level = @sqrt(1 - up * up);
+    return .{
+        .{ .x = @sin(heading) * level, .y = up, .z = @cos(heading) * level },
+        .{ .x = -@sin(heading) * up, .y = level, .z = -@cos(heading) * up },
+    };
+}
+
 fn clears(knock: *const SnowPrint, at: Vec3) bool {
-    return at.sub(knock.position).length() < knock.half_width * knock_clears;
+    const from = at.sub(knock.position);
+    const axes = axesOf(knock);
+    const along = from.dot(axes[0]);
+    const aside = from.sub(axes[0].scale(along)).length();
+    return std.math.hypot(along / knock.half_length, aside / knock.half_width) < knock_clears;
 }
 
 /// The slot `print` takes over; null for one more.

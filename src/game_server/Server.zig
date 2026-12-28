@@ -307,7 +307,7 @@ fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, eye: core
     const world = &server.world;
     const on_map = if (hit) |one| one.player == null and one.mover == null else false;
     if (on_map and hit.?.normal.y < sim.ShotWay.snowy_up) {
-        if (sim.shot_mark.ofKnock(stats, hit.?.point, hit.?.normal)) |knock| server.pressMark(knock);
+        if (sim.shot_mark.ofKnock(stats, direction, hit.?.point, hit.?.normal, seed)) |knock| server.pressMark(knock);
     }
     const depth = world.snow.cover.deepest();
     if (depth == 0) return;

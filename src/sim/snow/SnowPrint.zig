@@ -29,7 +29,7 @@ pub const SnowPrint = extern struct {
     rim: f32 = 0,
     shape: Shape = .bowl,
     /// How far over `position` its underside is at its back and at its front end, m: snow lower
-    /// than that stays. Both 0 follows the ground. Not for a blast.
+    /// than that stays. Both 0 follows the ground. Not for a blast, and other for a `knock`.
     over: [2]f32 = .{ 0, 0 },
 
     pub const Shape = enum(u32) {
@@ -48,8 +48,8 @@ pub const SnowPrint = extern struct {
         lump,
         /// A straight part of a shot's way through, which it leaves at its front end; see `shot_mark.wayOf`.
         bore,
-        /// What a shot knocks off a wall or the like: a ball, as a blast, that leaves floors alone. Takes frost off, too.
-        /// It is turned the way the wall faces.
+        /// What a shot knocks or scrapes off a wall or the like, frost, too. Its length lies along the wall: `turn` is
+        /// which way that goes seen from above, and `over` how high its back and its front end are.
         knock,
         _,
     };
@@ -79,6 +79,11 @@ pub const SnowPrint = extern struct {
             .bore => if (!(@min(print.over[0], print.over[1]) >= 0)) return error.InvalidPrint,
             _ => return error.InvalidPrint,
         }
+    }
+
+    /// How far up a wall the length of a `knock` points, as the sine.
+    pub fn riseOfKnock(print: *const SnowPrint) f32 {
+        return std.math.clamp(print.over[1] / print.half_length, -1, 1);
     }
 
     /// Whether it reaches as far up and down as to its sides, and walls.

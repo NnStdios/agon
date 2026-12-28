@@ -56,12 +56,13 @@ struct Print
     float rim;
     // Which one of image 1.
     uint shape;
-    // 1 if it reaches up and down as far as to its sides, and walls.
+    // 1 if it reaches up and down as far as to its sides, and walls, and 2 if it lies along a wall.
     uint ball;
     // 1 more than its place in image 2, or 0, and how large the cells there are, m.
     uint spread;
     float spread_cell;
-    // How far over `position` its underside is at its back and its front end, m.
+    // How far over `position` its underside is at its back and its front end, m; along a wall how much of its length
+    // goes level and how much up, unit length.
     float2 over;
 };
 
@@ -77,7 +78,7 @@ static const float small_cell = 0.25;
 static const float large_cell = 2.0;
 static const float rim_reach = 1.5;
 // Must match `count` in src/client/snow_shapes.zig, and `Shape.side` in LooseGround.zig of Ousia.
-static const float shapes = 13.0;
+static const float shapes = 17.0;
 static const float shape_side = 128.0;
 // How high rims pile up, of the depth round them.
 static const float rise_max = 2.0;
@@ -239,6 +240,22 @@ float2 onBall(Print print, float3 from, float3 normal, bool level, float depth)
     return at / (print.half_width * wide);
 }
 
+// Where `from`, m from the middle of `print`, which lies along a wall, is on a surface facing `normal`, its half width and
+// length being 1. Far out where it does not reach.
+float2 onWall(Print print, float3 from, float3 normal)
+{
+    float off = dot(from, normal) / print.half_width;
+    if (abs(off) >= 1.0)
+        return float2(rim_reach);
+    float3 level = float3(print.along.x, 0.0, print.along.y);
+    level = normalize(level - dot(level, normal) * normal + 1e-5);
+    float3 up = cross(normal, level);
+    up *= up.y < 0.0 ? -1.0 : 1.0;
+    float3 length_ = level * print.over.x + up * print.over.y;
+    float3 across = cross(normal, length_);
+    return float2(dot(from, across) / print.half_width, dot(from, length_) / print.half_length);
+}
+
 // What the prints of `bucket` do to snow `depth` deep, of which others left `around`:
 // how much they take away in x, and how much of a rim there is in y, m; and in z how deep
 // they are for their width, as light does not get into narrow holes. In w is how much fell
@@ -261,7 +278,9 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         float2 at;
         // What is too low for a ball, m.
         float under = 0.0;
-        if (print.ball != 0)
+        if (print.ball == 2)
+            at = onWall(print, from, input.normal);
+        else if (print.ball != 0)
         {
             print.half_width *= leftOfBall(input, print, from, input.normal);
             at = onBall(print, from, input.normal, level, depth);
@@ -279,7 +298,7 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         float share = print.share * min(1.0, print.depth / max(p.deepest, 1e-4));
         float fresh = max(p.fallen - print.fallen, 0.0) * reaches;
         float goes = share * depth;
-        if (any(print.over != 0.0))
+        if (print.ball != 2 && any(print.over != 0.0))
             goes = min(goes, depth - (lerp(print.over.x, print.over.y, saturate(at.y * 0.5 + 0.5)) - from.y));
         float hole = max(goes - fresh, 0.0);
         float2 profile = profileOf(input, print.shape, at);

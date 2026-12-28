@@ -19,9 +19,11 @@ const rim = 0.25;
 pub const higher_most = 1.5;
 /// How much more snow than a shot starts in, m, still counts as it going in from outside.
 const start_slack = 0.01;
-/// How far round what it hits on a wall a shot knocks snow off, of the width of its mark, and how far off the wall that is, m.
-const knock_wide = 2.8;
+/// How far round what it hits on a wall a shot straight at it knocks snow off, of the width of its mark, and how far off the wall that is, m.
+const knock_wide = 1.7;
 const knock_off = 0.02;
+/// How many times as long as wide what a shot along a wall scrapes off is at most.
+const knock_long_most = 6;
 /// Half as long as the print of a shot straight down is, m.
 const half_length_least = 0.001;
 
@@ -111,7 +113,7 @@ pub fn boredIn(print: *const SnowPrint, depth: f32) ?SnowPrint {
 pub fn ofSlash(stats: *const WeaponDefinition.Stats, direction: Vec3, tip: Vec3, ground: f32, depth: f32, seed: u64) ?SnowPrint {
     const over = @max(tip.y - ground, 0);
     if (stats.snow_mark_width_metres <= 0 or over >= depth) return null;
-    const random = @as(f32, @floatFromInt(std.hash.int(seed) >> 40)) / (1 << 23) - 1;
+    const random = randomOf(seed);
     const across = std.math.atan2(direction.x, direction.z) + std.math.pi / 2.0 + random * slash_turn;
     // Not level: one end of it goes less deep.
     const higher = @min(over + (depth - over) * 0.5, depth);
@@ -127,12 +129,41 @@ pub fn ofSlash(stats: *const WeaponDefinition.Stats, direction: Vec3, tip: Vec3,
     };
 }
 
-/// The print of a shot or a blade that hits something steep at `at`, which faces along `normal`, unit length;
-/// null for one that leaves none.
-pub fn ofKnock(stats: *const WeaponDefinition.Stats, at: Vec3, normal: Vec3) ?SnowPrint {
+/// The print of a shot or a blade that goes along `direction` and hits something steep at `at`, which faces along
+/// `normal`, both unit length; null for one that leaves none. A shot scrapes on the way it goes, the farther the more
+/// it goes along the wall, and a blade across its swing. The same `seed` gives the same.
+pub fn ofKnock(stats: *const WeaponDefinition.Stats, direction: Vec3, at: Vec3, normal: Vec3, seed: u64) ?SnowPrint {
     if (stats.snow_mark_width_metres <= 0) return null;
-    const half = stats.snow_mark_width_metres * knock_wide;
-    return .{ .position = at.add(normal.scale(knock_off)), .half_width = half, .half_length = half, .turn = turnOf(std.math.atan2(normal.x, normal.z)), .share = 1, .shape = .knock };
+    // Along the wall, level and up.
+    const level: Vec3 = if (@abs(normal.y) > 0.99) .{ .x = 1, .y = 0, .z = 0 } else (Vec3{ .x = normal.z, .y = 0, .z = -normal.x }).normalized();
+    const up = normal.cross(level);
+    const from = at.add(normal.scale(knock_off));
+    if (stats.snow_slash_length_metres > 0) {
+        const rise = randomOf(seed) * slash_turn;
+        const half_length = stats.snow_slash_length_metres / 2;
+        return onWall(from, level, @sin(rise), stats.snow_mark_width_metres / 2, half_length);
+    }
+    const slide = [2]f32{ direction.dot(level), direction.dot(up) };
+    const flat = std.math.hypot(slide[0], slide[1]);
+    const long = std.math.clamp(1 / @max(-direction.dot(normal), 1e-3), 1, knock_long_most);
+    // Along the wall it only scratches.
+    const half_width = stats.snow_mark_width_metres * knock_wide / @sqrt(long);
+    const half_length = half_width * long;
+    if (flat < 1e-3) return onWall(from, level, 0, half_width, half_length);
+    // It begins where the shot hits.
+    const middle = from.add(level.scale(slide[0]).add(up.scale(slide[1])).scale((half_length - half_width) / flat));
+    return onWall(middle, level.scale(if (slide[0] < 0) -1 else 1), slide[1] / flat, half_width, half_length);
+}
+
+/// A knock whose length points along `level`, and as far up as `rise`, its sine, says.
+fn onWall(position: Vec3, level: Vec3, rise: f32, half_width: f32, half_length: f32) SnowPrint {
+    const higher = rise * half_length;
+    return .{ .position = position, .half_width = half_width, .half_length = half_length, .turn = turnOf(std.math.atan2(level.x, level.z)), .over = .{ -higher, higher }, .share = 1, .shape = .knock };
+}
+
+/// From -1 to 1.
+fn randomOf(seed: u64) f32 {
+    return @as(f32, @floatFromInt(std.hash.int(seed) >> 40)) / (1 << 23) - 1;
 }
 
 fn turnOf(heading: f32) f32 {
@@ -189,6 +220,34 @@ test "a shot into a wall goes only through the snow before it, along its way" {
     try testing.expect(way.out().add(direction).length() < 1e-3);
     try testing.expect(way.start.y > 1.5);
     try testing.expectEqual(null, boredIn(&print, 0.29));
+}
+
+test "a shot at a wall chips it where it hits, and scrapes on along it the flatter it comes" {
+    const gun: WeaponDefinition.Stats = .{ .snow_mark_width_metres = 0.07 };
+    const wall: Vec3 = .{ .x = 0, .y = 0, .z = -1 };
+    const straight = ofKnock(&gun, .{ .x = 0, .y = 0, .z = 1 }, .zero, wall, 0).?;
+    try straight.validate();
+    try testing.expectApproxEqAbs(straight.half_width, straight.half_length, 1e-5);
+    var last = straight.half_length;
+    for ([_]f32{ 1, -1 }) |side| {
+        for ([_]f32{ 1, 3, 20 }) |along| {
+            const flat = ofKnock(&gun, (Vec3{ .x = side * along, .y = along, .z = 1 }).normalized(), .zero, wall, 0).?;
+            try flat.validate();
+            try testing.expect(flat.half_length > last and flat.half_width < straight.half_width);
+            last = flat.half_length;
+            // Up and to where it went.
+            try testing.expectApproxEqAbs(@sqrt(0.5) * flat.half_length, flat.over[1], 1e-4);
+            try testing.expect(@sin(flat.turn * std.math.tau) * side > 0.99 and flat.position.x * side > 0 and flat.position.y > 0);
+            // What is behind where it hit stays.
+            try testing.expect(flat.position.sub(straight.position).length() + flat.half_width < flat.half_length + 1e-4);
+        }
+        last = straight.half_length;
+    }
+    const ceiling = ofKnock(&gun, .{ .x = 0.6, .y = 0.8, .z = 0 }, .zero, .{ .x = 0, .y = -1, .z = 0 }, 0).?;
+    try ceiling.validate();
+    try testing.expect(ceiling.position.x > 0);
+    const knife: WeaponDefinition.Stats = .{ .snow_mark_width_metres = 0.07, .snow_slash_length_metres = 0.6 };
+    for (0..8) |seed| try testing.expectEqual(0.3, ofKnock(&knife, .{ .x = 0, .y = 0, .z = 1 }, .zero, wall, seed).?.half_length);
 }
 
 test "a blade cuts only as deep as it reaches, across the way it is swung" {

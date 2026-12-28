@@ -53,6 +53,7 @@ pub const SnowPrintTable = extern struct {
         /// 1 more than the place of `SnowBlasts.Shown.spread`, or 0.
         spread: u32,
         spread_cell: f32,
+        /// Of a knock, how much of its length goes level along the wall and how much up it, unit length.
         over: [2]f32,
 
         fn of(shown: *const SnowBlasts.Shown) Print {
@@ -69,10 +70,14 @@ pub const SnowPrintTable = extern struct {
                 .share = print.share,
                 .rim = print.rim,
                 .shape = snow_shapes.indexOf(print),
-                .ball = @intFromBool(print.isBall()),
+                .ball = switch (print.shape) {
+                    .blast => 1,
+                    .knock => 2,
+                    else => 0,
+                },
                 .spread = if (shown.spread) |spread| spread.place + 1 else 0,
                 .spread_cell = if (shown.spread) |spread| spread.cell_size else 1,
-                .over = print.over,
+                .over = if (print.shape == .knock) .{ @sqrt(1 - print.riseOfKnock() * print.riseOfKnock()), print.riseOfKnock() } else print.over,
             };
         }
     };
