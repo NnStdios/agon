@@ -258,10 +258,20 @@ pub fn play(library: *const ParticleEffects, path: []const u8, particles: *Parti
 
 /// As `play`, but as `how` says.
 pub fn playAs(library: *const ParticleEffects, path: []const u8, particles: *Particles, lights: *EffectLights, position: Vec3, how: Particles.Play) void {
+    library.playLitFrom(path, particles, lights, position, position, how);
+}
+
+/// As `playAs`, but with its light at `lit_from`.
+pub fn playLitFrom(library: *const ParticleEffects, path: []const u8, particles: *Particles, lights: *EffectLights, position: Vec3, lit_from: Vec3, how: Particles.Play) void {
     const effect = library.find(path) orelse return;
     if (!effect.loaded) return;
     particles.playAs(effect.emitters, position, how);
-    if (effect.light) |light| lights.add(light, position);
+    if (effect.light) |light| lights.add(light, lit_from);
+}
+
+/// The light of the effect at `path`; null for one without, or until `preload` is done.
+pub fn lightOf(library: *const ParticleEffects, path: []const u8) ?EffectLights.Flash {
+    return (library.find(path) orelse return null).light;
 }
 
 /// The emitters of the effect at `path`; none until `preload` and its

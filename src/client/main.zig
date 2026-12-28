@@ -384,7 +384,7 @@ pub fn main(init: std.process.Init) u8 {
         particle_effects.update(gfx);
         if (cvars.boolean("render_snow") and cvars.boolean("render_weather")) snow_drift.update(&session.weather, &scene.snow, &scene.map.collision, &particles, &effect_lights, &particle_effects, eye, frame.dt);
         if (cvars.boolean("render_snow")) snow_puffs.update(&session.snow_prints, &scene.snow, &session.snow, &scene.map.collision, session.weather.wind, &particles, &effect_lights, &particle_effects, eye);
-        server_effects.update(session, &scene.map.collision, &particles, &effect_lights, &particle_effects, frame.dt);
+        server_effects.update(session, &scene.map.collision, &scene.snow, &particles, &effect_lights, &particle_effects, frame.dt);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, sight.hand, sight.hand_forward);
         scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
         script_presentation.weather.update(&particles, &particle_effects, &scene.particle_collisions, &scene.view, session.weather, eye, cvars.boolean("render_weather"), frame.dt);
@@ -754,6 +754,7 @@ test {
     _ = AnimatedModel;
     _ = DebugEffects;
     _ = EffectLights;
+    _ = ServerEffects;
     _ = ParticleEffects;
     _ = ScriptPresentation;
     _ = ShotEffects;
