@@ -22,7 +22,7 @@ const start_slack = 0.01;
 /// How far round what it hits on a wall a shot straight at it knocks snow off, of the width of its mark, and how far off the wall that is, m.
 const knock_wide = 1.7;
 const knock_off = 0.02;
-/// How many times as long as wide what a shot along a wall scrapes off is at most.
+/// How many times as long as wide what a shot along a wall or the ground scrapes off is at most.
 const knock_long_most = 6;
 /// So near where the next print starts, m, both have a hole, or rounding could leave none.
 const nexts_least = 0.05;
@@ -107,12 +107,15 @@ pub fn boredIn(print: *const SnowPrint, depth: f32) ?SnowPrint {
     const level = @min(way, bore_most / slant);
     const deepest = @max(depth - level * steep, 0);
     const turn = print.turn * std.math.tau;
-    const from_end = way - level / 2;
+    // Where it is hardly any deep a shot still scrapes along it, as on a wall.
+    const long = @min(slant / @max(@abs(steep), 1e-3), knock_long_most);
+    const half_length = print.half_width * @max(1 + level / (2 * print.half_width), long);
+    const from_end = way - (half_length - print.half_width);
     const is_round = level < 2 * print.half_width * round_most;
     var seen = print.*;
     const to_middle = print.half_length - from_end;
     seen.position = print.position.add(.{ .x = @sin(turn) * to_middle, .y = 0, .z = @cos(turn) * to_middle });
-    seen.half_length = print.half_width + level / 2;
+    seen.half_length = half_length;
     seen.over = if (is_round) .{ deepest, deepest } else .{ @max(depth - 2 * print.half_width, deepest), deepest };
     seen.share = 1;
     seen.shape = if (is_round) .bowl else .groove;
@@ -207,6 +210,19 @@ test "a shot leaves a hole where it goes in, along its way, however deep the sno
     // It goes in at the back.
     try testing.expect(hole.over[0] > hole.over[1]);
     try testing.expectApproxEqAbs(0.9 - 0.6 * bore_most, hole.over[1], 1e-3);
+}
+
+test "a shot into hardly any snow leaves a mark the longer the flatter it comes, on from where it hits" {
+    const gun: WeaponDefinition.Stats = .{ .snow_mark_width_metres = 0.1 };
+    var last: f32 = 0.0499;
+    for ([_]f32{ 0, 1, 2, 4 }) |along| {
+        const shot = testShot(&gun, (Vec3{ .x = along, .y = -1, .z = 0 }).normalized(), .zero, 0, 0.75);
+        const mark = boredIn(&shot, 0.01).?;
+        try testing.expect(mark.half_length > last);
+        // Not before where it goes in.
+        try testing.expect(mark.position.x - mark.half_length > -0.01 * along - mark.half_width - 1e-3);
+        last = mark.half_length;
+    }
 }
 
 test "a level or rising shot through snow keeps its way, and is seen from above only where it goes in there" {
