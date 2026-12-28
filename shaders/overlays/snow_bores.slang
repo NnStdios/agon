@@ -1,6 +1,6 @@
 // The holes shots left in deep snow, each a tunnel along the way of its shot, which is looked into
 // per pixel (src/client/SnowBores.zig). Those near each other break into one, and where
-// little snow is left over one it falls in.
+// little snow is left over one it falls in. What falls later lies down in them, from the bottom up.
 
 import ousia_noise;
 import ousia_surface;
@@ -22,7 +22,7 @@ struct Bore
 struct BoreBucket
 {
     // Two in each.
-    uint bores[16];
+    uint bores[32];
 };
 
 static const uint bore_buckets = 1024;
@@ -35,7 +35,22 @@ public struct Bores
 };
 
 static const float bore_cell = 0.25;
-static const float closes = 0.035;
+static const float closes = 0.6;
+// How much faster than on open ground snow gathers in one, as wind drifts it in and its edges crumble,
+// and how much of that where snow is over it. The next three must match src/client/SnowBores.zig, too.
+static const float gathers = 2.0;
+static const float gathers_under = 0.12;
+// Of how much gathers, what does in the emptiest spot, and lumps of it to a metre.
+static const float gathers_least = 0.6;
+static const float gathered_lumps = 14.0;
+// How steep one is, as the sine, for some and for all of the snow in it to slide to its end.
+static const float2 slides_down = float2(0.5, 0.8);
+// Over how much snow over it, m, less falls into it.
+static const float shelters = 0.04;
+// How shallow one that snow fell into is, m, not to be seen as one any more.
+static const float shallow = 0.02;
+// How much falling snow hides the crumbs round them, m.
+static const float crumbs_hidden = 0.035;
 // How far round it the snow is changed, of its half width.
 static const float lip_ends = 4.0;
 // The most that break into one at a pixel, the nearest.
@@ -91,8 +106,9 @@ struct InBore
     float roof;
     // How much of the snow over it fell in, 0 to 1.
     float fell;
-    // How wide it is there, m.
+    // How wide it is there, m, and where nothing fell in.
     float width;
+    float lower_width;
 };
 
 struct Hole
@@ -104,8 +120,35 @@ struct Hole
     float half_width;
     bool is_open;
     float4 roof;
+    // How much snow fell since it was made, m.
+    float fresh;
 
-    InBore at(float3 position)
+    // Where `position` is with what gathered in it, `uneven` from 0 to 1 being how much of that is right there.
+    InBore at(float3 position, float uneven)
+    {
+        InBore spot = dugAt(position);
+        if (fresh <= 0.0)
+            return spot;
+        // The snow over it ends where it goes in and comes out.
+        float ends = saturate((length_ - spot.along) / (0.125 * length_));
+        if (is_open)
+            ends = min(ends, saturate(spot.along / (0.125 * length_)));
+        float sky = max(spot.fell, exp(-spot.roof * ends / shelters));
+        float gathered = fresh * gathers * lerp(gathers_least, 2.0 - gathers_least, uneven);
+        // How high over its lower wall it is, straight down, and over its end.
+        float level = length(out_.xz);
+        float beside2 = max(dot(spot.aside, spot.aside) - spot.up * spot.up, 0.0);
+        float wide = 0.5 * spot.lower_width;
+        float over_wall = spot.up + sqrt(max(wide * wide - beside2, 0.0)) - gathered * lerp(gathers_under, 1.0, sky) * level;
+        float empty = over_wall;
+        if (!is_open)
+            empty = min(empty, position.y - end.y + half_width - gathered * lerp(gathers_under, 1.0, smoothstep(slides_down.x, slides_down.y, out_.y)));
+        spot.off = max(spot.off, -empty);
+        return spot;
+    }
+
+    // The same without what gathered.
+    InBore dugAt(float3 position)
     {
         InBore spot;
         float3 from = position - end;
@@ -118,6 +161,7 @@ struct Hole
             wide += half_width * exit_flare * exp(-max(spot.along, 0.0) / (flare_ends * half_width));
         // Round at the end of one that does not come out.
         spot.width = 2.0 * wide;
+        spot.lower_width = spot.width;
         spot.off = length(!is_open && spot.along < 0.0 ? from : spot.aside) - wide;
         float3 up = float3(0.0, 1.0, 0.0) - out_.y * out_;
         float level = length(up);
@@ -172,6 +216,12 @@ float unevenAt(float3 position, float half_width, float pixel)
     return torn * (2.0 * lumps.x - 1.0 + 0.7 * (fine - 0.5)) + broken * max(half_width - narrow, 0.0) * large;
 }
 
+// How much of what gathers in the holes lies at `position`, 0 to 1, the same all the way up.
+float gatheredAt(float3 position, float pixel)
+{
+    return noisePairAt(float3(position.x, 0.37, position.z) * gathered_lumps, pixel * gathered_lumps).x;
+}
+
 // What is gone of the snow near a pixel.
 struct Gone
 {
@@ -179,16 +229,24 @@ struct Gone
     uint count;
     float pixel;
     float open;
+    // Whether any has fallen into them.
+    bool is_snowed_in;
+
+    float gatheredIn(float3 position)
+    {
+        return is_snowed_in ? gatheredAt(position, pixel) : 0.5;
+    }
 
     // How far `position` is outside of it, m; `nearest` becomes which hole is nearest there, and `spot` where that sees it.
     float offAt(float3 position, out uint nearest, out InBore spot)
     {
-        spot = holes[0].at(position);
+        float gathered = gatheredIn(position);
+        spot = holes[0].at(position, gathered);
         nearest = 0;
         float off = spot.off;
         for (uint i = 1; i < count; i++)
         {
-            InBore one = holes[i].at(position);
+            InBore one = holes[i].at(position, gathered);
             off = melt(off, one.off, breaks * holes[i].half_width);
             if (one.off >= spot.off)
                 continue;
@@ -224,14 +282,21 @@ public void boreInto(SurfaceInput input, Bores* table, float pixel, float fallen
     // How much of the nearest there is, as none is drawn smaller than a pixel can show, but fainter.
     float faint = 1.0;
     snow.open = 1.0;
+    snow.is_snowed_in = true;
+    float gathered = gatheredAt(input.position, pixel);
+    bool is_snowed_in = false;
+    // How much of the crumbs round the nearest is still seen.
+    float crumbs_left = 1.0;
     float nearest = 1e9;
-    for (uint i = 0; i < 32; i++)
+    for (uint i = 0; i < 64; i++)
     {
         uint index = (bucket.bores[i >> 1] >> ((i & 1) * 16)) & 0xffff;
         if (index == 0xffff)
             break;
         Bore bore = table.bores[index];
-        float own_open = 1.0 - saturate((fallen - bore.fallen) / closes);
+        float fresh = max(fallen - bore.fallen, 0.0);
+        // It sinks in on itself only late.
+        float own_open = 1.0 - smoothstep(0.5 * closes, closes, fresh);
         float own = max(abs(bore.half_width) * own_open, 1e-4);
         Hole hole;
         hole.end = bore.end;
@@ -240,7 +305,8 @@ public void boreInto(SurfaceInput input, Bores* table, float pixel, float fallen
         hole.half_width = max(own, 0.6 * pixel);
         hole.is_open = bore.half_width < 0.0;
         hole.roof = bore.roof;
-        InBore spot = hole.at(input.position);
+        hole.fresh = fresh;
+        InBore spot = hole.at(input.position, gathered);
         if (spot.off > hole.half_width * (lip_ends - 1.0) || spot.along < -hole.half_width - (hole.is_open ? past_end : 0.0))
             continue;
         if (spot.off < nearest)
@@ -248,6 +314,7 @@ public void boreInto(SurfaceInput input, Bores* table, float pixel, float fallen
             nearest = spot.off;
             faint = own * own / (hole.half_width * hole.half_width);
             snow.open = own_open;
+            crumbs_left = saturate(1.0 - fresh / crumbs_hidden);
         }
         uint place = count;
         if (count == near_most)
@@ -261,6 +328,7 @@ public void boreInto(SurfaceInput input, Bores* table, float pixel, float fallen
         }
         else
             count++;
+        is_snowed_in = is_snowed_in || fresh > 0.0;
         snow.holes[place] = hole;
         offs[place] = spot.off;
     }
@@ -268,6 +336,7 @@ public void boreInto(SurfaceInput input, Bores* table, float pixel, float fallen
         return;
 
     snow.count = count;
+    snow.is_snowed_in = is_snowed_in;
 
     float3 look = -input.view;
     float3 at = input.position;
@@ -300,17 +369,20 @@ public void boreInto(SurfaceInput input, Bores* table, float pixel, float fallen
     float half_width = snow.holes[first].half_width;
     float soft = max(0.75 * pixel, 0.0015);
     float inside = (1.0 - smoothstep(-soft, soft, first_off)) * faint;
+    // One nearly full is only a dent, whose edges snow lies over.
+    if (is_snowed_in && !is_out)
+        inside *= smoothstep(0.0, shallow, gone);
     // None so small that it is only a share of a pixel.
     if (is_out && inside > 0.5)
         discard;
 
     // Crumbs that were thrown out of it, and the edge that sinks in.
     float round_ = first_off / half_width;
-    float edge = (1.0 - smoothstep(0.0, 0.5, round_)) * faint * snow.open;
-    float strewn = smoothstep(0.1, 0.6, round_) * (1.0 - smoothstep(0.8, lip_ends - 1.0, round_)) * faint * snow.open;
+    float edge = (1.0 - smoothstep(0.0, 0.5, round_)) * faint * crumbs_left;
+    float strewn = smoothstep(0.1, 0.6, round_) * (1.0 - smoothstep(0.8, lip_ends - 1.0, round_)) * faint * crumbs_left;
     if (first_off > -soft)
     {
-        InBore rim = snow.holes[first].at(input.position);
+        InBore rim = snow.holes[first].dugAt(input.position);
         float3 away = rim.aside / max(length(rim.aside), 1e-4);
         float2 crumbs = noisePairAt(input.position * 63.0, pixel * 63.0) - 0.5;
         float3 side = normalize(cross(away, s.normal) + 1e-4);
@@ -324,9 +396,9 @@ public void boreInto(SurfaceInput input, Bores* table, float pixel, float fallen
     float weights = 0.0;
     for (uint i = 0; i < count; i++)
     {
-        InBore one = snow.holes[i].at(at);
+        InBore one = snow.holes[i].at(at, snow.gatheredIn(at));
         float weight = exp(-max(one.off - spot.off, 0.0) / blends);
-        light += weight * snow.holes[i].lightAt(one, snow.holes[i].at(input.position).along, gone);
+        light += weight * snow.holes[i].lightAt(one, dot(input.position - snow.holes[i].end, snow.holes[i].out_), gone);
         weights += weight;
     }
     light = lerp(light_least, float3(1.0), light / weights);

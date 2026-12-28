@@ -367,11 +367,14 @@ pub fn asSeen(sheets: *const SnowSheets, samples: []const u8, print: *const sim.
     return sim.shot_mark.boredIn(print, sheets.shareNear(samples, sim.shot_mark.endOf(print), 0) * print.depth);
 }
 
-/// How high the snow gets over or under `at`, of which each sample has its share of `samples` of `depth` m, and less
+/// How high a floor and the snow on it are, m.
+pub const Lying = struct { floor: f32, top: f32 };
+
+/// The snow over or under `at`, of which each sample has its share of `samples` of `depth` m, and less
 /// near a ledge; null where none lies on a floor that near.
-pub fn topAt(sheets: *const SnowSheets, samples: []const u8, at: Vec3, depth: f32) ?f32 {
+pub fn topAt(sheets: *const SnowSheets, samples: []const u8, at: Vec3, depth: f32) ?Lying {
     const ground = &sheets.ground;
-    var highest: ?f32 = null;
+    var highest: ?Lying = null;
     const first, const end = sheets.sheetsOver(at);
     for (first..end) |i| {
         const sheet = &ground.sheets[i];
@@ -401,7 +404,7 @@ pub fn topAt(sheets: *const SnowSheets, samples: []const u8, at: Vec3, depth: f3
         floor /= weight;
         top /= weight;
         if (floor > at.y + drift_most or top < at.y - drift_most) continue;
-        highest = @max(highest orelse floor, top);
+        if (highest == null or top > highest.?.top) highest = .{ .floor = floor, .top = @max(floor, top) };
     }
     return highest;
 }
@@ -2008,7 +2011,7 @@ test "snow on a crate is a heap that ends at its rim, and what goes through it f
     const depth = 0.5 / @as(f32, LooseGround.share_most);
     const topOver = struct {
         fn topOver(sheets: *const SnowSheets, samples: []const u8, x: f32) ?f32 {
-            return sheets.topAt(samples, .{ .x = x, .y = 2.2, .z = 2 }, depth);
+            return if (sheets.topAt(samples, .{ .x = x, .y = 2.2, .z = 2 }, depth)) |lying| lying.top else null;
         }
     }.topOver;
     try testing.expectApproxEqAbs(2.5, topOver(&found, shares_there, 2).?, 0.01);
