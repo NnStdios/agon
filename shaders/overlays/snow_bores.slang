@@ -409,13 +409,13 @@ public void boreInto(SurfaceInput input, Bores* table, float pixel, float fallen
         off = snow.offAt(at + look * goes, top, last, spot);
         if (off > 0.0)
         {
-            // Through what is too thin to stand, but not into a wall.
+            // Through what is too thin to stand, but not into a wall, nor what leans on a crate.
             uint past;
             InBore behind;
             float3 through = at + look * (goes + wall_least);
             LooseTop top_behind = snow.topAt(input, through);
             float off_behind = snow.offAt(through, top_behind, past, behind);
-            if (off_behind < -0.001 || isOut(through, top_behind))
+            if (top_behind.is_there && (off_behind < -0.001 || isOut(through, top_behind)))
             {
                 top = top_behind;
                 goes += wall_least;

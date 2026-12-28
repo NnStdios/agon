@@ -34,8 +34,10 @@ const steps_max = 64;
 const uneven = 0.12;
 /// As much deeper or less deep, m, and where they go in is looked for again.
 const depth_step = 0.02;
-/// As far along the ground, m, others are looked up that something dug free.
-const dug_most = 1.5;
+/// As far along the ground from where it goes in, m, one is looked up for how uneven the snow is there, and as far
+/// for where so little is over it that it falls in, or something dug it free: the end would be a straight cut.
+const near_most = 1.5;
+const dug_most = 5;
 /// The most heaps of snow one shot is seen to go through, one after the other, for each print it left.
 const passes_most = 3;
 /// How far over the snow a shot has to come, m, to be out of it, so that no roughness of it counts.
@@ -463,7 +465,7 @@ fn fill(bores: *SnowBores, fallen: f32) std.mem.Allocator.Error!void {
             const out = one.way.out();
             const level = std.math.hypot(out.x, out.z);
             // As far along as the snow may be higher or lower than it was taken to be.
-            const near = @min(uneven * level / @max(@abs(out.y), 1e-3) + wide * lip_ends, dug_most);
+            const near = @min(uneven * level / @max(@abs(out.y), 1e-3) + wide * lip_ends, near_most);
             if (is_ends) {
                 enterAlong(table, pass.mouth, out, .{ -near, near }, wide, index);
                 if (pass.is_open) enterAlong(table, pass.end, out, .{ -near, near }, wide, index);
