@@ -1349,7 +1349,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
 
 **Where this stands (2026-12-28), for whoever picks it up.** The human plays on `de_inferno_snow` and likes the snow very much. They agreed to this order on 2026-12-28; numbers are not in order in the file:
 
-0. 13.29, snow as a solid, if the human agrees to it: asked 2026-12-28.
+0. 13.29, snow as a solid, agreed 2026-12-28.
 1. 13.26, snow that comes down, and surfers' scrapes.
 2. 13.21, weather as a part of Ousia. It brings what several others wait for: how hard snow is (13.25), wetness, wind with gusts, frost that grows.
 3. 13.18, rain, puddles, icicles, storms, lightning.
@@ -1590,12 +1590,14 @@ How they like to work: one small step at a time that they can look at in the gam
   - Do: the tracks of rolling grenades look like feathers and arrowheads from low down; press them as one smooth furrow.
   - Done when: the human likes a row of shots through a heap.
 
-- [ ] **13.29 Snow as a solid** `PLAN FIRST` `ASK`
-  - The proposal, what was tried, and what is not known: `doc/research/13.29-solid-snow.md`. From the human's look of 2026-12-28, 23:05, who asked for another approach instead of more fixes. Waits for their go-ahead; if they agree it comes before 13.26, which gets easier by it.
+- [ ] **13.29 Snow as a solid** `PLAN FIRST`
+  - The proposal, what was tried, and what is not known: `doc/research/13.29-solid-snow.md`. From the human's look of 2026-12-28, 23:05, who asked for another approach instead of more fixes. Agreed the same evening; comes before 13.26, which gets easier by it.
   - Seen by them in the build of 22:35, none fixed: over Inferno's underpass snow with light strips and steps along a wooden wall and a dashed white line at its edge; snow through boxes on banana; blades of snow past the corners of a crate at B site; a shot near the top of that crate's snow that leaves nothing; a hole up to a crate that looks open from above and blocked from where it was shot.
   - Do, each a small step to look at:
-    - a. Edges: snow ends a little inside a ledge, rounded off, by the map's own faces; the five places above as pictures before and after.
-    - b. Shots cut real holes into bricks with their own triangles, by a cvar next to the old way. First of all the seam to the large mesh.
+    - a. Edges. Done 2026-12-28, waits for their look: snow is cut off right at the edge of what it lies on and has a side there, made of its own mesh (`rimVertex` in Ousia); it reached 6 cm past low steps before, which were the blades and light strips. Its outline is straight on turned crates (`measurePast`), and it no longer bridges narrow gaps (`isApart`). `snow-check` asks the map's faces at every edge: of 822,000 spots 481 have nothing below them. Costs up to 0.2 ms by a stair, less elsewhere.
+      - Do: at a crate's corner a light triangle of up to 4 cm is left, as a corner between two samples is cut off.
+      - Do: only squares that the edge goes through need a side; now all within 16 cm of it are looked at (with 13.28).
+    - b. Shots cut real holes into bricks with their own triangles, by a cvar next to the old way. First of all the seam to the large mesh. The bricks are signed distance fields: measure on their card whether triangles made of them or rays through them are faster (the human asked for the latter), and keep that.
     - c. Falling snow, steps, and blasts change the bricks, without steps in the motion; far ones get larger cells; measure 30, 300, and 1000 holes.
     - d. Take out the old way: `SnowBores`, `snow_bores.slang`, `ShotWay`, most of `shot_mark`. `snow-check` fires at the triangles that are drawn.
   - Done when: the human finds no shot that leaves nothing, no hole that looks different from another side, and no snow past an edge.

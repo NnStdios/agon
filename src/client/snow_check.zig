@@ -1,5 +1,5 @@
-//! Fires shots at the snow of a whole map without a screen, and says where what they leave is not what one
-//! sees them hit: `zig build snow-check -- <map.oumap>`.
+//! Goes over the snow of a whole map without a screen: fires shots at it, and says where what they leave is not
+//! what one sees them hit, and looks for any that sticks out past an edge: `zig build snow-check -- <map.oumap>`.
 
 const std = @import("std");
 const core = @import("core");
@@ -21,6 +21,13 @@ const step = 0.01;
 const slack = 0.08;
 /// Less far through the snow than this, m, nothing is expected.
 const through_least = 0.06;
+
+/// How far apart the snow at edges is looked at, m, and of all spots there, how many may have no floor below them.
+const edge_step = 0.02;
+const past_most = 0.001;
+/// How far over and under where the floor is taken to be it is looked for, m, and how far beside a face still counts.
+const floor_near = 0.06;
+const beside = 0.003;
 
 const Outcome = enum { right, no_print, nothing, begins_elsewhere, ends_early };
 
@@ -73,8 +80,117 @@ pub fn main(init: std.process.Init) !u8 {
     }
     for (std.enums.values(Outcome)) |outcome| std.debug.print("{t}: {d}\n", .{ outcome, counts.get(outcome) });
     const wrong: f32 = @floatFromInt(fired - counts.get(.right));
-    return if (fired >= shots / 2 and wrong <= wrong_most * @as(f32, @floatFromInt(fired)) and counts.get(.no_print) == 0) 0 else 1;
+    const is_held = try checkEdges(gpa, &map, &snow);
+    return if (is_held and fired >= shots / 2 and wrong <= wrong_most * @as(f32, @floatFromInt(fired)) and counts.get(.no_print) == 0) 0 else 1;
 }
+
+/// Whether all snow lies on something, up to where it is cut off at edges. Prints where not.
+fn checkEdges(gpa: std.mem.Allocator, map: *const sim.Map, snow: *const SnowBores.Snow) !bool {
+    var faces: DrawnFaces = try .init(gpa, map.data);
+    defer faces.deinit();
+    const ground = &snow.sheets.ground;
+    const across: usize = @intFromFloat(@round(2 * ground.spacing / edge_step));
+    var looked: u32 = 0;
+    var past: u32 = 0;
+    var places: std.AutoArrayHashMapUnmanaged([3]i32, u32) = .empty;
+    defer places.deinit(gpa);
+    for (ground.sheets, ground.outlines, 0..) |*sheet, *outline, i| {
+        if (outline.rims == 0) continue;
+        const corner = ground.cornerOf(sheet);
+        for (0..64) |block| {
+            if (outline.rims >> @intCast(block) & 1 == 0) continue;
+            for (0..across * across) |spot| {
+                const x = corner[0] + 2 * ground.spacing * @as(f32, @floatFromInt(block % 8)) + edge_step * (@as(f32, @floatFromInt(spot % across)) + 0.5);
+                const z = corner[1] + 2 * ground.spacing * @as(f32, @floatFromInt(block / 8)) + edge_step * (@as(f32, @floatFromInt(spot / across)) + 0.5);
+                const lying = ground.topAt(i, snow.shares, x, z, &snow.loose) orelse continue;
+                looked += 1;
+                if (faces.hold(.{ .x = x, .y = lying.floor, .z = z })) continue;
+                past += 1;
+                const entry = try places.getOrPutValue(gpa, .{ @intFromFloat(@floor(x)), @intFromFloat(@floor(lying.floor)), @intFromFloat(@floor(z)) }, 0);
+                entry.value_ptr.* += 1;
+            }
+        }
+    }
+    for (0..@min(places.count(), 12)) |_| {
+        const worst = std.mem.findMax(u32, places.values());
+        const place = places.keys()[worst];
+        std.debug.print("past an edge: {d} spots in the metre from {d} {d} {d}\n", .{ places.values()[worst], place[0], place[1], place[2] });
+        places.values()[worst] = 0;
+    }
+    std.debug.print("at edges: {d}, past them: {d}\n", .{ looked, past });
+    return @as(f32, @floatFromInt(past)) <= past_most * @as(f32, @floatFromInt(looked));
+}
+
+/// The faces of a map that look up or down as they are drawn, by where they are, seen from above. Free with `deinit`.
+const DrawnFaces = struct {
+    gpa: std.mem.Allocator,
+    all: std.ArrayList([3]Vec3) = .empty,
+    by_cell: std.AutoHashMapUnmanaged([2]i32, std.ArrayList(u32)) = .empty,
+
+    const cell = 0.5;
+
+    fn init(gpa: std.mem.Allocator, map: core.map_format.Map) !DrawnFaces {
+        var faces: DrawnFaces = .{ .gpa = gpa };
+        errdefer faces.deinit();
+        for (0..map.indices.len / 3) |i| {
+            var face: [3]Vec3 = undefined;
+            for (&face, map.indices[3 * i ..][0..3]) |*corner, index| corner.* = map.vertices[index].position;
+            if (face[1].sub(face[0]).cross(face[2].sub(face[0])).y == 0) continue;
+            try faces.all.append(gpa, face);
+            var z = cellOf(@min(face[0].z, face[1].z, face[2].z) - beside);
+            while (z <= cellOf(@max(face[0].z, face[1].z, face[2].z) + beside)) : (z += 1) {
+                var x = cellOf(@min(face[0].x, face[1].x, face[2].x) - beside);
+                while (x <= cellOf(@max(face[0].x, face[1].x, face[2].x) + beside)) : (x += 1) {
+                    const entry = try faces.by_cell.getOrPutValue(gpa, .{ x, z }, .empty);
+                    try entry.value_ptr.append(gpa, @intCast(faces.all.items.len - 1));
+                }
+            }
+        }
+        return faces;
+    }
+
+    fn deinit(faces: *DrawnFaces) void {
+        var lists = faces.by_cell.valueIterator();
+        while (lists.next()) |list| list.deinit(faces.gpa);
+        faces.by_cell.deinit(faces.gpa);
+        faces.all.deinit(faces.gpa);
+    }
+
+    fn cellOf(at: f32) i32 {
+        return @intFromFloat(@floor(at / cell));
+    }
+
+    /// Whether snow with its lower side at `at` is held by a floor, or nobody sees it as it is inside of something.
+    fn hold(faces: *const DrawnFaces, at: Vec3) bool {
+        const list = faces.by_cell.get(.{ cellOf(at.x), cellOf(at.z) }) orelse return false;
+        var above: f32 = std.math.floatMax(f32);
+        var is_inside = false;
+        for (list.items) |index| {
+            const face = &faces.all.items[index];
+            const out = face[1].sub(face[0]).cross(face[2].sub(face[0]));
+            const over = face[0].y - ((at.x - face[0].x) * out.x + (at.z - face[0].z) * out.z) / out.y - at.y;
+            if (over < -floor_near or over >= above or !isOver(face, at, std.math.sign(out.y))) continue;
+            if (over <= floor_near) {
+                if (out.y > 0) return true;
+                continue;
+            }
+            above = over;
+            is_inside = out.y > 0;
+        }
+        return is_inside;
+    }
+
+    /// Whether `at` is over `face`, which looks up or down by the sign of `way`, or hardly beside it.
+    fn isOver(face: *const [3]Vec3, at: Vec3, way: f32) bool {
+        for (face, 0..) |a, i| {
+            const b = face[(i + 1) % 3];
+            const along = [2]f32{ b.x - a.x, b.z - a.z };
+            const off = way * (along[0] * (at.z - a.z) - along[1] * (at.x - a.x)) / @max(std.math.hypot(along[0], along[1]), 1e-6);
+            if (off > beside) return false;
+        }
+        return true;
+    }
+};
 
 /// On a floor that some lies on.
 fn spotOnSnow(sheets: *const SnowSheets, samples: []const u8, random: std.Random) ?Vec3 {
