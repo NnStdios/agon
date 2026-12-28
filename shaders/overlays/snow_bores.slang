@@ -1,5 +1,6 @@
-// The holes shots left in deep snow, each a round tunnel along the way of its shot, which is
-// looked into per pixel (src/client/SnowBores.zig).
+// The holes shots left in deep snow, each a tunnel along the way of its shot, which is looked into
+// per pixel (src/client/SnowBores.zig). Those near each other break into one, and where
+// little snow is left over one it falls in.
 
 import ousia_noise;
 import ousia_surface;
@@ -14,17 +15,19 @@ struct Bore
     float3 back;
     // `fallen` when it was made.
     float fallen;
+    // How much snow is over its middle, m, in the middle of each quarter of it from its end on.
+    float4 roof;
 };
 
 struct BoreBucket
 {
     // Two in each.
-    uint bores[8];
+    uint bores[16];
 };
 
 static const uint bore_buckets = 1024;
 
-// Must match `Table` in src/client/SnowBores.zig, as the next two its constants.
+// Must match `Table` in src/client/SnowBores.zig, as the next three its constants.
 public struct Bores
 {
     BoreBucket buckets[bore_buckets];
@@ -33,16 +36,39 @@ public struct Bores
 
 static const float bore_cell = 0.25;
 static const float closes = 0.035;
-static const float lip_ends = 2.6;
-// How far out the funnel is that it breaks open at the top, of its half width.
-static const float funnel_ends = 1.45;
-// How deep into it, in its widths, half of the light is gone, and what is left at its end.
-static const float dark_depth = 1.1;
-static const float dark_least = 0.07;
+// How far round it the snow is changed, of its half width.
+static const float lip_ends = 4.0;
+// The most that break into one at a pixel, the nearest.
+static const uint near_most = 5;
+// How much of a wall between two of them falls out, of their half width.
+static const float breaks = 1.1;
+// Less snow than this over one, of its half width, falls in, all of it at the first.
+static const float2 roof_falls = float2(1.8, 3.6);
+// How much wider what fell in is for each metre up.
+static const float slumps = 0.35;
+// How much wider they are where they go in and where they come out, and over how many half widths.
+static const float mouth_flare = 0.3;
+static const float exit_flare = 1.0;
+static const float flare_ends = 2.0;
+// How uneven their walls are, m, and lumps of that size to a metre.
+static const float torn = 0.011;
+static const float torn_lumps = 26.0;
+// The same of wide ones, of how much wider than `narrow` m they are half, as whole pieces fall out of those.
+static const float broken = 0.9;
+static const float broken_lumps = 9.0;
+static const float narrow = 0.025;
+// What light there is however deep it goes.
+static const float3 light_least = float3(0.2, 0.26, 0.33);
+static const uint steps_most = 28;
 // How far past where one comes out, m, the snow may still be, being uneven.
 static const float past_end = 0.12;
-// Light that went far through snow is blue.
-static const float3 deep_tint = float3(0.42, 0.66, 1.0);
+// How fast light is lost on its way in, for each width: a tunnel through snow, traced with light
+// bouncing about in it, loses red first.
+static const float3 lost = float3(1.0, 0.72, 0.45);
+// How thick snow is that a third of the light still comes through, m.
+static const float glows_through = 0.05;
+// How near two bores' walls are, m, to be lit alike there.
+static const float blends = 0.012;
 
 uint bucketOf(float3 position)
 {
@@ -51,75 +77,262 @@ uint bucketOf(float3 position)
     return (mixed ^ (mixed >> 15)) & (bore_buckets - 1);
 }
 
+// Where a spot is as one bore sees it.
+struct InBore
+{
+    // How far it is outside of the snow that is gone, m; below 0 inside.
+    float off;
+    // From the end on, m.
+    float along;
+    // Out of the middle, m.
+    float3 aside;
+    // How far up over its middle it is, m, and how high the snow is there.
+    float up;
+    float roof;
+    // How much of the snow over it fell in, 0 to 1.
+    float fell;
+    // How wide it is there, m.
+    float width;
+};
+
+struct Hole
+{
+    float3 end;
+    // Out of the snow, unit length.
+    float3 out_;
+    float length_;
+    float half_width;
+    bool is_open;
+    float4 roof;
+
+    InBore at(float3 position)
+    {
+        InBore spot;
+        float3 from = position - end;
+        spot.along = dot(from, out_);
+        spot.aside = from - spot.along * out_;
+        float4 share = saturate(1.0 - abs(clamp(spot.along / length_, 0.125, 0.875) * 4.0 - float4(0.5, 1.5, 2.5, 3.5)));
+        spot.roof = dot(share, roof);
+        float wide = half_width * (1.0 + mouth_flare * exp(-max(length_ - spot.along, 0.0) / (flare_ends * half_width)));
+        if (is_open)
+            wide += half_width * exit_flare * exp(-max(spot.along, 0.0) / (flare_ends * half_width));
+        // Round at the end of one that does not come out.
+        spot.width = 2.0 * wide;
+        spot.off = length(!is_open && spot.along < 0.0 ? from : spot.aside) - wide;
+        float3 up = float3(0.0, 1.0, 0.0) - out_.y * out_;
+        float level = length(up);
+        up /= max(level, 1e-3);
+        spot.up = dot(spot.aside, up);
+        spot.fell = level < 0.3 ? 0.0 : 1.0 - smoothstep(roof_falls.x, roof_falls.y, spot.roof / half_width);
+        if (spot.fell > 0.0 && spot.up > 0.0)
+        {
+            float beside = length(spot.aside - spot.up * up);
+            float past = is_open ? 0.0 : max(-spot.along, 0.0);
+            spot.off = min(spot.off, length(float2(beside, past)) - (wide + slumps * spot.up) * spot.fell);
+            spot.width += 2.0 * slumps * spot.up * spot.fell;
+        }
+        return spot;
+    }
+
+    // How much light gets to `spot`, `gone` m from where it is looked into at `mouth` m along it: from there,
+    // through its other end, and from over it, where the snow fell in or is thin.
+    float3 lightAt(InBore spot, float mouth, float gone)
+    {
+        float up = max(spot.roof - spot.up, 0.0);
+        float3 dark = 1.0 - 1.0 / (1.0 + lost * min(abs(mouth - spot.along), gone) / spot.width);
+        if (is_open)
+            dark *= 1.0 - 1.0 / (1.0 + lost * max(min(spot.along, length_ - spot.along), 0.0) / spot.width);
+        dark *= 1.0 - spot.fell / (1.0 + lost * up / spot.width);
+        return 1.0 - dark * (1.0 - float3(0.3, 0.4, 0.45) * exp(-up / glows_through));
+    }
+
+    // Whether what looks along `look` is out of the snow at `spot`.
+    bool isOut(InBore spot, float3 look)
+    {
+        float along_look = dot(look, out_);
+        if (is_open && (along_look < 0.0 ? spot.along <= 0.0 : spot.along >= length_))
+            return true;
+        return spot.fell > 0.5 && look.y > 0.0 && spot.up > spot.roof;
+    }
+};
+
+// As the lesser of the two, but round where they meet, over `wide`.
+float melt(float a, float b, float wide)
+{
+    float near = max(wide - abs(a - b), 0.0) / wide;
+    return min(a, b) - near * near * wide * 0.25;
+}
+
+// Of a hole `half_width` m wide.
+float unevenAt(float3 position, float half_width, float pixel)
+{
+    float large = noisePairAt(position.yzx * broken_lumps, pixel * broken_lumps).x - 0.5;
+    float2 lumps = noisePairAt(position * torn_lumps, pixel * torn_lumps);
+    float fine = noisePairAt(position.zxy * torn_lumps * 3.1, pixel * torn_lumps * 3.1).x;
+    return torn * (2.0 * lumps.x - 1.0 + 0.7 * (fine - 0.5)) + broken * max(half_width - narrow, 0.0) * large;
+}
+
+// What is gone of the snow near a pixel.
+struct Gone
+{
+    Hole holes[near_most];
+    uint count;
+    float pixel;
+    float open;
+
+    // How far `position` is outside of it, m; `nearest` becomes which hole is nearest there, and `spot` where that sees it.
+    float offAt(float3 position, out uint nearest, out InBore spot)
+    {
+        spot = holes[0].at(position);
+        nearest = 0;
+        float off = spot.off;
+        for (uint i = 1; i < count; i++)
+        {
+            InBore one = holes[i].at(position);
+            off = melt(off, one.off, breaks * holes[i].half_width);
+            if (one.off >= spot.off)
+                continue;
+            spot = one;
+            nearest = i;
+        }
+        float half_width = holes[nearest].half_width;
+        return off + unevenAt(position, half_width, pixel) * open * smoothstep(0.0, 0.03, half_width);
+    }
+
+    // Which way its wall at `position` faces, unit length, where it is `off` outside.
+    float3 facingAt(float3 position, float off)
+    {
+        uint nearest;
+        InBore spot;
+        float apart = max(0.004, pixel);
+        float3 more = { offAt(position + float3(apart, 0.0, 0.0), nearest, spot), offAt(position + float3(0.0, apart, 0.0), nearest, spot), offAt(position + float3(0.0, 0.0, apart), nearest, spot) };
+        return normalize(off - more + 1e-6);
+    }
+};
+
 // Has `s`, the snow's top, show what of `table` goes into it there; a pixel is `pixel` m
-// wide, and `fallen` m of snow fell up to now.
+// wide where that is longest, and `fallen` m of snow fell up to now.
 public void boreInto(SurfaceInput input, Bores* table, float pixel, float fallen, inout Surface s)
 {
+    // Looked at along the ground it would be far too long.
+    pixel = min(pixel, sqrt(length(cross(ddx(input.position), ddy(input.position)))));
     BoreBucket* bucket = &table.buckets[bucketOf(input.position)];
-    float3 color = s.base_color;
-    float3 normal = s.normal;
-    // Of the nearest one, how far off its middle this is.
+    Gone snow;
+    snow.pixel = pixel;
+    float offs[near_most];
+    uint count = 0;
+    // How much of the nearest there is, as none is drawn smaller than a pixel can show, but fainter.
+    float faint = 1.0;
+    snow.open = 1.0;
     float nearest = 1e9;
-    for (uint i = 0; i < 16; i++)
+    for (uint i = 0; i < 32; i++)
     {
         uint index = (bucket.bores[i >> 1] >> ((i & 1) * 16)) & 0xffff;
         if (index == 0xffff)
             break;
         Bore bore = table.bores[index];
-        float3 from = input.position - bore.end;
-        float length_ = length(bore.back);
-        float3 out_ = bore.back / length_;
-        bool is_open = bore.half_width < 0.0;
-        float bored = abs(bore.half_width);
-        float along = dot(from, out_);
-        float3 aside = from - along * out_;
-        float off = length(aside);
-        float open = 1.0 - saturate((fallen - bore.fallen) / closes);
-        // No smaller than what a pixel can show, but then fainter.
-        float half_width = max(bored * open, 1e-4);
-        float shown = max(half_width, 0.6 * pixel);
-        float faint = half_width * half_width / (shown * shown);
-        if (along < -shown - (is_open ? past_end : 0.0) || off > shown * lip_ends || off / shown >= nearest)
+        float own_open = 1.0 - saturate((fallen - bore.fallen) / closes);
+        float own = max(abs(bore.half_width) * own_open, 1e-4);
+        Hole hole;
+        hole.end = bore.end;
+        hole.length_ = length(bore.back);
+        hole.out_ = bore.back / hole.length_;
+        hole.half_width = max(own, 0.6 * pixel);
+        hole.is_open = bore.half_width < 0.0;
+        hole.roof = bore.roof;
+        InBore spot = hole.at(input.position);
+        if (spot.off > hole.half_width * (lip_ends - 1.0) || spot.along < -hole.half_width - (hole.is_open ? past_end : 0.0))
             continue;
-        nearest = off / shown;
-        // Torn, not cut: seen where a pixel does not hold it all.
-        // By where it is round the middle as the shot left it, so that it stays as the hole closes.
-        float ragged = (noise(aside * (1.4 / bored) + 61.0 * bore.end) - 0.5) * 0.35 * (1.0 - smoothstep(0.2, 0.4, pixel / shown));
-        float at = off / shown * (1.0 + ragged);
-        float3 away = aside / max(off, 1e-5);
-        float soft = max(0.75 * pixel / shown, 0.04);
-        float inside = (1.0 - smoothstep(1.0 - soft, 1.0 + soft, at)) * faint;
-        // Down into it at its edge, and up to the lip it threw up round that.
-        float funnel = smoothstep(0.8, 1.1, at) * (1.0 - smoothstep(1.2, funnel_ends, at));
-        float lip = smoothstep(funnel_ends, 1.75, at) * (1.0 - smoothstep(1.9, lip_ends, at));
-        s.normal = normalize(normal + faint * open * (0.55 * lip - 0.9 * funnel) * away);
-        s.base_color = color * lerp(1.0, 0.86, funnel * faint);
-        if (inside <= 0.0)
-            continue;
-
-        // Where the look goes on to inside of the tunnel.
-        float3 look = -input.view;
-        float along_look = dot(look, out_);
-        float3 aside_look = look - along_look * out_;
-        float a = max(dot(aside_look, aside_look), 1e-6);
-        float b = dot(aside, aside_look);
-        float c = min(dot(aside, aside) - shown * shown, 0.0);
-        float far = (sqrt(max(b * b - a * c, 0.0)) - b) / a;
-        float reached = along + along_look * far;
-        // Out at the other end; none so small that it is only a share of a pixel.
-        if (is_open && inside > 0.5 && (along_look < 0.0 ? reached <= 0.0 : reached >= length_))
-            discard;
-        // Not past its end.
-        if (!is_open && along_look < 0.0)
-            far = min(far, max(along, 0.0) / -along_look);
-        float deep = max(-along_look * far, 0.0) / (2.0 * shown);
-        // Light comes in at both.
-        if (is_open)
-            deep = max(min(reached, length_ - reached), 0.0) / (2.0 * shown);
-        float3 wall = aside + far * aside_look;
-        float light = max(1.0 / (1.0 + deep * deep / (dark_depth * dark_depth)), dark_least);
-        s.base_color = lerp(s.base_color, color * light * pow(deep_tint, float3(saturate(deep * 0.5))), inside);
-        s.normal = normalize(lerp(s.normal, normalize(-wall / shown + 0.35 * out_ + 0.25 * normal), inside));
-        s.specular_weight *= 1.0 - inside * (1.0 - light);
+        if (spot.off < nearest)
+        {
+            nearest = spot.off;
+            faint = own * own / (hole.half_width * hole.half_width);
+            snow.open = own_open;
+        }
+        uint place = count;
+        if (count == near_most)
+        {
+            place = 0;
+            for (uint k = 1; k < near_most; k++)
+                if (offs[k] > offs[place])
+                    place = k;
+            if (offs[place] <= spot.off)
+                continue;
+        }
+        else
+            count++;
+        snow.holes[place] = hole;
+        offs[place] = spot.off;
     }
+    if (count == 0)
+        return;
+
+    snow.count = count;
+
+    float3 look = -input.view;
+    float3 at = input.position;
+    float gone = 0.0;
+    uint first;
+    InBore spot;
+    float first_off = snow.offAt(at, first, spot);
+    uint last = first;
+    float off = first_off;
+    bool is_out = false;
+    for (uint step = 0; step < steps_most && off < -0.001; step++)
+    {
+        // Along the tunnel its walls are far off.
+        Hole hole = snow.holes[last];
+        float goes = max(-off / max(length(look - dot(look, hole.out_) * hole.out_), 0.2), 0.003);
+        float before = off;
+        off = snow.offAt(at + look * goes, last, spot);
+        // Not into the wall.
+        if (off > 0.0)
+            goes *= before / (before - off);
+        at += look * goes;
+        gone += goes;
+        if (snow.holes[last].isOut(spot, look))
+        {
+            is_out = true;
+            break;
+        }
+    }
+
+    float half_width = snow.holes[first].half_width;
+    float soft = max(0.75 * pixel, 0.0015);
+    float inside = (1.0 - smoothstep(-soft, soft, first_off)) * faint;
+    // None so small that it is only a share of a pixel.
+    if (is_out && inside > 0.5)
+        discard;
+
+    // Crumbs that were thrown out of it, and the edge that sinks in.
+    float round_ = first_off / half_width;
+    float edge = (1.0 - smoothstep(0.0, 0.5, round_)) * faint * snow.open;
+    float strewn = smoothstep(0.1, 0.6, round_) * (1.0 - smoothstep(0.8, lip_ends - 1.0, round_)) * faint * snow.open;
+    if (first_off > -soft)
+    {
+        InBore rim = snow.holes[first].at(input.position);
+        float3 away = rim.aside / max(length(rim.aside), 1e-4);
+        float2 crumbs = noisePairAt(input.position * 63.0, pixel * 63.0) - 0.5;
+        float3 side = normalize(cross(away, s.normal) + 1e-4);
+        s.normal = normalize(s.normal - 0.55 * edge * away + strewn * (1.5 * crumbs.x * away + 1.5 * crumbs.y * side + 0.12 * away));
+        s.base_color *= 1.0 - 0.1 * edge - 0.12 * strewn * saturate(2.0 * crumbs.x);
+    }
+    if (inside <= 0.0)
+        return;
+
+    float3 light = float3(0.0);
+    float weights = 0.0;
+    for (uint i = 0; i < count; i++)
+    {
+        InBore one = snow.holes[i].at(at);
+        float weight = exp(-max(one.off - spot.off, 0.0) / blends);
+        light += weight * snow.holes[i].lightAt(one, snow.holes[i].at(input.position).along, gone);
+        weights += weight;
+    }
+    light = lerp(light_least, float3(1.0), light / weights);
+    s.base_color = lerp(s.base_color, s.base_color * light, inside);
+    // Its other walls light it, too, from the way in.
+    float3 facing = snow.facingAt(at, snow.offAt(at, last, spot));
+    s.normal = normalize(lerp(s.normal, normalize(0.6 * facing + 0.3 * snow.holes[last].out_ + 0.5 * input.normal), inside));
+    s.specular_weight *= 1.0 - inside * (1.0 - light.y);
 }

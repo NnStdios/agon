@@ -72,6 +72,8 @@ const start_over: f32 = 0.05;
 /// How far over where a shot goes in, m, and how fast snow is thrown up there, m/s.
 const splash_over = 0.02;
 const splash_speed = 1.4;
+/// How fast it is thrown out where the shot comes out again, m/s.
+const exit_speed = 3.5;
 /// None is seen from farther, m.
 const distance_max = 80;
 
@@ -179,13 +181,19 @@ fn shareBetween(value: f32, least: f32, most: f32) f32 {
     return std.math.clamp((value - least) / (most - least), 0, 1);
 }
 
-/// What a shot throws up where it goes in, of which `left` was still there.
+/// What a shot throws up where it goes in, and out where it comes out again, of which `left` was still there.
 fn splash(_: *const SnowPuffs, print: *const sim.SnowPrint, ground: *const SnowGround, left: f32, collision: *const physics.CollisionWorld, wind: Vec3, particles: *Particles, lights: *EffectLights, effects: *ParticleEffects) void {
-    const at = SnowBores.entry(print, &(ground.asDrawn() orelse return)) orelse return;
     if (left <= 0) return;
+    const passes = SnowBores.throughs(print, &(ground.asDrawn() orelse return));
     const out = sim.shot_mark.wayOf(print).out();
-    // Back the way it came, and up.
-    effects.playAs(Kind.hit.path(), particles, lights, at.add(.{ .x = 0, .y = splash_over, .z = 0 }), .{ .velocity = out.scale(splash_speed / 2.0).add(.{ .x = 0, .y = splash_speed, .z = 0 }), .wind = sheltered_wind.at(collision, at, wind) });
+    const over: Vec3 = .{ .x = 0, .y = splash_over, .z = 0 };
+    for (passes.slice(), 0..) |*pass, i| {
+        const gusts = sheltered_wind.at(collision, pass.mouth, wind);
+        // Back the way it came, and up; only where it goes in first, as it slows down.
+        if (i == 0) effects.playAs(Kind.hit.path(), particles, lights, pass.mouth.add(over), .{ .velocity = out.scale(splash_speed / 2.0).add(.{ .x = 0, .y = splash_speed, .z = 0 }), .wind = gusts });
+        // On the way it goes.
+        if (pass.is_open) effects.playAs(Kind.hit.path(), particles, lights, pass.end.sub(out.scale(splash_over)), .{ .velocity = out.scale(-exit_speed), .wind = gusts });
+    }
 }
 
 /// Null for what throws none up.
