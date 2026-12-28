@@ -13,7 +13,7 @@ const InputCommand = sim.InputCommand;
 pub const PlayerInput = @This();
 
 /// A button a `+name`/`-name` command pair holds; the tag is the name.
-pub const Action = enum { move_forward, move_back, move_left, move_right, jump, crouch, walk, use, attack, reload, weapon_1, weapon_2, weapon_3, weapon_4, weapon_5 };
+pub const Action = enum { move_forward, move_back, move_left, move_right, jump, crouch, walk, use, attack, attack2, reload, drop, weapon_1, weapon_2, weapon_3, weapon_4, weapon_5 };
 
 /// What each action does, in lower case, for help text and menus.
 pub const descriptions: std.enums.EnumFieldStruct(Action, []const u8, null) = .{
@@ -25,8 +25,10 @@ pub const descriptions: std.enums.EnumFieldStruct(Action, []const u8, null) = .{
     .crouch = "crouch",
     .walk = "walk slowly and quietly",
     .use = "use doors and elevators",
-    .attack = "fire",
+    .attack = "fire, or throw a grenade far",
+    .attack2 = "throw a grenade a short way, or with fire held, too, a middling one",
     .reload = "reload",
+    .drop = "drop the weapon in hand, farther the longer it is held",
     .weapon_1 = "draw the first weapon",
     .weapon_2 = "draw the second weapon",
     .weapon_3 = "draw the third weapon",
@@ -82,7 +84,7 @@ pub fn takeCommand(input: *PlayerInput, yaw: f32, pitch: f32) InputCommand {
         .side = InputCommand.axisFromFloat(input.axis(.move_right, .move_left)),
         .yaw = InputCommand.yawFromRadians(yaw),
         .pitch = InputCommand.pitchFromRadians(pitch),
-        .buttons = .{ .jump = input.isHeld(.jump), .crouch = input.isHeld(.crouch), .walk = input.isHeld(.walk), .use = input.isHeld(.use), .attack = input.isHeld(.attack), .reload = input.isHeld(.reload), .weapon_1 = input.isHeld(.weapon_1), .weapon_2 = input.isHeld(.weapon_2), .weapon_3 = input.isHeld(.weapon_3), .weapon_4 = input.isHeld(.weapon_4), .weapon_5 = input.isHeld(.weapon_5) },
+        .buttons = .{ .jump = input.isHeld(.jump), .crouch = input.isHeld(.crouch), .walk = input.isHeld(.walk), .use = input.isHeld(.use), .attack = input.isHeld(.attack), .attack2 = input.isHeld(.attack2), .reload = input.isHeld(.reload), .weapon_1 = input.isHeld(.weapon_1), .weapon_2 = input.isHeld(.weapon_2), .weapon_3 = input.isHeld(.weapon_3), .weapon_4 = input.isHeld(.weapon_4), .weapon_5 = input.isHeld(.weapon_5) },
         .presses = .{ .jump = input.buttons.get(.jump).presses, .crouch = input.buttons.get(.crouch).presses },
     };
 }
@@ -149,6 +151,7 @@ test "the keys default.cfg binds reach the command, for attack and every weapon"
     const Pressed = struct { key: Key, buttons: InputCommand.Buttons };
     const pressed = [_]Pressed{
         .{ .key = .mouse1, .buttons = .{ .attack = true } },
+        .{ .key = .mouse2, .buttons = .{ .attack2 = true } },
         .{ .key = .r, .buttons = .{ .reload = true } },
         .{ .key = .e, .buttons = .{ .use = true } },
         .{ .key = .@"1", .buttons = .{ .weapon_1 = true } },

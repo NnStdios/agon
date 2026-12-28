@@ -20,7 +20,7 @@ test {
     _ = @import("snow_cvars.zig");
     _ = @import("ground_fog_cvar.zig");
     _ = @import("infinite_ammo_cvar.zig");
-    _ = @import("throw_cvar.zig");
+    _ = @import("throw_cvars.zig");
     _ = @import("prediction_tests.zig");
     _ = @import("interpolation_tests.zig");
     _ = @import("lag_compensation_tests.zig");

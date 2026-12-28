@@ -629,23 +629,15 @@ test "a grenade let go of by hand leaves the hand as it moved, no faster than al
     }
 }
 
-test "a grenade's fuse runs from its pin on, in the hand, in the air, and in the hand that picks it up" {
+test "a grenade's fuse burns from when it is let go of, on in the hand that picks it up, and not before" {
     var hands: HandGame = undefined;
     try hands.init();
     defer hands.deinit();
     try hands.does(.{ .buttons = .{ .weapon_4 = true } }, 96);
     const holds: sim.InputCommand = .{ .hand = .init(.holds_primed, HandGame.at, .zero) };
-    const rounds = hands.weapon().fourth.magazine + hands.weapon().fourth.reserve;
-
-    try hands.does(holds, 4 * 128 - 16);
+    try hands.does(holds, 6 * 128);
     try testing.expectEqual(0, hands.bursts());
-    try hands.does(holds, 32);
-    try testing.expectEqual(1, hands.bursts());
-    try testing.expectEqual(rounds - 1, hands.weapon().fourth.magazine + hands.weapon().fourth.reserve);
 
-    // The next one: thrown down after two seconds, taken up a second later, and held on to.
-    try hands.does(.{}, 256);
-    try hands.does(holds, 256);
     hands.game.clients[0].input = .{ .buttons = .{ .attack = true }, .hand = .init(.lets_go_primed, .{ .position = .{ .x = 0, .y = -1.1, .z = 0.4 } }, .zero) };
     try hands.game.runTicks(32);
     try testing.expect(hands.body() != null);
@@ -655,12 +647,12 @@ test "a grenade's fuse runs from its pin on, in the hand, in the air, and in the
     try testing.expectEqual(null, hands.body());
     try testing.expect(hands.weapon().taken != taken);
     try testing.expect(hands.weapon().tookPrimed());
-    const before = hands.bursts();
-    try hands.does(holds, 160);
-    try testing.expectEqual(before + 1, hands.bursts());
+    try testing.expectEqual(0, hands.bursts());
+    try hands.does(holds, 288);
+    try testing.expectEqual(1, hands.bursts());
 }
 
-test "a gun thrown by hand lies about with its rounds, is picked up, and comes back when nobody does" {
+test "a gun thrown by hand lies about with its rounds until it is picked up" {
     var hands: HandGame = undefined;
     try hands.init();
     defer hands.deinit();
@@ -672,27 +664,63 @@ test "a gun thrown by hand lies about with its rounds, is picked up, and comes b
 
     try hands.throwsAt(.lets_go, 0.5);
     try testing.expectEqual(0, hands.weapon().first.weapon);
-    try hands.game.runTicks(256);
+    // Hands take nothing by walking over it.
+    try hands.does(.{ .hand = .{ .kind = .rests } }, 40 * 128);
     // Out of reach first, then where it lies.
     try hands.does(.{ .hand = .init(.grabs, HandGame.at, .zero) }, 16);
     try testing.expect(hands.body() != null);
-    try hands.does(.{}, 16);
+    try hands.does(.{ .hand = .{ .kind = .rests } }, 16);
     const world = &hands.game.server.world;
     const state = world.playerState(0).?;
     const eye = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
     const lying = world.ecs.get(hands.body().?, .body).?.*;
-    const lies_at = lying.position;
     try testing.expectApproxEqAbs(1, @abs(lying.rotation.rotate(.{ .x = 1, .y = 0, .z = 0 }).y), 0.05);
-    try hands.does(.{ .hand = .init(.grabs, .{ .position = lies_at.sub(eye) }, .zero) }, 16);
+    try hands.does(.{ .hand = .init(.grabs, .{ .position = lying.position.sub(eye) }, .zero) }, 16);
     try testing.expectEqual(null, hands.body());
     try testing.expectEqual(left, hands.weapon().first);
     try testing.expectEqual(0, hands.weapon().held);
+}
 
-    try hands.does(.{}, 16);
-    try hands.throwsAt(.lets_go, 8);
-    try hands.game.runTicks(31 * 128);
-    try testing.expectEqual(null, hands.body());
-    try testing.expectEqual(1 + world.weapons.find("rifle").?, hands.weapon().first.weapon);
+test "a gun dropped by a button flies ahead, farther when held, and is taken by who walks over it" {
+    var hands: HandGame = undefined;
+    try hands.init();
+    defer hands.deinit();
+    const world = &hands.game.server.world;
+    for ([_]f32{ 0, 1 }, [_]f32{ 8, 11 }) |strength, speed| {
+        try hands.does(.{ .buttons = .{ .weapon_1 = true } }, 160);
+        hands.game.clients[0].input = .{ .hand = .ofButton(strength) };
+        while (hands.body() == null) try hands.game.runTicks(1);
+        try testing.expectApproxEqAbs(speed, world.ecs.get(hands.body().?, .body).?.velocity.z, 0.1);
+        try hands.does(.{}, 256);
+        const state = world.playerState(0).?;
+        try testing.expectEqual(0, state.weapon.first.weapon);
+        try testing.expect(hands.body() != null);
+        const at = world.ecs.get(hands.body().?, .body).?.position;
+        try testing.expect(at.z > state.position.z + 1);
+        state.position.x = at.x;
+        state.position.z = at.z;
+        try hands.game.runTicks(32);
+        try testing.expectEqual(null, hands.body());
+        try testing.expectEqual(30, hands.weapon().first.magazine);
+    }
+}
+
+test "both buttons throw a grenade less hard than the first, and harder than the second" {
+    var hands: HandGame = undefined;
+    try hands.init();
+    defer hands.deinit();
+    const world = &hands.game.server.world;
+    var before: f32 = 0;
+    for ([_]f32{ 0, 0.5, 1 }) |strength| {
+        try hands.does(.{ .buttons = .{ .weapon_4 = true } }, 160);
+        hands.game.clients[0].input = .{ .buttons = .{ .attack = true }, .hand = .ofButton(strength) };
+        while (hands.body() == null) try hands.game.runTicks(1);
+        const speed = world.ecs.get(hands.body().?, .body).?.velocity.length();
+        try testing.expect(speed > before + 3);
+        before = speed;
+        try hands.does(.{}, 256);
+        try testing.expectEqual(null, hands.body());
+    }
 }
 
 test "the sky cvars replace the map's sky until a game mode changes it, and off brings the map's back" {

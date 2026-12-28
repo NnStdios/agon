@@ -25,7 +25,7 @@ pub const Event = union(enum) {
     player_primed: struct { player: PlayerId },
     /// A hand in a headset closed round something that is not on its player.
     player_grabbed: struct { player: PlayerId },
-    /// A hand in a headset let go of a weapon, numbered as in the `WeaponSet`, that the
+    /// A hand in a headset, or the button for it, let go of a weapon, numbered as in the `WeaponSet`, that the
     /// player so no longer has, with the rounds in its magazine and beside it.
     weapon_dropped: struct { player: PlayerId, weapon: u8, magazine: u16, reserve: u16 },
     /// A shot from `attacker` hit `victim` for `damage`, already scaled for

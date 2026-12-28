@@ -46,6 +46,7 @@ const MapReflections = @import("MapReflections.zig");
 const ServerEffects = @import("ServerEffects.zig");
 const SkyImages = @import("SkyImages.zig");
 const MapMovers = @import("MapMovers.zig");
+const ThrowKeys = @import("ThrowKeys.zig");
 const TechniqueDemo = @import("TechniqueDemo.zig");
 const technique_hud = @import("technique_hud.zig");
 const debug_light = @import("debug_light.zig");
@@ -116,6 +117,7 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     var player_input: PlayerInput = .{};
+    var throw_keys: ThrowKeys = .{};
     var menu: PauseMenu = .{};
     var app_sound: AppAudio = undefined;
     app_sound.init(&app, .{ .spatializer = steam_audio.SteamAudio.createSpatializer }) catch |err| {
@@ -282,6 +284,13 @@ pub fn main(init: std.process.Init) u8 {
         for (0..step.ticks) |_| {
             var command = vr.command(player_input.takeCommand(camera.yaw, camera.pitch), camera.yaw, ownPlayer(session, spawn.position));
             if (panel_takes_fire) command.buttons.attack = false;
+            if (!vr.isShowing()) throw_keys.apply(&command, .{
+                .drop = player_input.isHeld(.drop),
+                .taken = menu.isOpen() or app.console.is_open,
+                .weapon = ownPlayer(session, spawn.position).weapon,
+                .weapons = &session.weapons,
+                .tick_seconds = 1 / @as(f32, @floatFromInt(link.tickRate())),
+            });
             command = technique_demo.command(session, command);
             const before = ownPlayer(session, spawn.position);
             link.step(clock.at(.now(io, .awake)), command) catch |err| {

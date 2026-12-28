@@ -398,7 +398,7 @@ test "out-of-range fields are rejected on read" {
         .{ .forward = -128 },
         .{ .up = -128 },
         .{ .buttons = .{ .reserved = 1 } },
-        .{ .hand = .{ .kind = @fromBackingInt(5) } },
+        .{ .hand = .{ .kind = @fromBackingInt(7) } },
         .{ .hand = .{ .reserved = 1 } },
     };
     for (bad) |cmd| {

@@ -1,4 +1,4 @@
-//! Something on its way out of a hand in a headset: it waits until the
+//! Something on its way out of a hand, one in a headset or a button's: it waits until the
 //! weapon is ready to be thrown, and is then told of for a while.
 
 const std = @import("std");

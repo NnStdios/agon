@@ -43,6 +43,8 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `player_view_direction` | server | `player: integer` | `vec3` | The unit direction the player looked along in their latest command, without the weapon's kick. |
 | `player_hand_position` | server | `player: integer` | `vec3` or nil | Where the player's hand is, m, never behind a wall. Nil when it does nothing the server knows of: always for who plays without a headset, else while it neither grabs, lets go, nor holds something primed. |
 | `player_hand_primed` | server | `player: integer` | `boolean` or nil | Whether what the hand holds or lets go of was made ready to go off, as by pulling its pin. Nil as above. |
+| `player_has_hands` | server | `player: integer` | `boolean` | Whether the player has hands of their own in the game, as with a headset on. |
+| `player_throw_strength` | server | `player: integer` | `number` or nil | How hard the player throws by a button in `player_fired` or `weapon_dropped`, from 0 for the lightest to 1. Nil for one who has hands of their own. |
 | `player_hand_body` | server | `player: integer` | `entity` or nil | The physics body the hand closes round: the nearest whose surface is within 0.25 m of it and not behind a wall. |
 | `player_take_weapon` | server | `player: integer`, `weapon: string`, `magazine: integer`, `reserve: integer`, `primed: boolean` | - | Puts a weapon into the player's hand, as one it took up, with this many rounds in its magazine and beside it, in place of what was in its slot. `primed` tells the hand that it is about to go off. |
 | `player_weapon_magazine` | server | `player: integer`, `weapon: string` | `integer` or nil | Rounds in the magazine of the weapon the player carries; nil when they do not have it. |
@@ -58,7 +60,7 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `entity_velocity` | server | `entity: entity` | `vec3` or nil | The entity's velocity, in m/s; nil if it has no position or is stale. |
 | `entity_set_velocity` | server | `entity: entity`, `velocity: vec3` | - | Sets the entity's velocity, giving it a position if it has none; a body keeps falling and bouncing from there. A stale entity, or a part that is not a finite number, is an error. |
 | `body_spawn` | server | `kind: string`, `position: vec3`, `velocity: vec3` | `entity` | A new entity that is a physics body of a kind from the server's `bodies.zon` (see "Physics bodies"), centred on `position` and moving at `velocity`. An unknown kind is an error. Destroy the entity to remove the body. |
-| `body_spawn_thrown` | server | `kind: string`, `player: integer` | `entity` | As `body_spawn`, sent off as the player's hand let go of it: from there, turned and moving as it did there, at most at `sv_throw_speed_max`, tumbling, and with the player's own movement. An error unless their hand lets go of something, as in `weapon_dropped` and a `player_fired` by hand. |
+| `body_spawn_thrown` | server | `kind: string`, `player: integer` | `entity` | As `body_spawn`, sent off as the player lets go of it, with their own movement: by a hand in a headset from there, turned and moving as it did, at most at `sv_throw_speed_max`, and tumbling; by a button from before them, at `sv_drop_speed` or up to `sv_drop_speed_max`. An error unless they let go of something, as in `weapon_dropped` and a `player_fired` of something thrown. |
 | `player_health` | server | `player: integer` | `integer` | The player's health. An empty slot is an error, as for every `player_` function. |
 | `player_set_health` | server | `player: integer`, `health: integer` | - | Sets the health shown on the player's HUD; death is the separate `player_kill`. |
 | `player_alive` | server | `player: integer` | `boolean` | Whether the player is alive. |
@@ -128,7 +130,7 @@ agon.sky_add_atmosphere(white, 4, { x = 0.2, y = 0.2, z = 0.2 })
 | `player_fired` | server | `player: integer` | The player's weapon went off. |
 | `player_primed` | server | `player: integer` | A hand in a headset made what it holds ready to go off, as by pulling its pin. |
 | `player_grabbed` | server | `player: integer` | A hand in a headset closed round something that is not on its player; `player_hand_body` says what. |
-| `weapon_dropped` | server | `player: integer`, `weapon: string`, `magazine: integer`, `reserve: integer` | A hand in a headset let go of a weapon in a swing. The player no longer has it, or its rounds: a script has it lie about, as `modules/weapons` does. |
+| `weapon_dropped` | server | `player: integer`, `weapon: string`, `magazine: integer`, `reserve: integer` | A hand in a headset, or the button for it, let go of a weapon. The player no longer has it, or its rounds: a script has it lie about, as `modules/weapons` does. |
 | `player_shot` | server | `attacker: integer`, `victim: integer`, `damage: integer`, `head: boolean` | A shot hit a player. The engine changes no health; a module decides what damage does. |
 | `mover_shot` | server | `mover: integer`, `player: integer`, `damage: integer` | A shot hit a mover. |
 | `player_died` | server | `player: integer`, `killer: integer` | A player died; `killer` is -1 for none. |

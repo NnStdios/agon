@@ -25,7 +25,7 @@ const Buttons = @import("Buttons.zig");
 const Camera = @import("../Camera.zig");
 const Sight = @import("Sight.zig");
 const Swing = @import("Swing.zig");
-const Throwing = @import("Throwing.zig");
+const Throwing = @import("../Throwing.zig");
 const debug_light = @import("../debug_light.zig");
 
 const Pose = core.math.Pose;
@@ -62,8 +62,8 @@ const grab_vibration_seconds = 0.03;
 const pin_vibration_seconds = 0.08;
 /// How near the free hand has to be to the other to pull the pin of what that holds, m.
 const pin_reach = 0.25;
-/// How fast a hand moves, m/s, for a weapon it lets go of to fly off instead of going back to the body.
-const swing_speed_min = 1.5;
+/// A hand faster than this, m/s, puts nothing back to its place on the body.
+const put_back_speed_max = 0.8;
 /// How long the server is told that the fist closes round something.
 const grab_ticks = 16;
 const burst_vibration_seconds = 0.3;
@@ -106,8 +106,8 @@ let_go: ?struct { primed: bool, velocity: Vec3 } = null,
 throwing: ?Throwing = null,
 /// The hand with the weapon from the simulated player's eye, turned as in the world, as of the last `aim`.
 hand: Pose = .{},
-/// The weapon lying about that this hand reaches, as of the last `aim`.
-near: ?struct { is_thrown: bool } = null,
+/// Whether this hand reaches a weapon that lies about, as of the last `aim`.
+near: bool = false,
 /// For this many more ticks the server is told that the fist closed.
 grab_ticks_left: u8 = 0,
 /// How many things the player had taken up as of the last `command`; null before the first.
@@ -215,6 +215,14 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .step = 0.1,
     });
     _ = try cvars.register(.{
+        .name = "vr_throw_speed_exponent",
+        .description = "How evenly swings of your hand throw: 1 multiplies them all alike, less has light ones throw farther and very hard ones less far; a full swing, 6 m/s, stays as it is",
+        .default = .{ .floating = 0.75 },
+        .min = 0.3,
+        .max = 2,
+        .step = 0.05,
+    });
+    _ = try cvars.register(.{
         .name = "vr_narrow_sight",
         .description = "How much the edges darken while you move or turn smoothly, which makes fewer people sick; 0 never darkens them",
         .default = .{ .floating = 0 },
@@ -319,7 +327,7 @@ fn useBelt(game: *Vr, head: Pose, taken: bool, down: *Buttons.Set, cvars: *core.
     const mirrored = game.weaponHand() == .left;
     const weapon = controllers.get(game.weaponHand());
     // A controller out of touch says nothing of the fist round it.
-    if (weapon.connected and !isClosed(weapon, game.holdsThrown())) game.openFist(head, mirrored);
+    if (weapon.connected and !weapon.buttons.squeeze) game.openFist(head, mirrored);
     if (!weapon.connected) game.swing = .{};
     if (!taken and game.belt.holding == null and cvars.boolean("vr_belt")) game.closeFist(head, weapon, mirrored);
 
@@ -342,44 +350,31 @@ fn useBelt(game: *Vr, head: Pose, taken: bool, down: *Buttons.Set, cvars: *core.
     }
 }
 
-/// Lets go of what the fist holds, which goes back to its place on the body, or flies as the hand
-/// moved: what is thrown does so but for one whose pin is in at its place, and all else in a swing.
+/// Lets go of what the fist holds, which goes back to its place on the body if the hand is there and
+/// all but still, unless its pin is out, and else flies or falls as the hand moved.
 fn openFist(game: *Vr, head: Pose, mirrored: bool) void {
     const slot = game.belt.holding orelse return;
     game.belt.holding = null;
     defer game.primed = false;
-    const velocity = game.swing.thrown();
-    const is_shot = game.thrown_kinds[slot];
-    if (!game.primed and game.belt.reachesPlace(head, game.grip_seen, slot, mirrored)) return;
-    if (!is_shot and velocity.length() < swing_speed_min) return;
-    game.let_go = .{ .primed = game.primed, .velocity = velocity };
-    game.throwing = .{ .slot = slot, .is_shot = is_shot };
+    if (!game.primed and game.swing.speed() < put_back_speed_max and game.belt.reachesPlace(head, game.grip_seen, slot, mirrored)) return;
+    game.let_go = .{ .primed = game.primed, .velocity = game.swing.thrown() };
+    game.throwing = .{ .slot = slot, .is_shot = game.thrown_kinds[slot] };
 }
 
 /// Closes the fist round what it finds: a weapon that lies about, which the server is asked for, or
-/// else one on the body. What is thrown takes the whole hand, grip and trigger.
+/// else one on the body. The grip is the fist; the trigger finger may do as it likes.
 fn closeFist(game: *Vr, head: Pose, weapon: *const vr.Controllers.State, mirrored: bool) void {
     const grip = weapon.grip orelse return;
-    if (game.near) |near| {
-        if (closes(weapon, near.is_thrown)) game.grab_ticks_left = grab_ticks;
+    if (!weapon.pressed.squeeze) return;
+    if (game.near) {
+        game.grab_ticks_left = grab_ticks;
         return;
     }
     const slot = game.belt.reached(head, grip.position, mirrored, game.carries) orelse return;
-    if (!closes(weapon, game.thrown_kinds[slot])) return;
     game.belt.holding = slot;
     game.draws(slot);
     game.primed = false;
     game.shown.?.controllers.vibrate(game.weaponHand(), 0.5, grab_vibration_seconds);
-}
-
-/// Whether `hand` is closed as far as holding a thing takes, one `is_thrown` or another.
-fn isClosed(hand: *const vr.Controllers.State, is_thrown: bool) bool {
-    return hand.buttons.squeeze and (!is_thrown or hand.buttons.trigger);
-}
-
-/// Whether it became so in this frame.
-fn closes(hand: *const vr.Controllers.State, is_thrown: bool) bool {
-    return isClosed(hand, is_thrown) and (hand.pressed.squeeze or (is_thrown and hand.pressed.trigger));
 }
 
 /// Has the free hand pull the pin of what the other holds by closing on it. For as long as the
@@ -444,7 +439,9 @@ pub fn aim(game: *Vr, camera: *Camera, collision: *const physics.CollisionWorld,
     game.feelNear(collision, session, eye);
     if (game.let_go) |let_go| {
         game.let_go = null;
-        const velocity = origin.rotation.rotate(let_go.velocity).scale(number(&game.shown.?.app.cvars, "vr_throw_speed_multiplier"));
+        const cvars = &game.shown.?.app.cvars;
+        const curve: Swing.Curve = .{ .multiplier = number(cvars, "vr_throw_speed_multiplier"), .exponent = number(cvars, "vr_throw_speed_exponent") };
+        const velocity = curve.flight(origin.rotation.rotate(let_go.velocity));
         if (game.throwing) |*throwing| throwing.hand = .init(if (let_go.primed) .lets_go_primed else .lets_go, game.hand, velocity);
     }
     const pointer: Pose = if (game.weaponAim()) |hand| within(origin, hand) else .{ .position = eye, .rotation = within(origin, frame.head).rotation };
@@ -459,23 +456,20 @@ pub fn aim(game: *Vr, camera: *Camera, collision: *const physics.CollisionWorld,
 
 /// Finds the weapon lying about that an empty hand reaches, and has the hand feel it.
 fn feelNear(game: *Vr, collision: *const physics.CollisionWorld, session: *const netcode.ServerSession, eye: Vec3) void {
-    const was_near = game.near != null;
-    game.near = null;
+    const was_near = game.near;
+    game.near = false;
     const interpolation = if (session.interpolation) |*interpolation| interpolation else return;
     if (!game.emptyHanded()) return;
     const hand = sim.World.handPosition(collision, eye, game.hand.position);
-    var nearest: f32 = sim.World.hand_reach;
     for (interpolation.entities()) |entry| {
         if (entry.components.body == null) continue;
         const body = (interpolation.sample(entry.entity) orelse continue).body orelse continue;
         const kind = session.body_kinds.get(body.kind) orelse continue;
-        const index = session.weapons.find(sim.BodyDefinition.text(&kind.name)) orelse continue;
+        if (session.weapons.find(sim.BodyDefinition.text(&kind.name)) == null) continue;
         const distance = kind.stats.nearestPoint(.{ .position = body.position, .rotation = body.rotation.normalized() }, hand).sub(hand).length();
-        if (distance >= nearest) continue;
-        nearest = distance;
-        game.near = .{ .is_thrown = session.weapons.get(index).?.stats.fired_by == .throw };
+        if (distance < sim.World.hand_reach) game.near = true;
     }
-    if (game.near != null and !was_near) game.shown.?.controllers.vibrate(game.weaponHand(), 0.3, near_vibration_seconds);
+    if (game.near and !was_near) game.shown.?.controllers.vibrate(game.weaponHand(), 0.3, near_vibration_seconds);
 }
 
 /// Adds to `from_keys`, which looks toward `aim_yaw`, what the sticks and
@@ -558,6 +552,7 @@ pub fn command(game: *Vr, from_keys: InputCommand, aim_yaw: f32, player: sim.Pla
             game.vibrateBoth(burst_vibration_seconds);
         }
     }
+    if (result.hand.kind == .none) result.hand = .{ .kind = .rests };
     return result;
 }
 

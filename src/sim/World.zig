@@ -32,6 +32,7 @@ const riding = @import("movement/riding.zig");
 const use_target = @import("use.zig");
 const core = @import("core");
 const Pose = core.math.Pose;
+const Quat = core.math.Quat;
 const Vec3 = core.math.Vec3;
 const PlayerMover = @import("movement/PlayerMover.zig");
 const PlayerState = @import("movement/PlayerState.zig").PlayerState;
@@ -141,6 +142,9 @@ weapons: WeaponSet = .{},
 body_kinds: BodySet = .{},
 /// How fast a hand in a headset can throw, m/s.
 throw_speed_max: f32 = 30,
+/// How fast a weapon dropped by a button flies, m/s, at a tap and held down as long as it counts.
+drop_speed: f32 = 8,
+drop_speed_max: f32 = 11,
 /// What `playEffect` was asked for since the server last sent them on; more are left out.
 effects: [effects_max]EffectPlay = undefined,
 effects_count: usize = 0,
@@ -477,41 +481,101 @@ pub fn playEffect(world: *World, effect: EffectPlay) void {
 /// What a player's own hand does.
 pub const HandState = struct {
     kind: HandUse.Kind,
-    /// Where it is, and how what it holds or held is turned.
-    pose: Pose,
-    /// How it moved as it let go, m/s, the player's own movement left out.
-    velocity: Vec3,
+    position: Vec3,
 };
 
-/// What the hand of `id` did with their latest command, no faster than `throw_speed_max` and not
-/// from behind a wall, whatever they claim. Null when it did nothing, as for whoever plays without a headset.
+/// What the hand of `id` did with their latest command, not from behind a wall, whatever they claim.
+/// Null when it did nothing, as for whoever plays without a headset.
 pub fn handState(world: *World, id: PlayerId) ?HandState {
     const hand = (world.players[id] orelse return null).input.hand;
-    if (hand.kind == .none) return null;
-    const state = world.playerState(id).?; // the slot is taken
-    const eye = state.position.add(.{ .x = 0, .y = crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
-    const position = if (world.map_collision) |collision| handPosition(collision, eye, hand.offset()) else eye.add(hand.offset());
-    const velocity = hand.velocity();
-    const speed = velocity.length();
+    if (!hand.isHand() or hand.kind == .rests) return null;
+    return .{ .kind = hand.kind, .position = world.reachedBy(world.eyeOf(id), hand.offset()) };
+}
+
+/// How something sets off that a player lets go of.
+pub const Release = struct {
+    pose: Pose,
+    /// m/s, the player's own movement left out.
+    velocity: Vec3,
+    /// radians/s about each axis of the world.
+    spin: Vec3,
+};
+
+/// How what `id` lets go of with their latest command sets off: as their hand moved, but no faster than
+/// `throw_speed_max`, or ahead of who has only a button for it. Null when they let go of nothing.
+pub fn release(world: *World, id: PlayerId) ?Release {
+    const input = (world.players[id] orelse return null).input;
+    if (!input.hand.letsGo()) return null;
+    const eye = world.eyeOf(id);
+    if (input.hand.kind == .throws) {
+        const ahead = input.viewDirection();
+        const pitch: Quat = .fromAxisAngle(.{ .x = 1, .y = 0, .z = 0 }, -InputCommand.pitchToRadians(input.pitch));
+        const yaw: Quat = .fromAxisAngle(.{ .x = 0, .y = 1, .z = 0 }, InputCommand.yawToRadians(input.yaw));
+        const speed = std.math.lerp(world.drop_speed, @max(world.drop_speed, world.drop_speed_max), input.hand.strength());
+        return .{
+            .pose = .{ .position = world.reachedBy(eye, ahead.scale(drop_ahead).sub(.{ .x = 0, .y = drop_below, .z = 0 })), .rotation = pitch.mul(yaw).normalized() },
+            .velocity = ahead.scale(speed),
+            .spin = drop_spin,
+        };
+    }
+    const claimed = input.hand.velocity();
+    const velocity = claimed.scale(@min(1, world.throw_speed_max / @max(claimed.length(), 1e-3)));
+    const tumbling = Vec3.cross(.{ .x = 0, .y = 1, .z = 0 }, velocity).scale(1.0 / throwing_arm_length);
     return .{
-        .kind = hand.kind,
-        .pose = .{ .position = position, .rotation = hand.rotation() },
-        .velocity = if (speed > world.throw_speed_max) velocity.scale(world.throw_speed_max / speed) else velocity,
+        .pose = .{ .position = world.reachedBy(eye, input.hand.offset()), .rotation = input.hand.rotation() },
+        .velocity = velocity,
+        .spin = tumbling.scale(@min(1, tumble_speed_max / @max(tumbling.length(), tumble_speed_max))),
     };
 }
 
-/// Where a hand `offset` from the eye at `eye` is, held back by walls and floors.
-pub fn handPosition(collision: *const CollisionWorld, eye: Vec3, offset: Vec3) Vec3 {
-    return eye.add(offset.scale(if (collision.castBox(hand_box, eye, offset)) |hit| hit.fraction else 1));
+/// Where the eye of `id`, who must be there, is.
+fn eyeOf(world: *World, id: PlayerId) Vec3 {
+    const state = world.playerState(id).?;
+    return state.position.add(.{ .x = 0, .y = crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
 }
 
-/// Makes `entity` a body of the kind at `kind` that the hand of `id`, which must have let go of
-/// it, sends off: as it was turned there, tumbling as a thrown thing does, and with the player's own movement.
-pub fn spawnThrown(world: *World, entity: Entity, kind: u8, id: PlayerId, hand: *const HandState) Ecs.AddError!void {
-    const velocity = hand.velocity.add(world.playerState(id).?.velocity);
-    const tumbling = Vec3.cross(.{ .x = 0, .y = 1, .z = 0 }, hand.velocity).scale(1.0 / throwing_arm_length);
-    const spin = tumbling.scale(@min(1, tumble_speed_max / @max(tumbling.length(), tumble_speed_max)));
-    try world.bodies.?.spawn(&world.ecs, entity, kind, world.body_kinds.get(kind).?, hand.pose, .{ .velocity = velocity, .spin = spin });
+fn reachedBy(world: *const World, eye: Vec3, offset: Vec3) Vec3 {
+    return if (world.map_collision) |collision| handPosition(collision, eye, offset) else eye.add(offset);
+}
+
+/// Where a hand `offset` from the eye at `eye` is: there, if an arm gets there straight or bent over, under, or round
+/// an edge, and else as near to it as one does. Walls that stop only players do not stop it.
+pub fn handPosition(collision: *const CollisionWorld, eye: Vec3, offset: Vec3) Vec3 {
+    const hand = eye.add(offset);
+    var best = reachAlong(collision, eye, hand);
+    const level: Vec3 = .{ .x = offset.x, .y = 0, .z = offset.z };
+    const aside = Vec3.cross(.{ .x = 0, .y = 1, .z = 0 }, level.scale(elbow_aside / @max(level.length(), 1e-3)));
+    const elbows = [_]Vec3{ eye.add(level), eye.add(.{ .x = 0, .y = offset.y, .z = 0 }), eye.add(aside), eye.sub(aside) };
+    for (elbows) |elbow| {
+        if (best.sub(hand).length() < reached_margin) break;
+        const at = reachAlong(collision, eye, elbow);
+        const end = if (at.sub(elbow).length() < reached_margin) reachAlong(collision, elbow, hand) else at;
+        if (end.sub(hand).length() < best.sub(hand).length()) best = end;
+    }
+    return awayFromWalls(collision, best);
+}
+
+/// `to`, or a little before what is in the way there from `from`.
+fn reachAlong(collision: *const CollisionWorld, from: Vec3, to: Vec3) Vec3 {
+    const way = to.sub(from);
+    const hit = collision.castRay(from, way) orelse return to;
+    return from.add(way.scale(@max(hit.fraction - wall_margin / @max(way.length(), wall_margin), 0)));
+}
+
+/// `hand` with room round it for what it holds.
+fn awayFromWalls(collision: *const CollisionWorld, hand: Vec3) Vec3 {
+    var free = hand;
+    for ([_]Vec3{ .{ .x = 0, .y = -1, .z = 0 }, .{ .x = 0, .y = 1, .z = 0 }, .{ .x = 1, .y = 0, .z = 0 }, .{ .x = -1, .y = 0, .z = 0 }, .{ .x = 0, .y = 0, .z = 1 }, .{ .x = 0, .y = 0, .z = -1 } }) |way| {
+        const hit = collision.castRay(free, way.scale(hand_radius)) orelse continue;
+        free = free.sub(way.scale(hand_radius * (1 - hit.fraction)));
+    }
+    return free;
+}
+
+/// Makes `entity` a body of the kind at `kind` that sets off from `id` as `from` says, and with the player's own movement.
+pub fn spawnThrown(world: *World, entity: Entity, kind: u8, id: PlayerId, from: *const Release) Ecs.AddError!void {
+    const velocity = from.velocity.add(world.playerState(id).?.velocity);
+    try world.bodies.?.spawn(&world.ecs, entity, kind, world.body_kinds.get(kind).?, from.pose, .{ .velocity = velocity, .spin = from.spin });
 }
 
 /// The body the hand at `hand` closes round: the nearest within `hand_reach` and not behind a wall.
@@ -540,8 +604,17 @@ const throwing_arm_length = 0.6;
 /// radians/s.
 const tumble_speed_max = 20;
 const effects_max = 32;
-/// Room left between a hand and a wall, m.
-const hand_box: CollisionWorld.Box = .{ .half_extents = .{ .x = 0.05, .y = 0.05, .z = 0.05 } };
+/// Room left between a hand and a wall, m, and what a ray to one leaves.
+const hand_radius = 0.05;
+const wall_margin = 0.01;
+/// This near to where it is to be, m, a hand is there.
+const reached_margin = 0.005;
+/// How far aside an elbow goes to reach round a corner, m.
+const elbow_aside = 0.35;
+/// Where from the eye what a button drops sets off, m, and how it turns, radians/s.
+const drop_ahead = 0.35;
+const drop_below = 0.25;
+const drop_spin: Vec3 = .{ .x = 0, .y = 3, .z = 0 };
 const throwing_max = 16;
 const flying_max = 512;
 
@@ -1017,4 +1090,39 @@ test "a broken mover comes back once no player stands in its place" {
     try testing.expect(world.restoreMover(0));
     try testing.expect(!world.movers.?.states[0].broken);
     try testing.expect(data.castRay(.{ .x = 0, .y = 1, .z = 0 }, .{ .x = 0, .y = -1, .z = 0 }) != null);
+}
+
+test "a hand reaches over a crate past walls for players only, but not through a wall or into the crate" {
+    var collision: CollisionWorld = .init(testing.allocator);
+    defer collision.deinit();
+    const Block = struct {
+        fn add(into: *CollisionWorld, low: Vec3, high: Vec3, players_only: bool) !void {
+            var corners: [8]Vec3 = undefined;
+            for (&corners, 0..) |*corner, i| corner.* = .{
+                .x = if (i & 1 == 0) low.x else high.x,
+                .y = if (i & 2 == 0) low.y else high.y,
+                .z = if (i & 4 == 0) low.z else high.z,
+            };
+            const triangles = [_][3]u32{ .{ 0, 2, 1 }, .{ 1, 2, 3 }, .{ 4, 5, 6 }, .{ 5, 7, 6 }, .{ 0, 1, 4 }, .{ 1, 5, 4 }, .{ 2, 6, 3 }, .{ 3, 6, 7 }, .{ 0, 4, 2 }, .{ 2, 4, 6 }, .{ 1, 3, 5 }, .{ 3, 7, 5 } };
+            if (players_only) try into.addBoxesOnlyMesh(&corners, &triangles) else try into.addMesh(&corners, &triangles);
+        }
+    };
+    // A crate with a wall for players round it, and beside it a real wall.
+    try Block.add(&collision, .{ .x = -0.5, .y = 0, .z = 0.5 }, .{ .x = 0.5, .y = 1, .z = 1.5 }, false);
+    try Block.add(&collision, .{ .x = -0.6, .y = 0, .z = 0.4 }, .{ .x = 0.6, .y = 3, .z = 1.6 }, true);
+    try Block.add(&collision, .{ .x = 3, .y = 0, .z = 0.5 }, .{ .x = 9, .y = 3, .z = 0.6 }, false);
+    const eye: Vec3 = .{ .x = 0, .y = 1.3, .z = 0 };
+
+    const on_top: Vec3 = .{ .x = 0, .y = 1.06, .z = 0.9 };
+    try testing.expect(handPosition(&collision, eye, on_top.sub(eye)).sub(on_top).length() < 1e-3);
+    // Its look is blocked by the crate's edge, but an arm gets over it.
+    const behind: Vec3 = .{ .x = 0, .y = 0.7, .z = 1.6 };
+    try testing.expect(handPosition(&collision, eye, behind.sub(eye)).sub(behind).length() < 1e-3);
+    const inside = handPosition(&collision, eye, .{ .x = 0, .y = -0.4, .z = 0.9 });
+    try testing.expectApproxEqAbs(1 + hand_radius, inside.y, 0.01);
+    try testing.expectApproxEqAbs(0.9, inside.z, 0.01);
+
+    const before_wall: Vec3 = .{ .x = 6, .y = 1.3, .z = 0 };
+    const held_back = handPosition(&collision, before_wall, .{ .x = 0.1, .y = -0.1, .z = 0.9 });
+    try testing.expectApproxEqAbs(0.5 - hand_radius, held_back.z, 0.01);
 }

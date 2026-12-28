@@ -1,4 +1,4 @@
-//! What a hand in a headset does, as part of an `InputCommand`.
+//! What a hand in a headset does, or a button that throws, as part of an `InputCommand`.
 
 const std = @import("std");
 const math = @import("core").math;
@@ -36,8 +36,14 @@ pub const HandUse = packed struct(u128) {
         holds_primed,
         /// It closes round something that lies or flies about.
         grabs,
+        /// Nothing, but there is one: the player has a headset on.
+        rests,
+        /// No hand but a button sends off what is held, as hard as `strength` says.
+        throws,
         _,
     };
+
+    const strength_steps = 511.0;
 
     /// Those that travel.
     pub const used_bits = @bitSizeOf(HandUse) - @bitSizeOf(@FieldType(HandUse, "reserved"));
@@ -65,6 +71,16 @@ pub const HandUse = packed struct(u128) {
         };
     }
 
+    /// Of a button that throws, from 0 for the lightest to 1 for the hardest.
+    pub fn ofButton(how_hard: f32) HandUse {
+        return .{ .kind = .throws, .velocity_x = @intFromFloat(@round(std.math.clamp(how_hard, 0, 1) * strength_steps)) };
+    }
+
+    /// How hard a button throws, from 0 to 1, for `Kind.throws`.
+    pub fn strength(use: HandUse) f32 {
+        return std.math.clamp(value(use.velocity_x, 1.0 / strength_steps), 0, 1);
+    }
+
     /// m/s.
     pub fn velocity(use: HandUse) Vec3 {
         return .{ .x = value(use.velocity_x, velocity_step), .y = value(use.velocity_y, velocity_step), .z = value(use.velocity_z, velocity_step) };
@@ -82,14 +98,19 @@ pub const HandUse = packed struct(u128) {
         return if (length_squared < 0.25) .identity else sent.normalized();
     }
 
-    /// Whether it opens.
+    /// Whether what was held is sent off, by a hand that opens or by a button.
     pub fn letsGo(use: HandUse) bool {
-        return use.kind == .lets_go or use.kind == .lets_go_primed;
+        return use.kind == .lets_go or use.kind == .lets_go_primed or use.kind == .throws;
+    }
+
+    /// Whether the player has hands of their own in the game.
+    pub fn isHand(use: HandUse) bool {
+        return use.kind != .none and use.kind != .throws;
     }
 
     /// False for a kind there is not, and when a reserved bit is set.
     pub fn isValid(use: HandUse) bool {
-        return use.reserved == 0 and @backingInt(use.kind) <= @backingInt(Kind.grabs);
+        return use.reserved == 0 and @backingInt(use.kind) <= @backingInt(Kind.throws);
     }
 
     fn steps(comptime T: type, amount: f32, step: f32) T {
@@ -117,6 +138,12 @@ test "a throw keeps its speed, place, and turn to about a step, and what is out 
     const ahead: Vec3 = .{ .x = 0, .y = 0, .z = 1 };
     try testing.expectApproxEqAbs(0, use.rotation().rotate(ahead).sub(turned.rotate(ahead)).length(), 0.01);
     try testing.expectEqual(0, HandUse.init(.lets_go, .{}, .{ .x = std.math.nan(f32), .y = 0, .z = 0 }).velocity().x);
+}
+
+test "how hard a button throws comes back as it was sent, and is never out of range" {
+    for ([_]f32{ 0, 0.5, 1 }) |how_hard| try testing.expectApproxEqAbs(how_hard, HandUse.ofButton(how_hard).strength(), 1e-3);
+    try testing.expectEqual(1, HandUse.ofButton(7).strength());
+    try testing.expectEqual(0, (HandUse{ .kind = .throws, .velocity_x = -512 }).strength());
 }
 
 test "a rotation that is none turns nothing" {

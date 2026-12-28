@@ -25,7 +25,7 @@ pub fn step(state: *WeaponState, cmd: InputCommand, set: *const WeaponSet, tick_
 
     const definition = set.get(state.inHand().weapon -% 1) orelse return;
     const stats = definition.stats;
-    if (cmd.hand.kind == .lets_go and stats.fired_by == .trigger) return drop(state);
+    if ((cmd.hand.kind == .lets_go or cmd.hand.kind == .throws) and stats.fired_by == .trigger) return drop(state);
     state.recoil_degrees = @max(0, state.recoil_degrees - stats.recoil_recovery_degrees_per_second * tick_seconds);
     if (state.reloading and state.action_ticks_left == 0) finishReload(state, stats.magazine, set.infinite_ammo);
     if (state.action_ticks_left > 0) return;

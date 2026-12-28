@@ -110,7 +110,7 @@ pub const Event = enum {
     /// A hand in a headset closed round something that is not on its player,
     /// which `player_hand_body` finds; argument: the slot (`integer`).
     player_grabbed,
-    /// A hand in a headset let go of a weapon, which the player no longer has;
+    /// A hand in a headset or the button for it let go of a weapon, which the player no longer has;
     /// arguments: the slot (`integer`), the weapon's name (`string`), and the
     /// rounds in its magazine and beside it (`integer`).
     weapon_dropped,
@@ -441,6 +441,22 @@ pub const functions = [_]Function{
         .impl = playerHandPrimed,
     },
     .{
+        .name = "player_has_hands",
+        .doc = "Whether the player has hands of their own in the game, as with a headset on.",
+        .sides = .server,
+        .params = &.{.{ .name = "player", .type = .integer }},
+        .result = .boolean,
+        .impl = playerHasHands,
+    },
+    .{
+        .name = "player_throw_strength",
+        .doc = "How hard the player throws by a button, from 0 for the lightest to 1; nil for one who has hands of their own in the game.",
+        .sides = .server,
+        .params = &.{.{ .name = "player", .type = .integer }},
+        .result = .number,
+        .impl = playerThrowStrength,
+    },
+    .{
         .name = "player_hand_body",
         .doc = "The physics body the player's hand closes round, the nearest within its reach; nil when there is none.",
         .sides = .server,
@@ -554,7 +570,7 @@ pub const functions = [_]Function{
     },
     .{
         .name = "body_spawn_thrown",
-        .doc = "A new entity that is a physics body of a kind from the server's bodies.zon, sent off as the player's hand let go of it: from there, turned and moving as it did there, at most at sv_throw_speed_max, and with the player's own movement. Only for a player whose hand lets go of something.",
+        .doc = "A new entity that is a physics body of a kind from the server's bodies.zon, sent off as the player lets go of it, with the player's own movement: a hand in a headset from where it is, turned and moving as it did, at most at sv_throw_speed_max; a button from before the player, at sv_drop_speed or up to sv_drop_speed_max. Only for a player who lets go of something.",
         .sides = .server,
         .params = &.{ .{ .name = "kind", .type = .string }, .{ .name = "player", .type = .integer } },
         .result = .entity,
@@ -1068,7 +1084,7 @@ fn playerViewDirection(host: *Host, caller: Caller, args: []const Value) Error!?
 fn playerHandPosition(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     const hand = host.world().handState((try playerArgument(host, args[0])).id) orelse return null;
-    return .{ .vec3 = hand.pose.position };
+    return .{ .vec3 = hand.position };
 }
 
 fn playerHandPrimed(host: *Host, caller: Caller, args: []const Value) Error!?Value {
@@ -1077,10 +1093,24 @@ fn playerHandPrimed(host: *Host, caller: Caller, args: []const Value) Error!?Val
     return .{ .boolean = hand.kind == .lets_go_primed or hand.kind == .holds_primed };
 }
 
+fn playerHasHands(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const id = (try playerArgument(host, args[0])).id;
+    return .{ .boolean = host.world().players[id].?.input.hand.isHand() }; // `playerArgument` found the slot taken
+}
+
+fn playerThrowStrength(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    const id = (try playerArgument(host, args[0])).id;
+    const hand = host.world().players[id].?.input.hand;
+    if (hand.isHand()) return null;
+    return .{ .number = if (hand.kind == .throws) hand.strength() else 1 };
+}
+
 fn playerHandBody(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     const hand = host.world().handState((try playerArgument(host, args[0])).id) orelse return null;
-    return .{ .entity = host.world().bodyAtHand(hand.pose.position) orelse return null };
+    return .{ .entity = host.world().bodyAtHand(hand.position) orelse return null };
 }
 
 fn playerTakeWeapon(host: *Host, caller: Caller, args: []const Value) Error!?Value {
@@ -1173,10 +1203,9 @@ fn bodySpawnThrown(host: *Host, caller: Caller, args: []const Value) Error!?Valu
     if (world.bodies == null) return error.NoBodies;
     const kind = world.body_kinds.find(args[0].string) orelse return error.UnknownBody;
     const id = (try playerArgument(host, args[1])).id;
-    const hand = world.handState(id) orelse return error.NothingLetGo;
-    if (!world.players[id].?.input.hand.letsGo()) return error.NothingLetGo;
+    const release = world.release(id) orelse return error.NothingLetGo;
     const entity = try host.createEntity(caller);
-    world.spawnThrown(entity, kind, id, &hand) catch |err| switch (err) {
+    world.spawnThrown(entity, kind, id, &release) catch |err| switch (err) {
         error.OutOfMemory => {
             world.ecs.destroy(entity);
             return error.OutOfMemory;

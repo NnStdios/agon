@@ -112,6 +112,8 @@ Set them in `server.cfg` (in the game folder or `server_data/`), with
 | `sv_ground_fog` | on | Let clients draw the map's ground fog, for those who turned `render_ground_fog` on; off removes it for everyone, live. A rule for honest clients, as a changed one can ignore it. The client registers it too, for singleplayer |
 | `sv_infinite_ammo` | 0 | What of every weapon's rounds never runs out, grenades too: 0 is nothing, 1 the magazine, so nothing is reloaded, 2 the reserve, so weapons still reload. As CS:GO's |
 | `sv_throw_speed_max` | 30 | How fast whoever throws by hand in a headset can throw, m/s; faster swings throw this fast, so no changed client throws across the map. Throws by a button are the `grenades` module's, at most 22. Applies live |
+| `sv_drop_speed` | 8 | How fast a gun flies that is dropped by a tap of `+drop`, m/s, on top of the player's own speed. Applies live |
+| `sv_drop_speed_max` | 11 | The same with the key held for 0.45 s, when it drops by itself; at or below `sv_drop_speed` holding it changes nothing. Applies live |
 | `sv_map` | playground | The map played: the name of a file in `zig-out/data/maps`, without its extension; `zig build map` puts your own there (`doc/MAPS.md`). Setting it in singleplayer changes the map at once; one that cannot be played is logged, and the current one goes on. On someone else's server it takes effect on leaving. A dedicated server reads it at start-up. If it cannot be played at start-up, the log says so and the playground is played |
 | `sv_modules` | (empty) | Ids of the modules the server runs, separated by spaces (`sv_modules "weapons health use_hint"`); their dependencies load too. `default.cfg` sets exactly that for singleplayer; a dedicated server sets it in `server.cfg` or `AGON_SV_MODULES`. The modules a map comes with (`doc/MAPS.md`) load too. A missing or broken module stops the server from starting. Read at start-up |
 | `sv_script_instructions_per_tick_max` | 1000000 | Script instructions one module may run per tick before it is stopped with an error; read at start-up |
@@ -244,7 +246,8 @@ Only in a build with `-Dvr`. Those the engine adds, such as `vr_resolution_scale
 | `vr_narrow_sight` | 0 | How much the edges darken while you move or turn smoothly, which makes fewer people sick (to 1); 0 never |
 | `vr_lean_distance_max` | 0.5 | How far the head can lean away before the player comes along, m (to 2) |
 | `vr_jump_speed_min` | 0.8 | How fast your head has to rise for a real jump to be one in the game, m/s (0.3 to 3); less takes smaller hops, and in the end standing up fast |
-| `vr_throw_speed_multiplier` | 4 | How much faster what you throw flies than your hand moved (0.5 to 10). Things fall at `sv_gravity`, twice as fast as real ones, and nobody swings a controller as hard as they would throw |
+| `vr_throw_speed_multiplier` | 4 | How much faster what you throw flies than your hand moved in a full swing, 6 m/s (0.5 to 10). Things fall at `sv_gravity`, twice as fast as real ones, and nobody swings a controller as hard as they would throw. A hand slower than 0.4 m/s puts down, at its own speed |
+| `vr_throw_speed_exponent` | 0.75 | How evenly swings throw (0.3 to 2): 1 multiplies them all alike, less has light ones throw farther and those harder than a full swing less far. At 0.75 half a swing throws 19% harder than at 1 |
 | `vr_aim_mark` | on | Mark what the weapon points at |
 
 ## Commands
@@ -258,6 +261,8 @@ Only in a build with `-Dvr`. Those the engine adds, such as `vr_resolution_scale
 | `+move_forward` `+move_back` | Move forward or back while held |
 | `+move_left` `+move_right` | Strafe while held |
 | `+attack` `+reload` | Fire while held; reload |
+| `+attack2` | Throw a grenade a short way (bound to the right mouse button); it flies when the button comes up, `+attack` far, and both together in between |
+| `+drop` | Drop the gun in hand, farther the longer it is held (bound to G); walk over one to take it |
 | `+weapon_1` `+weapon_2` `+weapon_3` `+weapon_4` `+weapon_5` | Draw the weapon in that slot |
 | `+jump` | Jump; a mouse-wheel bind gives one press per notch |
 | `+use` | Use the door or elevator looked at within reach, or else the one stood on (bound to E) |

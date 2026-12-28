@@ -49,6 +49,37 @@ pub fn thrown(swing: *const Swing) Vec3 {
     return best;
 }
 
+/// How fast the hand moves now, m/s.
+pub fn speed(swing: *const Swing) f32 {
+    const last = swing.moments[swing.count -| together..swing.count];
+    var sum: Vec3 = .zero;
+    for (last) |moment| sum = sum.add(moment.velocity);
+    return sum.length() / @as(f32, @floatFromInt(@max(last.len, 1)));
+}
+
+/// How what a hand lets go of flies, by how that moved.
+pub const Curve = struct {
+    /// How much faster than the hand a full swing sends it.
+    multiplier: f32,
+    /// Below 1, lighter swings throw farther than their share of a full one, and harder ones less far.
+    exponent: f32,
+
+    /// Slower than the first of these, m/s, it is put down as the hand moved, and from the second on thrown.
+    const placed = 0.4;
+    const flung = 1.5;
+    /// m/s; harder ones are rare.
+    const full_swing = 6;
+
+    /// The velocity of what a hand moving at `hand`, m/s, lets go of.
+    pub fn flight(curve: Curve, hand: Vec3) Vec3 {
+        const moves = hand.length();
+        if (moves <= placed) return hand;
+        const thrown_at = curve.multiplier * std.math.pow(f32, moves / full_swing, curve.exponent - 1);
+        const share = std.math.clamp((moves - placed) / (flung - placed), 0, 1);
+        return hand.scale(std.math.lerp(1, thrown_at, share * share * (3 - 2 * share)));
+    }
+};
+
 const testing = std.testing;
 const frame_seconds = 1.0 / 72.0;
 
@@ -56,7 +87,7 @@ test "a throw is as fast as the hand was right before the fingers opened, not as
     var swing: Swing = .{};
     for (0..40) |_| swing.add(.{ .x = 0, .y = 0, .z = 1 }, frame_seconds);
     for (0..5) |_| swing.add(.{ .x = 0, .y = 3, .z = 9 }, frame_seconds);
-    for ([_]f32{ 6, 3, 1 }) |speed| swing.add(.{ .x = 0, .y = -speed, .z = speed }, frame_seconds);
+    for ([_]f32{ 6, 3, 1 }) |slowing| swing.add(.{ .x = 0, .y = -slowing, .z = slowing }, frame_seconds);
     const thrown_at = swing.thrown();
     try testing.expectApproxEqAbs(9, thrown_at.z, 1e-4);
     try testing.expectApproxEqAbs(3, thrown_at.y, 1e-4);
@@ -70,4 +101,18 @@ test "a hand that came to rest only drops, and a slip of the tracking throws a t
     try testing.expectEqual(0, swing.thrown().length());
     swing.add(.{ .x = 30, .y = 0, .z = 0 }, frame_seconds);
     try testing.expectApproxEqAbs(10, swing.thrown().x, 1e-3);
+}
+
+test "what is put down moves as the hand did, a light throw gets help, a full one its multiple, and harder is always faster" {
+    const curve: Curve = .{ .multiplier = 4, .exponent = 0.75 };
+    try testing.expectEqual(0.3, curve.flight(.{ .x = 0.3, .y = 0, .z = 0 }).x);
+    try testing.expectApproxEqAbs(24, curve.flight(.{ .x = 0, .y = 6, .z = 0 }).y, 1e-3);
+    const light = curve.flight(.{ .x = 0, .y = 0, .z = 2.5 }).z;
+    try testing.expect(light > 4 * 2.5 * 1.15 and light < 4 * 2.5 * 1.35);
+    var before: f32 = 0;
+    for (1..100) |tenths| {
+        const flies = curve.flight(.{ .x = 0, .y = 0, .z = @as(f32, @floatFromInt(tenths)) / 10 }).z;
+        try testing.expect(flies > before);
+        before = flies;
+    }
 }
