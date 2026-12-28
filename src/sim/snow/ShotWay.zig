@@ -5,6 +5,7 @@
 const std = @import("std");
 const core = @import("core");
 const physics = @import("physics");
+const SnowPrint = @import("SnowPrint.zig").SnowPrint;
 
 const Vec3 = core.math.Vec3;
 
@@ -13,13 +14,17 @@ pub const ShotWay = @This();
 
 /// Ground that faces up less than this holds no snow.
 pub const snowy_up = 0.6;
-/// The longest a stretch is, m, as how the snow lies on a longer one is not looked at closely, and how
-/// far the next one begins before its end, so that a hole that starts there still goes on.
-const stretch_most = 4;
-const overlap = 0.7;
+/// The longest a stretch is, m, and how much of it the next one begins before its end where the way goes on: a
+/// hole that a stretch begins in is not seen to, so each is to have room for any that starts before the next.
+const stretch_most = 14;
+pub const overlap = 0.4;
+/// How far before the ground it is first over a stretch begins, m, for it to be outside of any snow there.
+const before_ground = 0.25;
 /// How far apart the ground under it is looked for, m, and how often at most for one shot.
 const step = 0.12;
-const looks_most = 400;
+const looks_most = 800;
+/// So near what the shot hit, m, a stretch goes on up to it.
+const end_near = 0.4;
 /// How far before what the shot hit the ground is looked for, m.
 const end_apart = 0.02;
 /// Half as wide as what finds the next ground, m.
@@ -40,8 +45,10 @@ looks_left: u32 = looks_most,
 pub const Stretch = struct {
     start: Vec3,
     end: Vec3,
-    /// How high the lowest ground under it is.
+    /// How high the lowest ground under it is, or the lower end of one that comes up past an edge.
     ground: f32,
+    /// Whether the next one goes on from within it, `overlap` of its length before its end.
+    goes_on: bool,
 };
 
 /// The next stretch from the shooter on; null when there is none.
@@ -62,6 +69,8 @@ pub fn next(way: *ShotWay) ?Stretch {
 
 /// How far on from `along` something is within `reach` under the way, m.
 fn toGround(way: *const ShotWay, last: f32) ?f32 {
+    // A box that begins in what it looks for does not find it.
+    if (way.groundUnder(way.along) != null) return 0;
     const rest = last - way.along;
     const box: physics.CollisionWorld.Box = .{ .half_extents = .{ .x = probe_half, .y = way.reach / 2, .z = probe_half } };
     const middle = way.at(way.along).sub(.{ .x = 0, .y = way.reach / 2, .z = 0 });
@@ -73,6 +82,8 @@ fn toGround(way: *const ShotWay, last: f32) ?f32 {
 fn stretchFrom(way: *ShotWay, first: f32, last: f32) struct { stretch: ?Stretch, next: f32 } {
     var ground: ?f32 = null;
     var here = first;
+    // So far that neither end is higher over the ground than a print can say.
+    const most = @min(stretch_most, (SnowPrint.over_max - way.reach - before_ground) / @max(@abs(way.direction.y), 1e-3));
     var missed: u32 = 0;
     var over_last = first;
     while (way.looks_left > 0) {
@@ -86,16 +97,18 @@ fn stretchFrom(way: *ShotWay, first: f32, last: f32) struct { stretch: ?Stretch,
             // The first look is before the edge of what was found.
             if (ground != null or missed > 2) break;
         }
-        if (here >= last or here - first >= stretch_most) break;
+        if (here >= last or here - first >= most) break;
         here = @min(here + step, last);
     }
+    const begin = @max(first - before_ground, 0);
     const lowest = ground orelse return .{ .stretch = null, .next = here };
-    const at_end = over_last >= last;
+    // What the shot hit may stand on a foot or in a gap that holds no snow: what lies before it goes on up to it.
+    const at_end = over_last >= last or (here > first and way.length - over_last < end_near);
     const end = if (at_end) way.length else @min(here, last);
     const is_cut = !at_end and missed == 0;
     return .{
-        .stretch = .{ .start = way.at(first), .end = way.at(end), .ground = lowest },
-        .next = if (at_end) way.length else if (is_cut) end - overlap else end,
+        .stretch = .{ .start = way.at(begin), .end = way.at(end), .ground = @min(lowest, way.at(begin).y, way.at(end).y), .goes_on = is_cut },
+        .next = if (at_end) way.length else if (is_cut) end - overlap * (end - begin) else end,
     };
 }
 
@@ -130,7 +143,7 @@ test "a level shot, one down, and one up all find the snow on a crate they pass 
         var way: ShotWay = .{ .collision = &collision, .from = v(0, 1.2, 0), .direction = direction.normalized(), .length = 12, .reach = 0.6 };
         const stretch = way.next().?;
         try testing.expectApproxEqAbs(1, stretch.ground, 1e-2);
-        try testing.expect(stretch.start.x <= 5.01 and stretch.start.x > 4.8);
+        try testing.expect(stretch.start.x < 4.9 and stretch.start.x > 4.6);
         try testing.expect(stretch.end.x >= 5.95 and stretch.end.x < 6.3);
         try testing.expectEqual(null, way.next());
     }
@@ -153,8 +166,28 @@ test "a flat shot at far ground is followed all the way down to where it ends" {
         } else try testing.expectApproxEqAbs(0.6, stretch.start.y, 0.02);
         before = stretch;
     }
-    try testing.expect(count >= 5 and count < 8);
+    try testing.expect(count >= 2 and count < 5);
     try testing.expect(before.?.end.sub(end).length() < 1e-2);
+}
+
+test "a long flat way is cut into stretches that leave room for a hole that starts near the end of one" {
+    var collision: physics.CollisionWorld = .init(testing.allocator);
+    defer collision.deinit();
+    try addTestMap(&collision);
+    // As from someone who crouches, so that it is within reach of the ground from the first.
+    const from = v(-10, 0.7, 0);
+    const end = v(-10, 0, 40);
+    var way: ShotWay = .{ .collision = &collision, .from = from, .direction = end.sub(from).normalized(), .length = end.sub(from).length(), .reach = 1 };
+    var before = way.next().?;
+    try testing.expectApproxEqAbs(0, before.start.z, 1e-3);
+    while (before.goes_on) {
+        const stretch = way.next().?;
+        const long = before.end.sub(before.start).length();
+        try testing.expectApproxEqAbs(overlap * long, before.end.sub(stretch.start).length(), 0.01);
+        before = stretch;
+    }
+    try testing.expect(before.end.sub(end).length() < 1e-2);
+    try testing.expectEqual(null, way.next());
 }
 
 test "a shot far over all ground finds nothing, and one straight down only its end" {

@@ -368,50 +368,21 @@ pub fn asSeen(sheets: *const SnowSheets, samples: []const u8, print: *const sim.
     return sim.shot_mark.boredIn(print, sheets.shareNear(samples, sim.shot_mark.endOf(print), 0) * print.depth);
 }
 
-/// How high a floor and the snow on it are, m.
-pub const Lying = struct { floor: f32, top: f32 };
+/// How high a floor and the snow on it are, world m.
+pub const Lying = LooseGround.Top;
 
 /// The snow over or under `at` as it is drawn untouched, of which each sample has its share of `samples` of what
 /// lies in the open by `loose`, and less near a ledge; null where none lies on a floor that near.
 pub fn topAt(sheets: *const SnowSheets, samples: []const u8, at: Vec3, loose: *const LooseGround.State) ?Lying {
-    const ground = &sheets.ground;
     var highest: ?Lying = null;
     const first, const end = sheets.sheetsOver(at);
     for (first..end) |i| {
-        const sheet = &ground.sheets[i];
-        const corner = ground.cornerOf(sheet);
-        const across = std.math.clamp((at.x - corner[0]) / spacing, 0, sheet_quads);
-        const along = std.math.clamp((at.z - corner[1]) / spacing, 0, sheet_quads);
-        const low = [2]f32{ @min(@floor(across), sheet_quads - 1), @min(@floor(along), sheet_quads - 1) };
-        const part = [2]f32{ across - low[0], along - low[1] };
-        var weight: f32 = 0;
-        var floor: f32 = 0;
-        var share: f32 = 0;
-        var weights: [4]f32 = @splat(0);
-        var corners: [4]*const Sample = undefined;
-        for ([_][2]u1{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }, &weights, &corners) |step, *of, *to| {
-            const x = @as(i32, @intFromFloat(low[0])) + step[0];
-            const z = @as(i32, @intFromFloat(low[1])) + step[1];
-            const index = i * LooseGround.samples_per_sheet + LooseGround.sampleIndex(x, z);
-            const sample = &ground.samples[index];
-            if (samples[index] == 0 or sample.inside <= 0) continue;
-            const own = (if (step[0] == 1) part[0] else 1 - part[0]) * (if (step[1] == 1) part[1] else 1 - part[1]);
-            of.* = own;
-            to.* = sample;
-            weight += own;
-            floor += own * (sheet.base + sample.height);
-            share += own * @as(f32, @floatFromInt(samples[index])) / 255 * LooseGround.share_most;
-        }
-        // Past where the floor ends.
-        if (weight < 0.5) continue;
-        floor /= weight;
-        const full = loose.depthAt(share / weight, .{ .x = at.x, .y = floor, .z = at.z });
-        var top = floor;
-        for (weights, corners) |own, sample| if (own > 0) {
-            top += own / weight * full * LooseGround.Outline.shareAt(sample, full);
-        };
-        if (floor > at.y + drift_most or top < at.y - drift_most) continue;
-        if (highest == null or top > highest.?.top) highest = .{ .floor = floor, .top = @max(floor, top) };
+        const outline = &sheets.ground.outlines[i];
+        // Dear, so not for storeys that are far off.
+        if (outline.low > at.y + drift_most or outline.high + LooseGround.depth_max < at.y - drift_most) continue;
+        const lying = sheets.ground.topAt(i, samples, at.x, at.z, loose) orelse continue;
+        if (lying.floor > at.y + drift_most or lying.top < at.y - drift_most) continue;
+        if (highest == null or lying.top > highest.?.top) highest = lying;
     }
     return highest;
 }
@@ -2049,7 +2020,8 @@ test "snow on a crate is a heap that ends at its rim, and what goes through it f
             return if (sheets.topAt(samples, .{ .x = x, .y = 2.2, .z = 2 }, &.{ .depth = depth, .unevenness = 0 })) |lying| lying.top else null;
         }
     }.topOver;
-    try testing.expectApproxEqAbs(2.5, topOver(&found, shares_there, 2).?, 0.01);
+    // A little less than the 0.5 m that lie there, as they rise out of what is painted.
+    try testing.expectApproxEqAbs(2.478, topOver(&found, shares_there, 2).?, 0.002);
     try testing.expect(topOver(&found, shares_there, 1.02).? < 2.15);
     var before = topOver(&found, shares_there, 1.02).?;
     for ([_]f32{ 1.1, 1.2, 1.35, 1.5 }) |x| {

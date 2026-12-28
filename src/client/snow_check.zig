@@ -1,0 +1,144 @@
+//! Fires shots at the snow of a whole map without a screen, and says where what they leave is not what one
+//! sees them hit: `zig build snow-check -- <map.oumap>`.
+
+const std = @import("std");
+const core = @import("core");
+const sim = @import("sim");
+const renderer = @import("renderer");
+const SnowBores = @import("SnowBores.zig");
+const SnowReach = @import("SnowReach.zig");
+const SnowSheets = @import("SnowSheets.zig");
+
+const Vec3 = core.math.Vec3;
+
+const shots = 3000;
+/// Of all shots, how many may leave something else than what is seen: those through metres of snow, or up past an edge.
+const wrong_most = 0.015;
+/// How far off what is shot at is at most, m.
+const range = 14;
+/// How far apart the way of a shot is looked at, m, and as far off its hole may begin and end.
+const step = 0.01;
+const slack = 0.08;
+/// Less far through the snow than this, m, nothing is expected.
+const through_least = 0.06;
+
+const Outcome = enum { right, no_print, nothing, begins_elsewhere, ends_early };
+
+pub fn main(init: std.process.Init) !u8 {
+    const gpa = init.gpa;
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    if (args.len < 2) {
+        std.debug.print("usage: snow_check <map.oumap> [depth, m]\n", .{});
+        return 2;
+    }
+    const depth = if (args.len > 2) try std.fmt.parseFloat(f32, args[2]) else 0.5;
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, args[1], gpa, .unlimited);
+    defer gpa.free(bytes);
+    var map = try sim.Map.fromData(gpa, try core.map_format.decode(gpa, bytes));
+    defer map.deinit();
+    var reach: SnowReach = try .init(gpa, map.data, .{ 256, 256 });
+    defer reach.deinit();
+    var sheets: SnowSheets = try .init(gpa, map.data, &reach);
+    defer sheets.deinit();
+    const left: SnowReach.Left = .init(.zero);
+    var shares = try sheets.shares(gpa, &reach, .{ .x = 5, .y = 0, .z = 0 }, &left);
+    defer shares.deinit(gpa);
+    const snow: SnowBores.Snow = .{ .sheets = &sheets, .shares = shares.samples, .shares_version = 1, .loose = .{ .depth = depth } };
+
+    var prng: std.Random.DefaultPrng = .init(0x5eed);
+    const random = prng.random();
+    const gun: sim.WeaponDefinition.Stats = .{ .snow_mark_width_metres = 0.07 };
+    var counts: std.EnumArray(Outcome, u32) = .initFill(0);
+    var shown: std.EnumArray(Outcome, u32) = .initFill(0);
+    var fired: u32 = 0;
+    var tries: u32 = 0;
+    while (fired < shots and tries < shots * 200) : (tries += 1) {
+        const eye = (spotOnSnow(&sheets, shares.samples, random) orelse continue).add(.{ .x = 0, .y = 1.325, .z = 0 });
+        const target = (spotOnSnow(&sheets, shares.samples, random) orelse continue).add(.{ .x = 0, .y = random.float(f32) * depth, .z = 0 });
+        const away = target.sub(eye);
+        if (away.length() > range or away.length() < 0.7) continue;
+        const direction = away.normalized();
+        const hit = map.collision.castRay(eye, direction.scale(100)) orelse continue;
+        const length = hit.point.sub(eye).length();
+        if (length < away.length() - 1) continue;
+        const seen = firstThrough(&snow, eye, direction, length) orelse continue;
+        fired += 1;
+        const outcome = check(&map, &snow, &gun, eye, direction, length, depth, seen);
+        counts.getPtr(outcome).* += 1;
+        if (outcome == .right or shown.get(outcome) >= 12) continue;
+        shown.getPtr(outcome).* += 1;
+        const in = eye.add(direction.scale(seen[0]));
+        std.debug.print("{t}: from {d:.2} {d:.2} {d:.2}, in at {d:.2} {d:.2} {d:.2} ({d:.2} m on), out {d:.2} m farther, hits {d:.2} m on\n", .{ outcome, eye.x, eye.y, eye.z, in.x, in.y, in.z, seen[0], seen[1] - seen[0], length });
+        explain(&map, &snow, &gun, eye, direction, length, depth);
+    }
+    for (std.enums.values(Outcome)) |outcome| std.debug.print("{t}: {d}\n", .{ outcome, counts.get(outcome) });
+    const wrong: f32 = @floatFromInt(fired - counts.get(.right));
+    return if (fired >= shots / 2 and wrong <= wrong_most * @as(f32, @floatFromInt(fired)) and counts.get(.no_print) == 0) 0 else 1;
+}
+
+/// On a floor that some lies on.
+fn spotOnSnow(sheets: *const SnowSheets, samples: []const u8, random: std.Random) ?Vec3 {
+    const ground = &sheets.ground;
+    const LooseGround = renderer.LooseGround;
+    const i = random.uintLessThan(usize, ground.sheets.len);
+    const x = random.uintAtMost(u8, LooseGround.sheet_quads);
+    const z = random.uintAtMost(u8, LooseGround.sheet_quads);
+    const index = i * LooseGround.samples_per_sheet + LooseGround.sampleIndex(x, z);
+    if (samples[index] < 20 or ground.samples[index].inside <= 0) return null;
+    const corner = ground.cornerOf(&ground.sheets[i]);
+    const spacing = ground.sheetSize() / LooseGround.sheet_quads;
+    return .{ .x = corner[0] + @as(f32, @floatFromInt(x)) * spacing, .y = ground.sheets[i].base + ground.samples[index].height, .z = corner[1] + @as(f32, @floatFromInt(z)) * spacing };
+}
+
+/// How far on a shot first goes into the snow as it is drawn, coming from outside, and out of it again or to its end, m.
+fn firstThrough(snow: *const SnowBores.Snow, eye: Vec3, direction: Vec3, length: f32) ?[2]f32 {
+    var in: ?f32 = null;
+    var was_out = false;
+    var along: f32 = 0;
+    while (along < length) : (along += step) {
+        const at = eye.add(direction.scale(along));
+        const is_in = if (snow.topAt(at)) |lying| at.y <= lying.top and at.y >= lying.floor else false;
+        if (is_in and was_out and in == null) in = along;
+        if (!is_in) {
+            was_out = true;
+            if (in) |from| {
+                if (along - from >= through_least) return .{ from, along };
+                in = null;
+            }
+        }
+    }
+    const from = in orelse return null;
+    return if (length - from >= through_least) .{ from, length } else null;
+}
+
+/// Prints what the shot leaves.
+fn explain(map: *const sim.Map, snow: *const SnowBores.Snow, gun: *const sim.WeaponDefinition.Stats, eye: Vec3, direction: Vec3, length: f32, depth: f32) void {
+    var way: sim.ShotWay = .{ .collision = &map.collision, .from = eye, .direction = direction, .length = length, .reach = depth * sim.shot_mark.higher_most };
+    while (way.next()) |stretch| {
+        std.debug.print("  from {d:.2} to {d:.2} m on, over {d:.2}{s}:", .{ stretch.start.sub(eye).length(), stretch.end.sub(eye).length(), stretch.ground, if (stretch.goes_on) ", goes on" else "" });
+        const print = sim.shot_mark.ofShot(gun, stretch) orelse continue;
+        const passes = SnowBores.passesOf(&sim.shot_mark.wayOf(&print), snow);
+        for (passes.slice()) |*pass| std.debug.print(" {d:.2} to {d:.2}{s}", .{ pass.mouth.sub(eye).dot(direction), pass.end.sub(eye).dot(direction), if (pass.is_open) " open" else "" });
+        std.debug.print("\n", .{});
+    }
+}
+
+fn check(map: *const sim.Map, snow: *const SnowBores.Snow, gun: *const sim.WeaponDefinition.Stats, eye: Vec3, direction: Vec3, length: f32, depth: f32, seen: [2]f32) Outcome {
+    var way: sim.ShotWay = .{ .collision = &map.collision, .from = eye, .direction = direction, .length = length, .reach = depth * sim.shot_mark.higher_most };
+    var best: Outcome = .no_print;
+    while (way.next()) |stretch| {
+        const print = sim.shot_mark.ofShot(gun, stretch) orelse continue;
+        if (best == .no_print) best = .nothing;
+        const passes = SnowBores.passesOf(&sim.shot_mark.wayOf(&print), snow);
+        for (passes.slice()) |*pass| {
+            const in = pass.mouth.sub(eye).dot(direction);
+            const out = pass.end.sub(eye).dot(direction);
+            if (@abs(in - seen[0]) > slack) {
+                if (best == .nothing) best = .begins_elsewhere;
+            } else if (out < seen[1] - slack) {
+                best = .ends_early;
+            } else return .right;
+        }
+    }
+    return best;
+}

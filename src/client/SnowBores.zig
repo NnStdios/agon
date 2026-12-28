@@ -27,9 +27,12 @@ const gathers_under = 0.12;
 const gathers_least = 0.6;
 /// How far round its way it is looked up, of its half width, for its lip. Must match `lip_ends` in the shader.
 const lip_ends = 4;
-/// How far apart the way of one is looked at, m, and at how many places at most.
+/// How far apart the way of one is looked at, m, and where it is so far over the snow, m, that none is missed.
 const step_apart = 0.04;
-const steps_max = 64;
+const step_far = 0.12;
+const far_over = 0.3;
+/// How often that is halved to find where it goes in or comes out.
+const crossing_halvings = 4;
 /// How far under and over where it goes in the snow may be uneven, m.
 const uneven = 0.12;
 /// As much deeper or less deep, m, and where they go in is looked for again.
@@ -51,9 +54,11 @@ const brushes = 0.03;
 /// Less far through the snow than this, m, a shot leaves nothing.
 const scratch = 0.01;
 /// How many are looked for anew in a frame once the snow got deeper.
-const renewed_most = 24;
+const renewed_most = 8;
 /// As far apart along the way one of them goes, m, they still go in at the same opening.
 const loosens_along = 0.3;
+/// How far from the middle of a hole, of half its width, another shot may go through and is still the same hole.
+const same_within = 0.6;
 /// With no more snow in it than this, m, a hole is as empty as a new one.
 const as_empty = 0.01;
 /// No two bullets tumble alike: how much wider or narrower than the middle a hole is at most, and
@@ -151,6 +156,22 @@ const Kept = struct {
         return true;
     }
 
+    /// Whether it goes in and ends at the same places as `other`, a shot through the middle of its hole: it is
+    /// looked at as that one, or a magazine into one spot would be as many holes to trace.
+    fn isSameAs(one: *const Kept, other: *const Kept) bool {
+        if (one.passes.count == 0 or one.passes.count != other.passes.count) return false;
+        const out = other.way.out();
+        const near = other.half_width * same_within;
+        for (one.passes.slice(), other.passes.slice()) |*own, *others| {
+            if (own.is_open != others.is_open) return false;
+            for ([_]Vec3{ own.mouth.sub(others.mouth), own.end.sub(others.end) }) |from| {
+                const along = from.dot(out);
+                if (@abs(along) > loosens_along or from.sub(out.scale(along)).length() > near) return false;
+            }
+        }
+        return true;
+    }
+
     /// Whether the snow that fell up to `fallen` filled it to the top.
     fn isFilled(one: *const Kept, fallen: f32) bool {
         const fresh = @max(fallen - one.fallen, 0);
@@ -181,11 +202,23 @@ pub const Pass = struct {
     end: Vec3,
     is_open: bool,
 
-    /// From its end to its mouth, never so short that it points nowhere.
+    /// Where it is drawn to end: a flat one a little inside of the wall it hit, or what is left between the
+    /// round ends of several would hang before that.
+    fn drawnEnd(pass: *const Pass, way: *const sim.shot_mark.Way) Vec3 {
+        if (pass.is_open) return pass.end;
+        const out = way.out();
+        return pass.end.sub(out.scale(into_wall * std.math.clamp((flat_most - out.y) / flat_most, 0, 1)));
+    }
+
+    /// From there to its mouth, never so short that it points nowhere.
     fn back(pass: *const Pass, way: *const sim.shot_mark.Way) Vec3 {
-        return way.out().scale(@max(pass.mouth.sub(pass.end).length(), 1e-2));
+        return way.out().scale(@max(pass.mouth.sub(pass.drawnEnd(way)).length(), 1e-2));
     }
 };
+
+const into_wall = 0.12;
+/// One steeper than this, as the sine, hit the ground.
+const flat_most = 0.6;
 
 /// The widest a hole is where it goes in or comes out, of its width.
 const widest = 2.0;
@@ -197,6 +230,12 @@ pub const Passes = struct {
 
     pub fn slice(passes: *const Passes) []const Pass {
         return passes.items[0..passes.count];
+    }
+
+    fn add(passes: *Passes, way: *const sim.shot_mark.Way, pass: Pass) void {
+        if (pass.mouth.sub(pass.end).length() <= scratch or way.isNexts(pass.mouth)) return;
+        passes.items[passes.count] = pass;
+        passes.count += 1;
     }
 };
 
@@ -236,9 +275,8 @@ pub const Snow = struct {
     /// `SnowGround.asLoose`.
     loose: renderer.LooseGround.State,
 
-    fn topAt(snow: *const Snow, at: Vec3) ?f32 {
-        const lying = snow.sheets.topAt(snow.shares, at, &snow.loose) orelse return null;
-        return lying.top;
+    pub fn topAt(snow: *const Snow, at: Vec3) ?SnowSheets.Lying {
+        return snow.sheets.topAt(snow.shares, at, &snow.loose);
     }
 };
 
@@ -269,17 +307,17 @@ const Blown = struct {
         return blown;
     }
 
-    fn topAt(blown: *const Blown, at: Vec3) ?f32 {
+    fn topAt(blown: *const Blown, at: Vec3) ?SnowSheets.Lying {
         const snow = blown.snow;
         return blown.leftOf(snow.sheets.topAt(snow.shares, at, &snow.loose) orelse return null, at);
     }
 
-    /// How high what is left of `lying`, over or under `at`, gets; null for next to nothing.
-    fn leftOf(blown: *const Blown, lying: SnowSheets.Lying, at: Vec3) ?f32 {
+    /// What is left of `lying`, over or under `at`; null for next to nothing.
+    fn leftOf(blown: *const Blown, lying: SnowSheets.Lying, at: Vec3) ?SnowSheets.Lying {
         var gone: f32 = 0;
         for (blown.blasts[0..blown.count]) |blast| gone = @max(gone, blast.blownFrom(.{ .x = at.x, .y = lying.floor, .z = at.z }, blown.cover));
         const left = (lying.top - lying.floor) * (1 - gone);
-        return if (gone > 0 and left < dusting) null else lying.floor + left;
+        return if (gone > 0 and left < dusting) null else .{ .floor = lying.floor, .top = lying.floor + left };
     }
 };
 
@@ -374,7 +412,7 @@ fn loosen(bores: *SnowBores, one: *Kept) bool {
         } else i += 1;
     }
     for (bores.kept.items) |*other| {
-        if (other.passes.count > 0 and @abs(one.fallen - other.fallen) < as_empty and one.isInside(other)) return false;
+        if (other.passes.count > 0 and @abs(one.fallen - other.fallen) < as_empty and (one.isInside(other) or one.isSameAs(other))) return false;
     }
     return true;
 }
@@ -406,43 +444,59 @@ fn hides(print: *const sim.SnowPrint, one: *const Kept, cover: *const sim.SnowCo
     return @abs(across) < print.half_width and @abs(along) < print.half_length;
 }
 
-/// Where the shot that went along `way` is in `snow`, coming from outside of it.
-fn passesOf(way: *const sim.shot_mark.Way, snow: anytype) Passes {
-    const steps = std.math.clamp(@ceil(way.levelLength() / step_apart), 8, steps_max);
+/// Where the shot that went along `way` is in `snow`, coming from outside of it, but for what the next print has.
+pub fn passesOf(way: *const sim.shot_mark.Way, snow: anytype) Passes {
+    const whole = way.start.sub(way.end).length();
     var passes: Passes = .{};
-    var step = steps;
-    // How far over the snow the step before was; null where none lies.
-    var above: ?f32 = null;
+    // How far from the start.
+    var along: f32 = 0;
+    var before: f32 = 0;
     // Where it went in. One so flat that its way begins under the snow is not seen to.
     var mouth: ?Vec3 = null;
     var is_outside = false;
-    while (step >= 0 and passes.count < passes_most) : (step -= 1) {
-        const share = step / steps;
-        const at = way.at(share);
-        const over = if (snow.topAt(at)) |top| at.y - top else null;
-        const is_in = if (over) |height| height <= if (is_outside) @as(f32, 0) else out_least else false;
+    while (passes.count < passes_most) {
+        const over = overSnow(way, snow, along / whole);
+        const is_in = isIn(over, is_outside);
         if (is_in and is_outside) {
-            const back = if (above) |last| last / (last - over.?) else 0;
-            mouth = way.at(@min(share + (1 - back) / steps, 1));
+            mouth = crossing(way, snow, before / whole, along / whole);
             is_outside = false;
         } else if (!is_in and !is_outside) {
             is_outside = true;
             if (mouth) |from| {
-                const end = way.at(@min(share + 0.5 / steps, 1));
-                if (from.sub(end).length() > scratch) {
-                    passes.items[passes.count] = .{ .mouth = from, .end = end, .is_open = true };
-                    passes.count += 1;
-                }
+                passes.add(way, .{ .mouth = from, .end = crossing(way, snow, before / whole, along / whole), .is_open = true });
                 mouth = null;
             }
         }
-        above = over;
+        if (along >= whole) break;
+        before = along;
+        const is_far = is_outside and over > far_over;
+        along = @min(along + @as(f32, if (is_far) step_far else step_apart), whole);
     }
-    if (mouth) |from| if (passes.count < passes_most) {
-        passes.items[passes.count] = .{ .mouth = from, .end = way.end, .is_open = false };
-        passes.count += 1;
-    };
+    if (mouth) |from| if (passes.count < passes_most) passes.add(way, .{ .mouth = from, .end = way.end, .is_open = false });
     return passes;
+}
+
+/// How far over the snow a shot is after `share` of its way, m, below 0 in it; far over where none is.
+fn overSnow(way: *const sim.shot_mark.Way, snow: anytype, share: f32) f32 {
+    const at = way.at(1 - share);
+    const lying = snow.topAt(at) orelse return std.math.inf(f32);
+    // Under the floor it is as well outside of what lies on that.
+    return if (at.y < lying.floor - out_least) std.math.inf(f32) else at.y - lying.top;
+}
+
+fn isIn(over: f32, was_outside: bool) bool {
+    return over <= if (was_outside) @as(f32, 0) else out_least;
+}
+
+/// Where between two shares of its way, one of them in the snow and one not, it goes through its top.
+fn crossing(way: *const sim.shot_mark.Way, snow: anytype, from: f32, to: f32) Vec3 {
+    const was_outside = !isIn(overSnow(way, snow, from), true);
+    var ends = [2]f32{ from, to };
+    for (0..crossing_halvings) |_| {
+        const middle = (ends[0] + ends[1]) / 2;
+        ends[@intFromBool(isIn(overSnow(way, snow, middle), true) == was_outside)] = middle;
+    }
+    return way.at(1 - (ends[0] + ends[1]) / 2);
 }
 
 fn fill(bores: *SnowBores, fallen: f32) std.mem.Allocator.Error!void {
@@ -461,7 +515,8 @@ fn fill(bores: *SnowBores, fallen: f32) std.mem.Allocator.Error!void {
             const back = pass.back(&one.way);
             const wide = one.drawnHalfWidth();
             const half_width = if (pass.is_open) -wide else wide;
-            table.bores[index] = .{ .end = .{ pass.end.x, pass.end.y, pass.end.z }, .half_width = half_width, .back = .{ back.x, back.y, back.z }, .fallen = one.fallen, .depth = one.depth };
+            const end = pass.drawnEnd(&one.way);
+            table.bores[index] = .{ .end = .{ end.x, end.y, end.z }, .half_width = half_width, .back = .{ back.x, back.y, back.z }, .fallen = one.fallen, .depth = one.depth };
             const out = one.way.out();
             const level = std.math.hypot(out.x, out.z);
             // As far along as the snow may be higher or lower than it was taken to be.
@@ -501,7 +556,7 @@ test "every spot round where a shot goes in finds it, the newest first" {
     const gun: sim.WeaponDefinition.Stats = .{ .snow_mark_width_metres = 0.05 };
     for ([_]Vec3{ .{ .x = 0.3, .y = -0.4, .z = -1.2 }, .{ .x = 0, .y = -1, .z = 0 } }, 0..) |direction, i| {
         const end: Vec3 = .{ .x = 3, .y = 1, .z = -2 };
-        const print = sim.shot_mark.ofShot(&gun, .{ .start = end.sub(direction.scale(0.75 / -direction.y)), .end = end, .ground = 1 }).?;
+        const print = sim.shot_mark.ofShot(&gun, .{ .start = end.sub(direction.scale(0.75 / -direction.y)), .end = end, .ground = 1, .goes_on = false }).?;
         const way = sim.shot_mark.wayOf(&print);
         try bores.kept.insert(testing.allocator, 0, .{ .slot = 0, .told = @intCast(i + 1), .way = way, .half_width = print.half_width, .fallen = 0, .depth = 0.5, .passes = .{ .items = @splat(.{ .mouth = way.at(0.8), .end = way.end, .is_open = false }), .count = 1 } });
     }
@@ -522,8 +577,8 @@ test "every spot round where a shot goes in finds it, the newest first" {
 
 /// Heaps 1 m high from 1 to 2 m along +X and from 4 m on, and nothing between.
 const TestHeaps = struct {
-    fn topAt(_: *const TestHeaps, at: Vec3) ?f32 {
-        return if ((at.x > 1 and at.x < 2) or at.x > 4) 1 else null;
+    fn topAt(_: *const TestHeaps, at: Vec3) ?SnowSheets.Lying {
+        return if ((at.x > 1 and at.x < 2) or at.x > 4) .{ .floor = 0, .top = 1 } else null;
     }
 };
 
@@ -548,6 +603,42 @@ test "a shot through a heap comes out of it, one that ends in it does not, and o
     const out_of = passesOf(&.{ .start = .{ .x = 1.5, .y = 0.6, .z = 0 }, .end = .{ .x = 4.5, .y = 0.2, .z = 0 } }, &heaps);
     try testing.expectEqual(1, out_of.count);
     try testing.expect(out_of.items[0].mouth.x > 3.9);
+}
+
+test "of a shot that another print goes on from, only what goes in before that starts is its own" {
+    const heaps: TestHeaps = .{};
+    // The next one starts at x = 3.
+    const cut: sim.shot_mark.Way = .{ .start = .{ .x = 0, .y = 0.6, .z = 0 }, .end = .{ .x = 5, .y = 0.6, .z = 0 }, .goes_on = true };
+    const own = passesOf(&cut, &heaps);
+    try testing.expectEqual(1, own.count);
+    try testing.expectApproxEqAbs(1, own.items[0].mouth.x, 0.01);
+    const next = passesOf(&.{ .start = .{ .x = 3, .y = 0.6, .z = 0 }, .end = .{ .x = 6, .y = 0.6, .z = 0 } }, &heaps);
+    try testing.expectEqual(1, next.count);
+    try testing.expectApproxEqAbs(4, next.items[0].mouth.x, 0.01);
+}
+
+test "a shot right under a floor is not in the snow on it" {
+    const Ledge = struct {
+        fn topAt(_: *const @This(), at: Vec3) ?SnowSheets.Lying {
+            return if (at.x > 1) .{ .floor = 2, .top = 2.5 } else null;
+        }
+    };
+    const ledge: Ledge = .{};
+    try testing.expectEqual(0, passesOf(&.{ .start = .{ .x = 0, .y = 1.8, .z = 0 }, .end = .{ .x = 3, .y = 1.9, .z = 0 } }, &ledge).count);
+    try testing.expectEqual(1, passesOf(&.{ .start = .{ .x = 0, .y = 2.2, .z = 0 }, .end = .{ .x = 3, .y = 2.2, .z = 0 } }, &ledge).count);
+}
+
+test "a magazine through one spot is one hole, and one with shots beside each other is not" {
+    var bores: SnowBores = .init(testing.allocator);
+    defer bores.deinit();
+    for (0..30) |i| {
+        const off = 0.005 * @as(f32, @floatFromInt(i % 3));
+        var one = boreAlong(.{ .start = .{ .x = 0, .y = 0.7, .z = off }, .end = .{ .x = 3, .y = 0.7, .z = off } }, @intCast(i + 1));
+        if (bores.loosen(&one)) try bores.kept.append(testing.allocator, one);
+    }
+    try testing.expectEqual(1, bores.kept.items.len);
+    var beside = boreAlong(.{ .start = .{ .x = 0, .y = 0.7, .z = 0.2 }, .end = .{ .x = 3, .y = 0.7, .z = 0.2 } }, 99);
+    try testing.expect(bores.loosen(&beside));
 }
 
 comptime {
@@ -619,9 +710,9 @@ test "a shot finds no snow where a blast took it, but does where that did not re
     cover.depths[0] = 0.4;
     const after: Blown = .before(6, &shot, &prints, &cover, undefined);
     try testing.expectEqual(null, after.leftOf(lying, .{ .x = 0.5, .y = 0.2, .z = 0 }));
-    try testing.expectEqual(0.4, after.leftOf(lying, .{ .x = 3, .y = 0.2, .z = 0 }).?);
+    try testing.expectEqual(0.4, after.leftOf(lying, .{ .x = 3, .y = 0.2, .z = 0 }).?.top);
     const earlier: Blown = .before(4, &shot, &prints, &cover, undefined);
-    try testing.expectEqual(0.4, earlier.leftOf(lying, .{ .x = 0.5, .y = 0.2, .z = 0 }).?);
+    try testing.expectEqual(0.4, earlier.leftOf(lying, .{ .x = 0.5, .y = 0.2, .z = 0 }).?.top);
     cover.fallen = 0.2;
-    try testing.expectApproxEqAbs(0.2, after.leftOf(lying, .{ .x = 0.5, .y = 0.2, .z = 0 }).?, 1e-5);
+    try testing.expectApproxEqAbs(0.2, after.leftOf(lying, .{ .x = 0.5, .y = 0.2, .z = 0 }).?.top, 1e-5);
 }

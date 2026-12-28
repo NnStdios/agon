@@ -148,6 +148,7 @@ pub fn build(b: *std.Build) void {
     b.getInstallStep().dependOn(&b.addInstallDirectory(.{ .source_dir = b.path("assets/effects"), .install_dir = .prefix, .install_subdir = ousia.ContentTools.data_dir ++ "/assets/effects" }).step);
     addMapStep(b, engine);
     addBenchmark(b, target, optimize, engine, &layer_mods, content);
+    addSnowCheck(b, target, optimize, engine, &layer_mods, content, test_step);
 }
 
 /// `zig build map -Dmap=<file.glb>`: converts and installs one map that is
@@ -192,6 +193,25 @@ fn addBenchmark(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     const run = b.addRunArtifact(bench);
     run.addFileArg2(content.convertWithTextures(.map, test_map_source).path(b, b.fmt("{s}.oumap", .{std.fs.path.stem(test_map_source)})), .{});
     b.step("bench", "Time netcode.LineOfSight with 32 players (use -Doptimize=ReleaseFast)").dependOn(&run.step);
+}
+
+/// `zig build snow-check -- <map.oumap> [depth, m]`: fires at the snow of a built map and says where the holes are
+/// not what one sees the shots hit. The tests do it on the test map.
+fn addSnowCheck(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, engine: *std.Build.Dependency, layer_mods: []const *std.Build.Module, content: ousia.ContentTools, test_step: *std.Build.Step) void {
+    const module = b.createModule(.{
+        .root_source_file = b.path("src/client/snow_check.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    addSharedImports(module, engine, layer_mods);
+    module.addImport("renderer", engine.module("renderer"));
+    const check = b.addExecutable(.{ .name = "snow_check", .root_module = module });
+    const run = b.addRunArtifact(check);
+    run.addPassthruArgs();
+    b.step("snow-check", "Fire at the snow of a built map: -- <map.oumap> [depth, m]").dependOn(&run.step);
+    const on_test_map = b.addRunArtifact(check);
+    on_test_map.addFileArg2(content.convertWithTextures(.map, test_map_source).path(b, b.fmt("{s}.oumap", .{std.fs.path.stem(test_map_source)})), .{});
+    test_step.dependOn(&on_test_map.step);
 }
 
 fn layerModule(specs: []const LayerSpec, mods: []*std.Build.Module, name: []const u8) *std.Build.Module {

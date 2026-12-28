@@ -24,6 +24,8 @@ const knock_wide = 1.7;
 const knock_off = 0.02;
 /// How many times as long as wide what a shot along a wall scrapes off is at most.
 const knock_long_most = 6;
+/// So near where the next print starts, m, both have a hole, or rounding could leave none.
+const nexts_least = 0.05;
 /// Half as long as the print of a shot straight down is, m.
 const half_length_least = 0.001;
 
@@ -38,7 +40,7 @@ pub fn ofShot(stats: *const WeaponDefinition.Stats, stretch: ShotWay.Stretch) ?S
         .half_width = stats.snow_mark_width_metres / 2,
         .half_length = @max(level.length() / 2, half_length_least),
         .turn = turnOf(std.math.atan2(level.x, level.z)),
-        .share = 1,
+        .share = if (stretch.goes_on) 0 else 1,
         .over = .{ overGround(stretch.start.y, stretch.ground), overGround(stretch.end.y, stretch.ground) },
         .rim = rim,
         .shape = .bore,
@@ -59,6 +61,13 @@ pub const Way = struct {
     /// Over the snow, and where it ended.
     start: Vec3,
     end: Vec3,
+    /// Whether it only ends as the print does, and another goes on from within it.
+    goes_on: bool = false,
+
+    /// Whether what goes into the snow at `mouth` is left to the next print, which starts before that.
+    pub fn isNexts(way: *const Way, mouth: Vec3) bool {
+        return way.goes_on and mouth.sub(way.end).length() < ShotWay.overlap * way.start.sub(way.end).length() - nexts_least;
+    }
 
     /// From its `end` at 0 to its `start` at 1.
     pub fn at(way: *const Way, share: f32) Vec3 {
@@ -83,6 +92,7 @@ pub fn wayOf(print: *const SnowPrint) Way {
     return .{
         .start = print.position.sub(ahead).add(.{ .x = 0, .y = print.over[0], .z = 0 }),
         .end = print.position.add(ahead).add(.{ .x = 0, .y = print.over[1], .z = 0 }),
+        .goes_on = print.share == 0,
     };
 }
 
@@ -104,6 +114,7 @@ pub fn boredIn(print: *const SnowPrint, depth: f32) ?SnowPrint {
     seen.position = print.position.add(.{ .x = @sin(turn) * to_middle, .y = 0, .z = @cos(turn) * to_middle });
     seen.half_length = print.half_width + level / 2;
     seen.over = if (is_round) .{ deepest, deepest } else .{ @max(depth - 2 * print.half_width, deepest), deepest };
+    seen.share = 1;
     seen.shape = if (is_round) .bowl else .groove;
     return seen;
 }
@@ -175,7 +186,7 @@ const testing = std.testing;
 
 /// Of a shot that ends at `end` and comes from `over` m over `ground`.
 fn testShot(gun: *const WeaponDefinition.Stats, direction: Vec3, end: Vec3, ground: f32, over: f32) SnowPrint {
-    return ofShot(gun, .{ .start = end.sub(direction.scale((ground + over - end.y) / -direction.y)), .end = end, .ground = ground }).?;
+    return ofShot(gun, .{ .start = end.sub(direction.scale((ground + over - end.y) / -direction.y)), .end = end, .ground = ground, .goes_on = false }).?;
 }
 
 test "a shot leaves a hole where it goes in, along its way, however deep the snow is there" {
@@ -201,7 +212,7 @@ test "a shot leaves a hole where it goes in, along its way, however deep the sno
 test "a level or rising shot through snow keeps its way, and is seen from above only where it goes in there" {
     const gun: WeaponDefinition.Stats = .{ .snow_mark_width_metres = 0.1 };
     for ([_]f32{ 1.2, 1.3 }) |ends_at| {
-        const stretch: ShotWay.Stretch = .{ .start = .{ .x = 5, .y = 1.2, .z = 1 }, .end = .{ .x = 6, .y = ends_at, .z = 1 }, .ground = 1 };
+        const stretch: ShotWay.Stretch = .{ .start = .{ .x = 5, .y = 1.2, .z = 1 }, .end = .{ .x = 6, .y = ends_at, .z = 1 }, .ground = 1, .goes_on = false };
         const print = ofShot(&gun, stretch).?;
         try print.validate();
         const way = wayOf(&print);

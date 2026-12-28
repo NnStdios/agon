@@ -23,7 +23,7 @@ pub const SnowPrint = extern struct {
     half_length: f32,
     /// Where its length points: 0 to 1 turns from +Z toward +X.
     turn: f32 = 0,
-    /// How much of the snow there it takes away, 0 to 1 of its depth.
+    /// How much of the snow there it takes away, 0 to 1 of its depth; 0 for a `bore` that another goes on from.
     share: f32,
     /// How much of what it takes piles up round it, 0 to 1.
     rim: f32 = 0,
