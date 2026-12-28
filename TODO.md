@@ -1581,6 +1581,7 @@ How they like to work: one small step at a time that they can look at in the gam
   - Measured on their RTX 3060 at 2560x1440, over 30 shots in two furrows: `loose_ground draw` took 26 ms, and 7 ms now; 2 to 3.5 ms without any. The shader copied all holes with each question asked of them.
   - Do: what is left of the 0.7 % are shots that go through more than 3 m of snow, up from below a roof's edge.
   - Do: crowded trenches may still show thin ragged bits where two walls meet.
+  - Do: step the network version with the next change of what is sent: a print's `share` of 0 means since 2026-12-28 that another print goes on from it, which builds from before that draw wrongly.
   - Do: stretched frost marks of flat shots, and what knives scrape, were only checked by tests: look at them in the game.
   - Do: a shot asks only blasts for what they took (`SnowBores.Blown`), as if nothing had been in their way: snow behind a crate that shielded it throws up nothing either, and a trench that legs dug still throws up a full puff.
   - Do: small clean holes in packed snow, wide slumping ones in powder, with 13.21, as nothing says yet how hard snow is.
