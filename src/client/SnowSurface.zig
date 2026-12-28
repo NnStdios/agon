@@ -51,6 +51,8 @@ pub const Settings = struct {
     settles: bool,
     shades: bool,
     grained: bool,
+    /// Holes of shots are cut out of it; or else traced into its surface.
+    cuts_holes: bool,
 };
 
 /// How large cells are that are not near the camera, m.
@@ -119,8 +121,9 @@ pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.Draw
         .sparkle = cover.look.sparkle,
         .grained = @intFromBool(settings.grained),
     };
-    surface.material = .{ .shader = .{ .shader = surface.shader.?, .params = try surface.boredParams(prints, cover, ground, eye) } };
+    surface.material = .{ .shader = .{ .shader = surface.shader.?, .params = try surface.boredParams(prints, cover, ground, settings.cuts_holes, eye) } };
     var shown: LooseGround.Draw = .{ .material = &surface.material };
+    if (settings.cuts_holes) shown.tunnels = try surface.bores.tunnels(ground.fallen());
     // All of the map's baked light is in the same images.
     for (view.surfaces) |*floor| if (floor.lightmap != null) {
         shown.lightmap = floor.lightmap;
@@ -140,12 +143,12 @@ fn make(surface: *SnowSurface, gfx: *renderer.Renderer, found: LooseGround) !voi
 }
 
 /// `params`, with the holes of shots after it while there are any.
-fn boredParams(surface: *SnowSurface, prints: *const netcode.SeenPrints, cover: *const sim.SnowCover, ground: *const SnowGround, eye: Vec3) std.mem.Allocator.Error![]const u8 {
+fn boredParams(surface: *SnowSurface, prints: *const netcode.SeenPrints, cover: *const sim.SnowCover, ground: *const SnowGround, cuts_holes: bool, eye: Vec3) std.mem.Allocator.Error![]const u8 {
     const bores = &surface.bores;
     try bores.update(prints, cover, &(ground.asDrawn() orelse return std.mem.asBytes(&surface.params)), eye);
-    surface.params.bore_count = bores.count;
+    surface.params.bore_count = if (cuts_holes) 0 else bores.count;
     surface.params.fallen = ground.fallen();
-    if (bores.count == 0) return std.mem.asBytes(&surface.params);
+    if (surface.params.bore_count == 0) return std.mem.asBytes(&surface.params);
     const data = surface.data orelse try surface.gpa.create(Data);
     surface.data = data;
     const table = bores.table.?;

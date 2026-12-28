@@ -133,6 +133,7 @@ const video = [_]Item{
     .{ .cvar = "render_snow_surface_slides" },
     .{ .cvar = "render_snow_surface_shadows" },
     .{ .cvar = "render_snow_surface_grain" },
+    .{ .cvar = "render_snow_surface_holes" },
     .{ .cvar = "render_tone_mapping" },
     .{ .cvar = "render_bloom" },
     .{ .cvar = "render_bloom_strength" },

@@ -256,6 +256,8 @@ eye: Vec3 = .zero,
 table: ?*Table = null,
 /// How many `table` holds.
 count: u32 = 0,
+/// What `tunnels` gave last.
+cut: std.ArrayList(renderer.LooseGround.Tunnel) = .empty,
 
 pub fn init(gpa: std.mem.Allocator) SnowBores {
     return .{ .gpa = gpa };
@@ -263,8 +265,32 @@ pub fn init(gpa: std.mem.Allocator) SnowBores {
 
 pub fn deinit(bores: *SnowBores) void {
     bores.kept.deinit(bores.gpa);
+    bores.cut.deinit(bores.gpa);
     if (bores.table) |table| bores.gpa.destroy(table);
 }
+
+/// All of them as they are cut out of the snow, once `fallen` m fell up to now: the whole way of each shot, as where
+/// that is in snow is asked only when they are drawn. Valid until the next call.
+pub fn tunnels(bores: *SnowBores, fallen: f32) std.mem.Allocator.Error![]const renderer.LooseGround.Tunnel {
+    bores.cut.clearRetainingCapacity();
+    for (bores.kept.items) |*one| {
+        // It closes from all sides as snow falls and drifts into it.
+        const half_width = one.drawnHalfWidth() - closes_by * @max(fallen - one.fallen, 0);
+        if (half_width < closed) continue;
+        const way = &one.way;
+        try bores.cut.append(bores.gpa, .{
+            .from = .{ way.start.x, way.start.y, way.start.z },
+            .half_width = half_width,
+            .to = .{ way.end.x, way.end.y, way.end.z },
+            .is_closed = @intFromBool(!way.goes_on),
+        });
+    }
+    return bores.cut.items;
+}
+
+/// How much narrower one gets for each metre that falls in the open, and how narrow it is, m, when it is gone.
+const closes_by = 0.6;
+const closed = 0.003;
 
 /// The snow as it is drawn.
 pub const Snow = struct {
