@@ -329,8 +329,20 @@ fn sheetsOver(sheets: *const SnowSheets, at: Vec3) [2]usize {
 /// How much of the snow in the open lies at `at`, of which each sample has its share of `samples`, or under it down
 /// to `below`, m; 0 where there is no floor.
 pub fn shareNear(sheets: *const SnowSheets, samples: []const u8, at: Vec3, below: f32) f32 {
+    return if (sheets.floorNear(samples, at, below)) |found| found.share else 0;
+}
+
+pub const NearFloor = struct {
+    share: f32,
+    /// How high the floor under it is, world m.
+    height: f32,
+};
+
+/// As `shareNear`, with where the floor is; null where none has any.
+pub fn floorNear(sheets: *const SnowSheets, samples: []const u8, at: Vec3, below: f32) ?NearFloor {
     const ground = &sheets.ground;
     var most: u8 = 0;
+    var height: f32 = 0;
     const first, const end = sheets.sheetsOver(at);
     for (first..end) |i| {
         const sheet = &ground.sheets[i];
@@ -339,9 +351,13 @@ pub fn shareNear(sheets: *const SnowSheets, samples: []const u8, at: Vec3, below
         const z: i32 = @intFromFloat(std.math.clamp(@round((at.z - corner[1]) / spacing), 0, sheet_quads));
         const index = i * LooseGround.samples_per_sheet + LooseGround.sampleIndex(x, z);
         const over = sheet.base + ground.samples[index].height - at.y;
-        if (ground.samples[index].inside > 0 and over >= -@max(below, press_apart) and over <= drift_most) most = @max(most, samples[index]);
+        if (ground.samples[index].inside > 0 and over >= -@max(below, press_apart) and over <= drift_most and samples[index] > most) {
+            most = samples[index];
+            height = at.y + over;
+        }
     }
-    return @as(f32, @floatFromInt(most)) / 255 * LooseGround.share_most;
+    if (most == 0) return null;
+    return .{ .share = @as(f32, @floatFromInt(most)) / 255 * LooseGround.share_most, .height = height };
 }
 
 /// `print` as it is seen in the snow there, of which each sample has its share of `samples`: a shot only as far

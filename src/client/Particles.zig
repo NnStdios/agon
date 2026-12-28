@@ -50,6 +50,8 @@ pub const Play = struct {
     velocity: Vec3 = .zero,
     /// How many there are, of all.
     amount: f32 = 1,
+    /// How the air there moves, m/s; see `Emitter.wind`.
+    wind: Vec3 = .zero,
 };
 
 /// As `play`, but as `how` says.
@@ -58,6 +60,7 @@ pub fn playAs(particles: *Particles, effect: []const Emitter, origin: Vec3, how:
         var emitter = whole;
         emitter.count = @intFromFloat(@round(@as(f32, @floatFromInt(whole.count)) * how.amount));
         if (emitter.count == 0) continue;
+        emitter.wind = how.wind;
         const seed = particles.prng.random().int(u32);
         particles.gfx.playParticles(.{ .emitter = emitter, .origin = origin, .velocity = how.velocity, .seed = seed }) catch |err| {
             return core.log.warn(.client, "playing particles: {t}", .{err});

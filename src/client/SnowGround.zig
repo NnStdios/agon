@@ -279,6 +279,17 @@ pub fn depthNear(ground: *const SnowGround, at: Vec3, below: f32) f32 {
     return sheets.shareNear(ground.shares, at, below) * ground.deepest();
 }
 
+/// World height and depth, m.
+pub const Top = struct { height: f32, depth: f32 };
+
+/// The top of the snow that `depthNear` finds; null where there is none.
+pub fn topNear(ground: *const SnowGround, at: Vec3, below: f32) ?Top {
+    const sheets = ground.foundSheets() orelse return null;
+    const floor = sheets.floorNear(ground.shares, at, below) orelse return null;
+    const depth = floor.share * ground.deepest();
+    return .{ .height = floor.height + depth, .depth = depth };
+}
+
 /// The deep snow as it is drawn; null as `foundSheets`.
 pub fn asDrawn(ground: *const SnowGround) ?SnowBores.Snow {
     const sheets = ground.foundSheets() orelse return null;

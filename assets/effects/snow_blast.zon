@@ -1,5 +1,5 @@
 // Snow thrown up by a grenade: a burst, heavy pieces that fall back, spray,
-// and powder that hangs in the air. Field meanings are on `Particles.Emitter`.
+// and powder that hangs in the air until the wind has carried it off. Field meanings are on `Particles.Emitter`.
 .{
     .version = 1,
     .emitters = .{
@@ -56,19 +56,19 @@
             .count = 130,
             .texture = "/assets/dev/particle_wisp.ktx2",
             .blend = .alpha,
-            .lifetime_seconds = .{ .min = 2.5, .max = 5.5 },
+            .lifetime_seconds = .{ .min = 3.5, .max = 8 },
             .speed = .{ .min = 1.5, .max = 7 },
             .start_radius = .{ .min = 0.2, .max = 1.2 },
             .size_start = .{ .min = 0.6, .max = 1.2 },
             .size_end = .{ .min = 2.2, .max = 4.0 },
-            .color_start = .{ 0.78, 0.82, 0.89, 0.36 },
+            .color_start = .{ 0.78, 0.82, 0.89, 0.42 },
             .color_end = .{ 0.82, 0.86, 0.92, 0 },
-            .gravity = 0.5,
+            .gravity = 0.15,
             .collision = .{ .bounce = 0, .friction = 0, .standoff = 0.35 },
             .drag = 1.7,
             .spin = .{ .min = -0.5, .max = 0.5 },
             .flatness = 0.85,
-            .fade = .{ .reach = 0.7, .exponent = 1.3 },
+            .fade = .{ .reach = 0.7, .exponent = 1 },
         },
     },
 }
