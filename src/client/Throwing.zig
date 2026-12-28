@@ -22,6 +22,8 @@ hand: HandUse = .{},
 /// How many shots had been fired before it; null before the first command.
 shots_before: ?u8 = null,
 ticks_left: u8 = wait_ticks,
+/// How many ticks of that it may be too early by.
+early_ticks_left: u8 = wait_ticks,
 flies: bool = false,
 
 /// Adds the throw to `cmd` once `weapon` is ready for it, and for some ticks after. False when
@@ -40,7 +42,11 @@ pub fn step(throwing: *Throwing, player_weapon: sim.WeaponState, cmd: *InputComm
     // Timers run before the shot.
     const can_fire = weapon.action_ticks_left <= 1 and weapon.cooldown_ticks_left <= 1 and weapon.inHand().magazine > 0;
     const ready = weapon.held == throwing.slot and (!throwing.is_shot or can_fire);
-    if (!throwing.flies and !ready) return true;
+    if (!throwing.flies and !ready) {
+        if (throwing.early_ticks_left == 0) return false;
+        throwing.early_ticks_left -= 1;
+        return true;
+    }
     cmd.hand = throwing.hand;
     if (throwing.is_shot) cmd.buttons.attack = true;
     return true;

@@ -19,6 +19,8 @@ const together_seconds = 0.12;
 /// Shorter presses of the drop key than the first of these are taps, s, and longer ones than the second drop no farther.
 const tap_seconds = 0.15;
 const full_seconds = 0.45;
+/// A grenade let go of this long before it is ready still flies, s; earlier ones stay in the hand.
+const early_seconds = 0.15;
 /// How long the key of the weapon drawn after a drop is held, so that no lost packet loses it.
 const draw_ticks = 16;
 
@@ -94,7 +96,7 @@ fn wind(keys: *ThrowKeys, cmd: *const InputCommand, slot: u8, can_throw: bool, t
         winding.strength = if (far) 1 else 0;
     }
     if (is_down) return;
-    keys.throwing = .{ .slot = slot, .is_shot = true, .hand = .ofButton(winding.strength) };
+    keys.throwing = .{ .slot = slot, .is_shot = true, .hand = .ofButton(winding.strength), .early_ticks_left = @intFromFloat(early_seconds / tick_seconds) };
     keys.winding = null;
 }
 
@@ -178,6 +180,23 @@ test "a grenade flies when the last button comes up, as hard as those held say" 
         player.holds(.{}, false, false, 300);
         try testing.expectEqual(1, player.weapon.shots_fired);
         try testing.expectApproxEqAbs(case.strength, player.sent.strength(), 1e-3);
+    }
+}
+
+test "a click long before the next grenade is ready throws nothing later, one right before it does, and a held one as it comes up" {
+    const near: InputCommand.Buttons = .{ .attack2 = true };
+    for ([_]u32{ 80, 10 }, [_]u8{ 1, 2 }) |early, shots| {
+        var player: TestPlayer = .init(3);
+        player.holds(near, false, false, 20);
+        player.holds(.{}, false, false, 2);
+        try testing.expectEqual(1, player.weapon.shots_fired);
+        while (@max(player.weapon.cooldown_ticks_left, player.weapon.action_ticks_left) > early or player.weapon.inHand().magazine == 0 and player.weapon.action_ticks_left == 0) player.holds(.{}, false, false, 1);
+        player.holds(near, false, false, 1);
+        player.holds(.{}, false, false, 200);
+        try testing.expectEqual(shots, player.weapon.shots_fired);
+        player.holds(near, false, false, 200);
+        player.holds(.{}, false, false, 20);
+        try testing.expectEqual(shots + 1, player.weapon.shots_fired);
     }
 }
 
