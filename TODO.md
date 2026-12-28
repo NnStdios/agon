@@ -1553,9 +1553,11 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
     - g. A grenade or a snowball in flight is caught by closing a fist on it, and thrown back; later weapons, too.
   - Done when: the human has played with each and likes it.
 
-- [ ] **13.25 Shot holes like those in real snow** `ASK`
-  - From the human, 2026-12-28: the holes look good but goofy. What is wrong, found by reading and by a small light simulation of a round tunnel in white walls: they are far too dark. Two widths deep in a hole open at both ends real walls keep about 0.3 of the red and 0.7 of the blue light (0.25 and 0.5 with one end closed); ours keep about 0.15 of the green one, and turn navy. Also all rims are the same perfect circle, and neighbours overlap like washers, as only the nearest hole counts in a pixel.
-  - Ideas for the human to pick from: a. pale walls, white at the mouth and faintly blue deep inside, by the numbers above, also lit through thin snow; b. ragged mouths, no two alike, wider for a slanting shot, with crumbs round them; c. holes close to each other break into one, and the snow over a shallow one falls in, a trench; d. the far side blown out wider than the near one, with a puff there; e. by the snow: small clean holes in packed snow, wide slumping ones in powder. a. to c. are in `snow_bores.slang` alone.
+- [ ] **13.25 Shot holes like those in real snow**
+  - The human likes all of the ideas and found more (2026-12-28). Done, waiting for their look: pale walls that lose red first, lit through thin snow and from where it fell in; torn mouths, no two alike, and crumbs round them; holes near each other break into one that gets wider up to a limit; thin snow over a hole falls in, so that a shot near the top of a heap takes the top along; the far side is blown out wider, with a puff of its own; shots chip frost off walls, along the way they go, and knives scrape it.
+  - Do: small clean holes in packed snow, wide slumping ones in powder, with 13.21, as nothing says yet how hard snow is.
+  - Do: measure what a pixel full of holes costs, with the performance work: up to 32 are looked through, and 5 followed for up to 28 steps.
+  - Do: the tracks of rolling grenades look like feathers and arrowheads from low down; press them as one smooth furrow.
   - Done when: the human likes a row of shots through a heap.
 
 - [ ] **13.23 Both eyes of a headset at once** `PLAN FIRST`
