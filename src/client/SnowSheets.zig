@@ -367,8 +367,8 @@ pub fn asSeen(sheets: *const SnowSheets, samples: []const u8, print: *const sim.
     return sim.shot_mark.boredIn(print, sheets.shareNear(samples, sim.shot_mark.endOf(print), 0) * print.depth);
 }
 
-/// How high the snow gets over or under `at`, of which each sample has its share of `samples` of `depth` m; null
-/// where none lies on a floor that near.
+/// How high the snow gets over or under `at`, of which each sample has its share of `samples` of `depth` m, and less
+/// near a ledge; null where none lies on a floor that near.
 pub fn topAt(sheets: *const SnowSheets, samples: []const u8, at: Vec3, depth: f32) ?f32 {
     const ground = &sheets.ground;
     var highest: ?f32 = null;
@@ -376,16 +376,32 @@ pub fn topAt(sheets: *const SnowSheets, samples: []const u8, at: Vec3, depth: f3
     for (first..end) |i| {
         const sheet = &ground.sheets[i];
         const corner = ground.cornerOf(sheet);
-        const x = std.math.clamp(@round((at.x - corner[0]) / spacing), 0, sheet_quads);
-        const z = std.math.clamp(@round((at.z - corner[1]) / spacing), 0, sheet_quads);
-        const index = i * LooseGround.samples_per_sheet + LooseGround.sampleIndex(@intFromFloat(x), @intFromFloat(z));
-        const sample = &ground.samples[index];
-        if (samples[index] == 0 or sample.inside <= 0) continue;
-        const slope = if (sheets.sources[index] == none) [2]f32{ 0, 0 } else sheets.floors[sheets.sources[index]].slope;
-        const floor = sheet.base + sample.height + (at.x - corner[0] - x * spacing) * slope[0] + (at.z - corner[1] - z * spacing) * slope[1];
-        const share = @as(f32, @floatFromInt(samples[index])) / 255 * LooseGround.share_most;
-        if (floor > at.y + drift_most or floor + share * depth < at.y - drift_most) continue;
-        highest = @max(highest orelse floor, floor + share * depth);
+        const across = std.math.clamp((at.x - corner[0]) / spacing, 0, sheet_quads);
+        const along = std.math.clamp((at.z - corner[1]) / spacing, 0, sheet_quads);
+        const low = [2]f32{ @min(@floor(across), sheet_quads - 1), @min(@floor(along), sheet_quads - 1) };
+        const part = [2]f32{ across - low[0], along - low[1] };
+        var weight: f32 = 0;
+        var floor: f32 = 0;
+        var top: f32 = 0;
+        for ([_][2]u1{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |step| {
+            const x = @as(i32, @intFromFloat(low[0])) + step[0];
+            const z = @as(i32, @intFromFloat(low[1])) + step[1];
+            const index = i * LooseGround.samples_per_sheet + LooseGround.sampleIndex(x, z);
+            const sample = &ground.samples[index];
+            if (samples[index] == 0 or sample.inside <= 0) continue;
+            const own = (if (step[0] == 1) part[0] else 1 - part[0]) * (if (step[1] == 1) part[1] else 1 - part[1]);
+            const height = sheet.base + sample.height;
+            const full = @as(f32, @floatFromInt(samples[index])) / 255 * LooseGround.share_most * depth;
+            weight += own;
+            floor += own * height;
+            top += own * (height + full * LooseGround.Outline.shareAt(sample, full));
+        }
+        // Past where the floor ends.
+        if (weight < 0.5) continue;
+        floor /= weight;
+        top /= weight;
+        if (floor > at.y + drift_most or top < at.y - drift_most) continue;
+        highest = @max(highest orelse floor, top);
     }
     return highest;
 }
@@ -1977,6 +1993,33 @@ test "what comes in at a door fades to all sides, also beside its frame" {
         if (i % across == across - 1) continue;
         try testing.expect(@abs(now[i] - now[i + 1]) < 0.08);
     }
+}
+
+test "snow on a crate is a heap that ends at its rim, and what goes through it from the side comes from outside" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addFloor(0, .{ 0, 0 }, .{ 5, 5 });
+    try built.addFloor(2, .{ 1, 1 }, .{ 3, 3 });
+    var found = try built.find();
+    defer found.deinit();
+    const shares_there = try testing.allocator.alloc(u8, found.ground.samples.len);
+    defer testing.allocator.free(shares_there);
+    @memset(shares_there, 255);
+    const depth = 0.5 / @as(f32, LooseGround.share_most);
+    const topOver = struct {
+        fn topOver(sheets: *const SnowSheets, samples: []const u8, x: f32) ?f32 {
+            return sheets.topAt(samples, .{ .x = x, .y = 2.2, .z = 2 }, depth);
+        }
+    }.topOver;
+    try testing.expectApproxEqAbs(2.5, topOver(&found, shares_there, 2).?, 0.01);
+    try testing.expect(topOver(&found, shares_there, 1.02).? < 2.15);
+    var before = topOver(&found, shares_there, 1.02).?;
+    for ([_]f32{ 1.1, 1.2, 1.35, 1.5 }) |x| {
+        const top = topOver(&found, shares_there, x).?;
+        try testing.expect(top > before);
+        before = top;
+    }
+    try testing.expectEqual(null, topOver(&found, shares_there, 0.9));
 }
 
 test "a crate ends at a ledge also where the top of a ladder, whose rungs are seen through, is high over what is beside it" {

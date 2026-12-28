@@ -6,10 +6,12 @@ import ousia_surface;
 
 struct Bore
 {
-    // Where it ends, and the way back out of it, unit length.
+    // Where it ends, or comes out of the snow again.
     float3 end;
+    // Below 0 for one that comes out again.
     float half_width;
-    float3 out_;
+    // From there to where it goes in.
+    float3 back;
     // `fallen` when it was made.
     float fallen;
 };
@@ -37,6 +39,8 @@ static const float funnel_ends = 1.45;
 // How deep into it, in its widths, half of the light is gone, and what is left at its end.
 static const float dark_depth = 1.1;
 static const float dark_least = 0.07;
+// How far past where one comes out, m, the snow may still be, being uneven.
+static const float past_end = 0.12;
 // Light that went far through snow is blue.
 static const float3 deep_tint = float3(0.42, 0.66, 1.0);
 
@@ -63,20 +67,24 @@ public void boreInto(SurfaceInput input, Bores* table, float pixel, float fallen
             break;
         Bore bore = table.bores[index];
         float3 from = input.position - bore.end;
-        float along = dot(from, bore.out_);
-        float3 aside = from - along * bore.out_;
+        float length_ = length(bore.back);
+        float3 out_ = bore.back / length_;
+        bool is_open = bore.half_width < 0.0;
+        float bored = abs(bore.half_width);
+        float along = dot(from, out_);
+        float3 aside = from - along * out_;
         float off = length(aside);
         float open = 1.0 - saturate((fallen - bore.fallen) / closes);
         // No smaller than what a pixel can show, but then fainter.
-        float half_width = max(bore.half_width * open, 1e-4);
+        float half_width = max(bored * open, 1e-4);
         float shown = max(half_width, 0.6 * pixel);
         float faint = half_width * half_width / (shown * shown);
-        if (along < -shown || off > shown * lip_ends || off / shown >= nearest)
+        if (along < -shown - (is_open ? past_end : 0.0) || off > shown * lip_ends || off / shown >= nearest)
             continue;
         nearest = off / shown;
         // Torn, not cut: seen where a pixel does not hold it all.
         // By where it is round the middle as the shot left it, so that it stays as the hole closes.
-        float ragged = (noise(aside * (1.4 / bore.half_width) + 61.0 * bore.end) - 0.5) * 0.35 * (1.0 - smoothstep(0.2, 0.4, pixel / shown));
+        float ragged = (noise(aside * (1.4 / bored) + 61.0 * bore.end) - 0.5) * 0.35 * (1.0 - smoothstep(0.2, 0.4, pixel / shown));
         float at = off / shown * (1.0 + ragged);
         float3 away = aside / max(off, 1e-5);
         float soft = max(0.75 * pixel / shown, 0.04);
@@ -91,20 +99,27 @@ public void boreInto(SurfaceInput input, Bores* table, float pixel, float fallen
 
         // Where the look goes on to inside of the tunnel.
         float3 look = -input.view;
-        float along_look = dot(look, bore.out_);
-        float3 aside_look = look - along_look * bore.out_;
+        float along_look = dot(look, out_);
+        float3 aside_look = look - along_look * out_;
         float a = max(dot(aside_look, aside_look), 1e-6);
         float b = dot(aside, aside_look);
         float c = min(dot(aside, aside) - shown * shown, 0.0);
         float far = (sqrt(max(b * b - a * c, 0.0)) - b) / a;
+        float reached = along + along_look * far;
+        // Out at the other end; none so small that it is only a share of a pixel.
+        if (is_open && inside > 0.5 && (along_look < 0.0 ? reached <= 0.0 : reached >= length_))
+            discard;
         // Not past its end.
-        if (along_look < 0.0)
+        if (!is_open && along_look < 0.0)
             far = min(far, max(along, 0.0) / -along_look);
         float deep = max(-along_look * far, 0.0) / (2.0 * shown);
+        // Light comes in at both.
+        if (is_open)
+            deep = max(min(reached, length_ - reached), 0.0) / (2.0 * shown);
         float3 wall = aside + far * aside_look;
         float light = max(1.0 / (1.0 + deep * deep / (dark_depth * dark_depth)), dark_least);
         s.base_color = lerp(s.base_color, color * light * pow(deep_tint, float3(saturate(deep * 0.5))), inside);
-        s.normal = normalize(lerp(s.normal, normalize(-wall / shown + 0.35 * bore.out_ + 0.25 * normal), inside));
+        s.normal = normalize(lerp(s.normal, normalize(-wall / shown + 0.35 * out_ + 0.25 * normal), inside));
         s.specular_weight *= 1.0 - inside * (1.0 - light);
     }
 }

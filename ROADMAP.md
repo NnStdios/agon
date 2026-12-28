@@ -232,7 +232,7 @@ How far each system is from that (2026-12-01): `ecs` needs nothing. `physics` ne
 
 - **Wallbangs:** a balance of the CS games, but logical first. Damage depends on the thickness of the wall the bullet passes through, its material, and the bullet. Needs per-surface materials (section 10) and the hitscan from TODO 5.13.
 - **Snow in the face** (the human's idea): a snowball that hits a head blinds that player for a moment. Needs other players and TODO 13.24's snowballs.
-- **Throw strength:** press and hold G to throw a weapon harder or softer. The strengths are configurable per server.
+- **Deep snow stops bullets** (the human's idea): snow lets shots through, but a lot of it slows them and in the end stops them, by how deep and how packed it is. Goes with wallbangs, and needs the server to know how deep the snow lies along a shot, which only clients do now (`sim/snow/shot_mark.zig`).
 - **Rocket launcher:** possibly with rockets a player can ride. Not decided; TODO 7.10 keeps riding moving things possible.
 - **Hits that depend on speed** (the human's idea): what a thrown thing does when it hits something depends on how fast. A molotov thrown hard at a wall breaks, and one that only grazes it bounces on like a grenade. Data of the body (`bodies.zon`), with a speed to break at, or an event with the hit's speed for scripts, so any projectile can use it.
 - **Mover paths:** multi-stop elevators and curved paths for moving platforms; movers run between two poses today.
