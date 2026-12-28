@@ -1347,6 +1347,19 @@ The human's first look at the playground, 2026-12-24 (12.16 to 12.23). Bugs firs
 
 Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live on the GPU (Ousia's `doc/ARCHITECTURE.md`, "Particles"), up to 4 million, and collide where their emitter asks. Effects are graphs of nodes, not a stack of modules.
 
+**Where this stands (2026-12-28), for whoever picks it up.** The human plays on `de_inferno_snow` and likes the snow very much. They agreed to this order on 2026-12-28; numbers are not in order in the file:
+
+1. 13.26, snow that comes down, and surfers' scrapes.
+2. 13.21, weather as a part of Ousia. It brings what several others wait for: how hard snow is (13.25), wetness, wind with gusts, frost that grows.
+3. 13.18, rain, puddles, icicles, storms, lightning.
+4. 13.17, sounds of wind, snow, rain, and steps (also `ROADMAP.md`, section 16).
+5. 13.14, 13.15, and 13.19: snow in reflections, flakes seen from afar, deep snow that slows.
+6. 13.28, performance, only once all of that is in: they want to look at everything first and then make it as fast as can be.
+
+13.27 has the small things left, for between steps. 13.24, hands in a headset, is their playground: whenever they feel like it. After the weather comes the game itself (phase 9).
+
+How they like to work: one small step at a time that they can look at in the game, then a short report of what to look at, what is still broken, and what was only checked by tests. Movement that looks like stop motion, things that pop in, and hard edges are what they dislike most.
+
 - [x] **13.1 GPU particles** `PLAN FIRST`
   - Files: `src/renderer/`, `shaders/`, `src/client/Particles.zig`.
   - Do: spawn, simulate, and draw on the GPU with compute and indirect draws. Existing effect files keep working.
@@ -1479,6 +1492,8 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
   - Do: wetness is kept by place and not by object, so a dripping icicle wets one streak of a wall. Looks, steps, and hits read it at the exact spot. Steam Audio only needs it coarsely: cut large surfaces into patches of a metre or so, each with a material of its own, and change those that are mostly wet.
   - Do: frost grows by itself (the human's idea, 2026-12-27, not urgent). What a thing is made of has a temperature that air, wind, sun, warmth near it, and the snow on it pull at, metal faster than wood, and that evens out within the thing. Where a surface is below freezing and the air is damp, frost adds up, more where wind brings damp air and towards the top, and goes again as it warms. So a metal pipe with snow on it frosts over on all sides. Keep it as coarse as wetness is: frost's fine look is the shader's.
   - Do: one rule for whatever acts on snow (the human's doubt, 2026-12-27: some causes work in one place and not in another). All causes go through `World.pressSnow` already, but each has a shape and rules of its own (`snow_shapes.zig`), and what lies there is held three ways that each answer alone: deep snow with its own surface, painted snow on walls and where it is thin, and particles. Describe a cause by what it is instead: a volume that sweeps from one pose to the next, with a force, a heat, and a wind; and have one function say what that does to snow of a given depth, hardness, and slope, for all three. A foot, a door, a body, a bullet, and a blast are then only numbers. Prove it on bullets and blasts on a wall and on the ground first.
+  - Do: how hard snow is, by place: packed by steps, wind, and time, loose where it just fell. Shot holes (13.25), the sound of steps (13.17), and how much snow slows (13.19) read it.
+  - Do: names of the cvars, once the parts are settled: the human wants to go over them together when the weather is done.
   - Done when: a small example of Ousia's has weather without Agon, one without weather pays nothing for it, and Agon behaves as before.
 
 - [ ] **13.22 Colours in one cvar**
@@ -1533,8 +1548,8 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
       - How much is pushed aside goes by speed and weight: a walk, a run, a bunnyhop slide, and a fall from high up look different. Legs plough a trail through deep snow, with the lines of 13.12.
       - No limit one can notice on how many prints stay: near the view they live in the cells' heights only, and the list is for who joins late and for ground made anew. Now the graphics card is given 4096, the server keeps 8192, and the painted ones are the nearest 2048.
       - A hole fills with snowfall evenly: bare ground gets specks first, then more, and never jumps to white.
-      - Too much snow on a steep roof, a ledge, or a branch comes down (the human's idea): once what lies there is deeper than its slope holds, or it is shot, shaken by a blast, or warmed, a slab breaks off, falls as clumps, and is added to the snow below. Where it breaks is the server's to say, so all see the same.
-      - Surfers scrape the ramp. A print is no grey stamp: it is a hole as deep as the foot went.
+      - Too much snow on a steep roof comes down, and surfers scrape the ramp: now 13.26.
+      - A print is no grey stamp: it is a hole as deep as the foot went.
     - d. In reflections, and on what moves.
   - Done when: the places in the human's second set of pictures are right (trees, ledges, seams, heaps from near and far, ladders, balls); the cost is reported for painted, 20 cm, and 45 cm.
 
@@ -1550,15 +1565,46 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
     - d. Snowballs: a fist in snow takes some and leaves a hole, both hands make a larger one, and it is thrown as in b.
     - e. The knife cuts by being swung, not by the trigger.
     - f. Ladders climbed hand over hand.
+    - h. A thrown thing may blink as it leaves the hand, as the server makes the flying one: hide the gap.
+    - i. The UI could sit on the wrist instead of in one place, if that does not get in the way of overlays such as WayVR (the human's idea).
     - g. A grenade or a snowball in flight is caught by closing a fist on it, and thrown back; later weapons, too.
   - Done when: the human has played with each and likes it.
 
 - [ ] **13.25 Shot holes like those in real snow**
-  - The human likes all of the ideas and found more (2026-12-28). Done, waiting for their look: pale walls that lose red first, lit through thin snow and from where it fell in; torn mouths, no two alike, and crumbs round them; holes near each other break into one that gets wider up to a limit; thin snow over a hole falls in, so that a shot near the top of a heap takes the top along; the far side is blown out wider, with a puff of its own; shots chip frost off walls, along the way they go, and knives scrape it.
+  - The human likes all of the ideas and found more (2026-12-28). Done, waiting for their look: pale walls that lose red first, lit through thin snow and from where it fell in; torn mouths, no two alike, and crumbs round them; holes near each other break into one, which grows by every shot near its edge, however many there were, and by none farther than 0.12 m from it (`loosens_within`; the human wants a limit by distance, none by count); thin snow over a hole falls in, so that a shot near the top of a heap takes the top along; the far side is blown out wider, with a puff of its own; shots chip frost off walls, along the way they go, and knives scrape it.
+  - Done 2026-12-28, after their next look: snow fills holes from the bottom up, unevenly, twice as fast as it lies down in the open, and eight times slower where snow is over them (`gathers`, `gathers_under`); a shot into what a blast emptied throws up nothing, and little where little is left.
+  - Do: stretched frost marks of flat shots, and what knives scrape, were only checked by tests: look at them in the game.
+  - Do: a shot asks only blasts for what they took (`SnowBores.Blown`), as if nothing had been in their way: snow behind a crate that shielded it throws up nothing either, and a trench that legs dug still throws up a full puff.
   - Do: small clean holes in packed snow, wide slumping ones in powder, with 13.21, as nothing says yet how hard snow is.
-  - Do: measure what a pixel full of holes costs, with the performance work: up to 32 are looked through, and 5 followed for up to 28 steps.
+  - Do: measure what a pixel full of holes costs, with the performance work: up to 64 are looked through, and 5 followed for up to 28 steps.
   - Do: the tracks of rolling grenades look like feathers and arrowheads from low down; press them as one smooth furrow.
   - Done when: the human likes a row of shots through a heap.
+
+- [ ] **13.26 Snow that comes down**
+  - Next up. From 13.20c, and the human's ideas of 2026-12-26 and 27.
+  - Do, each a small step to look at:
+    - a. Too much snow on a steep roof, a ledge, or a branch comes down: once what lies there is deeper than its slope holds, a slab breaks off, slides, falls as clumps with powder round them, and is added to the snow below. Where and when it breaks is the server's to say, so all see the same, late joiners too. No popping: it slides off, and the bare patch fills again as more falls.
+    - b. It also breaks off when shot, when warmed, or when a blast shakes it, in a wider area than the blast digs.
+    - c. Surfers scrape a track along the ramp, through frost too, as deep and wide as they are fast, all by `World.pressSnow`.
+  - Done when: a roof on `de_inferno_snow` sheds its snow by itself and by a grenade, the ramp on the playground shows where one surfed, and the human likes it; the snow panel on the playground says so.
+
+- [ ] **13.27 Small things left from the human's walks**
+  - Do, none urgent, each on its own:
+    - Where deep snow ends towards cover, its edge has steps like stairs (their picture of 2026-12-28; since a blast's light falls on both layers alike it shows less).
+    - From below, a line of single white pixels may show along the edges of roofs.
+    - Snow blown into a building should build up from the bottom, as if carried in: in Inferno's boiler room it came back at the top first after a blast. Stronger wind should also bring clearly more of it indoors.
+    - Particles that are close to walls or the ground fade out: done for haze; use the same for smoke, and offer it to all effect files and shaders.
+    - A choice for flakes that land: shrink or be cropped away, not only fade.
+    - How hard to make bunnyhops is a setting: what one loses for scrolling long before the landing (their idea, to think about; not sure they want it).
+    - Ousia's VR example could not be built on the laptop, as the download of FreeType failed there: build it once elsewhere.
+
+- [ ] **13.28 Fast with all the weather on** `PLAN FIRST`
+  - Not before 13.17 to 13.26, says the human, who then wants to go all out on it ("optimizing everything to its max potential, because we can probably utilize many clever tricks"). They play at 2560x1440 on an RTX 3060, with traced glass and reflections, 0.5 m of snow, and wind at 5 m/s, and saw 100 to 400 frames a second in Inferno's middle on 2026-12-27.
+  - Do: measure first, with their settings and at the places they named on `de_inferno_snow`: middle; where the terrorists' apartments meet the others, and by the blue door there; the underpass; the corner of the boiler room; and wherever closed places meet open ones. In their profiles `loose_ground draw` was 2.3 to 3.0 ms, the largest, then `scene world` and `scene transparent`.
+  - Do: find out whether it gets slower the longer one plays, as they felt on 2026-12-27.
+  - Do: what was added since and never measured: pixels full of shot holes (13.25), the check for walls that haze makes, snow on more walls, and the server's search for snow along each shot.
+  - Do: go through `doc/research/performance.md` and 12.34 to 12.37 for the rest of the frame.
+  - Done when: the lowest and the middle frame rate at those places are reported before and after, and nothing looks worse.
 
 - [ ] **13.23 Both eyes of a headset at once** `PLAN FIRST`
   - Not before 13.20 is done, as it touches every pipeline and every shader that reads the scene's camera.
