@@ -9,6 +9,7 @@ const core = @import("core");
 const sim = @import("sim");
 const renderer = @import("renderer");
 const SnowReach = @import("SnowReach.zig");
+const SnowSides = @import("SnowSides.zig");
 const SnowShelter = @import("SnowShelter.zig");
 
 const LooseGround = renderer.LooseGround;
@@ -166,7 +167,7 @@ pub const Begun = struct {
         finder.link();
         finder.findByWalls();
         try finder.findTaking();
-        finder.findEnds();
+        try finder.findEnds();
         return finder.cut(begun.gpa);
     }
 };
@@ -570,6 +571,8 @@ const Hit = struct {
     ledges: [2]f32 = @splat(far_off),
     drops: [2]f32 = @splat(0),
     wall: f32 = far_off,
+    /// Where the light is of what goes down from the nearest ledge.
+    side: ?Vec2 = null,
     /// See `Floor`.
     is_covered: bool = false,
     is_by_wall: bool = false,
@@ -921,7 +924,8 @@ const Finder = struct {
     }
 
     /// Works out how far every floor is from the next ledge and wall.
-    fn findEnds(finder: *Finder) void {
+    fn findEnds(finder: *Finder) std.mem.Allocator.Error!void {
+        const sides: SnowSides = try .init(finder.arena, finder.map);
         for (0..finder.count[1]) |z| for (0..finder.count[0]) |x| {
             const column = [2]i32{ @intCast(x), @intCast(z) };
             for (finder.hitsIn(column)) |*hit| {
@@ -939,6 +943,7 @@ const Finder = struct {
                             const drop = down + finder.pastNarrow(there, hit.y, way);
                             const which = ledgeOf(drop);
                             const nearest = &along[which][if (to[0] != 0) 0 else 1];
+                            if (exit.* < @min(along[0][0], along[0][1], along[1][0], along[1][1])) hit.side = finder.sideAt(&sides, column, hit, way, drop) orelse hit.side;
                             nearest.* = @min(nearest.*, exit.*);
                             hit.drops[which] = @max(hit.drops[which], drop);
                         },
@@ -950,6 +955,15 @@ const Finder = struct {
         finder.spread(.step, ledge_reach);
         finder.spread(.cliff, ledge_reach);
         finder.spread(.wall, pile_reach);
+    }
+
+    /// Where the light is of what goes `drop` m down where the floor of `hit` ends that `way`.
+    fn sideAt(finder: *const Finder, sides: *const SnowSides, column: [2]i32, hit: *const Hit, way: usize, drop: f32) ?Vec2 {
+        const out = [2]f32{ @floatFromInt(ways[way][0]), @floatFromInt(ways[way][1]) };
+        const place = finder.placeOf(column);
+        const gone = hit.exits[way];
+        const y = hit.y + gone * (out[0] * hit.slope[0] + out[1] * hit.slope[1]);
+        return sides.lightBelow(.{ .x = place[0] + gone * out[0], .y = y, .z = place[1] + gone * out[1] }, out, drop);
     }
 
     /// Which of `Hit.ledges` one is that is `drop` m deep.
@@ -1043,8 +1057,9 @@ const Finder = struct {
                 const b = if (nearest[1]) |other| which.of(other).* else far_off;
                 const found = distancePast(a, b);
                 if (found >= which.of(hit).* - 1e-4 or found > reach) continue;
-                which.of(hit).* = found;
                 const from = (if (a <= b) nearest[0] else nearest[1]).?;
+                if (which != .wall and found < hit.nearestLedge()) hit.side = from.side orelse hit.side;
+                which.of(hit).* = found;
                 if (which != .wall) hit.drops[@backingInt(which)] = from.drops[@backingInt(which)];
                 changed = true;
             }
@@ -1274,6 +1289,7 @@ const Finder = struct {
             height.* = hit.y;
             sample.* = .{ .height = @floatCast(hit.y - sheet.base), .inside = @floatCast(@max(hit.nearestLedge(), 1e-3)), .light = lightOf(hit.uv) };
             for (&sample.ledges, hit.ledges, hit.drops) |*ledge, away, drop| ledge.* = .{ .away = @floatCast(away), .drop = @floatCast(drop) };
+            lightFromSide(sample, hit);
         }
         filling.findEnds();
         for (0..past_ends) |round| {
@@ -1334,6 +1350,10 @@ const Finder = struct {
 /// How many samples past its ends a floor goes on: over all of its sheet, as the corners of the coarsest
 /// meshes are that far apart, and one nothing is known at would lift the ground's edge toward it.
 const past_ends = 2 * sheet_side;
+/// How far from a ledge snow goes round it, for its light, m.
+const rounded = 0.12;
+/// All of its light is from what is below where that goes down this far, m.
+const side_least = 0.3;
 /// What ends at a wall ends a little into it, m.
 const into_wall = 0.001;
 
@@ -1563,8 +1583,17 @@ const Filling = struct {
             .ledges = .{ .{ .away = @floatCast(ledges[0][0] / count), .drop = @floatCast(ledges[0][1] / count) }, .{ .away = @floatCast(ledges[1][0] / count), .drop = @floatCast(ledges[1][1] / count) } },
             .light = Finder.lightOf(finder.hits[filling.sources[index]].uv),
         };
+        lightFromSide(&filling.samples[index], &finder.hits[filling.sources[index]]);
     }
 };
+
+/// Has the light at `sample`, of `hit`, go over into that of what is below the ledge next to it, on past it, too.
+fn lightFromSide(sample: *Sample, hit: *const Hit) void {
+    const side = hit.side orelse return;
+    const nearest = &sample.ledges[if (sample.ledges[0].away < sample.ledges[1].away) 0 else 1];
+    sample.light_beside = Finder.lightOf(side);
+    sample.beside = @floatCast(@max(1 - nearest.away / rounded, 0) * @min(nearest.drop / side_least, 1));
+}
 
 /// A triangle seen from above.
 const Face = struct {

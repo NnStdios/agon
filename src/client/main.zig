@@ -789,6 +789,7 @@ test {
     _ = @import("SnowBlasts.zig");
     _ = @import("SnowGround.zig");
     _ = @import("SnowSheets.zig");
+    _ = @import("SnowSides.zig");
     _ = @import("SnowSurface.zig");
     _ = @import("SnowBores.zig");
     _ = @import("snow_shapes.zig");
