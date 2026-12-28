@@ -105,8 +105,10 @@ static const float frost_depth = 0.03;
 // not enough to close all over. The share must match `stuck_share` in src/client/SnowReach.zig.
 static const float stuck_share = 0.3;
 static const float stuck_most = 0.013;
-// How far to the sides of a wall it wavers. Must match `wavers` in src/client/SnowReach.zig.
-static const float wavers = 2.0;
+// How little sticks to a wall that faces away, and how far round it is as much as on one facing the wind. Must match
+// `lee_share` and `wavers` in src/client/SnowReach.zig.
+static const float lee_share = 0.7;
+static const float wavers = 1.3;
 // It comes in gusts, which leave less in some places than in others, so large, m.
 static const float gust_size = 1.7;
 static const float gust_least = 0.35;
@@ -144,7 +146,13 @@ float windOn(float2 normal, float2 sticks)
     if (strength < 1e-4)
         return 0.0;
     float against = max(dot(normal, sticks) / strength, -1.0);
-    return strength * min(against + wavers, wavers * (against + 1.0)) / (1.0 + wavers);
+    return strength * lerp(lee_share, 1.0, min((against + 1.0) / wavers, 1.0));
+}
+
+// Must match `heldBy` in src/client/SnowReach.zig.
+float heldBy(float blown)
+{
+    return 1.0 - exp(-1.5 * blown);
 }
 
 // The world has it in image 0, and what moves for all of it at once, `SnowGround.Coat.values`.
@@ -157,7 +165,7 @@ Reach reachAt(SurfaceInput input, Params p)
         reach.snow = input.values.x * holds;
         // What looks down sees less of the open air.
         reach.frost = input.values.y * lerp(0.3, 1.0, saturate(1.0 + input.normal.y));
-        reach.stuck = input.values.w * windOn(input.normal.xz, p.sticks) * (1.0 - holds);
+        reach.stuck = heldBy(input.values.w * windOn(input.normal.xz, p.sticks)) * (1.0 - holds);
         reach.heat_class = uint(input.values.z - 0.5);
         return reach;
     }

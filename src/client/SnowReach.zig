@@ -23,6 +23,8 @@ const sink_speed = 1.2;
 const togetherness = 5;
 /// The share that swirls in from any side, against that coming straight along the wind.
 const swirling = 0.06;
+/// The same for what sticks to walls: past the corners of what stands in its way, wind turns in on itself.
+const swirling_by_walls = 0.3;
 /// How steep a surface may be for snow to hold on it, as its normal's height:
 /// all does up to 42 degrees, less and less of it sticks to what is steeper, and past 73 all slides off.
 const holds_all = 0.74;
@@ -36,10 +38,11 @@ const sticks_from = 1;
 const sticks_all = 10;
 /// How many times more than its share sticks: streets shelter all walls a good deal.
 const sticks_more = 4.0;
-/// How far to the sides of a wall the wind wavers: the more, the more it leaves where it blows along. That such a wall is
-/// out of the way of half of what is blown past counts by itself. Must match
-/// `wavers` in shaders/overlays/snow.slang.
-const wavers = 2.0;
+/// How little of it sticks to a wall that faces away from the wind, of what does to one facing it, and how far round from
+/// that one it is as much as there. That such walls are out of the way of what is blown past counts by itself.
+/// Must match `lee_share` and `wavers` in shaders/overlays/snow.slang.
+const lee_share = 0.7;
+const wavers = 1.3;
 /// How far round a triangle its texels take after it, texels, as filtering reads past its edges.
 const margin = 2;
 /// How many texels go along one of the lightmap's, and the most there may be
@@ -357,7 +360,7 @@ pub fn shade(reach: *const SnowReach, wind: Vec3, left: *const Left) error{OutOf
         const melted = std.math.lerp(1, left.sunned[texel[1]], sun);
         const share = if (hold > 0) hold * melted * withoutStrays(reach.smoothed(&snow, i)) else 0;
         const against = windOn(.{ @as(f32, @floatFromInt(facing[0])) / 127, @as(f32, @floatFromInt(facing[2])) / 127 }, sticks);
-        const stuck = if (against > 0) @min(against * withoutStrays(reach.smoothed(&blown, i)), 1) * melted else 0;
+        const stuck = if (against > 0) heldBy(against * withoutStrays(reach.smoothed(&blown, i))) * melted else 0;
         const frost = @as(f32, @floatFromInt(reach.frost[i])) / 255 * std.math.lerp(1, left.sunned_frost[texel[1]], sun);
         most_frost[surface] = @max(most_frost[surface], frost);
         texel[0] = @intFromFloat(@round(@min(share, 1) * 255));
@@ -415,8 +418,13 @@ fn windOn(normal: [2]f32, sticks: [2]f32) f32 {
     const strength = std.math.hypot(sticks[0], sticks[1]);
     if (strength < 1e-4) return 0;
     const against = (normal[0] * sticks[0] + normal[1] * sticks[1]) / strength;
-    // None on what faces away from it.
-    return strength * @min(against + wavers, wavers * (against + 1)) / (1 + wavers);
+    return strength * std.math.lerp(lee_share, 1, @min((against + 1) / wavers, 1));
+}
+
+/// How much of the most a wall holds when so many times that is blown at it: ever less stays of more, so that
+/// the sides of a thing do not get as much as its front in a strong wind.
+fn heldBy(blown: f32) f32 {
+    return 1 - @exp(-1.5 * blown);
 }
 
 fn evenly(_: void, _: Vec3) f32 {
@@ -454,7 +462,7 @@ pub fn comesFrom(from: Vec3, direction: Vec3) f32 {
 
 /// The same of what flies past there, whichever way anything faces.
 fn blownFrom(from: Vec3, direction: Vec3) f32 {
-    return swirling + @exp(togetherness * (direction.dot(from) - 1));
+    return swirling_by_walls + @exp(togetherness * (direction.dot(from) - 1));
 }
 
 /// By texel, where in `map.indices` the triangle nearest to it begins, whose
@@ -702,11 +710,11 @@ test "open ground keeps it all, a wall only frost, a warm spot and what refuses 
     defer against.deinit(testing.allocator);
     try testing.expect(into.most[0] > 0.6);
     try testing.expect(against.most[0] < 0.2);
-    // The wall faces +X: it gets some from there, and none from behind it or without wind.
+    // The wall faces +X: it gets some from there, little from behind it, and none without wind.
     try testing.expect(into.most[1] > 0.1 and into.most[1] <= stuck_share);
-    try testing.expectEqual(0, against.most[1]);
+    try testing.expect(against.most[1] > 0 and against.most[1] < 0.8 * into.most[1]);
     // One along the wind gets some, too, but less.
     var along = try reach.shade(.{ .x = 0, .y = 0, .z = 6 }, &.init(.zero));
     defer along.deinit(testing.allocator);
-    try testing.expect(along.most[1] > 0 and along.most[1] < into.most[1]);
+    try testing.expect(along.most[1] > against.most[1] and along.most[1] < into.most[1]);
 }
