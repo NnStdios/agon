@@ -1524,6 +1524,7 @@ How they like to work: one small step at a time that they can look at in the gam
       - Rims are strips of their own along a floor's real end, the same at every distance: the rims flicker on stairs and walls, and snow on crates has holes at corners.
         Done 2026-12-27, then replaced after the human's look: the strips had cracks, and real snow has no tall sides. It falls off toward ledges now, which they like, and since their next look goes on right up to them; no snow comes through walls any more. They like both.
       - The lightmap of converted maps has an edge where one face of a floor ends at another, such as inside T apartments' door in second mid on `de_inferno`, with or without snow: find whether the import or the map's own light has it.
+        Done 2026-12-28: it was the map's own light; `assetc` closes such seams now.
       - Thin and thick snow share one look and one light, and blend where they meet; there are sharp patches on long A, in T's apartments, and in B's tunnel.
         Done 2026-12-27 (`snow_look.slang`). They like it.
       - Holes fill smoothly, specks first, and as fast as snow reaches that spot: under half a roof slower than in the open. Now all fill at the same rate, in steps of 0.5 to 1 mm that are seen.
@@ -1575,11 +1576,8 @@ How they like to work: one small step at a time that they can look at in the gam
   - Done 2026-12-28, after their next look: snow fills holes from the bottom up, unevenly, twice as fast as it lies down in the open, and eight times slower where snow is over them (`gathers`, `gathers_under`); a shot into what a blast emptied throws up nothing, and little where little is left.
   - Done 2026-12-28, after the look after that: walls thinner than 5 cm between holes fall (`wall_least`), and one no longer sees through solid snow where a flat shot runs along under it (`isOut` asks how high the snow is, not where the tunnel is cut off).
   - Done 2026-12-28, after the next look: no scraps of snow hang in the air over holes and notches (`isOut` lets out sooner where the snow is thinner than taken to be, walls get smoother farther in, what is under 5 cm thick on the way is looked through, and the snow's underside is not drawn at holes). Single pixels may be left at a crest.
-  - Do, from the human's look of 2026-12-28, 20:30 (pictures 88 to 91, 93), before 13.26:
-    - Holes in the holes: near a crest scraps and specks of snow still hang in shot holes, and they pop as falling snow closes them; wide holes of many shots look like broken shards inside and change as one moves.
-    - Shots at the very top of snow (B site's ground) do nothing until one aims lower, and some shots right beside a hole do not widen it for two or so more.
-    - Shots through a heap towards crates never get through, not with a whole magazine.
-    - Many shots at the very same spot widen a hole far too much: what flies through the hole should hardly touch it.
+  - Done 2026-12-28, after the look of 20:30 (pictures 88 to 91, 93): holes are traced against the snow as it is drawn (`looseTopAt` in Ousia), so that no scraps and specks hang in them and they close without a pop; shots at the very top of snow count (`higher_most`), and flat ones leave grooves that end where the snow gets thick (`dug_most`); holes get through to what is behind the snow; a shot through the middle of a hole hardly widens it (`brushes`). Seen in stills only, not in motion.
+  - Do: up to 12 holes are traced at a pixel now, which was not measured (13.28), and crowded trenches may still show thin ragged bits where two walls meet.
   - Do: stretched frost marks of flat shots, and what knives scrape, were only checked by tests: look at them in the game.
   - Do: a shot asks only blasts for what they took (`SnowBores.Blown`), as if nothing had been in their way: snow behind a crate that shielded it throws up nothing either, and a trench that legs dug still throws up a full puff.
   - Do: small clean holes in packed snow, wide slumping ones in powder, with 13.21, as nothing says yet how hard snow is.
@@ -1597,10 +1595,10 @@ How they like to work: one small step at a time that they can look at in the gam
 
 - [ ] **13.27 Small things left from the human's walks**
   - Do, none urgent, each on its own:
-    - From the human's look of 2026-12-28, 20:30 (pictures 86, 87, 92):
-      - A patch in rainbow colors, pink and yellow, lies on the snow in Inferno's middle, where the counter-terrorists come down; it was there before.
-      - Sharp cuts between two pieces of snow, as if a soft shadow were cut off, which go away as the snow grows; and one at the bottom of a ramp.
-      - Snow on the side of a crate ends in a hard line under the snow on top of it.
+    - Done 2026-12-28, from the look of 20:30 (pictures 86, 87, 92): the pink and yellow patches were the lightmap's block compression, so light is stored as it is now; the sharp cuts were jumps in the light between faces of one floor, which `assetc` closes for light from elsewhere (`seams.zig` in Ousia); snow at a ledge takes on the light of the side below it (`SnowSides.zig`).
+    - Lightmaps are four times as large on disk and in memory for that (the playground's 32 MB): find a way to store them smaller without changing their colors.
+    - Maps baked by `assetc` itself were not looked at for such jumps; `seams.close` could do them, too, if they have any.
+    - `dust2_baked` still has the old, compressed light: convert it anew if it is still wanted.
     - Where deep snow ends towards cover, its edge has steps like stairs (their picture of 2026-12-28; since a blast's light falls on both layers alike it shows less).
     - From below, a line of single white pixels may show along the edges of roofs.
     - Snow blown into a building should build up from the bottom, as if carried in: in Inferno's boiler room it came back at the top first after a blast. Stronger wind should also bring clearly more of it indoors.
