@@ -1422,6 +1422,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
     - Packed snow is thin and lets the colour under it through, in every print alike. Glints are no dark specks.
     - 0.2 m deep by default, deeper at walls.
     - Playground: snow all over, the ladder sign out of the surf ramp, no snow on signs' faces, letters that stand out further than snow is deep, but not those in front of mirrors, which they hide now.
+    - Loose flaps and thin plates of snow stick out at the ends of converted maps' roofs, where two slopes of different heights meet or end over nothing, and small spikes and steps show at their crests from below (Inferno's B site, from `-19 10.6 -57.6 90`).
   - Done when: the places in the human's pictures are right (the net, a crate, the armoured car, the red room, the glass booth, the doorway); the cost is reported.
 
 - [ ] **13.12 What throws snow about**
@@ -1551,6 +1552,11 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
     - f. Ladders climbed hand over hand.
     - g. A grenade or a snowball in flight is caught by closing a fist on it, and thrown back; later weapons, too.
   - Done when: the human has played with each and likes it.
+
+- [ ] **13.25 Shot holes like those in real snow** `ASK`
+  - From the human, 2026-12-28: the holes look good but goofy. What is wrong, found by reading and by a small light simulation of a round tunnel in white walls: they are far too dark. Two widths deep in a hole open at both ends real walls keep about 0.3 of the red and 0.7 of the blue light (0.25 and 0.5 with one end closed); ours keep about 0.15 of the green one, and turn navy. Also all rims are the same perfect circle, and neighbours overlap like washers, as only the nearest hole counts in a pixel.
+  - Ideas for the human to pick from: a. pale walls, white at the mouth and faintly blue deep inside, by the numbers above, also lit through thin snow; b. ragged mouths, no two alike, wider for a slanting shot, with crumbs round them; c. holes close to each other break into one, and the snow over a shallow one falls in, a trench; d. the far side blown out wider than the near one, with a puff there; e. by the snow: small clean holes in packed snow, wide slumping ones in powder. a. to c. are in `snow_bores.slang` alone.
+  - Done when: the human likes a row of shots through a heap.
 
 - [ ] **13.23 Both eyes of a headset at once** `PLAN FIRST`
   - Not before 13.20 is done, as it touches every pipeline and every shader that reads the scene's camera.
