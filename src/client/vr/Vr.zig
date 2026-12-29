@@ -733,7 +733,8 @@ fn bringUi(game: *Vr, head: Pose) void {
     const shown = &game.shown.?;
     const stands = shown.ui_pose orelse return;
     const apart = @abs(angles.deltaRadians(Body.yawOf(stands.rotation), Body.yawOf(head.rotation)));
-    shown.ui_follows = apart > if (shown.ui_follows) ui_comes_until else ui_comes_from;
+    const least: f32 = if (shown.ui_follows) ui_comes_until else ui_comes_from;
+    shown.ui_follows = apart > least;
 }
 
 const ui_comes_from = std.math.degreesToRadians(35.0);
