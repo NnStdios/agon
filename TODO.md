@@ -1581,6 +1581,7 @@ How they like to work: one small step at a time that they can look at in the gam
       - Do: hints of modules (`hud_text`) still show on the UI's panel; put those of use near the hand.
     - k. From their play of 2026-12-29, 14:20 ("a massive step up"):
       - Done the same day, waits for their look, none of it tried in a headset: a hole begins behind the muzzle, so that a barrel in snow shoots through it (`ShotWay.back`); throws at 3; health and rounds in the middle of their panel; recentering in the headset's own way leaves the player looking where they did (`Body.recenterRoom`); keys to point at while something is typed into (`vr/Keyboard.zig`), as the window gets those of the real keyboard only with focus; the belt as they proposed: rifle at the hip, pistol at the shoulder, knife and grenades at the other side, nothing in front.
+      - Remind the human to try all of this in a headset: they could not in the round of 2026-12-29, 17:50.
       - Do, not urgent, with e: the knife cuts by how fast it is swung: a weak swing does little damage and leaves a thin mark in snow, a fast one more of both.
   - Done when: the human has played with each and likes it.
 
@@ -1627,8 +1628,16 @@ How they like to work: one small step at a time that they can look at in the gam
       - Their look of 2026-12-29, 14:20 ("snow overhangs are an absolutely massive upgrade"; picture 122):
         - Done, waits for their look: snow wraps round an edge as a lip with a thickness, round at corners, with a ragged end (`LooseLip`, `lipAt`, `rimVertex`, `shadedLip` in Ousia; it took the place of the flat side and what hung there). It closes the left wall of B site up to the building, `-18.4 3.3 -64.6 90`.
         - Done, waits for their look: shots right below an edge go through what hangs there (`ShotWay.throughLip`); they had no ground under them, and so left nothing.
-        - Do: a shot that only grazes a lip, without hitting what it hangs on, leaves nothing.
         - Do, with 13.28: measure the lip: each square of a ledge has 90 corners in place of 24, and its shader takes long to compile, so that raised snow shows up late at the first start after an update.
+      - Their look of 2026-12-29, 17:50 ("snow overhangs really brought it to the next level"; pictures 123 to 129):
+        - The cause of most: which way a lip points and whether a wall is near was guessed for each piece on the graphics card, so that two beside each other could disagree. Now it is worked out once from the map's faces, for every sample (`SnowLips.zig`, `LooseGround.Lip` in Ousia).
+        - Done, waits for their look: a lip ends in a round before a wall and before what is right in front of an edge (123); lips of two edges meet at corners, and there are no cracks between sheets (128, 129); one also closes where its edge just ends (124).
+        - Done, waits for their look: shots through a lip leave a hole, whatever is behind it (`ShotWay.nextOverEdge`; 125), and holes go through it as through a solid (`LipNear`, `shadedLip`); what a hole cuts off from the floor falls (126, 127).
+        - `snow-check` now fires 4000 shots at lips (2 leave nothing on `de_inferno_snow`) and compares the lips of sheets that meet (5 of 12573 samples differ). It does not know lips that poke into walls: look for them, or have it ask.
+        - Seen in stills only: a corner of the left wall of B site blown out, crates there from below, crates on banana. Not looked at: 123 and 124 at the places of their pictures.
+        - Do: a scrap of a few pixels may still hang in the air where shots blow out a corner (`lip_least`, `lip_root`).
+        - Do: a shot through only a lip throws up no puff, as `SnowBores.passesOf` knows no lips.
+        - Do, with 13.28: measure tracing through lips (up to 30 steps for pixels near a hole), and `SnowLips.find` when a map loads.
       - Do, not urgent: what is held in the hand (guns, grenades, knives) disturbs snow as it is moved through it, with the shape it has, so that thrown guns no longer open deep snow all the way up. Not only in VR.
       - Do: nothing holds a grenade back in snow: it flies and rolls through half a metre of it as on bare ground. Slow it down by how deep it is in it, on the server.
       - Do: guns and magazines that slide under deep snow still open it to the top, as only round things leave tunnels.
@@ -1656,6 +1665,7 @@ How they like to work: one small step at a time that they can look at in the gam
     - Snow blown into a building should build up from the bottom, as if carried in: in Inferno's boiler room it came back at the top first after a blast. Stronger wind should also bring clearly more of it indoors.
     - Particles that are close to walls or the ground fade out: done for haze; use the same for smoke, and offer it to all effect files and shaders.
     - Done 2026-12-29: a grenade thrown by a hand in a headset had a fuse of 3 s; now 1.5 s, as by a button.
+    - Grenades seem to roll more, and more willingly, than those of CS:GO (the human, 2026-12-29): only noted, change nothing until they ask.
     - A choice for flakes that land: shrink or be cropped away, not only fade.
     - How hard to make bunnyhops is a setting: what one loses for scrolling long before the landing (their idea, to think about; not sure they want it).
     - Ousia's VR example could not be built on the laptop, as the download of FreeType failed there: build it once elsewhere.

@@ -27,9 +27,12 @@ const looks_most = 800;
 const end_near = 0.4;
 /// How far before what the shot hit the ground is looked for, m.
 const end_apart = 0.02;
-/// How far below the edge of a floor what hangs over that is hit at most, m, and how far in over the floor it is looked for.
+/// How far below the edge of a floor what hangs over that is hit at most, m, and how far past it.
 const hangs_most = 0.09;
-const edge_in = 0.03;
+const stands_out_most = 0.08;
+/// How far apart that is looked for, m, and how much of the way before and after it is taken along.
+const lip_step = 0.05;
+const lip_more = 0.06;
 /// Half as wide as what finds the next ground, m.
 const probe_half = 0.01;
 
@@ -45,6 +48,11 @@ back: f32 = 0,
 /// How far along the way it has got, m.
 along: f32 = 0,
 looks_left: u32 = looks_most,
+/// The stretch over ground that comes next, once it was looked for, and up to where the edges before it were, m.
+found: ?Stretch = null,
+is_found: bool = false,
+edges_along: f32 = 0,
+edge_looks_left: u32 = looks_most,
 
 /// A straight part of the way.
 pub const Stretch = struct {
@@ -58,37 +66,88 @@ pub const Stretch = struct {
 
 /// The next stretch from the shooter on; null when there is none.
 pub fn next(way: *ShotWay) ?Stretch {
+    if (!way.is_found) {
+        way.found = way.nextOverGround();
+        way.is_found = true;
+    }
+    const until = if (way.found) |*found| found.start.sub(way.from).dot(way.direction) else way.length;
+    if (way.nextOverEdge(until)) |stretch| return stretch;
+    const found = way.found orelse return null;
+    way.edges_along = @max(found.end.sub(way.from).dot(way.direction), way.edges_along);
+    way.is_found = false;
+    return found;
+}
+
+fn nextOverGround(way: *ShotWay) ?Stretch {
     const last = way.length - end_apart;
     while (way.along < last) {
-        const first = way.along + (way.toGround(last) orelse {
-            way.along = way.length;
-            return way.throughLip();
-        });
+        const first = way.along + (way.toGround(last) orelse break);
         const found = way.stretchFrom(first, last);
         way.along = found.next;
         if (found.stretch) |stretch| return stretch;
         if (way.looks_left == 0) return null;
     }
-    if (way.along >= way.length) return null;
     way.along = way.length;
-    return way.throughLip();
+    return null;
 }
 
-/// The end of a way that goes on below the edge of a floor, against the side of what that is on; null for any other.
-fn throughLip(way: *const ShotWay) ?Stretch {
-    const end = way.at(way.length);
-    const level = std.math.hypot(way.direction.x, way.direction.z);
-    if (level < 1e-3) return null;
-    const ahead: Vec3 = .{ .x = way.direction.x / level * edge_in, .y = 0, .z = way.direction.z / level * edge_in };
-    // The side may face any way from which the shot can hit it.
-    for ([_]Vec3{ ahead, .{ .x = ahead.z, .y = 0, .z = -ahead.x }, .{ .x = -ahead.z, .y = 0, .z = ahead.x } }) |in| {
-        const over = end.add(in).add(.{ .x = 0, .y = hangs_most, .z = 0 });
-        const hit = way.collision.castRay(over, .{ .x = 0, .y = -hangs_most, .z = 0 }) orelse continue;
-        if (hit.normal.y < snowy_up) continue;
-        const start = way.at(@max(way.length - before_ground, -way.back));
-        return .{ .start = start, .end = end, .ground = @min(start.y, end.y), .goes_on = false };
+/// The next stretch before `until` that goes past the edge of a floor, over no ground, through what may stand out over
+/// that and hang down from it.
+fn nextOverEdge(way: *ShotWay, until: f32) ?Stretch {
+    var first: ?f32 = null;
+    var long: f32 = lip_step;
+    while (way.edge_looks_left > 0 and way.edges_along <= until) {
+        way.edge_looks_left -= 1;
+        const here = way.edges_along;
+        // As far on as nothing is near, in longer steps the longer that is so.
+        if (first == null and !way.isAnythingNear(here, @min(here + long, until))) {
+            way.edges_along += long;
+            long *= 2;
+            continue;
+        }
+        if (long > lip_step) {
+            long = @max(long / 4, lip_step);
+            continue;
+        }
+        if (way.isByEdge(here)) {
+            first = first orelse here;
+        } else if (first) |begin| return way.pastEdge(begin, here);
+        way.edges_along += lip_step;
     }
-    return null;
+    return way.pastEdge(first orelse return null, @min(way.edges_along, until));
+}
+
+/// Whether anything is so near the way between `from` and `to` m along it that it could be the floor of an edge beside it.
+fn isAnythingNear(way: *const ShotWay, from: f32, to: f32) bool {
+    const middle = way.at((from + to) / 2).add(.{ .x = 0, .y = (hangs_most - way.reach) / 2, .z = 0 });
+    const half = way.direction.scale((to - from) / 2);
+    return way.collision.overlapsStatic(.{ .half_extents = .{
+        .x = @abs(half.x) + stands_out_most,
+        .y = @abs(half.y) + (way.reach + hangs_most) / 2,
+        .z = @abs(half.z) + stands_out_most,
+    } }, middle);
+}
+
+fn pastEdge(way: *const ShotWay, from: f32, to: f32) Stretch {
+    const start = way.at(@max(from - lip_more, -way.back));
+    const end = way.at(@min(to + lip_more, way.length));
+    return .{ .start = start, .end = end, .ground = @min(start.y, end.y), .goes_on = false };
+}
+
+/// Whether the edge of a floor that snow could lie on is right beside the way, `along` m on.
+fn isByEdge(way: *const ShotWay, along: f32) bool {
+    const here = way.at(along).add(.{ .x = 0, .y = hangs_most, .z = 0 });
+    const down: Vec3 = .{ .x = 0, .y = -hangs_most - way.reach, .z = 0 };
+    const half = stands_out_most / 2.0;
+    const plate: physics.CollisionWorld.Box = .{ .half_extents = .{ .x = stands_out_most, .y = probe_half, .z = stands_out_most } };
+    const hit = way.collision.castBox(plate, here, down) orelse return false;
+    if (hit.fraction > 0 and hit.normal.y >= snowy_up) return true;
+    // What it touched first may be a wall beside the edge.
+    for ([_]f32{ -1, 1 }) |x| for ([_]f32{ -1, 1 }) |z| for ([_]f32{ stands_out_most, half }) |out| {
+        const beside = way.collision.castRay(here.add(.{ .x = x * out, .y = 0, .z = z * out }), down) orelse continue;
+        if (beside.normal.y >= snowy_up) return true;
+    };
+    return false;
 }
 
 /// How far on from `along` something is within `reach` under the way, m.
@@ -242,6 +301,28 @@ test "a shot right below the edge of a crate goes through what hangs over it, an
         way = .{ .collision = &collision, .from = end.sub(direction.scale(4)).sub(v(0, 0.1, 0)), .direction = direction, .length = 4, .reach = 0.6 };
         try testing.expectEqual(null, way.next());
     }
+}
+
+test "a shot goes through what stands out over an edge also where nothing is behind that" {
+    var collision: physics.CollisionWorld = .init(testing.allocator);
+    defer collision.deinit();
+    try addTestMap(&collision);
+    // Along the near side of the crate, across its corner, and down past its edge, none of them over it.
+    const ways_past = [_][2]Vec3{ .{ v(4.96, 1.05, -3), v(4.96, 1.05, 6) }, .{ v(4.96, 0.97, -3), v(4.96, 0.97, 6) }, .{ v(4, 1.1, 0.42), v(6, 1.0, 1.5) }, .{ v(4.95, 2.2, 0), v(4.95, 0.7, 0) } };
+    const edges = [_]Vec3{ v(4.96, 1.05, 0), v(4.96, 0.97, 0), v(4.98, 1.05, 0.53), v(4.95, 1.05, 0) };
+    for (ways_past, edges) |ends, edge| {
+        const whole = ends[1].sub(ends[0]);
+        var way: ShotWay = .{ .collision = &collision, .from = ends[0], .direction = whole.normalized(), .length = whole.length(), .reach = 0.3 };
+        const stretch = way.next().?;
+        const through = stretch.end.sub(stretch.start);
+        const share = edge.sub(stretch.start).dot(through) / through.lengthSq();
+        try testing.expect(share > 0 and share < 1);
+        try testing.expect(stretch.start.add(through.scale(share)).sub(edge).length() < 0.1);
+        try testing.expectEqual(null, way.next());
+    }
+    // Farther off than any snow gets.
+    var past: ShotWay = .{ .collision = &collision, .from = v(4.85, 1.05, -3), .direction = v(0, 0, 1), .length = 9, .reach = 0.3 };
+    try testing.expectEqual(null, past.next());
 }
 
 test "a shot from a muzzle in the snow begins behind that, but no other goes back" {

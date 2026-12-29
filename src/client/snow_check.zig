@@ -43,6 +43,15 @@ const covered_most = 0.006;
 /// How far over and under a print that is not wide the paint still takes it on, m, as `pressedBy` in snow.slang has it.
 const paint_apart = 0.5;
 
+/// How many shots are fired at what wraps round edges, most of them with only air behind it, and of those, how many may
+/// leave no hole there.
+const lip_shots = 4000;
+const lips_whole_most = 0.005;
+
+/// By how much `LooseGround.Lip` may differ between two sheets, of 127, and for how many of their samples it may more.
+const lip_same = 6;
+const lips_apart_most = 0.01;
+
 const Outcome = enum { right, no_print, nothing, begins_elsewhere, ends_early };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -98,9 +107,10 @@ pub fn main(init: std.process.Init) !u8 {
     std.debug.print("shots that end on ground under snow: {d}, that do not bare it: {d}, and where little lies: {d}, {d}\n", .{ bare.ended, bare.covered, bare.ended_thin, bare.covered_thin });
     const wrong: f32 = @floatFromInt(fired - counts.get(.right));
     const is_held = try checkEdges(gpa, &map, &snow);
+    const are_lips_cut = checkLips(init.io, &map, &snow, &gun, random, depth);
     const are_cut = try checkCuts(gpa, &map, &snow, &gun, random, depth);
     const is_bared = bare.ended > shots / 10 and @as(f32, @floatFromInt(bare.covered + bare.covered_thin)) <= covered_most * @as(f32, @floatFromInt(bare.ended + bare.ended_thin));
-    return if (is_held and are_cut and is_bared and fired >= shots / 2 and wrong <= wrong_most * @as(f32, @floatFromInt(fired)) and counts.get(.no_print) == 0) 0 else 1;
+    return if (is_held and are_lips_cut and are_cut and is_bared and fired >= shots / 2 and wrong <= wrong_most * @as(f32, @floatFromInt(fired)) and counts.get(.no_print) == 0) 0 else 1;
 }
 
 /// Whether shots bare the ground they end on, however flat they come.
@@ -191,6 +201,61 @@ fn checkCuts(gpa: std.mem.Allocator, map: *const sim.Map, snow: *const SnowBores
     return fired > magazines and @as(f32, @floatFromInt(uncut)) <= uncut_most * @as(f32, @floatFromInt(fired));
 }
 
+/// Whether shots leave holes in what wraps round edges, whatever is behind that. Prints where not, and how long finding
+/// the way of one takes.
+fn checkLips(io: std.Io, map: *const sim.Map, snow: *const SnowBores.Snow, gun: *const sim.WeaponDefinition.Stats, random: std.Random, depth: f32) bool {
+    const LooseGround = renderer.LooseGround;
+    const ground = &snow.sheets.ground;
+    var fired: u32 = 0;
+    var whole: u32 = 0;
+    var tries: u32 = 0;
+    var longest: i96 = 0;
+    var took: i96 = 0;
+    while (fired < lip_shots and tries < lip_shots * 2000) : (tries += 1) {
+        const i = random.uintLessThan(usize, ground.sheets.len);
+        const x = random.uintLessThan(u8, LooseGround.sheet_quads);
+        const z = random.uintLessThan(u8, LooseGround.sheet_quads);
+        const index = i * LooseGround.samples_per_sheet + LooseGround.sampleIndex(x, z);
+        const sample = &ground.samples[index];
+        const inside = sample.insideOf();
+        if (inside <= 0 or inside > ground.spacing or snow.shares[index] < 40 or sample.lip.free < 120 or sample.lip.room < 60) continue;
+        const out = [2]f32{ @as(f32, @floatFromInt(sample.lip.out[0])) / 127, @as(f32, @floatFromInt(sample.lip.out[1])) / 127 };
+        if (std.math.hypot(out[0], out[1]) < 0.98) continue;
+        const corner = ground.cornerOf(&ground.sheets[i]);
+        const target: Vec3 = .{
+            .x = corner[0] + ground.spacing * @as(f32, @floatFromInt(x)) + out[0] * (inside + 0.02),
+            .y = ground.sheets[i].base + sample.height + random.float(f32) * 0.07 - 0.02,
+            .z = corner[1] + ground.spacing * @as(f32, @floatFromInt(z)) + out[1] * (inside + 0.02),
+        };
+        // Any way that comes from outside of the floor, up or down a little.
+        const turn = (random.float(f32) - 0.5) * std.math.pi;
+        const back: Vec3 = .{ .x = out[0] * @cos(turn) - out[1] * @sin(turn), .y = random.float(f32) * 1.6 - 0.4, .z = out[0] * @sin(turn) + out[1] * @cos(turn) };
+        const eye = target.add(back.normalized().scale(1 + 8 * random.float(f32)));
+        const direction = target.sub(eye).normalized();
+        const hit = map.collision.castRay(eye, direction.scale(100)) orelse continue;
+        const length = hit.point.sub(eye).length();
+        if (length < target.sub(eye).length()) continue;
+        fired += 1;
+        const start = std.Io.Timestamp.now(io, .awake);
+        var way: sim.ShotWay = .{ .collision = &map.collision, .from = eye, .direction = direction, .length = length, .reach = depth * sim.shot_mark.higher_most };
+        var is_cut = false;
+        while (way.next()) |stretch| {
+            const print = sim.shot_mark.ofShot(gun, stretch) orelse continue;
+            const made = sim.shot_mark.wayOf(&print);
+            const cut: renderer.LooseGround.Tunnel = .{ .from = .{ made.start.x, made.start.y, made.start.z }, .to = .{ made.end.x, made.end.y, made.end.z }, .half_width = print.half_width };
+            is_cut = is_cut or isCut(&.{cut}, target);
+        }
+        const nanoseconds = start.untilNow(io, .awake).toNanoseconds();
+        longest = @max(longest, nanoseconds);
+        took += nanoseconds;
+        if (is_cut) continue;
+        whole += 1;
+        if (whole <= 12) std.debug.print("lip not cut: from {d:.2} {d:.2} {d:.2} at {d:.2} {d:.2} {d:.2}, hits {d:.2} m on\n", .{ eye.x, eye.y, eye.z, target.x, target.y, target.z, length });
+    }
+    std.debug.print("shots at what wraps round edges: {d}, without a hole there: {d}; their ways took {d} us on average, {d} at most\n", .{ fired, whole, @divTrunc(took, 1000 * @max(fired, 1)), @divTrunc(longest, 1000) });
+    return fired > lip_shots / 2 and @as(f32, @floatFromInt(whole)) <= lips_whole_most * @as(f32, @floatFromInt(fired));
+}
+
 /// Whether any of `cut` has `at` inside of it.
 fn isCut(cut: []const renderer.LooseGround.Tunnel, at: Vec3) bool {
     for (cut) |*tunnel| {
@@ -242,7 +307,39 @@ fn checkEdges(gpa: std.mem.Allocator, map: *const sim.Map, snow: *const SnowBore
         places.values()[worst] = 0;
     }
     std.debug.print("at edges: {d}, past them: {d}, without a mesh: {d}\n", .{ looked, past, undrawn });
-    return undrawn == 0 and @as(f32, @floatFromInt(past)) <= past_most * @as(f32, @floatFromInt(looked));
+    const is_whole = lipsMeet(ground);
+    return undrawn == 0 and is_whole and @as(f32, @floatFromInt(past)) <= past_most * @as(f32, @floatFromInt(looked));
+}
+
+/// Whether what wraps round edges is the same for all sheets that have a sample, or there would be cracks. Prints where not.
+fn lipsMeet(ground: *const renderer.LooseGround) bool {
+    const LooseGround = renderer.LooseGround;
+    var shared: u32 = 0;
+    var apart: u32 = 0;
+    for (ground.sheets, 0..) |*sheet, i| for (LooseGround.Sheet.neighbors, sheet.links) |to, link| {
+        if (link == LooseGround.Sheet.none or link < i) continue;
+        for (0..LooseGround.sheet_quads + 1) |z| for (0..LooseGround.sheet_quads + 1) |x| {
+            const own = [2]i32{ @intCast(x), @intCast(z) };
+            const there = [2]i32{ own[0] - to[0] * LooseGround.sheet_quads, own[1] - to[1] * LooseGround.sheet_quads };
+            if (@min(there[0], there[1]) < 0 or @max(there[0], there[1]) > LooseGround.sheet_quads) continue;
+            const one = &ground.samplesOf(i)[LooseGround.sampleIndex(own[0], own[1])];
+            const other = &ground.samplesOf(link)[LooseGround.sampleIndex(there[0], there[1])];
+            if (@abs(one.insideOf()) > ground.spacing or @abs(one.insideOf() - other.insideOf()) > ground.spacing) continue;
+            if (std.meta.eql(one.lip, LooseGround.Lip{}) and std.meta.eql(other.lip, LooseGround.Lip{})) continue;
+            shared += 1;
+            const a = [4]i32{ one.lip.out[0], one.lip.out[1], one.lip.room, one.lip.free };
+            const b = [4]i32{ other.lip.out[0], other.lip.out[1], other.lip.room, other.lip.free };
+            const differs = for (a, b) |first, second| {
+                if (@abs(first - second) > lip_same) break true;
+            } else false;
+            if (!differs) continue;
+            apart += 1;
+            const corner = ground.cornerOf(sheet);
+            if (apart <= 12) std.debug.print("lips apart: at {d:.2} {d:.2} {d:.2}, {any} and {any}\n", .{ corner[0] + ground.spacing * @as(f32, @floatFromInt(x)), sheet.base + one.height, corner[1] + ground.spacing * @as(f32, @floatFromInt(z)), a, b });
+        };
+    };
+    std.debug.print("samples at edges that sheets share: {d}, that differ: {d}\n", .{ shared, apart });
+    return @as(f32, @floatFromInt(apart)) <= lips_apart_most * @as(f32, @floatFromInt(shared));
 }
 
 /// The faces of a map that look up or down as they are drawn, by where they are, seen from above. Free with `deinit`.
