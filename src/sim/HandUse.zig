@@ -40,7 +40,8 @@ pub const HandUse = packed struct(u128) {
         rests,
         /// No hand but a button sends off what is held, as hard as `strength` says.
         throws,
-        _,
+        /// It holds what fires, whose muzzle is where the offset says; the command's look goes along its barrel.
+        aims,
     };
 
     const strength_steps = 511.0;
@@ -108,9 +109,9 @@ pub const HandUse = packed struct(u128) {
         return use.kind != .none and use.kind != .throws;
     }
 
-    /// False for a kind there is not, and when a reserved bit is set.
+    /// False when a reserved bit is set.
     pub fn isValid(use: HandUse) bool {
-        return use.reserved == 0 and @backingInt(use.kind) <= @backingInt(Kind.throws);
+        return use.reserved == 0;
     }
 
     fn steps(comptime T: type, amount: f32, step: f32) T {

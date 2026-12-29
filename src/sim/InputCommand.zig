@@ -42,7 +42,7 @@ pub const InputCommand = extern struct {
 
     /// Bumped whenever the wire layout changes; the network protocol
     /// version includes it, so it is not sent per command.
-    pub const wire_version: u16 = 7;
+    pub const wire_version: u16 = 8;
 
     /// Size of the wire form.
     pub const wire_bits = 32 + 3 * 8 + 16 + 16 + 16 + 8 + 32 + 16 + @bitSizeOf(HandUse);
@@ -398,7 +398,6 @@ test "out-of-range fields are rejected on read" {
         .{ .forward = -128 },
         .{ .up = -128 },
         .{ .buttons = .{ .reserved = 1 } },
-        .{ .hand = .{ .kind = @fromBackingInt(7) } },
         .{ .hand = .{ .reserved = 1 } },
     };
     for (bad) |cmd| {

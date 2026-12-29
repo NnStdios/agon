@@ -26,7 +26,29 @@ const Live = struct {
     body: PhysicsWorld.BodyId,
     /// What it left in the snow so far.
     trail: SnowTrail = .{},
+    path: Path = .{},
 };
+
+/// Where a body was after each of the last ticks. Plain data.
+pub const Path = struct {
+    places: [path_ticks]Vec3 = undefined,
+    /// Ticks taken in so far.
+    count: usize = 0,
+
+    /// Where it was `ago` ticks ago; null before it was there, or longer ago than is kept.
+    pub fn at(path: *const Path, ago: usize) ?Vec3 {
+        if (ago >= @min(path.count, path_ticks)) return null;
+        return path.places[(path.count - 1 - ago) % path_ticks];
+    }
+
+    fn add(path: *Path, place: Vec3) void {
+        path.places[path.count % path_ticks] = place;
+        path.count += 1;
+    }
+};
+
+/// How many ticks of a body's way are kept, a quarter of a second at 128 a second.
+pub const path_ticks = 32;
 
 gpa: std.mem.Allocator,
 world: PhysicsWorld,
@@ -158,11 +180,12 @@ pub fn step(bodies: *Bodies, ecs: *Ecs, movers: ?*const Movers, tick: u32, tick_
         }
     }
     bodies.world.step(tick_seconds);
-    for (bodies.live.items) |live| {
+    for (bodies.live.items) |*live| {
         const state = ecs.get(live.entity, .body).?; // kept above
         state.position = bodies.world.position(live.body);
         state.rotation = bodies.world.rotation(live.body);
         state.velocity = bodies.world.linearVelocity(live.body);
+        live.path.add(state.position);
     }
 }
 

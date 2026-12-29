@@ -107,8 +107,8 @@ pub const Event = enum {
     player_fired,
     /// A hand in a headset made what it holds ready to go off, as by pulling its pin; argument: the slot (`integer`).
     player_primed,
-    /// A hand in a headset closed round something that is not on its player,
-    /// which `player_hand_body` finds; argument: the slot (`integer`).
+    /// A hand in a headset closes to take up something that is not on its player, which
+    /// `player_hand_body` finds, raised every tick until it has it; argument: the slot (`integer`).
     player_grabbed,
     /// A hand in a headset or the button for it let go of a weapon, which the player no longer has;
     /// arguments: the slot (`integer`), the weapon's name (`string`), and the
@@ -1109,8 +1109,7 @@ fn playerThrowStrength(host: *Host, caller: Caller, args: []const Value) Error!?
 
 fn playerHandBody(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
-    const hand = host.world().handState((try playerArgument(host, args[0])).id) orelse return null;
-    return .{ .entity = host.world().bodyAtHand(hand.position) orelse return null };
+    return .{ .entity = host.world().bodyAtHand((try playerArgument(host, args[0])).id) orelse return null };
 }
 
 fn playerTakeWeapon(host: *Host, caller: Caller, args: []const Value) Error!?Value {

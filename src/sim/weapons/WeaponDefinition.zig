@@ -59,6 +59,9 @@ pub const WeaponDefinition = extern struct {
         /// along the way of the shot.
         snow_slash_length_metres: f32 = 0,
         fired_by: FiredBy = .trigger,
+        /// Where the muzzle is from the hand that holds it, along the barrel and over it, m. Shots start there in a headset.
+        muzzle_ahead_metres: f32 = 0,
+        muzzle_up_metres: f32 = 0,
     };
 
     /// What sets it off when a hand in a headset holds it. The mouse fires either by its button.
@@ -111,6 +114,8 @@ pub const WeaponDefinition = extern struct {
         try inRange(stats.recoil_recovery_degrees_per_second, 0, 1000);
         try inRange(stats.snow_mark_width_metres, 0, 8);
         try inRange(stats.snow_slash_length_metres, 0, 8);
+        try inRange(stats.muzzle_ahead_metres, 0, 1);
+        try inRange(stats.muzzle_up_metres, -0.5, 0.5);
     }
 
     fn inRange(value: f32, min: f32, max: f32) Error!void {

@@ -94,8 +94,8 @@ pub const Player = struct {
     entity: Entity,
     /// The command applied on the latest tick.
     input: InputCommand = .{},
-    /// Their hand closed with it, to take something up.
-    grabs: bool = false,
+    /// While their hand closes to take something up, what `WeaponState.taken` was as it began.
+    grabs_since: ?u8 = null,
     /// It holds something it made ready to go off.
     primed: bool = false,
     /// How far their view was kicked up as they fired last, by the shots before that one, deg.
@@ -404,14 +404,14 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
         movers.advance(world.tick_count);
         movers.place(world.tick_count);
     }
-    for (world.players, inputs) |*slot, input| {
+    for (world.players, inputs, 0..) |*slot, input, i| {
         if (slot.*) |*player| {
             const was_using = player.input.buttons.use;
-            const was_grabbing = player.input.hand.kind == .grabs;
             player.input = input orelse repeated(player.input);
             player.input.tick = world.tick_count;
-            player.grabs = player.input.hand.kind == .grabs and !was_grabbing;
-            if (player.input.buttons.use and !was_using) world.use(player.*, collision);
+            const taken = world.ecs.get(player.entity, .player_state).?.weapon.taken; // `addPlayer` always adds it
+            player.grabs_since = if (player.input.hand.kind == .grabs) player.grabs_since orelse taken else null;
+            if (player.input.buttons.use and !was_using) world.use(@intCast(i), player.*, collision);
             world.touchMovers(player.*, collision);
         }
     }
@@ -430,7 +430,7 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
             const holds_primed = player.input.hand.kind == .holds_primed;
             world.players[i].?.primed = holds_primed and (player.primed or firing.isThrowable(&state.weapon, &world.weapons));
             if (world.players[i].?.primed and !player.primed) world.recordExtra(.{ .player_primed = .{ .player = id } });
-            if (player.grabs and !state.dead) world.recordExtra(.{ .player_grabbed = .{ .player = id } });
+            if (player.grabs_since == state.weapon.taken and !state.dead) world.recordExtra(.{ .player_grabbed = .{ .player = id } });
             const held = before.carried(state.weapon.held).*;
             if (held.weapon != 0 and state.weapon.inHand().weapon == 0) {
                 world.recordExtra(.{ .weapon_dropped = .{ .player = id, .weapon = held.weapon - 1, .magazine = held.magazine, .reserve = held.reserve } });
@@ -520,12 +520,17 @@ pub fn release(world: *World, id: PlayerId) ?Release {
     }
     const claimed = input.hand.velocity();
     const velocity = claimed.scale(@min(1, world.throw_speed_max / @max(claimed.length(), 1e-3)));
-    const tumbling = Vec3.cross(.{ .x = 0, .y = 1, .z = 0 }, velocity).scale(1.0 / throwing_arm_length);
     return .{
         .pose = .{ .position = world.reachedBy(eye, input.hand.offset()), .rotation = input.hand.rotation() },
         .velocity = velocity,
-        .spin = tumbling.scale(@min(1, tumble_speed_max / @max(tumbling.length(), tumble_speed_max))),
+        .spin = tumbling(velocity),
     };
+}
+
+/// How what a hand throws at `velocity`, m/s, turns over, radians/s about each axis of the world.
+pub fn tumbling(velocity: Vec3) Vec3 {
+    const turns = Vec3.cross(.{ .x = 0, .y = 1, .z = 0 }, velocity).scale(1.0 / throwing_arm_length);
+    return turns.scale(@min(1, tumble_speed_max / @max(turns.length(), tumble_speed_max)));
 }
 
 /// Where the eye of `id`, who must be there, is.
@@ -538,9 +543,26 @@ fn reachedBy(world: *const World, eye: Vec3, offset: Vec3) Vec3 {
     return if (world.map_collision) |collision| handPosition(collision, eye, offset) else eye.add(offset);
 }
 
+/// Where shots and uses of `id`, who must be there, start: the eye, or the muzzle of what a hand aims.
+pub fn aimOrigin(world: *World, id: PlayerId) Vec3 {
+    const eye = world.eyeOf(id);
+    const hand = world.players[id].?.input.hand;
+    if (hand.kind != .aims) return eye;
+    return if (world.map_collision) |collision| muzzlePosition(collision, eye, hand.offset()) else eye.add(hand.offset());
+}
+
+/// Where a muzzle `offset` from the eye at `eye` is, which no wall lies before and no arm is too short for.
+pub fn muzzlePosition(collision: *const CollisionWorld, eye: Vec3, offset: Vec3) Vec3 {
+    return reachedPosition(collision, eye, offset.scale(@min(1, muzzle_reach_max / @max(offset.length(), 1e-3))));
+}
+
 /// Where a hand `offset` from the eye at `eye` is: there, if an arm gets there straight or bent over, under, or round
 /// an edge, and else as near to it as one does. Walls that stop only players do not stop it.
 pub fn handPosition(collision: *const CollisionWorld, eye: Vec3, offset: Vec3) Vec3 {
+    return awayFromWalls(collision, reachedPosition(collision, eye, offset));
+}
+
+fn reachedPosition(collision: *const CollisionWorld, eye: Vec3, offset: Vec3) Vec3 {
     const hand = eye.add(offset);
     var best = reachAlong(collision, eye, hand);
     const level: Vec3 = .{ .x = offset.x, .y = 0, .z = offset.z };
@@ -552,7 +574,7 @@ pub fn handPosition(collision: *const CollisionWorld, eye: Vec3, offset: Vec3) V
         const end = if (at.sub(elbow).length() < reached_margin) reachAlong(collision, elbow, hand) else at;
         if (end.sub(hand).length() < best.sub(hand).length()) best = end;
     }
-    return awayFromWalls(collision, best);
+    return best;
 }
 
 /// `to`, or a little before what is in the way there from `from`.
@@ -578,16 +600,26 @@ pub fn spawnThrown(world: *World, entity: Entity, kind: u8, id: PlayerId, from: 
     try world.bodies.?.spawn(&world.ecs, entity, kind, world.body_kinds.get(kind).?, from.pose, .{ .velocity = velocity, .spin = from.spin });
 }
 
-/// The body the hand at `hand` closes round: the nearest within `hand_reach` and not behind a wall.
-pub fn bodyAtHand(world: *World, hand: Vec3) ?Entity {
+/// The body the hand of `id` closes round: the nearest within reach and not behind a wall, where it
+/// is now or was since a little before they saw it, as what flies is past the hand by then.
+pub fn bodyAtHand(world: *World, id: PlayerId) ?Entity {
     const bodies = if (world.bodies) |*bodies| bodies else return null;
-    var nearest: f32 = hand_reach;
+    const hand = (world.handState(id) orelse return null).position;
+    const back = @min(world.ticksBehind(id) + caught_early_ticks, Bodies.path_ticks);
+    var nearest: f32 = std.math.inf(f32);
     var found: ?Entity = null;
     for (bodies.live.items) |live| {
         const state = world.ecs.get(live.entity, .body) orelse continue; // destroyed this tick
-        const at = world.body_kinds.definitions[state.kind].stats.nearestPoint(.{ .position = state.position, .rotation = state.rotation }, hand);
-        const way = at.sub(hand);
-        if (way.length() >= nearest) continue;
+        const stats = &world.body_kinds.definitions[state.kind].stats;
+        var way = stats.nearestPoint(.{ .position = state.position, .rotation = state.rotation }, hand).sub(hand);
+        // Who just threw it does not take it back by the twitch of a finger.
+        if (live.path.count >= Bodies.path_ticks) for (0..back) |ago| {
+            const was = live.path.at(ago) orelse break;
+            const then = stats.nearestPoint(.{ .position = was, .rotation = state.rotation }, hand).sub(hand);
+            if (then.length() < way.length()) way = then;
+        };
+        const reach: f32 = if (state.velocity.length() > catch_speed_min) catch_reach else hand_reach;
+        if (way.length() >= @min(nearest, reach)) continue;
         if (world.map_collision) |collision| if (collision.castRay(hand, way.scale(seen_share)) != null) continue;
         nearest = way.length();
         found = live.entity;
@@ -595,8 +627,22 @@ pub fn bodyAtHand(world: *World, hand: Vec3) ?Entity {
     return found;
 }
 
+/// How many ticks before now `id` saw what they acted on with their latest command.
+fn ticksBehind(world: *const World, id: PlayerId) usize {
+    const input = world.players[id].?.input;
+    const drawn_late = InputCommand.viewDelayToSeconds(input.view_delay) / world.tickSeconds();
+    const behind = @as(f32, @floatFromInt(world.tick_count -| input.view_snapshot_tick)) + drawn_late;
+    return @intFromFloat(std.math.clamp(@round(behind), 0, Bodies.path_ticks));
+}
+
+/// How far from the eye a muzzle can be, m: leaning over with an arm and a long gun stretched out.
+const muzzle_reach_max = 1.7;
 /// How far from a hand something lies that it can still close round, m.
 pub const hand_reach = 0.25;
+/// The same for what moves faster than this, m/s, and by how many ticks a hand may close too late for it.
+const catch_reach = 0.35;
+const catch_speed_min = 1.5;
+const caught_early_ticks = 12;
 /// How much of the way there has to be free: what lies on the ground may sink into it a little.
 const seen_share = 0.8;
 /// How far from the middle of its swing a hand is, m, by which what it throws tumbles.
@@ -804,10 +850,10 @@ fn groundUnder(world: *const World, feet: Vec3, over: f32, collision: *const Col
 }
 
 /// Sets off the mover `player` looks at within reach, or else the one underfoot.
-fn use(world: *World, player: Player, collision: *const CollisionWorld) void {
+fn use(world: *World, id: PlayerId, player: Player, collision: *const CollisionWorld) void {
     const movers = if (world.movers) |*movers| movers else return;
     const state = world.ecs.get(player.entity, .player_state).?; // `addPlayer` always adds it
-    const eye = state.position.add(.{ .x = 0, .y = crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
+    const eye = world.aimOrigin(id);
     const reach = player.input.viewDirection().scale(world.movement.mover_use_distance_max);
     if (use_target.target(collision, movers, eye, reach, state.ground_mover)) |index| _ = movers.activateBy(index, world.tick_count, eye);
 }
@@ -1126,4 +1172,7 @@ test "a hand reaches over a crate past walls for players only, but not through a
     const before_wall: Vec3 = .{ .x = 6, .y = 1.3, .z = 0 };
     const held_back = handPosition(&collision, before_wall, .{ .x = 0.1, .y = -0.1, .z = 0.9 });
     try testing.expectApproxEqAbs(0.5 - hand_radius, held_back.z, 0.01);
+    // A muzzle gets right up to it, and no farther from the eye than arms are long.
+    try testing.expectApproxEqAbs(0.5 - wall_margin, muzzlePosition(&collision, before_wall, .{ .x = 0.1, .y = -0.1, .z = 0.9 }).z, 0.01);
+    try testing.expectApproxEqAbs(muzzle_reach_max, muzzlePosition(&collision, eye, .{ .x = 0, .y = 1.9, .z = -1.9 }).sub(eye).length(), 1e-3);
 }

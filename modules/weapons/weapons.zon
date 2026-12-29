@@ -25,6 +25,8 @@
                 .recoil_per_shot_degrees = 0.45,
                 .recoil_max_degrees = 6,
                 .recoil_recovery_degrees_per_second = 7,
+                .muzzle_ahead_metres = 0.44,
+                .muzzle_up_metres = 0.012,
             },
         },
         .{
@@ -47,6 +49,7 @@
                 .recoil_per_shot_degrees = 0.7,
                 .recoil_max_degrees = 4,
                 .recoil_recovery_degrees_per_second = 8,
+                .muzzle_ahead_metres = 0.155,
             },
         },
         .{

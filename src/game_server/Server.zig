@@ -287,8 +287,11 @@ fn resolveShot(server: *Server, shooter: sim.PlayerId) void {
     const seed = (@as(u64, shooter) << 40) | (@as(u64, world.tick_count) << 8) | state.weapon.shots_fired;
     const direction = sim.firing.shotDirection(command, world.players[shooter].?.shot_recoil_degrees, spread, seed);
     const eye = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&world.movement, state.crouch_amount), .z = 0 });
-    const found = server.hitscan(shooter, eye, direction.scale(stats.range_metres));
-    server.markShot(&stats, eye, direction, found, seed);
+    const from = world.aimOrigin(shooter);
+    // An arm held out reaches no farther than who looks along their blade.
+    const reach = @max(stats.range_metres - from.sub(eye).length(), 0);
+    const found = server.hitscan(shooter, from, direction.scale(reach));
+    server.markShot(&stats, from, direction, reach, found, seed);
     const hit = found orelse return;
     const damage: i32 = @intCast(stats.damage);
     if (hit.player) |victim| {
@@ -302,8 +305,8 @@ fn resolveShot(server: *Server, shooter: sim.PlayerId) void {
     }
 }
 
-/// Leaves what a shot from `eye` along `direction` that got to `hit`, or as far as it reaches, does to the snow on its way.
-fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, eye: core.math.Vec3, direction: core.math.Vec3, hit: ?sim.Hitscan.Hit, seed: u64) void {
+/// Leaves what a shot from `from` along `direction` that got to `hit`, or `reach` far, m, does to the snow on its way.
+fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, from: core.math.Vec3, direction: core.math.Vec3, reach: f32, hit: ?sim.Hitscan.Hit, seed: u64) void {
     const world = &server.world;
     const on_map = if (hit) |one| one.player == null and one.mover == null else false;
     if (on_map and hit.?.normal.y < sim.ShotWay.snowy_up) {
@@ -311,12 +314,12 @@ fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, eye: core
     }
     const depth = world.snow.cover.deepest();
     if (depth == 0) return;
-    const end = if (hit) |one| one.point else eye.add(direction.scale(stats.range_metres));
+    const end = if (hit) |one| one.point else from.add(direction.scale(reach));
     if (stats.snow_slash_length_metres > 0) {
         const is_on_floor = on_map and hit.?.normal.y >= sim.ShotWay.snowy_up;
         const floor = if (is_on_floor) end else under: {
-            const from = end.sub(direction.scale(wall_apart));
-            const under = server.collision.castRay(from, .{ .x = 0, .y = -depth, .z = 0 }) orelse return;
+            const before = end.sub(direction.scale(wall_apart));
+            const under = server.collision.castRay(before, .{ .x = 0, .y = -depth, .z = 0 }) orelse return;
             if (under.normal.y < sim.ShotWay.snowy_up) return;
             break :under under.point;
         };
@@ -325,8 +328,8 @@ fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, eye: core
     }
     if (stats.snow_mark_width_metres <= 0) return;
     // Drifts and rims are higher than the rest.
-    const reach = @min(depth * sim.shot_mark.higher_most, sim.SnowPrint.over_max);
-    var way: sim.ShotWay = .{ .collision = server.collision, .from = eye, .direction = direction, .length = end.sub(eye).length(), .reach = reach };
+    const height = @min(depth * sim.shot_mark.higher_most, sim.SnowPrint.over_max);
+    var way: sim.ShotWay = .{ .collision = server.collision, .from = from, .direction = direction, .length = end.sub(from).length(), .reach = height };
     while (way.next()) |stretch| if (sim.shot_mark.ofShot(stats, stretch)) |print| server.pressMark(print);
 }
 

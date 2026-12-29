@@ -126,8 +126,19 @@ test "a shot on a client hurts another player through scripts, then kills, and t
     world.playerState(victim).?.position = start.add(.{ .x = 0, .y = 0, .z = 2 });
     try game.runTicks(32);
 
+    // Beside the way the shooter looks, but not beside the way a gun held out there points.
+    world.playerState(victim).?.position = start.add(.{ .x = 1, .y = 0, .z = 2 });
+    try game.runTicks(32);
     try shootOnce(&game);
+    try testing.expectEqual(100, world.playerState(victim).?.health);
+    const held_out: sim.HandUse = .init(.aims, .{ .position = .{ .x = 0.9, .y = -0.3, .z = 0.4 } }, .zero);
+    game.clients[0].input = .{ .buttons = .{ .attack = true }, .hand = held_out };
+    try game.runTicks(16);
+    game.clients[0].input = .{};
+    try game.runTicks(8);
     try testing.expectEqual(40, world.playerState(victim).?.health);
+    world.playerState(victim).?.position = start.add(.{ .x = 0, .y = 0, .z = 2 });
+    try game.runTicks(32);
     try shootOnce(&game);
     try testing.expect(world.playerState(victim).?.dead);
     try shootOnce(&game);
@@ -650,6 +661,29 @@ test "a grenade's fuse burns from when it is let go of, on in the hand that pick
     try testing.expectEqual(0, hands.bursts());
     try hands.does(holds, 288);
     try testing.expectEqual(1, hands.bursts());
+}
+
+test "a hand catches a falling grenade as it saw it, closing a little early or late, but not one long past" {
+    for ([_]i32{ -10, 0, 8, 40 }) |late_ticks| {
+        var hands: HandGame = undefined;
+        try hands.init();
+        defer hands.deinit();
+        const world = &hands.game.server.world;
+        try hands.does(.{ .buttons = .{ .weapon_4 = true } }, 96);
+        const up: sim.InputCommand = .{ .buttons = .{ .attack = true }, .hand = .init(.lets_go, HandGame.at, .{ .x = 0, .y = 5, .z = 0 }) };
+        hands.game.clients[0].input = up;
+        while (hands.body() == null) try hands.game.runTicks(1);
+        hands.game.clients[0].input = .{ .hand = .{ .kind = .rests } };
+        const state = world.playerState(0).?;
+        const caught_at = state.position.y + sim.crouch.eyeHeight(&world.movement, state.crouch_amount) + HandGame.at.position.y;
+        const falling = world.ecs.get(hands.body().?, .body).?;
+        const early: f32 = @floatFromInt(@max(-late_ticks, 0));
+        // It falls back into the hand at 5 m/s, and faster below it.
+        while (falling.velocity.y > 0 or falling.position.y > caught_at + 5 * early / 128) try hands.game.runTicks(1);
+        if (late_ticks > 0) try hands.game.runTicks(@intCast(late_ticks));
+        try hands.does(.{ .hand = .init(.grabs, HandGame.at, .zero) }, 16);
+        try testing.expectEqual(late_ticks == 40, hands.body() != null);
+    }
 }
 
 test "a gun thrown by hand lies about with its rounds until it is picked up" {
