@@ -105,7 +105,7 @@ pub const SnowPrintTable = extern struct {
             const made = if (slot.*) |*print| print else continue;
             if ((made.shape == .blast) != is_blast) continue;
             var shown = blasts.shown(i, made) orelse continue;
-            if (made.shape == .bore) shown.print = (sheets orelse continue).asSeen(shares, made) orelse continue;
+            if (made.isWay()) shown.print = (sheets orelse continue).asSeen(shares, made) orelse continue;
             const print = &shown.print;
             if (count == count_max) break;
             if (print.position.sub(eye).length() > reach) continue;

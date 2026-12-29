@@ -51,6 +51,8 @@ pub const SnowPrint = extern struct {
         /// What a shot knocks or scrapes off a wall or the like, frost, too. Its length lies along the wall: `turn` is
         /// which way that goes seen from above, and `over` how high its back and its front end are.
         knock,
+        /// The way of something round that went on under snow, as `bore` has it: open where it came from.
+        tunnel,
         _,
     };
 
@@ -76,7 +78,7 @@ pub const SnowPrint = extern struct {
         for (print.over) |over| try inRange(@abs(over), over_max);
         switch (print.shape) {
             .bowl, .sole, .groove, .blast, .block, .lump, .knock => {},
-            .bore => if (!(@min(print.over[0], print.over[1]) >= 0)) return error.InvalidPrint,
+            .bore, .tunnel => if (!(@min(print.over[0], print.over[1]) >= 0)) return error.InvalidPrint,
             _ => return error.InvalidPrint,
         }
     }
@@ -84,6 +86,11 @@ pub const SnowPrint = extern struct {
     /// How far up a wall the length of a `knock` points, as the sine.
     pub fn riseOfKnock(print: *const SnowPrint) f32 {
         return std.math.clamp(print.over[1] / print.half_length, -1, 1);
+    }
+
+    /// Whether it is a way through the snow (`shot_mark.wayOf`), and not pressed in from above.
+    pub fn isWay(print: *const SnowPrint) bool {
+        return print.shape == .bore or print.shape == .tunnel;
     }
 
     /// Whether it reaches as far up and down as to its sides, and walls.

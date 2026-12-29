@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const netcode = @import("netcode");
 const sim = @import("sim");
 const renderer = @import("renderer");
 const SnowBores = @import("SnowBores.zig");
@@ -28,6 +29,14 @@ const past_most = 0.001;
 /// How far over and under where the floor is taken to be it is looked for, m, and how far beside a face still counts.
 const floor_near = 0.06;
 const beside = 0.003;
+
+/// How many magazines are emptied while aim is dragged about by up to so much, m at what is shot at, that at most so far off,
+/// m, and of all their shots, how many may leave no hole.
+const magazines = 150;
+const magazine = 30;
+const dragged = 0.8;
+const near_range = 7;
+const uncut_most = 0.002;
 
 const Outcome = enum { right, no_print, nothing, begins_elsewhere, ends_early };
 
@@ -81,7 +90,78 @@ pub fn main(init: std.process.Init) !u8 {
     for (std.enums.values(Outcome)) |outcome| std.debug.print("{t}: {d}\n", .{ outcome, counts.get(outcome) });
     const wrong: f32 = @floatFromInt(fired - counts.get(.right));
     const is_held = try checkEdges(gpa, &map, &snow);
-    return if (is_held and fired >= shots / 2 and wrong <= wrong_most * @as(f32, @floatFromInt(fired)) and counts.get(.no_print) == 0) 0 else 1;
+    const are_cut = try checkCuts(gpa, &map, &snow, &gun, random, depth);
+    return if (is_held and are_cut and fired >= shots / 2 and wrong <= wrong_most * @as(f32, @floatFromInt(fired)) and counts.get(.no_print) == 0) 0 else 1;
+}
+
+/// Whether each shot of whole magazines, dragged over the snow as one would by hand, has a hole right where it goes
+/// into the snow and on through it. Prints where not.
+fn checkCuts(gpa: std.mem.Allocator, map: *const sim.Map, snow: *const SnowBores.Snow, gun: *const sim.WeaponDefinition.Stats, random: std.Random, depth: f32) !bool {
+    var fired: u32 = 0;
+    var uncut: u32 = 0;
+    var tries: u32 = 0;
+    var emptied: u32 = 0;
+    while (emptied < magazines and tries < magazines * 200) : (tries += 1) {
+        const eye = (spotOnSnow(snow.sheets, snow.shares, random) orelse continue).add(.{ .x = 0, .y = 1.325, .z = 0 });
+        const target = (spotOnSnow(snow.sheets, snow.shares, random) orelse continue).add(.{ .x = 0, .y = random.float(f32) * depth, .z = 0 });
+        const away = target.sub(eye);
+        if (away.length() > near_range or away.length() < 0.7) continue;
+        var bores: SnowBores = .init(gpa);
+        defer bores.deinit();
+        var prints: netcode.SeenPrints = .{};
+        defer prints.deinit(gpa);
+        var made: sim.SnowPrints = .{};
+        defer made.deinit(gpa);
+        const drag: Vec3 = .{ .x = (random.float(f32) - 0.5) * dragged, .y = (random.float(f32) - 0.5) * dragged, .z = (random.float(f32) - 0.5) * dragged };
+        var worst: ?[3]Vec3 = null;
+        var hits: u32 = 0;
+        for (0..magazine) |i| {
+            const share = @as(f32, @floatFromInt(i)) / magazine;
+            const direction = away.add(drag.scale(share)).normalized();
+            const hit = map.collision.castRay(eye, direction.scale(100)) orelse continue;
+            const length = hit.point.sub(eye).length();
+            const seen = firstThrough(snow, eye, direction, length) orelse continue;
+            var way: sim.ShotWay = .{ .collision = &map.collision, .from = eye, .direction = direction, .length = length, .reach = depth * sim.shot_mark.higher_most };
+            while (way.next()) |stretch| {
+                const place = made.add(gpa, sim.shot_mark.ofShot(gun, stretch) orelse continue) orelse return error.OutOfMemory;
+                if (place.slot == prints.slots.items.len) {
+                    try prints.slots.append(gpa, null);
+                    try prints.told.append(gpa, 0);
+                }
+                prints.told_count += 1;
+                prints.version +%= 1;
+                prints.slots.items[place.slot] = made.prints.items[place.slot];
+                prints.told.items[place.slot] = prints.told_count;
+            }
+            try bores.update(&prints, &.{}, snow, eye);
+            fired += 1;
+            hits += 1;
+            const cut = try bores.tunnels(0);
+            for ([_]f32{ 0.02, (seen[1] - seen[0]) / 2 }) |on| {
+                const at = eye.add(direction.scale(seen[0] + on));
+                if (isCut(cut, at)) continue;
+                uncut += 1;
+                worst = worst orelse .{ eye, at, hit.point };
+                break;
+            }
+        }
+        if (hits == 0) continue;
+        emptied += 1;
+        if (worst) |one| if (uncut < 400) std.debug.print("not cut: from {d:.2} {d:.2} {d:.2} at {d:.2} {d:.2} {d:.2}, hits {d:.2} {d:.2} {d:.2}\n", .{ one[0].x, one[0].y, one[0].z, one[1].x, one[1].y, one[1].z, one[2].x, one[2].y, one[2].z });
+    }
+    std.debug.print("shots of magazines: {d}, without a hole where they went: {d}\n", .{ fired, uncut });
+    return fired > magazines and @as(f32, @floatFromInt(uncut)) <= uncut_most * @as(f32, @floatFromInt(fired));
+}
+
+/// Whether any of `cut` has `at` inside of it.
+fn isCut(cut: []const renderer.LooseGround.Tunnel, at: Vec3) bool {
+    for (cut) |*tunnel| {
+        const from: Vec3 = .{ .x = tunnel.from[0], .y = tunnel.from[1], .z = tunnel.from[2] };
+        const way = (Vec3{ .x = tunnel.to[0], .y = tunnel.to[1], .z = tunnel.to[2] }).sub(from);
+        const along = std.math.clamp(at.sub(from).dot(way) / @max(way.lengthSq(), 1e-9), 0, 1);
+        if (at.sub(from.add(way.scale(along))).length() <= tunnel.half_width) return true;
+    }
+    return false;
 }
 
 /// Whether all snow lies on something, up to where it is cut off at edges. Prints where not.

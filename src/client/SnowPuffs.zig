@@ -91,7 +91,7 @@ pub fn update(puffs: *SnowPuffs, prints: *netcode.SeenPrints, ground: *const Sno
         const print = &fresh.print;
         const kind = kindOf(print) orelse continue;
         if (print.position.sub(eye).length() > distance_max) continue;
-        if (print.shape == .bore) {
+        if (print.isWay()) {
             const snow = ground.asDrawn() orelse continue;
             splash(print, &SnowBores.throughs(print, fresh.told, prints, cover, &snow), collision, wind, particles, lights, effects);
             continue;
@@ -203,7 +203,7 @@ fn kindOf(print: *const sim.SnowPrint) ?Kind {
     return switch (print.shape) {
         .blast => .blast,
         .sole => if (print.share >= landing_least) .landing else if (print.share >= step_least) .step else null,
-        .bore => .hit,
+        .bore, .tunnel => .hit,
         .groove => if (print.share >= blade_least) .hit else .wade,
         .bowl, .block => if (print.rim >= dropped_least or print.share == 1) .hit else null,
         else => null,

@@ -1,6 +1,7 @@
 //! What one thing that falls, slides, or rolls has left in the snow so far:
 //! the way its underside took through it, a hole where it hits the ground
-//! below, and its outline where it comes to rest.
+//! below, and its outline where it comes to rest. Something round that goes
+//! on under the snow leaves a tunnel, and what lies over it stays.
 
 const std = @import("std");
 const core = @import("core");
@@ -23,6 +24,8 @@ falling: f32 = 0,
 rested: bool = false,
 /// The print of the piece it leaves now, which grows with it.
 piece: ?SnowPrints.Place = null,
+/// Whether that is a tunnel.
+is_under: bool = false,
 
 /// What leaves it, as it is now.
 pub const Thing = struct {
@@ -35,6 +38,8 @@ pub const Thing = struct {
     /// Where its length points: radians from +Z toward +X.
     heading: f32 = 0,
     mass_kilograms: f32,
+    /// How high it is, m, if it is round: snow that lies higher closes over it. 0 opens all snow over it.
+    height: f32 = 0,
     /// How much of the snow's depth it presses down at most, 0 to 1.
     share: f32 = 1,
     /// What it leaves straight below it; null is by its outline.
@@ -68,6 +73,10 @@ pub const Mark = struct {
     };
 };
 
+/// Snow over something, of its height, that is thinner than this falls in behind it.
+const roof_least = 0.5;
+/// Steeper than this, up or down along its way, it goes through snow without opening what is beside it from above.
+const dives_from = 0.35;
 /// Slower than this, m/s, it lies still.
 const still_speed = 0.05;
 /// How far back it is taken to have come into the snow at most, s.
@@ -100,8 +109,11 @@ pub fn step(trail: *SnowTrail, thing: *const Thing, ground: f32, snow_depth: f32
         trail.before = trail.last.?;
         trail.left_at = trail.before;
     }
+    const was_under = trail.is_under;
+    const is_under = goesUnder(thing, trail.last.?, ground, ground + snow_depth);
     const lost = trail.falling + @min(thing.velocity.y, 0);
-    if (lost > hit_speed and trail.falling > hit_speed) {
+    // Under the snow it only turns there, and its tunnel with it.
+    if (lost > hit_speed and trail.falling > hit_speed and !was_under) {
         trail.begin(thing.foot);
         return .{ .print = outline(thing, ground, trail.falling), .part = .whole };
     }
@@ -109,20 +121,53 @@ pub fn step(trail: *SnowTrail, thing: *const Thing, ground: f32, snow_depth: f32
         if (trail.rested) return null;
         trail.begin(thing.foot);
         trail.rested = true;
+        if (was_under) return null;
         return .{ .print = outline(thing, ground, 0), .part = .whole };
     }
     trail.rested = false;
     if (thing.foot.sub(trail.left_at).length() < thing.detail.grows_by) return null;
     trail.left_at = thing.foot;
     const from = trail.last.?;
-    const grows = trail.piece != null and thing.foot.sub(from).length() <= thing.detail.piece_most and apartFrom(trail.before, from, thing.foot) <= thing.detail.bend_most;
+    const grows = trail.piece != null and is_under == was_under and thing.foot.sub(from).length() <= thing.detail.piece_most and apartFrom(trail.before, from, thing.foot) <= thing.detail.bend_most;
     if (!grows) trail.begin(trail.before);
-    return .{ .print = track(thing, trail.last.?, ground), .part = if (grows) .goes_on else .starts };
+    trail.is_under = is_under;
+    return .{ .print = if (is_under) tunnel(thing, trail.last.?, ground, ground + snow_depth) else track(thing, trail.last.?, ground), .part = if (grows) .goes_on else .starts };
 }
 
 fn begin(trail: *SnowTrail, at: Vec3) void {
     trail.last = at;
     trail.piece = null;
+}
+
+/// Whether snow on `ground` and as high as `top` closes over `thing`, which came from `from`, or it dives into that or up
+/// out of it.
+fn goesUnder(thing: *const Thing, from: Vec3, ground: f32, top: f32) bool {
+    if (thing.height == 0) return false;
+    const covered = thing.height * (1 + roof_least);
+    if (@max(from.y, thing.foot.y) + covered <= top) return true;
+    const dives = @abs(thing.velocity.y) > dives_from * std.math.hypot(thing.velocity.x, thing.velocity.z);
+    const lowest = if (thing.velocity.y < 0) ground else @min(from.y, thing.foot.y);
+    return dives and lowest + covered <= top;
+}
+
+/// The way it took from `from` to where it is now, through snow as high as `top`.
+fn tunnel(thing: *const Thing, from: Vec3, ground: f32, top: f32) SnowPrint {
+    const middle_up: Vec3 = .{ .x = 0, .y = thing.height / 2, .z = 0 };
+    const way = thing.foot.sub(from);
+    // It came in from over the snow, which is to be open there.
+    const before = if (from.y + thing.height > top) way.normalized().scale(thing.width) else Vec3.zero;
+    const start = from.add(middle_up).sub(before);
+    const end = thing.foot.add(middle_up);
+    const middle = start.add(end).scale(0.5);
+    return .{
+        .position = .{ .x = middle.x, .y = ground, .z = middle.z },
+        .half_width = half(thing.width),
+        .half_length = std.math.clamp(std.math.hypot(end.x - start.x, end.z - start.z) / 2, 0.001, SnowPrint.half_max),
+        .turn = turnOf(std.math.atan2(way.x, way.z)),
+        .share = 1,
+        .over = .{ @max(overAt(start.y, ground), 0), @max(overAt(end.y, ground), 0) },
+        .shape = .tunnel,
+    };
 }
 
 /// How far `point` is from the straight way from `from` to `to`, m.
@@ -267,4 +312,34 @@ test "what skips through snow takes away no more than it touches" {
     }
     try testing.expect(lowest > 0.05);
     try testing.expectEqual(null, trail.last);
+}
+
+test "something round goes in under deep snow, leaves a tunnel as wide as it is there, and opens thin snow from above" {
+    const ball: Thing = .{ .foot = .{ .x = 0, .y = 0.55, .z = 0 }, .velocity = .{ .x = 0, .y = -4, .z = 6 }, .width = 0.09, .height = 0.09, .mass_kilograms = 0.4 };
+    var trail: SnowTrail = .{};
+    var thing = ball;
+    var reached: f32 = 0;
+    for (0..128) |_| {
+        // Hits the ground, and rolls on.
+        if (thing.foot.y <= 0) thing.velocity = .{ .x = 0, .y = 0, .z = 3 };
+        thing.foot.y = @max(thing.foot.y, 0);
+        const mark = follow(&trail, &thing, 0.5) orelse continue;
+        try mark.print.validate();
+        try testing.expectEqual(.tunnel, mark.print.shape);
+        try testing.expectEqual(0.045, mark.print.half_width);
+        // It starts right over the snow, and each piece where the last one ended.
+        if (reached == 0) try testing.expect(mark.print.over[0] > 0.5);
+        try testing.expect(mark.print.position.z - mark.print.half_length <= reached + 0.001);
+        reached = mark.print.position.z + mark.print.half_length;
+        try testing.expectApproxEqAbs(thing.foot.z, reached, 1e-3);
+    }
+    try testing.expect(reached > 2.5);
+    thing.velocity = .zero;
+    for (0..4) |_| try testing.expectEqual(null, trail.step(&thing, 0, 0.5));
+    // Thin snow does not close over it.
+    trail = .{};
+    thing = ball;
+    thing.foot.y = 0;
+    thing.velocity = .{ .x = 0, .y = 0, .z = 3 };
+    for (0..32) |_| if (follow(&trail, &thing, 0.1)) |mark| try testing.expectEqual(.groove, mark.print.shape);
 }

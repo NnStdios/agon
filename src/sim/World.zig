@@ -775,6 +775,7 @@ fn leaveTrail(world: *World, trail: *SnowTrail, body: *const BodyState, collisio
         .velocity = body.velocity,
         .width = if (stats.snow_print_width_metres > 0) stats.snow_print_width_metres else 2 * stats.radius_metres,
         .length = stats.snow_print_length_metres,
+        .height = if (stats.snow_print_length_metres == 0) 2 * stats.radius_metres else 0,
         .heading = std.math.atan2(ahead.x, ahead.z),
         .mass_kilograms = stats.mass_kilograms,
     }, collision);

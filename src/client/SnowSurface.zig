@@ -179,7 +179,7 @@ fn pressNew(surface: *SnowSurface, gfx: *renderer.Renderer, prints: *const netco
         const shown = blasts.shown(slot, print) orelse continue;
         if (!shown.grows) was.* = told;
         // One made without any snow only took frost, what hits walls does nothing to floors, and shots are in `bores`.
-        if (print.depth > 0 and print.shape != .knock and print.shape != .bore) try surface.fresh.append(surface.gpa, .{ .slot = @intCast(slot), .told = told, .shown = shown });
+        if (print.depth > 0 and print.shape != .knock and !print.isWay()) try surface.fresh.append(surface.gpa, .{ .slot = @intCast(slot), .told = told, .shown = shown });
     }
     std.mem.sortUnstable(Fresh, surface.fresh.items, {}, isOlder);
     for (surface.fresh.items) |*fresh| try gfx.pressLooseGround(fresh.slot, pressIn(sheets, shares, &fresh.shown));
