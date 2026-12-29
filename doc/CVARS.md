@@ -226,6 +226,7 @@ read the same ones, so they apply both ways.
 | `render_debug_light_reach` | 20 | How far it shines, m (0.5 to 100) |
 | `render_debug_light_cone_degrees` | 30 | How wide the torch shines, from edge to edge (1 to 150) |
 | `render_debug_light_color_red`, `_green`, `_blue` | 1, 0.85, 0.6 | Its colour, linear, 0 to 1 each |
+| `render_debug_floor_outlines` | off | Draw where the map's floors end, to check the lines that snow is to be built on: green where they drop, blue at walls, orange at gaps under 8 cm, a pink post where a line does not close. Snow hides them, so turn `render_snow` off as well. Finding them the first time stops the game for a moment, some seconds on the playground |
 | `render_debug_effects` | off | Loop a muzzle flash and an explosion near the middle of the map, for testing sprites and particles |
 | `render_debug_particles` | 0 | Keep this many small particles alive in the middle of the map (0 to 4000000, or `-Dparticles_limit`), or up to 16384 of smoke with `render_debug_effects`, for measuring their cost; `render_particles_max` must allow them |
 | `render_debug_particles_collide` | off | Let the small particles of `render_debug_particles` rain on the map and collide with it, movers, other players, and bodies |

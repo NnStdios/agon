@@ -362,6 +362,10 @@ pub fn main(init: std.process.Init) u8 {
         moveSoundBodies(sound, session, step.alpha);
         scene.models.draw(gfx, draw_list, &scene.view, &scene.snow, frame.dt) catch return outOfMemory();
         drawOtherPlayers(draw_list, session, player_mesh, &scene.view) catch return outOfMemory();
+        if (cvars.boolean("render_debug_floor_outlines")) scene.floor_lines.draw(gpa, gfx, draw_list, scene.map.data) catch |err| {
+            core.log.err(.client, "drawing the outlines of floors failed: {t}", .{err});
+            return 1;
+        };
         body_models.update(gfx, vfs, &session.body_kinds);
         if (session.interpolation) |*interpolation| body_models.draw(draw_list, interpolation, vr.flights(), &scene.view, &scene.snow, &scene.snow_things) catch return outOfMemory();
         view_models.update(gfx, vfs, &session.weapons);
@@ -676,6 +680,12 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .boolean = false },
     });
     _ = try cvars.register(.{
+        .name = "render_debug_floor_outlines",
+        .description = "Draw where the map's floors end: green where they drop, blue at walls, orange at narrow gaps, pink where a line is open",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = false },
+    });
+    _ = try cvars.register(.{
         .name = "render_debug_effects",
         .description = "Loop a muzzle flash and an explosion near the middle of the map, for testing sprites and particles",
         .flags = .initOne(.client),
@@ -783,6 +793,8 @@ test {
     _ = @import("MapModels.zig");
     _ = @import("WorldPanels.zig");
     _ = debug_light;
+    _ = @import("FloorOutlineLines.zig");
+    _ = @import("FloorOutlines.zig");
     _ = Vr;
     _ = @import("MapSettings.zig");
     _ = @import("panel_presets.zig");

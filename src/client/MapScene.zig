@@ -6,6 +6,7 @@ const core = @import("core");
 const sim = @import("sim");
 const App = @import("app").App;
 const renderer = @import("renderer");
+const FloorOutlineLines = @import("FloorOutlineLines.zig");
 const MapFog = @import("MapFog.zig");
 const MapModels = @import("MapModels.zig");
 const MapMovers = @import("MapMovers.zig");
@@ -46,6 +47,7 @@ snow_surface: SnowSurface,
 snow_blasts: SnowBlasts,
 snow_ploughs: SnowPloughs,
 snow_things: SnowThings,
+floor_lines: FloorOutlineLines,
 /// What lies over the surfaces, in the order of `overlays` in build.zig. Filled in each frame.
 overlays: [2]renderer.Overlay,
 
@@ -86,6 +88,7 @@ pub fn init(scene: *MapScene, app: *App, map: sim.Map) !void {
     scene.snow_things = try .init(gpa, data);
     errdefer scene.snow_things.deinit();
     scene.snow_ploughs = try .init(gpa, data);
+    scene.floor_lines = .{};
     scene.overlays = @splat(.{});
     scene.is_loaded = true;
 }
@@ -95,6 +98,7 @@ pub fn deinit(scene: *MapScene, app: *App) void {
     if (!scene.is_loaded) return;
     scene.is_loaded = false;
     const gfx = &app.gfx;
+    scene.floor_lines.deinit(gfx);
     scene.snow_surface.deinit(gfx);
     scene.snow_blasts.deinit(gfx);
     scene.snow_ploughs.deinit();

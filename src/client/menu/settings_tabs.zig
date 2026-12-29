@@ -345,6 +345,7 @@ const other = [_]Item{
     .{ .cvar = "render_debug_light_color_red" },
     .{ .cvar = "render_debug_light_color_green" },
     .{ .cvar = "render_debug_light_color_blue" },
+    .{ .cvar = "render_debug_floor_outlines" },
     .{ .cvar = "render_debug_effects" },
     .{ .cvar = "render_debug_particles" },
     .{ .cvar = "render_debug_particles_collide" },
