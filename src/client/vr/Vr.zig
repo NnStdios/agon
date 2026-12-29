@@ -26,6 +26,7 @@ const Camera = @import("../Camera.zig");
 const Sight = @import("Sight.zig");
 const Swing = @import("Swing.zig");
 const Throwing = @import("../Throwing.zig");
+const ThrownFlights = @import("../ThrownFlights.zig");
 const debug_light = @import("../debug_light.zig");
 
 const Pose = core.math.Pose;
@@ -103,9 +104,15 @@ swing: Swing = .{},
 grip_seen: Vec3 = .zero,
 /// What a fist opened round in this frame, for `aim` to place in the world.
 let_go: ?struct { primed: bool, velocity: Vec3 } = null,
+/// What leaves the hand in this frame, for `sight` to have it fly on; m/s in the world.
+leaves: ?struct { kind: u8, velocity: Vec3 } = null,
+thrown_flights: ThrownFlights = .{},
 throwing: ?Throwing = null,
 /// The hand with the weapon from the simulated player's eye, turned as in the world, as of the last `aim`.
 hand: Pose = .{},
+/// The muzzle of what it aims, as the server is told, and where that puts it in the world, as of the last
+/// `aim`; null while it holds nothing that fires.
+aimed: ?struct { hand: sim.HandUse, from: Vec3 } = null,
 /// Whether this hand reaches a weapon that lies about, as of the last `aim`.
 near: bool = false,
 /// For this many more ticks the server is told that the fist closed.
@@ -209,18 +216,34 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     _ = try cvars.register(.{
         .name = "vr_throw_speed_multiplier",
         .description = "How much faster what you throw flies than your hand moved; things here fall twice as fast as real ones, and nothing leaves a controller as it would a hand",
-        .default = .{ .floating = 4 },
+        .default = .{ .floating = 2 },
         .min = 0.5,
         .max = 10,
         .step = 0.1,
     });
     _ = try cvars.register(.{
         .name = "vr_throw_speed_exponent",
-        .description = "How evenly swings of your hand throw: 1 multiplies them all alike, less has light ones throw farther and very hard ones less far; a full swing, 6 m/s, stays as it is",
-        .default = .{ .floating = 0.75 },
+        .description = "How evenly swings of your hand throw: 1 multiplies them all alike, more has light ones throw less far and very hard ones farther, less the other way round; a full swing, 6 m/s, stays as it is",
+        .default = .{ .floating = 1 },
         .min = 0.3,
         .max = 2,
         .step = 0.05,
+    });
+    _ = try cvars.register(.{
+        .name = "vr_throw_smoothing_seconds",
+        .description = "How much of the end of a swing says which way a throw goes; 0 goes exactly the way your hand moves as it opens, more evens out a shaky end. How hard it flies is the swing's best moment either way",
+        .default = .{ .floating = 0.04 },
+        .min = 0,
+        .max = 0.2,
+        .step = 0.01,
+    });
+    _ = try cvars.register(.{
+        .name = "vr_status_place",
+        .description = "Where your health and rounds are shown",
+        .default = .{ .integer = @backingInt(StatusHand.weapon) },
+        .min = 0,
+        .max = 2,
+        .choices = &.{ "on the UI", "on the hand with the weapon", "on the free hand" },
     });
     _ = try cvars.register(.{
         .name = "vr_narrow_sight",
@@ -299,11 +322,22 @@ pub fn beginFrame(game: *Vr, app: *App, menu_open: bool) (std.mem.Allocator.Erro
     game.time_before = frame.time;
     const seconds = std.math.clamp(passed, 0, frame_seconds_max);
     game.body.follow(frame.head, .{ .lean_distance_max = number(&app.cvars, "vr_lean_distance_max"), .jump_speed_min = number(&app.cvars, "vr_jump_speed_min") }, seconds);
-    game.belt.follow(frame.head, seconds);
+    var hands: [2]Vec3 = undefined;
+    var hands_seen: usize = 0;
+    for ([_]?Pose{ weapon.grip, free.grip }) |grip| if (grip) |seen| {
+        hands[hands_seen] = seen.position;
+        hands_seen += 1;
+    };
+    game.belt.follow(frame.head, hands[0..hands_seen], game.weaponHand() == .left, seconds);
     if (!taken) game.turn(frame, weapon.stick[0], &app.cvars);
 
-    if (menu_open and !game.menu_was_open) shown.recenterUi();
-    game.menu_was_open = menu_open;
+    if (taken and !game.menu_was_open) shown.ui_pose = ahead: {
+        shown.ui_settles_seconds = 0;
+        shown.ui_follows = false;
+        break :ahead panelBefore(frame.head, number(&app.cvars, "vr_ui_distance"));
+    };
+    game.menu_was_open = taken;
+    if (!taken) game.bringUi(frame.head);
     app.ui_input.pointer = if (taken and weapon.aim != null) shown.uiPointer(weapon.aim.?) else null;
     const trigger_was = game.buttons.down.contains(.weapon_trigger);
     if (weapon.buttons.trigger != trigger_was and (taken or trigger_was)) try click(app, weapon.buttons.trigger and taken);
@@ -357,7 +391,7 @@ fn openFist(game: *Vr, head: Pose, mirrored: bool) void {
     game.belt.holding = null;
     defer game.primed = false;
     if (!game.primed and game.swing.speed() < put_back_speed_max and game.belt.reachesPlace(head, game.grip_seen, slot, mirrored)) return;
-    game.let_go = .{ .primed = game.primed, .velocity = game.swing.thrown() };
+    game.let_go = .{ .primed = game.primed, .velocity = game.swing.thrown(number(&game.shown.?.app.cvars, "vr_throw_smoothing_seconds")) };
     game.throwing = .{ .slot = slot, .is_shot = game.thrown_kinds[slot] };
 }
 
@@ -370,7 +404,11 @@ fn closeFist(game: *Vr, head: Pose, weapon: *const vr.Controllers.State, mirrore
         game.grab_ticks_left = grab_ticks;
         return;
     }
-    const slot = game.belt.reached(head, grip.position, mirrored, game.carries) orelse return;
+    const slot = game.belt.reached(head, grip.position, mirrored, game.carries) orelse {
+        // Something may be about to fly by, or just did.
+        game.grab_ticks_left = grab_ticks;
+        return;
+    };
     game.belt.holding = slot;
     game.draws(slot);
     game.primed = false;
@@ -442,16 +480,49 @@ pub fn aim(game: *Vr, camera: *Camera, collision: *const physics.CollisionWorld,
         const cvars = &game.shown.?.app.cvars;
         const curve: Swing.Curve = .{ .multiplier = number(cvars, "vr_throw_speed_multiplier"), .exponent = number(cvars, "vr_throw_speed_exponent") };
         const velocity = curve.flight(origin.rotation.rotate(let_go.velocity));
-        if (game.throwing) |*throwing| throwing.hand = .init(if (let_go.primed) .lets_go_primed else .lets_go, game.hand, velocity);
+        if (game.throwing) |*throwing| {
+            throwing.hand = .init(if (let_go.primed) .lets_go_primed else .lets_go, game.hand, velocity);
+            if (bodyKind(session, throwing.slot)) |kind| game.leaves = .{ .kind = kind, .velocity = velocity };
+        }
     }
+    game.aimed = game.muzzle(collision, session, origin, eye);
+    if (game.aimed != null) return game.look(camera, session, forwardOf(within(origin, game.weaponAim().?)));
     const pointer: Pose = if (game.weaponAim()) |hand| within(origin, hand) else .{ .position = eye, .rotation = within(origin, frame.head).rotation };
     const target = pointedAt(pointer.position, forwardOf(pointer), collision, session) orelse pointer.position.add(forwardOf(pointer).scale(aim_distance_max));
     const reach = @max(aim_distance_min, target.sub(pointer.position).length());
-    const look = pointer.position.add(forwardOf(pointer).scale(reach)).sub(eye);
+    game.look(camera, session, pointer.position.add(forwardOf(pointer).scale(reach)).sub(eye));
+}
+
+/// Turns `camera` to look along `ahead`.
+fn look(game: *Vr, camera: *Camera, session: *const netcode.ServerSession, ahead: Vec3) void {
     const limit = angles.toRadians(session.movement.look_pitch_degrees_max);
-    camera.yaw = std.math.atan2(look.x, look.z);
-    camera.pitch = std.math.clamp(std.math.atan2(look.y, @sqrt(look.x * look.x + look.z * look.z)), -limit, limit);
+    camera.yaw = std.math.atan2(ahead.x, ahead.z);
+    camera.pitch = std.math.clamp(std.math.atan2(ahead.y, @sqrt(ahead.x * ahead.x + ahead.z * ahead.z)), -limit, limit);
     game.aim_yaw = camera.yaw;
+}
+
+/// Where the muzzle of what the hand aims is; null while it holds nothing that fires.
+fn muzzle(game: *const Vr, collision: *const physics.CollisionWorld, session: *const netcode.ServerSession, origin: Pose, eye: Vec3) @FieldType(Vr, "aimed") {
+    if (game.emptyHanded() or game.holdsThrown()) return null;
+    const from_grip = muzzleOffset(session) orelse return null;
+    const barrel = within(origin, game.weaponAim() orelse return null).rotation;
+    const at = origin.apply(game.grip_seen).add(barrel.rotate(from_grip));
+    const hand: sim.HandUse = .init(.aims, .{ .position = at.sub(eye) }, .zero);
+    return .{ .hand = hand, .from = sim.World.muzzlePosition(collision, eye, hand.offset()) };
+}
+
+/// From the grip of the weapon in hand to its muzzle, +Z along the barrel; null for empty hands.
+fn muzzleOffset(session: *const netcode.ServerSession) ?Vec3 {
+    var weapon = (if (session.prediction) |*prediction| prediction else return null).current.weapon;
+    const definition = session.weapons.get(weapon.inHand().weapon -% 1) orelse return null;
+    return .{ .x = 0, .y = definition.stats.muzzle_up_metres, .z = definition.stats.muzzle_ahead_metres };
+}
+
+/// The kind of body that what is carried in `slot` becomes when it is let go of, which has the weapon's name.
+fn bodyKind(session: *const netcode.ServerSession, slot: u8) ?u8 {
+    var weapon = (if (session.prediction) |*prediction| prediction else return null).current.weapon;
+    const definition = session.weapons.get(weapon.carried(slot).weapon -% 1) orelse return null;
+    return session.body_kinds.find(sim.WeaponDefinition.text(&definition.name));
 }
 
 /// Finds the weapon lying about that an empty hand reaches, and has the hand feel it.
@@ -552,7 +623,11 @@ pub fn command(game: *Vr, from_keys: InputCommand, aim_yaw: f32, player: sim.Pla
             game.vibrateBoth(burst_vibration_seconds);
         }
     }
-    if (result.hand.kind == .none) result.hand = .{ .kind = .rests };
+    if (result.hand.kind == .none) {
+        // The look is the head's while nothing is used, and does not go along the barrel then.
+        const aimed = if (game.aim_ticks_left > 0) game.aimed else null;
+        result.hand = if (aimed) |one| one.hand else .{ .kind = .rests };
+    }
     return result;
 }
 
@@ -570,9 +645,9 @@ fn takeUp(game: *Vr, weapon: sim.WeaponState) void {
 
 /// Where everything of the player is for this frame, `alpha` of the way from
 /// the tick before to the latest, with the simulated player's eye at `eye`
-/// looking as `camera`, and as `kicked` with the recoil of their weapon.
-pub fn sight(game: *Vr, camera: Camera, kicked: Camera, eye: Vec3, collision: *const physics.CollisionWorld, session: *const netcode.ServerSession, alpha: f32) Sight {
-    const frame = game.frame orelse return .{ .camera = kicked.view(eye), .head = eye, .head_forward = camera.forward(), .hand = eye, .hand_forward = kicked.forward(), .light = eye, .light_forward = kicked.forward() };
+/// looking as `camera`, and as `kicked` with the recoil of their weapon, `seconds` after the last.
+pub fn sight(game: *Vr, camera: Camera, kicked: Camera, eye: Vec3, collision: *const physics.CollisionWorld, session: *const netcode.ServerSession, alpha: f32, seconds: f32) Sight {
+    const frame = game.frame orelse return .{ .camera = kicked.view(eye), .head = eye, .head_forward = camera.forward(), .aims_from = eye, .hand = eye, .hand_forward = kicked.forward(), .light = eye, .light_forward = kicked.forward() };
     const shown = &game.shown.?;
     const origin = game.placeRoom(collision, session, eye, alpha);
     const head = within(origin, frame.head);
@@ -580,6 +655,7 @@ pub fn sight(game: *Vr, camera: Camera, kicked: Camera, eye: Vec3, collision: *c
         .camera = shown.headCamera(frame, .{ .origin = origin, .near = near_plane }),
         .head = head.position,
         .head_forward = forwardOf(head),
+        .aims_from = if (game.aimed) |aimed| aimed.from else eye,
         .hand = head.position,
         .hand_forward = kicked.forward(),
         .empty_handed = game.emptyHanded(),
@@ -593,7 +669,12 @@ pub fn sight(game: *Vr, camera: Camera, kicked: Camera, eye: Vec3, collision: *c
         seen.hand = pointer.position;
         seen.hand_forward = forwardOf(pointer);
         seen.weapon = .{ .position = origin.apply(grip.position), .rotation = pointer.rotation };
+        if (game.aimed != null) if (muzzleOffset(session)) |from_grip| {
+            seen.muzzle = seen.weapon.?.apply(from_grip);
+        };
     }
+    seen.status = game.statusPlace(origin);
+    game.flyOn(origin, collision, session, seconds);
     if (session.prediction) |*prediction| {
         var weapon = prediction.current.weapon;
         const weapons = &session.weapons;
@@ -608,11 +689,66 @@ pub fn sight(game: *Vr, camera: Camera, kicked: Camera, eye: Vec3, collision: *c
         const worn = game.belt.worn(frame.head, @intCast(slot), game.weaponHand() == .left) orelse continue;
         if (carried) place.* = within(origin, worn);
     };
-    if (shown.app.cvars.boolean("vr_aim_mark") and !seen.empty_handed and !game.holdsThrown()) seen.aimed_at = pointedAt(eye, kicked.forward(), collision, session);
+    if (shown.app.cvars.boolean("vr_aim_mark") and !seen.empty_handed and !game.holdsThrown()) seen.aimed_at = pointedAt(seen.aims_from, kicked.forward(), collision, session);
     game.narrow(frame, eye);
     if (session.prediction) |*prediction| game.feelShot(prediction.current.weapon.shots_fired);
     return seen;
 }
+
+/// Those just thrown, which the server's bodies do not show yet.
+pub fn flights(game: *const Vr) *const ThrownFlights {
+    return &game.thrown_flights;
+}
+
+/// Has what left the hand in this frame fly from where it was seen there, and moves on those before it.
+fn flyOn(game: *Vr, origin: Pose, collision: *const physics.CollisionWorld, session: *const netcode.ServerSession, seconds: f32) void {
+    const interpolation = if (session.interpolation) |*interpolation| interpolation else return;
+    const own = if (session.prediction) |*prediction| prediction.current else return;
+    game.thrown_flights.update(interpolation, collision, session.movement.gravity, seconds);
+    const leaves = game.leaves orelse return;
+    game.leaves = null;
+    const from: Pose = .{ .position = origin.apply(game.grip_seen), .rotation = game.hand.rotation };
+    game.thrown_flights.begin(interpolation, leaves.kind, from, leaves.velocity.add(own.velocity), sim.World.tumbling(leaves.velocity));
+}
+
+/// Beside the wrist of the hand it is worn on, tilted up to the eyes; null while it is on the UI.
+fn statusPlace(game: *const Vr, origin: Pose) ?Sight.StatusPlace {
+    const shown = &game.shown.?;
+    const hand: Hand = switch (@as(StatusHand, @fromBackingInt(@as(u2, @intCast(shown.app.cvars.integer("vr_status_place")))))) {
+        .none, _ => return null,
+        .weapon => game.weaponHand(),
+        .free => game.freeHand(),
+    };
+    const state = shown.controllers.get(hand);
+    const grip = state.grip orelse return null;
+    const held: Pose = .{ .position = origin.apply(grip.position), .rotation = within(origin, state.aim orelse return null).rotation };
+    return .onHand(held, hand == .right);
+}
+
+/// Which hand shows health and rounds, as `vr_status_place` counts them.
+const StatusHand = enum(u2) { none, weapon, free, _ };
+
+/// Has the UI come ahead again, once the head turned well away from it, while no menu is open on it.
+fn bringUi(game: *Vr, head: Pose) void {
+    const shown = &game.shown.?;
+    const stands = shown.ui_pose orelse return;
+    const apart = @abs(angles.deltaRadians(Body.yawOf(stands.rotation), Body.yawOf(head.rotation)));
+    shown.ui_follows = apart > if (shown.ui_follows) ui_comes_until else ui_comes_from;
+}
+
+const ui_comes_from = std.math.degreesToRadians(35.0);
+const ui_comes_until = std.math.degreesToRadians(3.0);
+
+/// Where a menu opens for who looks as `head`: straight ahead of them, unless that is far up or down.
+fn panelBefore(head: Pose, distance: f32) Pose {
+    const ahead = forwardOf(head);
+    const pitch = std.math.clamp(std.math.asin(std.math.clamp(ahead.y, -1, 1)), -menu_pitch_max, menu_pitch_max);
+    const down: core.math.Quat = .fromAxisAngle(.{ .x = 1, .y = 0, .z = 0 }, -pitch);
+    const rotation = down.mul(.fromAxisAngle(.{ .x = 0, .y = 1, .z = 0 }, Body.yawOf(head.rotation))).normalized();
+    return .{ .position = head.position.add(rotation.rotate(.{ .x = 0, .y = 0, .z = distance })), .rotation = rotation };
+}
+
+const menu_pitch_max = std.math.degreesToRadians(40.0);
 
 /// Darkens the edges of sight while the player moves and their body does not.
 fn narrow(game: *Vr, frame: vr.Session.Frame, eye: Vec3) void {
@@ -836,6 +972,7 @@ test {
     _ = Belt;
     _ = Swing;
     _ = Throwing;
+    _ = ThrownFlights;
     _ = Body;
     _ = Buttons;
 }

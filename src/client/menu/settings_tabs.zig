@@ -192,6 +192,8 @@ const headset = if (@import("build_options").vr) [_]Item{
     .{ .cvar = "vr_jump_speed_min" },
     .{ .cvar = "vr_throw_speed_multiplier" },
     .{ .cvar = "vr_throw_speed_exponent" },
+    .{ .cvar = "vr_throw_smoothing_seconds" },
+    .{ .cvar = "vr_status_place" },
     .{ .cvar = "vr_aim_mark" },
 } else [_]Item{};
 

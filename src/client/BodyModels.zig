@@ -10,6 +10,7 @@ const AnimatedModel = @import("AnimatedModel.zig");
 const MapView = @import("MapView.zig");
 const SnowGround = @import("SnowGround.zig");
 const SnowThings = @import("SnowThings.zig");
+const ThrownFlights = @import("ThrownFlights.zig");
 const Mat4 = core.math.Mat4;
 const Quat = core.math.Quat;
 
@@ -60,17 +61,30 @@ pub fn update(models: *BodyModels, gfx: *renderer.Renderer, vfs: *core.Vfs, kind
 }
 
 /// Adds every body to `list` where `interpolation` shows it, lit by the
-/// map's light there, with the snow `things` has on it. Nothing for a body whose kind has no model.
-pub fn draw(models: *BodyModels, list: *renderer.DrawList, interpolation: *const netcode.Interpolation, map_view: *const MapView, snow: *const SnowGround, things: *SnowThings) std.mem.Allocator.Error!void {
+/// map's light there, with the snow `things` has on it, and what `flights` has of those just thrown.
+/// Nothing for a body whose kind has no model.
+pub fn draw(models: *BodyModels, list: *renderer.DrawList, interpolation: *const netcode.Interpolation, flights: *const ThrownFlights, map_view: *const MapView, snow: *const SnowGround, things: *SnowThings) std.mem.Allocator.Error!void {
     for (interpolation.entities()) |entry| {
         if (entry.components.body == null) continue;
-        const body = (interpolation.sample(entry.entity) orelse continue).body orelse continue;
-        if (body.kind >= models.kinds_seen) continue;
-        const model = if (models.models[body.kind]) |*model| model else continue;
+        var body = (interpolation.sample(entry.entity) orelse continue).body orelse continue;
+        const model = models.of(body.kind) orelse continue;
+        const place = flights.placeOf(entry.entity, .{ .position = body.position, .rotation = body.rotation });
+        body.position = place.position;
+        body.rotation = place.rotation;
         const light = map_view.lightAt(body.position);
         const coat = try things.onBody(snow, entry.entity, .{ .position = body.position, .rotation = body.rotation }, light);
         try model.draw(list, transform(body), light, .scene, coat);
     }
+    var waiting = flights.waiting();
+    while (waiting.next()) |body| {
+        const model = models.of(body.kind) orelse continue;
+        try model.draw(list, transform(body), map_view.lightAt(body.position), .scene, .{});
+    }
+}
+
+fn of(models: *BodyModels, kind: u8) ?*AnimatedModel {
+    if (kind >= models.kinds_seen) return null;
+    return if (models.models[kind]) |*model| model else null;
 }
 
 /// The transform of a model built around its body's centre.

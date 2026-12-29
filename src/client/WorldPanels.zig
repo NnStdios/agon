@@ -9,7 +9,10 @@ const renderer = @import("renderer");
 const ui = @import("ui");
 const App = @import("app").App;
 const cvar_row = @import("menu/cvar_row.zig");
+const Hud = @import("Hud.zig");
 const panel_presets = @import("panel_presets.zig");
+const sim = @import("sim");
+const Sight = @import("vr/Sight.zig");
 
 const Ui = ui.Ui;
 const Rect = renderer.DrawList.Rect;
@@ -40,6 +43,7 @@ const theme_scale = 2;
 /// Between two panels in the picture, so that smooth reads do not mix them, in pixels.
 const picture_gap = 4;
 const presets_per_row = 3;
+const status_size = Sight.StatusPlace.size;
 
 /// One panel. Its strings are its own.
 const Panel = struct {
@@ -107,6 +111,16 @@ pub const Frame = struct {
     collision: *const physics.CollisionWorld,
     /// Whether the server's cvars are another's, so that they cannot be changed here.
     remote: bool,
+    /// The player's own health and rounds, worn on their hand; null for none there.
+    status: ?Status = null,
+};
+
+/// What a player with hands of their own reads off one of them.
+pub const Status = struct {
+    at: Sight.StatusPlace,
+    player: sim.PlayerState,
+    empty_handed: bool,
+    weapons: *const sim.WeaponSet,
 };
 
 gpa: std.mem.Allocator,
@@ -173,8 +187,14 @@ pub fn takesFire(panels: *WorldPanels, down: bool) bool {
 pub fn draw(panels: *WorldPanels, app: *App, frame: Frame) (std.mem.Allocator.Error || ui.GlyphAtlas.Error)!void {
     panels.list.reset(.{ 0, 0, 0, 0 });
     panels.aimed = panels.findAimed(frame);
-    if (panels.panels.len == 0) return;
-    const picture = panels.placeShown(frame.eye, frame.forward) orelse return;
+    const shown = panels.placeShown(frame.eye, frame.forward);
+    if (shown == null and frame.status == null) return;
+    var picture = shown orelse renderer.scaling.Size{ .width = 0, .height = 0 };
+    const status_part: Rect = .{ .x = @floatFromInt(picture.width), .y = 0, .width = status_size[0], .height = status_size[1] };
+    if (frame.status != null) {
+        picture.width += status_size[0];
+        picture.height = @max(picture.height, status_size[1]);
+    }
     const layout = &panels.layout;
     if (layout.face != app.layout.face) {
         layout.face = app.layout.face;
@@ -202,6 +222,10 @@ pub fn draw(panels: *WorldPanels, app: *App, frame: Frame) (std.mem.Allocator.Er
             .up = up.scale(panel.size()[1] / 2),
             .opacity = panel.opacity,
         });
+    }
+    if (frame.status) |status| {
+        declareStatus(layout, status, status_part);
+        try app.draw_list.panels.append(app.draw_list.gpa, .{ .part = status_part, .center = status.at.center, .right = status.at.right, .up = status.at.up });
     }
     try layout.end(&panels.list, &app.gfx, &app.fonts.glyphs);
     app.draw_list.panel_picture = .{ .list = &panels.list, .size = picture };
@@ -271,6 +295,18 @@ fn placeShown(panels: *WorldPanels, eye: Vec3, forward: Vec3) ?renderer.scaling.
         height = @max(height, panel.part.?.height);
     }
     return .{ .width = @intFromFloat(x), .height = @intFromFloat(height) };
+}
+
+fn declareStatus(layout: *Ui, status: Status, part: Rect) void {
+    var player = status.player;
+    if (status.empty_handed) player.weapon = .{};
+    var place = Hud.backed(layout);
+    place.width = .{ .fixed = part.width };
+    place.height = .{ .fixed = part.height };
+    place.floating = .{ .anchor = .left_top, .offset = .{ part.x, part.y } };
+    w.box(place)({
+        Hud.declareStatus(layout, player, status.weapons);
+    });
 }
 
 /// The preset clicked, if any.

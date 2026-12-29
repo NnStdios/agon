@@ -15,7 +15,7 @@ pub const ShotEffects = @This();
 
 /// Player slots tracked; a slot past it fires silently.
 const players_max = 64;
-/// How far ahead of the eye the flash shows, m.
+/// How far ahead of the eye the flash shows of who has no hand with a muzzle, m.
 const flash_distance = 0.8;
 /// A prediction replay can step the count back; only forward steps are shots.
 const forward_steps_max = 128;
@@ -24,7 +24,8 @@ own_shots: ?u8 = null,
 others: [players_max]?u8 = @splat(null),
 weapons_preloaded: u8 = 0,
 
-/// Checks for new shots. `eye` and `forward` are the local player's view.
+/// Checks for new shots. `eye` and `forward` are the local player's view, and `muzzle` is where that of the
+/// weapon in their own hand is.
 pub fn update(
     effects: *ShotEffects,
     session: *const netcode.ServerSession,
@@ -34,13 +35,14 @@ pub fn update(
     flashes: *ParticleEffects,
     eye: Vec3,
     forward: Vec3,
+    muzzle: ?Vec3,
 ) void {
     effects.preload(&session.weapons, sound, flashes);
     const own = session.playerId() orelse return;
     if (session.prediction) |*prediction| {
         var state = prediction.current;
         if (moved(&effects.own_shots, state.weapon.shots_fired)) {
-            playShot(&session.weapons, &state, sound, .{ .particles = particles, .lights = lights, .flashes = flashes }, eye.add(forward.scale(flash_distance)), .{ .position = eye, .centre_radius = own_shot_centre_radius });
+            playShot(&session.weapons, &state, sound, .{ .particles = particles, .lights = lights, .flashes = flashes }, muzzle orelse eye.add(forward.scale(flash_distance)), .{ .position = eye, .centre_radius = own_shot_centre_radius });
         }
     }
     const interpolation = if (session.interpolation) |*interpolation| interpolation else return;
@@ -49,8 +51,8 @@ pub fn update(
         if (id == own or id >= players_max) continue;
         var state = (interpolation.sample(entry.entity) orelse continue).player_state orelse continue;
         if (!moved(&effects.others[id], state.weapon.shots_fired)) continue;
-        const muzzle = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&session.movement, state.crouch_amount), .z = 0 });
-        playShot(&session.weapons, &state, sound, .{ .particles = particles, .lights = lights, .flashes = flashes }, muzzle, .{ .position = muzzle });
+        const their_eye = state.position.add(.{ .x = 0, .y = sim.crouch.eyeHeight(&session.movement, state.crouch_amount), .z = 0 });
+        playShot(&session.weapons, &state, sound, .{ .particles = particles, .lights = lights, .flashes = flashes }, their_eye, .{ .position = their_eye });
     }
 }
 

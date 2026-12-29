@@ -1567,9 +1567,12 @@ How they like to work: one small step at a time that they can look at in the gam
     - d. Snowballs: a fist in snow takes some and leaves a hole, both hands make a larger one, and it is thrown as in b.
     - e. The knife cuts by being swung, not by the trigger.
     - f. Ladders climbed hand over hand.
-    - h. A thrown thing may blink as it leaves the hand, as the server makes the flying one: hide the gap.
-    - i. The UI could sit on the wrist instead of in one place, if that does not get in the way of overlays such as WayVR (the human's idea).
-    - g. A grenade or a snowball in flight is caught by closing a fist on it, and thrown back; later weapons, too.
+    - g. A snowball in flight is caught and thrown back, as grenades and guns are.
+    - j. From the human's play of 2026-12-29 ("legit feels so good to walk in around inferno with snow and play around"; "a few polishing ideas" from "a whole other level"):
+      - Done the same day, waits for their look, none of it tried in a headset: shots start at the muzzle (`HandUse.Kind.aims`), as a pistol held right at snow made no hole in it; a falling grenade is caught, by a fist that may be a little early or late; what is thrown flies on from the hand without a gap (`ThrownFlights.zig`); a last turn of the hand turns the throw, by `vr_throw_smoothing_seconds`; throws at 2 and an exponent of 1; crouch on the left stick; health and rounds beside the wrist of the weapon hand (`vr_status_place`), clear of WayVR's watch; a menu opens where one looks; the belt hangs from the neck, turns after the head sooner, and holds still under a hand.
+      - Do: ask whether far throws need more: an exponent over 1 gives hard swings more and light ones less.
+      - Do: a grenade is no real body while it is in the hand; make it one, if the seam still shows.
+      - Do: hints of modules (`hud_text`) still show on the UI's panel; put those of use near the hand.
   - Done when: the human has played with each and likes it.
 
 - [ ] **13.25 Shot holes like those in real snow**
@@ -1582,7 +1585,6 @@ How they like to work: one small step at a time that they can look at in the gam
   - Measured on their RTX 3060 at 2560x1440, over 30 shots in two furrows: `loose_ground draw` took 26 ms, and 7 ms now; 2 to 3.5 ms without any. The shader copied all holes with each question asked of them.
   - Do: what is left of the 0.7 % are shots that go through more than 3 m of snow, up from below a roof's edge.
   - Do: crowded trenches may still show thin ragged bits where two walls meet.
-  - Do: step the network version with the next change of what is sent: a print's `share` of 0 means since 2026-12-28 that another print goes on from it, which builds from before that draw wrongly.
   - Do: stretched frost marks of flat shots, and what knives scrape, were only checked by tests: look at them in the game.
   - Do: a shot asks only blasts for what they took (`SnowBores.Blown`), as if nothing had been in their way: snow behind a crate that shielded it throws up nothing either, and a trench that legs dug still throws up a full puff.
   - Do: small clean holes in packed snow, wide slumping ones in powder, with 13.21, as nothing says yet how hard snow is.
@@ -1607,6 +1609,11 @@ How they like to work: one small step at a time that they can look at in the gam
       - Their look of 03:30 ("getting very close to what I want now"; pictures 118 to 120), done, waits for their look: flat shots left white floor in their holes, or nothing in thin snow, as the ground was taken to be as low as the lowest anywhere under the shot (40 % of shots on Inferno; now half a percent, nearly all on roofs); a crate's snow lost the tip of its corner, as squares of samples with a corner between them had no mesh (14 spots on Inferno). `snow-check` looks for both. To see them: `6.41 0.7 0.27 283`, steps `U6 C` with 0.12 m of snow; `-7.4 4.1 -66.4 90`, steps `U-21`.
       - Do, not urgent: a gap a few centimeters wide in the snow at the top of the ladder at `-1.8 6.3 -22.5 90` (`sv_gravity 0`), where the ladder, a wall, and a slanting roof meet at different heights.
       - Do, not urgent: where the corner of a turned crate lies right past the side of a sheet, that sheet does not know of it (`lineOutside`), and the snow's edge has a step of 3 mm there: `-6.35 4.1 -62.9 180`, crouching.
+      - Their look of 05:40 ("insanely good now"; picture 121):
+        - Do: at the end of the left wall of B site is a tiny gap between the wall and its snow, and the snow has no underside there.
+        - Do: snow has no underside at all, which shows from below through glass, grates, and leaves. Close it wherever one can see through what it lies on.
+        - Do: snow on thin things has no ragged edge, as that on walls and floors has.
+        - Do: one system for what lies on or wets surfaces (snow, frost, rain, whatever comes later), not one for each: how much there is where, where its edge runs, and how that is ragged, asked by all that draw. Design it with 13.21, before rain (13.18).
       - Do: nothing holds a grenade back in snow: it flies and rolls through half a metre of it as on bare ground. Slow it down by how deep it is in it, on the server.
       - Do: guns and magazines that slide under deep snow still open it to the top, as only round things leave tunnels.
     - c. Falling snow fills them without steps in the motion, blasts and steps lay them open; measure 30, 300, and 1000 holes.
@@ -1649,7 +1656,6 @@ How they like to work: one small step at a time that they can look at in the gam
   - Do: try the merged VR (`doc/VR.md`) in a real headset first; so far only a simulated one has shown it. Look at both eyes in deep snow, too: it is stepped once a frame and drawn for each eye.
   - Do: settle the eye's camera before multiview. It is turned to the middle of what a lens shows, which draws about 13% more pixels than a Quest 2's lens needs. An off-centre projection needs none, but changes the constants of every pass, which multiview does as well: change them once.
   - Do: draw both eyes in one pass (multiview), and measure it against drawing them one after the other.
-  - Do: shots go from the eye to what the hand points at. If that feels wrong in a headset, let them start at the muzzle, with the server checking that the muzzle is within reach of the body and not behind a wall.
   - Done when: a frame in a headset costs less than before, measured, and the picture in the window is as it was.
 
 ---

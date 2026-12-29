@@ -9,6 +9,7 @@ const physics = @import("physics");
 const App = @import("app").App;
 const Camera = @import("../Camera.zig");
 const Sight = @import("Sight.zig");
+const ThrownFlights = @import("../ThrownFlights.zig");
 
 const Vec3 = core.math.Vec3;
 
@@ -41,8 +42,12 @@ pub fn command(_: *NoVr, from_keys: sim.InputCommand, _: f32, _: sim.PlayerState
     return from_keys;
 }
 
-pub fn sight(_: *NoVr, camera: Camera, kicked: Camera, eye: Vec3, _: *const physics.CollisionWorld, _: *const netcode.ServerSession, _: f32) Sight {
-    return .{ .camera = kicked.view(eye), .head = eye, .head_forward = camera.forward(), .hand = eye, .hand_forward = kicked.forward(), .light = eye, .light_forward = kicked.forward() };
+pub fn flights(_: *NoVr) *const ThrownFlights {
+    return &.{};
+}
+
+pub fn sight(_: *NoVr, camera: Camera, kicked: Camera, eye: Vec3, _: *const physics.CollisionWorld, _: *const netcode.ServerSession, _: f32, _: f32) Sight {
+    return .{ .camera = kicked.view(eye), .head = eye, .head_forward = camera.forward(), .aims_from = eye, .hand = eye, .hand_forward = kicked.forward(), .light = eye, .light_forward = kicked.forward() };
 }
 
 pub fn draw(_: *NoVr, _: *App, _: Sight) renderer.Renderer.DrawError!bool {

@@ -317,11 +317,11 @@ pub fn main(init: std.process.Init) u8 {
         const own_player = ownPlayer(session, spawn.position);
         var kicked_camera = camera;
         kicked_camera.pitch += std.math.degreesToRadians(own_player.weapon.recoil_degrees);
-        const sight = vr.sight(camera, kicked_camera, eye, &scene.map.collision, session, step.alpha);
+        const sight = vr.sight(camera, kicked_camera, eye, &scene.map.collision, session, step.alpha, frame.dt * time_multiplier);
         draw_list.camera = sight.camera;
         sound.setListener(.{ .position = sight.head, .forward = sight.head_forward });
-        script_presentation.view = .{ .position = eye, .direction = camera.forward() };
-        script_presentation.usable = usableText(session, &scene.map, own_player, eye, camera.forward());
+        script_presentation.view = .{ .position = sight.aims_from, .direction = camera.forward() };
+        script_presentation.usable = usableText(session, &scene.map, own_player, sight.aims_from, camera.forward());
         if (debug_light.carried(cvars, sight.light, sight.light_forward)) |light| draw_list.addLight(light) catch return outOfMemory();
         scene.view.update(gfx);
         const no_snow: sim.SnowCover = .{};
@@ -363,7 +363,7 @@ pub fn main(init: std.process.Init) u8 {
         scene.models.draw(gfx, draw_list, &scene.view, &scene.snow, frame.dt) catch return outOfMemory();
         drawOtherPlayers(draw_list, session, player_mesh, &scene.view) catch return outOfMemory();
         body_models.update(gfx, vfs, &session.body_kinds);
-        if (session.interpolation) |*interpolation| body_models.draw(draw_list, interpolation, &scene.view, &scene.snow, &scene.snow_things) catch return outOfMemory();
+        if (session.interpolation) |*interpolation| body_models.draw(draw_list, interpolation, vr.flights(), &scene.view, &scene.snow, &scene.snow_things) catch return outOfMemory();
         view_models.update(gfx, vfs, &session.weapons);
         view_models.drawWorn(draw_list, own_player, sight.worn, scene.view.lightAt(eye)) catch return outOfMemory();
         if (!sight.empty_handed) view_models.draw(draw_list, &session.weapons, own_player, .{
@@ -386,7 +386,7 @@ pub fn main(init: std.process.Init) u8 {
         if (cvars.boolean("render_snow") and cvars.boolean("render_weather")) snow_drift.update(&session.weather, &scene.snow, &scene.map.collision, &particles, &effect_lights, &particle_effects, eye, frame.dt);
         if (cvars.boolean("render_snow")) snow_puffs.update(&session.snow_prints, &scene.snow, &session.snow, &scene.map.collision, session.weather.wind, &particles, &effect_lights, &particle_effects, eye);
         server_effects.update(session, &scene.map.collision, &scene.snow, &particles, &effect_lights, &particle_effects, frame.dt);
-        shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, sight.hand, sight.hand_forward);
+        shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, sight.hand, sight.hand_forward, sight.muzzle);
         scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
         script_presentation.weather.update(&particles, &particle_effects, &scene.particle_collisions, &scene.view, session.weather, eye, cvars.boolean("render_weather"), frame.dt);
         particles.update(frame.dt);
@@ -407,6 +407,7 @@ pub fn main(init: std.process.Init) u8 {
             .forward = sight.hand_forward,
             .collision = &scene.map.collision,
             .remote = link.serverMovement() != null,
+            .status = if (sight.status) |at| .{ .at = at, .player = own_player, .empty_handed = sight.empty_handed, .weapons = &session.weapons } else null,
         }) catch |err| {
             core.log.err(.client, "drawing the map's panels failed: {t}", .{err});
             return 1;
@@ -428,7 +429,7 @@ pub fn main(init: std.process.Init) u8 {
         }
         probe.stop(.ui_declare, declare_started);
         const overlay_started = probe.start();
-        Hud.declare(layout, own_player, &session.weapons, .{ .crosshair = !vr.isShowing() });
+        Hud.declare(layout, own_player, &session.weapons, .{ .crosshair = !vr.isShowing(), .status = sight.status == null });
         technique_hud.declare(layout, &technique_demo, own_player, TechniqueDemo.playMultiplier(cvars));
         script_presentation.frame(&client_scripts.host, layout, frame.dt);
         if (cvars.boolean("hud_stats")) stats.declare(layout, ownPlayer(session, spawn.position));

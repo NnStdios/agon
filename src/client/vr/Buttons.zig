@@ -64,7 +64,7 @@ lines: std.EnumArray(Button, Line) = .init(.{
     .weapon_primary = .of("+jump"),
     .weapon_secondary = .of("+reload"),
     .weapon_menu = .of("vr_menu"),
-    .weapon_stick = .of("+crouch"),
+    .weapon_stick = .of(""),
     .weapon_stick_up = .of(""),
     .weapon_stick_down = .of(""),
     .free_trigger = .of("+use"),
@@ -72,7 +72,7 @@ lines: std.EnumArray(Button, Line) = .init(.{
     .free_primary = .of(""),
     .free_secondary = .of("vr_menu"),
     .free_menu = .of("vr_menu"),
-    .free_stick = .of(""),
+    .free_stick = .of("+crouch"),
 }),
 down: Set = .empty,
 /// Those whose line ran, and is to be undone when they are let go.
