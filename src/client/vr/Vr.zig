@@ -22,6 +22,7 @@ const AppVr = @import("app_vr").AppVr;
 const Belt = @import("Belt.zig");
 const Body = @import("Body.zig");
 const Buttons = @import("Buttons.zig");
+const Keyboard = @import("Keyboard.zig");
 const Camera = @import("../Camera.zig");
 const Sight = @import("Sight.zig");
 const Swing = @import("Swing.zig");
@@ -130,6 +131,7 @@ jump_ticks_left: u8 = 0,
 aim_yaw: ?f32 = null,
 turned: bool = false,
 menu_was_open: bool = false,
+keyboard: Keyboard = .{},
 /// The weapon to change to, one after or before the one in hand.
 weapon_step: ?enum { next, previous } = null,
 /// The slot being changed to, whose key is held for this many more ticks.
@@ -216,7 +218,7 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     _ = try cvars.register(.{
         .name = "vr_throw_speed_multiplier",
         .description = "How much faster what you throw flies than your hand moved; things here fall twice as fast as real ones, and nothing leaves a controller as it would a hand",
-        .default = .{ .floating = 2 },
+        .default = .{ .floating = 3 },
         .min = 0.5,
         .max = 10,
         .step = 0.1,
@@ -313,7 +315,7 @@ pub fn beginFrame(game: *Vr, app: *App, menu_open: bool) (std.mem.Allocator.Erro
     const free = shown.controllers.get(game.freeHand());
     const taken = menu_open or app.console.is_open;
     if (frame.recentered) {
-        game.body.recenter(frame.head);
+        game.body.recenterRoom(frame.head);
         game.belt.recenter();
         game.aim_yaw = null;
     }
@@ -340,7 +342,8 @@ pub fn beginFrame(game: *Vr, app: *App, menu_open: bool) (std.mem.Allocator.Erro
     if (!taken) game.bringUi(frame.head);
     app.ui_input.pointer = if (taken and weapon.aim != null) shown.uiPointer(weapon.aim.?) else null;
     const trigger_was = game.buttons.down.contains(.weapon_trigger);
-    if (weapon.buttons.trigger != trigger_was and (taken or trigger_was)) try click(app, weapon.buttons.trigger and taken);
+    const types = taken and weapon.buttons.trigger and !trigger_was and try game.typeAt(app);
+    if (!types and weapon.buttons.trigger != trigger_was and (taken or trigger_was)) try click(app, weapon.buttons.trigger and taken);
     if (taken) app.ui_input.wheel[1] += pastDeadZone(weapon.stick)[1] * scroll_lines_per_second * frame.period_seconds;
 
     var down = Buttons.read(weapon, free, game.buttons.down);
@@ -775,6 +778,7 @@ pub fn draw(game: *Vr, app: *App, seen: Sight) AppVr.DrawError!bool {
         try app.draw_list.drawSprite(.{ .position = seen.head.add(from_head.scale(1 - mark_ahead_share)), .size = .{ size, size }, .color = mark_color });
     }
     const origin = game.body.origin(frame.head, seen.head);
+    if (app.ui_input.pointer != null and wantsText(app)) game.keyboard.declare(&app.layout, keyboardSize(app), app.ui_input.pointer);
     if (app.ui_input.pointer) |at| {
         const theme = &app.layout.theme;
         const half: f32 = pointer_size / 2.0;
@@ -892,6 +896,41 @@ fn pastDeadZone(stick: [2]f32) [2]f32 {
 }
 
 /// Tells `app` that the mouse's button went down or up, for the UI under the pointer.
+/// Presses the key of the keyboard the hand points at; false beside it, or while it is not there.
+fn typeAt(game: *Vr, app: *App) std.mem.Allocator.Error!bool {
+    const at = app.ui_input.pointer orelse return false;
+    const size = keyboardSize(app);
+    const is_shown = wantsText(app);
+    if (!is_shown or !game.keyboard.covers(size, at)) {
+        // A field pressed now takes text from the next frame on.
+        if (!is_shown or !app.console.is_open) game.keyboard.open(size, at[1]);
+        return false;
+    }
+    switch (game.keyboard.pressAt(size, at) orelse return true) {
+        .shift => game.keyboard.shifted = !game.keyboard.shifted,
+        .text => |letter| {
+            var text: platform.InputEvent.Text = .{ .len = 1, .bytes = undefined };
+            text.bytes[0] = letter;
+            try app.events.append(app.gpa, .{ .time_ns = 0, .kind = .{ .text = text } });
+            game.keyboard.shifted = false;
+        },
+        .key => |key| for ([_]bool{ true, false }) |down| {
+            try app.events.append(app.gpa, .{ .time_ns = 0, .kind = .{ .key = .{ .key = key, .down = down } } });
+        },
+    }
+    return true;
+}
+
+/// Whether something on the UI is being typed into.
+fn wantsText(app: *const App) bool {
+    return app.console.is_open or app.layout.focus != null;
+}
+
+fn keyboardSize(app: *const App) Keyboard.Size {
+    const size = app.gfx.contentSize();
+    return .{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) };
+}
+
 fn click(app: *App, down: bool) std.mem.Allocator.Error!void {
     try app.events.append(app.gpa, .{ .time_ns = 0, .kind = .{ .key = .{ .key = .mouse1, .down = down } } });
 }

@@ -19,11 +19,11 @@ pub const StatusPlace = struct {
     up: Vec3,
 
     /// What it shows is this large, pixels, and it has the same shape.
-    pub const size = .{ 300, 100 };
+    pub const size = .{ 340, 112 };
 
     /// From the grip: to the outside of the hand, so that no sight along a weapon goes through it, up, and ahead, m.
     const from_grip: Vec3 = .{ .x = 0.105, .y = 0.02, .z = -0.05 };
-    const half_width = 0.06;
+    const half_width = 0.066;
     /// How far it leans back from upright, radians.
     const tilt = std.math.degreesToRadians(50.0);
 

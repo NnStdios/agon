@@ -27,6 +27,8 @@ const jump_under = 0.02;
 const land_over = 0.01;
 /// No jump takes longer; a head that stays up that long had not stood.
 const jump_seconds_max = 0.8;
+/// How long before it is told of a turn of the room may have happened at most, s.
+const looked_apart = 0.15;
 /// A crouch of the simulated player too small to see, m.
 const drop_min = 0.01;
 
@@ -44,6 +46,9 @@ jumps: bool = false,
 jump_seconds: f32 = 0,
 /// How high the head was at the last `follow`.
 height_before: ?f32 = null,
+/// Which way the head looked in the world a little while ago, and since when that is taken anew, radians and s.
+looked: [2]?f32 = .{ null, null },
+looked_seconds: f32 = 0,
 /// The simulated player is lower because of that, which the real head already shows.
 crouch_seen: bool = false,
 
@@ -61,6 +66,15 @@ pub fn recenter(body: *Body, head: Pose) void {
     body.crouches = false;
     body.jumps = false;
     body.height_before = null;
+}
+
+/// The same once the headset took where it is as the middle, which also turned the room under the player: they go on
+/// looking where they did. It may say so a few frames after it did, so what counts is where they looked before that.
+pub fn recenterRoom(body: *Body, head: Pose) void {
+    body.recenter(head);
+    if (body.looked[0] orelse body.looked[1]) |yaw| body.face(head, yaw);
+    body.looked = .{ null, null };
+    body.looked_seconds = 0;
 }
 
 /// Turns the room by `radians` around `head`, right when positive.
@@ -108,6 +122,10 @@ pub fn follow(body: *Body, head: Pose, limits: Limits, seconds: f32) void {
     if (distance > limits.lean_distance_max) body.anchor = body.anchor.add(lean.scale((distance - limits.lean_distance_max) / distance));
     const lowered = body.standing_height.? - head.position.y;
     body.crouches = lowered > if (body.crouches) @as(f32, stand_at) else crouch_at;
+    body.looked_seconds += seconds;
+    if (body.looked_seconds < looked_apart and body.looked[1] != null) return;
+    body.looked = .{ body.looked[1], body.lookYaw(head) };
+    body.looked_seconds = 0;
 }
 
 /// Where `head` is in the world with the simulated player's eye at `eye`,
@@ -249,4 +267,19 @@ test "standing up from a crouch in a hurry is no jump" {
         try testing.expect(!body.jumps);
     }
     try testing.expect(!body.crouches);
+}
+
+test "the player goes on looking where they did when the headset turns the room, however late it says so" {
+    const seconds = 1.0 / 72.0;
+    for ([_]usize{ 0, 1, 5 }) |late| {
+        var body: Body = .{ .yaw = 1 };
+        for (0..40) |_| body.follow(headAt(0.3, 1.7, 0.2, 0.4), .{}, seconds);
+        const before = body.lookYaw(headAt(0.3, 1.7, 0.2, 0.4));
+        // From now on it looks straight ahead in the middle of the room.
+        const after = headAt(0, 1.7, 0, 0);
+        for (0..late) |_| body.follow(after, .{}, seconds);
+        body.recenterRoom(after);
+        try testing.expectApproxEqAbs(before, body.lookYaw(after), 1e-4);
+        try testing.expectApproxEqAbs(0, body.anchor.length(), 1e-4);
+    }
 }

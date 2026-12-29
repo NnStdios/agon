@@ -301,6 +301,10 @@ fn declareStatus(layout: *Ui, status: Status, part: Rect) void {
     var player = status.player;
     if (status.empty_handed) player.weapon = .{};
     var place = Hud.backed(layout);
+    // Two lines fill nearly all of its height.
+    place.padding = 0;
+    place.align_x = .center;
+    place.align_y = .center;
     place.width = .{ .fixed = part.width };
     place.height = .{ .fixed = part.height };
     place.floating = .{ .anchor = .left_top, .offset = .{ part.x, part.y } };

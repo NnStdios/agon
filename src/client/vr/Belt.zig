@@ -35,12 +35,12 @@ const look_down_most = 0.35;
 /// go forward and down with a head that looks at it.
 const neck: Vec3 = .{ .x = 0, .y = -0.1, .z = -0.09 };
 /// From the eyes of who has their weapon in the right hand and looks ahead: right, up, and ahead, m.
-/// The fifth slot has no place.
+/// None is in front, where one reaches for what lies on the ground. The fifth slot has no place.
 const weapon_places = [_]Vec3{
-    .{ .x = 0.18, .y = -0.32, .z = 0.14 },
-    .{ .x = 0.24, .y = -0.65, .z = 0.05 },
-    .{ .x = -0.24, .y = -0.65, .z = 0.05 },
-    .{ .x = 0, .y = -0.6, .z = 0.2 },
+    .{ .x = 0.32, .y = -0.62, .z = 0 },
+    .{ .x = 0.23, .y = -0.32, .z = 0.1 },
+    .{ .x = -0.34, .y = -0.66, .z = -0.04 },
+    .{ .x = -0.28, .y = -0.5, .z = 0.13 },
 };
 const torch_place: Vec3 = .{ .x = -0.2, .y = -0.2, .z = 0.02 };
 
@@ -157,7 +157,7 @@ test "the belt ends up straight ahead of who looks ahead, and at once when recen
 test "the belt stays under a hand that reaches for it, and does not run off from a head that nods to it" {
     var belt: Belt = .{};
     belt.follow(headLooking(0, 0), &.{}, false, 0);
-    const hip = headLooking(0, 0).position.add(.{ .x = 0.24, .y = -0.6, .z = 0.1 });
+    const hip = headLooking(0, 0).position.add(.{ .x = 0.3, .y = -0.6, .z = 0.1 });
     for (0..72) |_| belt.follow(headLooking(1, 0.2), &.{hip}, false, 1.0 / 72.0);
     try testing.expectApproxEqAbs(0, belt.yaw.?, 1e-4);
 
@@ -171,14 +171,14 @@ test "a hand reaches the nearest weapon carried, and none far off" {
     var belt: Belt = .{};
     const head = headLooking(0, 0);
     belt.follow(head, &.{}, false, 0);
-    const right_hip = head.position.add(.{ .x = 0.24, .y = -0.65, .z = 0 });
+    const right_hip = head.position.add(.{ .x = 0.32, .y = -0.65, .z = 0 });
     var carries: [slots]bool = @splat(true);
-    try testing.expectEqual(1, belt.reached(head, right_hip, false, carries));
-    belt.holding = 1;
-    try testing.expectEqual(null, belt.worn(head, 1, false));
+    try testing.expectEqual(0, belt.reached(head, right_hip, false, carries));
+    belt.holding = 0;
+    try testing.expectEqual(null, belt.worn(head, 0, false));
     // Left-handed, the knife hangs there.
     try testing.expectEqual(2, belt.reached(head, right_hip, true, carries));
-    carries[1] = false;
+    carries[0] = false;
     try testing.expectEqual(null, belt.reached(head, right_hip, false, carries));
     try testing.expectEqual(null, belt.reached(head, head.position, false, @splat(true)));
 }

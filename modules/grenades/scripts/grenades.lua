@@ -17,10 +17,8 @@ local throw_full_speed_degrees = 125
 -- How far below the eye a grenade starts, m. It must stay inside the
 -- thrower's own box, or a throw against a wall would start behind it.
 local throw_drop = 0.1
--- Time from a throw by a button until the grenade goes off, s.
+-- Time from when a grenade with its pin out is let go of until it goes off, s, as in CS:GO.
 local fuse_seconds = 1.5
--- The same from when a hand in a headset lets go of one with its pin out, s.
-local hand_fuse_seconds = 3
 -- How long one dropped with its pin in lies about, s.
 local dud_seconds = 20
 -- The most a player can pick up beside the one in hand.
@@ -133,7 +131,7 @@ agon.event_subscribe("player_fired", function(player)
     if held then
         held.player, held.entity = nil, entity
     else
-        start({ entity = entity, primed = primed }, primed and hand_fuse_seconds or dud_seconds)
+        start({ entity = entity, primed = primed }, primed and fuse_seconds or dud_seconds)
     end
 end)
 
