@@ -124,10 +124,22 @@ pub const GroundView = struct {
     line_of_sight: *const LineOfSight,
     reach: Reach,
 
-    /// Whether `print`, or the air just above it, is in sight.
+    /// How far apart the way of a shot is looked at, m, and at how many places at most.
+    const way_step = 0.5;
+    const way_most = 12;
+
+    /// Whether `print`, or the air just above it, is in sight; of a way through snow, any of it: the ground it is over
+    /// may be behind the wall whose snow it goes through.
     pub fn sees(view: GroundView, print: *const sim.SnowPrint) bool {
         const ground = print.position;
         if (ground.sub(view.reach.point).length() > view.line_of_sight.params.distance_max) return false;
+        if (print.isWay()) {
+            const way = sim.shot_mark.wayOf(print);
+            const count: usize = @intFromFloat(std.math.clamp(@ceil(way.start.sub(way.end).length() / way_step), 1, way_most));
+            var along: [way_most]Vec3 = undefined;
+            for (along[0..count], 0..) |*spot, i| spot.* = way.at((@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(count)));
+            return view.line_of_sight.anyClear(view.reach.point, along[0..count]) or view.line_of_sight.anyClear(view.reach.ahead, along[0..count]);
+        }
         const spots = [_]Vec3{ ground.add(.{ .x = 0, .y = 0.1, .z = 0 }), ground.add(.{ .x = 0, .y = 0.6, .z = 0 }) };
         return view.line_of_sight.anyClear(view.reach.point, &spots) or view.line_of_sight.anyClear(view.reach.ahead, &spots);
     }
@@ -419,4 +431,21 @@ test "hidden pairs are forgotten once their recheck tick passes" {
     try testing.expect(!try sentOnTick(&line_of_sight, &movement, 6, viewer, 0, at(3, -2)));
     try testing.expect(try sentOnTick(&line_of_sight, &movement, 7, viewer, 0, at(3, -2)));
     try testing.expectEqual(0, line_of_sight.hidden.count());
+}
+
+test "a shot through the snow on a low wall is seen from this side of it, though the ground below is behind it" {
+    for ([_]f32{ 1.2, 3 }) |high| {
+        var collision: @FieldType(TestLevel, "collision") = .init(testing.allocator);
+        defer collision.deinit();
+        const corners = [_]Vec3{ .{ .x = 0, .y = -1, .z = -5 }, .{ .x = 0, .y = high, .z = -5 }, .{ .x = 0, .y = high, .z = 5 }, .{ .x = 0, .y = -1, .z = 5 } };
+        try collision.addMesh(&corners, &.{ .{ 0, 1, 2 }, .{ 0, 2, 3 }, .{ 0, 2, 1 }, .{ 0, 3, 2 } });
+        var line_of_sight: LineOfSight = .{ .collision = &collision, .params = .{}, .tick_seconds = test_tick_seconds };
+        defer line_of_sight.deinit(testing.allocator);
+        const view = line_of_sight.groundView(&.{}, at(-2, 0), 0);
+        var print = sim.shot_mark.ofShot(&.{ .snow_mark_width_metres = 0.07 }, .{ .start = .{ .x = 0.1, .y = 1.3, .z = 0 }, .end = .{ .x = 1, .y = 1.35, .z = 0 }, .ground = -1, .goes_on = false }).?;
+        try testing.expectEqual(high < 1.3, view.sees(&print));
+        // A footprint there is hidden by either.
+        print.shape = .sole;
+        try testing.expect(!view.sees(&print));
+    }
 }

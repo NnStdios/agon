@@ -75,12 +75,14 @@ pub fn take(sync: *PrintSync, gpa: std.mem.Allocator, prints: *const SnowPrints,
             sync.next = (sync.next + 1) % count;
             if (sync.sent.items[sync.next] == prints.serials.items[sync.next]) continue;
             const position = prints.prints.items[sync.next].position;
-            const near_hidden = for (hidden[0..hidden_count]) |other| {
+            // One may be in sight where the ground it is over is not.
+            const is_way = prints.prints.items[sync.next].isWay();
+            const near_hidden = !is_way and for (hidden[0..hidden_count]) |other| {
                 if (position.sub(other).length() < hidden_near) break true;
             } else false;
             if (near_hidden) continue;
             checked += 1;
-            if (sync.offer(prints, sync.next, view, &batch, false)) continue;
+            if (sync.offer(prints, sync.next, view, &batch, false) or is_way) continue;
             hidden[hidden_count] = position;
             hidden_count += 1;
         }
