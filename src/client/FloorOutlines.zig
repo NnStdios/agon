@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const OutlineCloser = @import("OutlineCloser.zig");
 
 const format = core.map_format;
 const Vec3 = core.math.Vec3;
@@ -22,12 +23,14 @@ const step_least = 0.02;
 /// How far over a floor walls that stand on it are cut, m, as they may end right at its height.
 const wall_foot = 0.005;
 /// How far beside a line it is asked whether there is floor, m.
-const beside = 0.0002;
+const beside = 0.0005;
 /// Points nearer to each other than this are one, m, and how much higher or lower.
 const weld_flat = 0.004;
-const weld_up = 0.025;
+const weld_up = 0.022;
 /// Faces nearer to each other than this at a spot are one there, m.
-const same_height = 0.0005;
+const same_height = 0.0002;
+/// Faces that look up and are nearer to each other than this are the top of one solid, m.
+const twice_most = 0.002;
 /// How wide cracks between faces are at most by rounding, m.
 const crack_most = 0.00002;
 /// Pieces of lines shorter than this are left out, m.
@@ -36,7 +39,7 @@ const piece_least = 0.0004;
 const gap_most = 0.08;
 const gap_step = 0.01;
 /// How far each way a cell of the faces' grid goes, m.
-const cell_size = 0.5;
+const cell_size = 0.2;
 
 gpa: std.mem.Allocator,
 points: []const Vec3,
@@ -107,8 +110,10 @@ pub const Face = struct {
     /// How far out of each side still counts as in it, times that side's length, as faces beside each other may miss by
     /// rounding.
     slack: [3]f64 = @splat(0),
+    /// By side, whether another face that looks as much up or down goes on past it.
+    goes_on: [3]bool = @splat(false),
 
-    pub const FaceKind = enum { upright, under, sheer, bare, refusing, floor };
+    pub const FaceKind = enum { upright, under, bare, refusing, floor };
 
     fn init(map: format.Map, indices: [3]u32, kind: FaceKind) ?Face {
         var c: [3][3]f64 = undefined;
@@ -130,12 +135,20 @@ pub const Face = struct {
         for (&face.slack, 0..) |*slack, i| slack.* = distance(face.flat(i), face.flat(i + 1)) * crack_most;
         face.slope = .{ -out[0] / out[1], -out[2] / out[1] };
         face.level = c[0][1] - c[0][0] * face.slope[0] - c[0][2] * face.slope[1];
-        face.kind = if (kind == .sheer) .sheer else if (out[1] < 0) .under else if (out[1] < floor_up * length) .bare else kind;
+        face.kind = if (out[1] < 0) .under else if (out[1] < floor_up * length) .bare else kind;
         return face;
     }
 
     fn minus(a: [3]f64, b: [3]f64) [3]f64 {
         return .{ a[0] - b[0], a[1] - b[1], a[2] - b[2] };
+    }
+
+    /// Whether a side of it, `over` m above a floor at its ends, changes what is over that floor. What is close to it may
+    /// be less than a layer thick on one side only.
+    fn isRimOver(face: *const Face, side: usize, over: [2]f64) bool {
+        const highest = @max(over[0], over[1]);
+        const lowest = @min(over[0], over[1]);
+        return highest >= -step_least and !(face.goes_on[side] and lowest > layer_most);
     }
 
     /// The height of its plane at `at`; not for one that is upright.
@@ -231,12 +244,13 @@ pub const Grid = struct {
     pub fn init(arena: std.mem.Allocator, map: format.Map) std.mem.Allocator.Error!Grid {
         var faces: std.ArrayList(Face) = .empty;
         for (map.surfaces) |surface| {
-            const kind = lookOf(map, surface);
+            const kind = lookOf(map, surface) orelse continue;
             var i: u32 = 0;
             while (i + 3 <= surface.index_count) : (i += 3) {
                 try faces.append(arena, Face.init(map, map.indices[surface.first_index + i ..][0..3].*, kind) orelse continue);
             }
         }
+        try findSidesThatGoOn(arena, faces.items);
         var low = [2]i32{ std.math.maxInt(i32), std.math.maxInt(i32) };
         var high = [2]i32{ std.math.minInt(i32), std.math.minInt(i32) };
         for (faces.items) |*face| for (0..2) |axis| {
@@ -266,11 +280,34 @@ pub const Grid = struct {
         return grid;
     }
 
-    /// What a surface's faces are that look up and are not steep.
-    fn lookOf(map: format.Map, surface: format.Surface) Face.FaceKind {
+    /// Fills in `goes_on` of `faces`.
+    fn findSidesThatGoOn(arena: std.mem.Allocator, faces: []Face) std.mem.Allocator.Error!void {
+        const Found = struct { face: u32, is_only: bool = true };
+        const Key = [6]u64;
+        var sides: std.AutoHashMapUnmanaged(Key, Found) = .empty;
+        const keyOf = struct {
+            fn keyOf(from: [3]f64, to: [3]f64) Key {
+                return @bitCast([6]f64{ from[0], from[1], from[2], to[0], to[1], to[2] });
+            }
+        }.keyOf;
+        for (faces, 0..) |*face, number| for (0..3) |i| {
+            const entry = try sides.getOrPut(arena, keyOf(face.corners[i], face.corners[(i + 1) % 3]));
+            if (entry.found_existing) entry.value_ptr.is_only = false else entry.value_ptr.* = .{ .face = @intCast(number) };
+        };
+        for (faces) |*face| for (&face.goes_on, 0..) |*goes_on, i| {
+            const same = sides.get(keyOf(face.corners[i], face.corners[(i + 1) % 3])).?;
+            const back = sides.get(keyOf(face.corners[(i + 1) % 3], face.corners[i])) orelse continue;
+            const other = &faces[back.face];
+            goes_on.* = same.is_only and back.is_only and face.kind != .upright and other.kind != .upright and (face.kind == .under) == (other.kind == .under);
+        };
+    }
+
+    /// What a surface's faces are that look up and are not steep; nothing for what is seen through, such as a ladder,
+    /// which neither holds snow nor stops it.
+    fn lookOf(map: format.Map, surface: format.Surface) ?Face.FaceKind {
         if (surface.material == format.none) return .floor;
         const material = map.materials[surface.material];
-        if (material.alpha_mode != .@"opaque") return .sheer;
+        if (material.alpha_mode != .@"opaque") return null;
         return if (material.no_overlays == 0) .floor else .refusing;
     }
 
@@ -332,11 +369,11 @@ pub const Grid = struct {
         var above: ?Hit = null;
         for (column) |hit| {
             if (hit.y > height + step_least) {
-                if (hit.kind != .sheer) above = hit;
+                above = hit;
                 continue;
             }
             if (above) |over| if (isSolidUnder(over, height)) return .solid;
-            if (hit.kind == .under or hit.kind == .sheer) continue;
+            if (hit.kind == .under) continue;
             // Buried here, though as high, unless a slope begins there that is too steep for snow.
             if (hit.y > height - step_least and !(hit.kind == .bare and hit.y <= height)) return .solid;
             return .{ .drop = @max(height - hit.y, 0) };
@@ -376,45 +413,37 @@ pub const Grid = struct {
         var i = index;
         var is_covered = false;
         var is_under = false;
-        var rests = false;
         while (i > 0) : (i -= 1) {
             const over = column[i - 1];
-            if (over.kind == .sheer) continue;
             if (over.y - height >= layer_most) break;
             switch (over.kind) {
                 .floor => return false,
                 // Snow covers thin things that take none, such as lines painted on a floor.
                 .refusing => is_covered = true,
                 // What stands on it, or its own other side, if it has no thickness.
-                .under => if (over.y - height < same_height) {
-                    rests = true;
-                } else {
-                    is_under = true;
-                },
+                .under => is_under = is_under or over.y - height >= same_height,
                 else => is_under = true,
             }
         }
         if (is_covered) return true;
-        return !is_under and !isInside(column[0..i], rests);
+        return !is_under and !isInside(column[0..i]);
     }
 
-    /// Whether something solid begins under all of `above`, highest first: then more of them face up than down, counted
-    /// from below. As maps have faces twice, only the first says so unless something `rests` there.
-    fn isInside(above: []const Hit, rests: bool) bool {
+    /// Whether a solid that ends over a floor began under it: then, from below, more of `above` faces up than down. They
+    /// are the highest first.
+    fn isInside(above: []const Hit) bool {
         var solid: i32 = 0;
         var i = above.len;
-        var last: ?f64 = null;
         while (i > 0) : (i -= 1) {
             const over = above[i - 1];
-            if (over.kind == .sheer) continue;
             if (over.kind == .under) {
                 solid += 1;
-            } else if (last == null or over.y - last.? > same_height) {
-                solid -= 1;
-                last = over.y;
+                continue;
             }
+            // Maps have faces twice.
+            if (i < above.len and above[i].kind != .under and over.y - above[i].y < twice_most) continue;
+            solid -= 1;
             if (solid < 0) return true;
-            if (!rests) return false;
         }
         return false;
     }
@@ -444,13 +473,12 @@ const Finder = struct {
             const other = &finder.grid.faces[other_number];
             try finder.addLine(face, other.slice(face, 0));
             if (other.kind == .upright) try finder.addLine(face, other.slice(face, wall_foot));
-            if (other.kind == .upright or other.kind == .sheer) continue;
+            if (other.kind == .upright) continue;
             try finder.addLine(face, other.slice(face, layer_most));
             for (0..3) |i| {
                 const side: Line = .{ other.flat(i), other.flat(i + 1) };
                 const over = [2]f64{ other.heightAt(side[0]) - face.heightAt(side[0]), other.heightAt(side[1]) - face.heightAt(side[1]) };
-                if (@max(over[0], over[1]) < -step_least) continue;
-                try finder.addLine(face, side);
+                if (other.isRimOver(i, over)) try finder.addLine(face, side);
             }
         }
         for (finder.lines.items) |line| try finder.cutLine(face, line);
@@ -497,7 +525,10 @@ const Finder = struct {
                 if (other.slice(face, wall_foot)) |cut| try finder.addCuts(line, length, cut);
                 continue;
             }
-            for (0..3) |i| try finder.addCuts(line, length, .{ other.flat(i), other.flat(i + 1) });
+            for (0..3) |i| {
+                const side: Line = .{ other.flat(i), other.flat(i + 1) };
+                if (other.isRimOver(i, .{ other.heightAt(side[0]) - face.heightAt(side[0]), other.heightAt(side[1]) - face.heightAt(side[1]) })) try finder.addCuts(line, length, side);
+            }
             const over = [2]f64{ other.heightAt(line[0]) - heights[0], other.heightAt(line[1]) - heights[1] };
             for ([_]f64{ -step_least, step_least, layer_most }) |at| {
                 if ((over[0] < at) != (over[1] < at)) try finder.cuts.append(finder.arena, (at - over[0]) / (over[1] - over[0]));
@@ -593,6 +624,7 @@ const Finder = struct {
             kept += 1;
         }
         edges.shrinkRetainingCapacity(kept);
+        try OutlineCloser.close(finder.arena, gpa, &finder.grid, points.places.items, &edges);
         const owned = try gpa.dupe(Vec3, points.places.items);
         errdefer gpa.free(owned);
         return .{ .gpa = gpa, .points = owned, .edges = try edges.toOwnedSlice(gpa) };
@@ -787,4 +819,34 @@ test "floors that touch are one, and one that rises out of another begins where 
         const at = outlines.points[point];
         try testing.expect(at.x < 0.5 or at.x > 0.99 or @abs(@abs(at.z - 0.5) - 0.25) < 0.001);
     };
+}
+
+test "a ladder at a crate's side is no wall" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addBox(.{ .x = 0, .y = 0, .z = 0 }, .{ .x = 1, .y = 1, .z = 1 }, 0);
+    const crate: u32 = @intCast(built.indices.items.len);
+    try built.addQuad(.{ .{ .x = 0, .y = 0, .z = 0.2 }, .{ .x = 0, .y = 3, .z = 0.2 }, .{ .x = 0, .y = 3, .z = 0.8 }, .{ .x = 0, .y = 0, .z = 0.8 } });
+    const materials = [_]format.Material{.{ .alpha_mode = .mask }};
+    const surfaces = [_]format.Surface{
+        .{ .first_index = 0, .index_count = crate, .material = format.none },
+        .{ .first_index = crate, .index_count = 6, .material = 0 },
+    };
+    var outlines: FloorOutlines = try .init(testing.allocator, .{ .vertices = built.vertices.items, .indices = built.indices.items, .surfaces = &surfaces, .materials = &materials });
+    defer outlines.deinit();
+    try expectClosed(&outlines);
+    try testing.expectApproxEqAbs(4, lengthOf(&outlines, .ledge, 1), 0.001);
+}
+
+test "a floor inside of solids that overlap high over it is buried" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addQuad(.{ .{ .x = -2, .y = 0, .z = 2 }, .{ .x = 2, .y = 0, .z = 2 }, .{ .x = 2, .y = 0, .z = -2 }, .{ .x = -2, .y = 0, .z = -2 } });
+    try built.addBox(.{ .x = -1, .y = -0.5, .z = -1 }, .{ .x = 1, .y = 0.6, .z = 1 }, 0);
+    try built.addBox(.{ .x = 0, .y = 0.5, .z = -1 }, .{ .x = 1, .y = 1, .z = 1 }, 0);
+    var outlines = try built.find();
+    defer outlines.deinit();
+    try expectClosed(&outlines);
+    try testing.expectApproxEqAbs(16, lengthOf(&outlines, .ledge, 0), 0.001);
+    try testing.expectApproxEqAbs(8, lengthOf(&outlines, .wall, 0), 0.001);
 }

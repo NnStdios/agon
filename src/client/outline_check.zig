@@ -21,7 +21,7 @@ pub fn main(init: std.process.Init) !u8 {
     const gpa = init.gpa;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len < 2) {
-        std.debug.print("usage: outline_check <map.oumap> [x y z ..., to explain what is there]\n", .{});
+        std.debug.print("usage: outline_check <map.oumap> [edges, to print all | x y z ..., to explain what is there]\n", .{});
         return 2;
     }
     const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, args[1], gpa, .unlimited);
@@ -51,6 +51,8 @@ pub fn main(init: std.process.Init) !u8 {
         const at = outlines.points[point];
         std.debug.print("open: at {d:.3} {d:.3} {d:.3}\n", .{ at.x, at.y, at.z });
     }
+    const wants_all = args.len == 3 and std.mem.eql(u8, args[2], "edges");
+    if (wants_all) for (outlines.edges) |edge| std.debug.print("E {t} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4}\n", .{ edge.kind, outlines.points[edge.from].x, outlines.points[edge.from].y, outlines.points[edge.from].z, outlines.points[edge.to].x, outlines.points[edge.to].y, outlines.points[edge.to].z });
     const is_met = try checkWalks(gpa, map, &outlines);
     var i: usize = 2;
     while (i + 3 <= args.len) : (i += 3) try explain(gpa, map, &outlines, .{ .x = try std.fmt.parseFloat(f32, args[i]), .y = try std.fmt.parseFloat(f32, args[i + 1]), .z = try std.fmt.parseFloat(f32, args[i + 2]) });

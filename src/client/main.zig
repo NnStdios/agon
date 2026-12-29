@@ -795,6 +795,7 @@ test {
     _ = debug_light;
     _ = @import("FloorOutlineLines.zig");
     _ = @import("FloorOutlines.zig");
+    _ = @import("OutlineCloser.zig");
     _ = Vr;
     _ = @import("MapSettings.zig");
     _ = @import("panel_presets.zig");
