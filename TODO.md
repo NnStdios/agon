@@ -1493,6 +1493,12 @@ How they like to work: one small step at a time that they can look at in the gam
   - Do: wetness is kept by place and not by object, so a dripping icicle wets one streak of a wall. Looks, steps, and hits read it at the exact spot. Steam Audio only needs it coarsely: cut large surfaces into patches of a metre or so, each with a material of its own, and change those that are mostly wet.
   - Do: frost grows by itself (the human's idea, 2026-12-27, not urgent). What a thing is made of has a temperature that air, wind, sun, warmth near it, and the snow on it pull at, metal faster than wood, and that evens out within the thing. Where a surface is below freezing and the air is damp, frost adds up, more where wind brings damp air and towards the top, and goes again as it warms. So a metal pipe with snow on it frosts over on all sides. Keep it as coarse as wetness is: frost's fine look is the shader's.
   - Do: one rule for whatever acts on snow (the human's doubt, 2026-12-27: some causes work in one place and not in another). All causes go through `World.pressSnow` already, but each has a shape and rules of its own (`snow_shapes.zig`), and what lies there is held three ways that each answer alone: deep snow with its own surface, painted snow on walls and where it is thin, and particles. Describe a cause by what it is instead: a volume that sweeps from one pose to the next, with a force, a heat, and a wind; and have one function say what that does to snow of a given depth, hardness, and slope, for all three. A foot, a door, a body, a bullet, and a blast are then only numbers. Prove it on bullets and blasts on a wall and on the ground first.
+  - Do: one system for what lies on or wets surfaces (the human, 2026-12-29), before rain (13.18). Proposal:
+    - A cover is a layer on the world: snow, frost, water, later ash, sand, or blood. Each has one description: how it gets there (falls, is blown, runs, grows), how steep it holds, how deep it can be, and what takes it away.
+    - One answer for each spot, the same for all that ask (walls, floors, ledges, things that move, steps, sound): how much of each cover, and where its edge is.
+    - One ragged edge for all, a function of the place in the world, as `snow.slang` has for walls and `shadedOverhang` for ledges, with waves of their own now. So the edge goes on from a floor over a ledge to the wall below.
+    - The look of a cover is its own shader, which gets that answer and knows nothing of how it came to be.
+    - In order: the shared edge; then snow and frost asked through it with nothing looking different; then wetness as the first new cover.
   - Do: how hard snow is, by place: packed by steps, wind, and time, loose where it just fell. Shot holes (13.25), the sound of steps (13.17), and how much snow slows (13.19) read it.
   - Do: names of the cvars, once the parts are settled: the human wants to go over them together when the weather is done.
   - Done when: a small example of Ousia's has weather without Agon, one without weather pays nothing for it, and Agon behaves as before.
@@ -1610,10 +1616,11 @@ How they like to work: one small step at a time that they can look at in the gam
       - Do, not urgent: a gap a few centimeters wide in the snow at the top of the ladder at `-1.8 6.3 -22.5 90` (`sv_gravity 0`), where the ladder, a wall, and a slanting roof meet at different heights.
       - Do, not urgent: where the corner of a turned crate lies right past the side of a sheet, that sheet does not know of it (`lineOutside`), and the snow's edge has a step of 3 mm there: `-6.35 4.1 -62.9 180`, crouching.
       - Their look of 05:40 ("insanely good now"; picture 121):
-        - Do: at the end of the left wall of B site is a tiny gap between the wall and its snow, and the snow has no underside there.
-        - Do: snow has no underside at all, which shows from below through glass, grates, and leaves. Close it wherever one can see through what it lies on.
-        - Do: snow on thin things has no ragged edge, as that on walls and floors has.
-        - Do: one system for what lies on or wets surfaces (snow, frost, rain, whatever comes later), not one for each: how much there is where, where its edge runs, and how that is ragged, asked by all that draw. Design it with 13.21, before rain (13.18).
+        - Done: snow has an underside (`undersideAt`, `shadedUnderside`), drawn for sheets with a floor above the eye within 60 m. It closes the tiny gap at the end of the left wall of B site, `-18.4 3.3 -64.6 90`. Looked at from under the map, not yet through glass.
+        - Done: where snow ends at a ledge it hangs over it with a ragged end (`shadedOverhang`), up to 6 cm: crates, stairs, low walls.
+        - Do: see a shot go through what hangs over a ledge; `isTunnelledOut` cuts it, but no picture shows it yet.
+        - Do, with 13.28: measure both. Each line of a ledge has 24 corners in place of 12, and what is seen from below is drawn once more.
+        - Do: a glass roof, a grate, and a thin shelf with snow on them for the playground, to look at both from below.
       - Do: nothing holds a grenade back in snow: it flies and rolls through half a metre of it as on bare ground. Slow it down by how deep it is in it, on the server.
       - Do: guns and magazines that slide under deep snow still open it to the top, as only round things leave tunnels.
     - c. Falling snow fills them without steps in the motion, blasts and steps lay them open; measure 30, 300, and 1000 holes.
