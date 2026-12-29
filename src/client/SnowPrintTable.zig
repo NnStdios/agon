@@ -87,9 +87,9 @@ pub const SnowPrintTable = extern struct {
 
     /// Fills it with those of `seen` near `eye` that `cover` has not filled in, nor frost has come back to, nor a
     /// later blast took away, blasts as `blasts` has them and shots by how deep it is on `sheets`, by
-    /// `shares`; returns how many small and how many large ones there are,
+    /// `shares`, and by whether their holes are cut through that; returns how many small and how many large ones there are,
     /// and how many of the small ones get to walls.
-    pub fn fill(table: *SnowPrintTable, seen: *const netcode.SeenPrints, blasts: *const SnowBlasts, sheets: ?*const SnowSheets, shares: []const u8, cover: *const sim.SnowCover, eye: Vec3) [3]u32 {
+    pub fn fill(table: *SnowPrintTable, seen: *const netcode.SeenPrints, blasts: *const SnowBlasts, sheets: ?*const SnowSheets, shares: []const u8, cover: *const sim.SnowCover, is_cut: bool, eye: Vec3) [3]u32 {
         const slots = seen.slots.items;
         @memset(std.mem.asBytes(&table.small), 0xff);
         @memset(std.mem.asBytes(&table.large), 0xff);
@@ -105,7 +105,7 @@ pub const SnowPrintTable = extern struct {
             const made = if (slot.*) |*print| print else continue;
             if ((made.shape == .blast) != is_blast) continue;
             var shown = blasts.shown(i, made) orelse continue;
-            if (made.isWay()) shown.print = (sheets orelse continue).asSeen(shares, made) orelse continue;
+            if (made.isWay()) shown.print = (sheets orelse continue).asSeen(shares, made, is_cut) orelse continue;
             const print = &shown.print;
             if (count == count_max) break;
             if (print.position.sub(eye).length() > reach) continue;
@@ -219,7 +219,7 @@ fn filled(table: *SnowPrintTable, slots: []const ?sim.SnowPrint, cover: *const s
     defer seen.deinit(testing.allocator);
     try seen.slots.appendSlice(testing.allocator, slots);
     for (0..slots.len) |i| try seen.told.append(testing.allocator, @intCast(i + 1));
-    return table.fill(&seen, &no_blasts, null, &.{}, cover, .zero);
+    return table.fill(&seen, &no_blasts, null, &.{}, cover, false, .zero);
 }
 
 test "every spot of a print finds it, and filled in or far ones are left out" {

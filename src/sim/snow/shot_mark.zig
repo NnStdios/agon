@@ -122,6 +122,28 @@ pub fn boredIn(print: *const SnowPrint, depth: f32) ?SnowPrint {
     return seen;
 }
 
+/// What is seen of `print`, a way, on the ground under snow that has a hole cut all along it: where it meets that,
+/// bare. Null where it ends over it, and for what is no shot.
+pub fn onGround(print: *const SnowPrint) ?SnowPrint {
+    const way = wayOf(print);
+    if (print.shape != .bore or way.goes_on or print.over[1] > print.half_width) return null;
+    const out = way.out();
+    // As long as the cut through it is that the ground makes.
+    const long = @min(1 / @max(out.y, 1e-3), knock_long_most);
+    var seen = print.*;
+    seen.position = .{ .x = way.end.x, .y = print.position.y, .z = way.end.z };
+    seen.half_width = print.half_width * ground_wide;
+    seen.half_length = seen.half_width * long;
+    seen.over = .{ 0, 0 };
+    seen.share = 1;
+    seen.rim = 0;
+    seen.shape = if (long < 1 + round_most) .bowl else .groove;
+    return seen;
+}
+
+/// How much wider than a hole what it bares is, which other holes near it widen, and as less and less is gone toward its edge.
+const ground_wide = 2.2;
+
 /// The print of a blade that is swung along `direction`, unit length, and gets as far as `tip`, over
 /// ground `ground` m high under snow `depth` m deep; null where it does not get into it. The same `seed` gives the same.
 pub fn ofSlash(stats: *const WeaponDefinition.Stats, direction: Vec3, tip: Vec3, ground: f32, depth: f32, seed: u64) ?SnowPrint {
@@ -287,4 +309,21 @@ test "a blade cuts only as deep as it reaches, across the way it is swung" {
         try testing.expectApproxEqAbs(0.2, @min(cut.over[0], cut.over[1]), 1e-5);
     }
     try testing.expectEqual(null, ofSlash(&knife, ahead, .{ .x = 1, .y = 2.31, .z = 0 }, 2, 0.3, 1));
+}
+
+test "a shot to the ground bares it right where it ends, longer the flatter it came, and one that ends over it does not" {
+    const gun: WeaponDefinition.Stats = .{ .snow_mark_width_metres = 0.07 };
+    const end: Vec3 = .{ .x = 2, .y = 1, .z = -1 };
+    const slanted: Vec3 = .{ .x = 0.8, .y = -0.6, .z = 0 };
+    const shot = testShot(&gun, slanted, end, 1, 0.5);
+    const bared = onGround(&shot).?;
+    try bared.validate();
+    try testing.expectApproxEqAbs(0, bared.position.sub(end).length(), 1e-4);
+    // All of the snow there is gone, however deep it is.
+    try testing.expectEqual([2]f32{ 0, 0 }, bared.over);
+    try testing.expectApproxEqAbs(bared.half_width / 0.6, bared.half_length, 1e-4);
+    const down = onGround(&testShot(&gun, .{ .x = 0, .y = -1, .z = 0 }, end, 1, 0.5)).?;
+    try testing.expectApproxEqAbs(down.half_width, down.half_length, 1e-4);
+    // Into a wall, 20 cm up.
+    try testing.expectEqual(null, onGround(&testShot(&gun, slanted, end, 0.8, 0.5)));
 }

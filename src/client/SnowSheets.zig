@@ -366,11 +366,17 @@ pub fn floorNear(sheets: *const SnowSheets, samples: []const u8, at: Vec3, below
 }
 
 /// `print` as it is seen in the snow there, of which each sample has its share of `samples`: a shot only as far
-/// as it bores into what lies where it goes in; null where it goes through none.
-pub fn asSeen(sheets: *const SnowSheets, samples: []const u8, print: *const sim.SnowPrint) ?sim.SnowPrint {
+/// as it bores into what lies where it goes in, or with `is_cut`, for holes that are cut through that, what it bares
+/// under it; null where it goes through none.
+pub fn asSeen(sheets: *const SnowSheets, samples: []const u8, print: *const sim.SnowPrint, is_cut: bool) ?sim.SnowPrint {
     if (!print.isWay()) return print.*;
-    return sim.shot_mark.boredIn(print, sheets.shareNear(samples, sim.shot_mark.endOf(print), 0) * print.depth);
+    const depth = sheets.shareNear(samples, sim.shot_mark.endOf(print), 0) * print.depth;
+    if (is_cut and depth > cut_least) return sim.shot_mark.onGround(print);
+    return sim.shot_mark.boredIn(print, depth);
 }
+
+/// In less than this, m, the snow has hardly any surface over what is painted.
+const cut_least = 0.02;
 
 /// How high a floor and the snow on it are, world m.
 pub const Lying = LooseGround.Top;

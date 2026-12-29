@@ -382,6 +382,8 @@ public struct Snow : IOverlay
         float reaches = lerp(1.0, reach.snow, saturate(depth / frost_depth));
         float frosted;
         float3 left = leftAt(input, p, max(depth, frost_depth), depth, reaches, frosted);
+        // As little light gets to the floor of a hole as to the snow in it.
+        s.base_color *= left.y;
         // Snow gathers in the joints and dents of a normal map before it does on their sides.
         float dent = 1.0 - saturate(dot(s.normal, input.normal));
         float filled = depth * left.x / closed_depth;
