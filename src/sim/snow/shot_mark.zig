@@ -122,21 +122,24 @@ pub fn boredIn(print: *const SnowPrint, depth: f32) ?SnowPrint {
     return seen;
 }
 
-/// What is seen of `print`, a way, on the ground under snow that has a hole cut all along it: where it meets that,
-/// bare. Null where it ends over it, and for what is no shot.
-pub fn onGround(print: *const SnowPrint) ?SnowPrint {
+/// What `print`, a way that ends on the ground, bares there. The ground rises by `rises` along +X and +Z, m per m, and
+/// `under_hole` says whether so much lies on it that a hole is cut through that. Null for one that goes on, and for
+/// what is no shot.
+pub fn onGround(print: *const SnowPrint, rises: [2]f32, under_hole: bool) ?SnowPrint {
     const way = wayOf(print);
-    if (print.shape != .bore or way.goes_on or print.over[1] > print.half_width) return null;
+    if (print.shape != .bore or way.goes_on) return null;
     const out = way.out();
-    // As long as the cut through it is that the ground makes.
-    const long = @min(1 / @max(out.y, 1e-3), knock_long_most);
+    // As long as the cut through it is that the ground makes: long where it goes along that, on a slope, too.
+    const long = std.math.clamp(1 / @max(out.y - out.x * rises[0] - out.z * rises[1], 1e-3), 1, knock_long_most);
     var seen = print.*;
-    seen.position = .{ .x = way.end.x, .y = print.position.y, .z = way.end.z };
-    seen.half_width = print.half_width * ground_wide;
+    seen.position = way.end;
+    if (under_hole) {
+        seen.half_width = print.half_width * ground_wide;
+        seen.rim = 0;
+    }
     seen.half_length = seen.half_width * long;
     seen.over = .{ 0, 0 };
     seen.share = 1;
-    seen.rim = 0;
     seen.shape = if (long < 1 + round_most) .bowl else .groove;
     return seen;
 }
@@ -316,14 +319,20 @@ test "a shot to the ground bares it right where it ends, longer the flatter it c
     const end: Vec3 = .{ .x = 2, .y = 1, .z = -1 };
     const slanted: Vec3 = .{ .x = 0.8, .y = -0.6, .z = 0 };
     const shot = testShot(&gun, slanted, end, 1, 0.5);
-    const bared = onGround(&shot).?;
+    const bared = onGround(&shot, .{ 0, 0 }, true).?;
     try bared.validate();
     try testing.expectApproxEqAbs(0, bared.position.sub(end).length(), 1e-4);
     // All of the snow there is gone, however deep it is.
     try testing.expectEqual([2]f32{ 0, 0 }, bared.over);
     try testing.expectApproxEqAbs(bared.half_width / 0.6, bared.half_length, 1e-4);
-    const down = onGround(&testShot(&gun, .{ .x = 0, .y = -1, .z = 0 }, end, 1, 0.5)).?;
+    const down = onGround(&testShot(&gun, .{ .x = 0, .y = -1, .z = 0 }, end, 1, 0.5), .{ 0, 0 }, true).?;
     try testing.expectApproxEqAbs(down.half_width, down.half_length, 1e-4);
-    // Into a wall, 20 cm up.
-    try testing.expectEqual(null, onGround(&testShot(&gun, slanted, end, 0.8, 0.5)));
+    // A thin layer has no hole that others widen.
+    try testing.expectApproxEqAbs(shot.half_width, onGround(&shot, .{ 0, 0 }, false).?.half_width, 1e-5);
+    // However much lower other ground is that it went over.
+    const far = testShot(&gun, slanted, end, 0.2, 1.3);
+    try testing.expectApproxEqAbs(1, onGround(&far, .{ 0, 0 }, true).?.position.y, 1e-4);
+    // Straight at a slope it is round, and along one it is as long as it gets.
+    try testing.expectApproxEqAbs(bared.half_width, onGround(&shot, .{ 0.75, 0 }, true).?.half_length, 1e-2);
+    try testing.expectApproxEqAbs(bared.half_width * knock_long_most, onGround(&shot, .{ -0.75, 0 }, true).?.half_length, 1e-2);
 }

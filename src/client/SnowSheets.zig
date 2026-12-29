@@ -341,6 +341,8 @@ pub const NearFloor = struct {
     share: f32,
     /// How high the floor under it is, world m.
     height: f32,
+    /// How much it rises along +X and +Z, m per m.
+    rises: [2]f32,
 };
 
 /// As `shareNear`, with where the floor is; null where none has any.
@@ -348,6 +350,7 @@ pub fn floorNear(sheets: *const SnowSheets, samples: []const u8, at: Vec3, below
     const ground = &sheets.ground;
     var most: u8 = 0;
     var height: f32 = 0;
+    var nearest: usize = 0;
     const first, const end = sheets.sheetsOver(at);
     for (first..end) |i| {
         const sheet = &ground.sheets[i];
@@ -359,24 +362,39 @@ pub fn floorNear(sheets: *const SnowSheets, samples: []const u8, at: Vec3, below
         if (ground.samples[index].insideOf() > 0 and over >= -@max(below, press_apart) and over <= drift_most and samples[index] > most) {
             most = samples[index];
             height = at.y + over;
+            nearest = index;
         }
     }
     if (most == 0) return null;
-    return .{ .share = @as(f32, @floatFromInt(most)) / 255 * LooseGround.share_most, .height = height };
+    return .{ .share = @as(f32, @floatFromInt(most)) / 255 * LooseGround.share_most, .height = height, .rises = .{ riseAt(ground.samples, nearest, 1), riseAt(ground.samples, nearest, LooseGround.sheet_side) } };
 }
+
+/// How much the floor rises, m per m, from the sample before `index` to that after it, `apart` from it in `samples`; 0
+/// by a step.
+fn riseAt(samples: []const LooseGround.Sample, index: usize, apart: usize) f32 {
+    const rise = (samples[index + apart].height - samples[index - apart].height) / (2 * spacing);
+    return if (@abs(rise) < rise_most) rise else 0;
+}
+
+/// More than any floor that holds snow rises, m per m.
+const rise_most = 1.4;
 
 /// `print` as it is seen in the snow there, of which each sample has its share of `samples`: a shot only as far
 /// as it bores into what lies where it goes in, or with `is_cut`, for holes that are cut through that, what it bares
 /// under it; null where it goes through none.
 pub fn asSeen(sheets: *const SnowSheets, samples: []const u8, print: *const sim.SnowPrint, is_cut: bool) ?sim.SnowPrint {
     if (!print.isWay()) return print.*;
-    const depth = sheets.shareNear(samples, sim.shot_mark.endOf(print), 0) * print.depth;
-    if (is_cut and depth > cut_least) return sim.shot_mark.onGround(print);
-    return sim.shot_mark.boredIn(print, depth);
+    const end = sim.shot_mark.endOf(print);
+    const floor = sheets.floorNear(samples, end, end_apart) orelse return null;
+    const depth = floor.share * print.depth;
+    if (!is_cut) return sim.shot_mark.boredIn(print, depth);
+    return if (end.y - floor.height > end_apart) null else sim.shot_mark.onGround(print, floor.rises, depth > cut_least);
 }
 
 /// In less than this, m, the snow has hardly any surface over what is painted.
 const cut_least = 0.02;
+/// How far off a floor at most the way of a shot ends that hit it, m, where the nearest sample of a slope has it.
+const end_apart = 0.1;
 
 /// How high a floor and the snow on it are, world m.
 pub const Lying = LooseGround.Top;

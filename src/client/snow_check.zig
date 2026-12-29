@@ -38,6 +38,11 @@ const dragged = 0.8;
 const near_range = 7;
 const uncut_most = 0.002;
 
+/// Of all shots that end on ground under snow, how many may leave the paint on it untouched.
+const covered_most = 0.006;
+/// How far over and under a print that is not wide the paint still takes it on, m, as `pressedBy` in snow.slang has it.
+const paint_apart = 0.5;
+
 const Outcome = enum { right, no_print, nothing, begins_elsewhere, ends_early };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -67,6 +72,7 @@ pub fn main(init: std.process.Init) !u8 {
     var counts: std.EnumArray(Outcome, u32) = .initFill(0);
     var shown: std.EnumArray(Outcome, u32) = .initFill(0);
     var fired: u32 = 0;
+    var bare: Bare = .{};
     var tries: u32 = 0;
     while (fired < shots and tries < shots * 200) : (tries += 1) {
         const eye = (spotOnSnow(&sheets, shares.samples, random) orelse continue).add(.{ .x = 0, .y = 1.325, .z = 0 });
@@ -77,6 +83,7 @@ pub fn main(init: std.process.Init) !u8 {
         const hit = map.collision.castRay(eye, direction.scale(100)) orelse continue;
         const length = hit.point.sub(eye).length();
         if (length < away.length() - 1) continue;
+        bare.look(&map, &snow, &gun, eye, direction, length, hit, depth);
         const seen = firstThrough(&snow, eye, direction, length) orelse continue;
         fired += 1;
         const outcome = check(&map, &snow, &gun, eye, direction, length, depth, seen);
@@ -88,11 +95,42 @@ pub fn main(init: std.process.Init) !u8 {
         explain(&map, &snow, &gun, eye, direction, length, depth);
     }
     for (std.enums.values(Outcome)) |outcome| std.debug.print("{t}: {d}\n", .{ outcome, counts.get(outcome) });
+    std.debug.print("shots that end on ground under snow: {d}, that do not bare it: {d}, and where little lies: {d}, {d}\n", .{ bare.ended, bare.covered, bare.ended_thin, bare.covered_thin });
     const wrong: f32 = @floatFromInt(fired - counts.get(.right));
     const is_held = try checkEdges(gpa, &map, &snow);
     const are_cut = try checkCuts(gpa, &map, &snow, &gun, random, depth);
-    return if (is_held and are_cut and fired >= shots / 2 and wrong <= wrong_most * @as(f32, @floatFromInt(fired)) and counts.get(.no_print) == 0) 0 else 1;
+    const is_bared = bare.ended > shots / 10 and @as(f32, @floatFromInt(bare.covered + bare.covered_thin)) <= covered_most * @as(f32, @floatFromInt(bare.ended + bare.ended_thin));
+    return if (is_held and are_cut and is_bared and fired >= shots / 2 and wrong <= wrong_most * @as(f32, @floatFromInt(fired)) and counts.get(.no_print) == 0) 0 else 1;
 }
+
+/// Whether shots bare the ground they end on, however flat they come.
+const Bare = struct {
+    ended: u32 = 0,
+    covered: u32 = 0,
+    /// The same where little lies, which has no hole but a mark on it.
+    ended_thin: u32 = 0,
+    covered_thin: u32 = 0,
+
+    fn look(bare: *Bare, map: *const sim.Map, snow: *const SnowBores.Snow, gun: *const sim.WeaponDefinition.Stats, eye: Vec3, direction: Vec3, length: f32, hit: anytype, depth: f32) void {
+        if (hit.normal.y < sim.ShotWay.snowy_up) return;
+        const lying = snow.topAt(hit.point) orelse return;
+        if (@abs(lying.floor - hit.point.y) > floor_near) return;
+        const is_thin = lying.top - lying.floor < through_least;
+        (if (is_thin) &bare.ended_thin else &bare.ended).* += 1;
+        var way: sim.ShotWay = .{ .collision = &map.collision, .from = eye, .direction = direction, .length = length, .reach = depth * sim.shot_mark.higher_most };
+        while (way.next()) |stretch| {
+            var print = sim.shot_mark.ofShot(gun, stretch) orelse continue;
+            print.depth = depth;
+            const seen = snow.sheets.asSeen(snow.shares, &print, true) orelse continue;
+            const off = hit.point.sub(seen.position);
+            if (std.math.hypot(off.x, off.z) < seen.half_width / 2 and @abs(off.y) < paint_apart and std.mem.eql(f32, &seen.over, &.{ 0, 0 })) return;
+        }
+        (if (is_thin) &bare.covered_thin else &bare.covered).* += 1;
+        if (bare.covered + bare.covered_thin > 12) return;
+        std.debug.print("not bared: from {d:.2} {d:.2} {d:.2}, hits {d:.2} {d:.2} {d:.2}, down {d:.0} deg, ground faces up {d:.2}\n", .{ eye.x, eye.y, eye.z, hit.point.x, hit.point.y, hit.point.z, std.math.radiansToDegrees(std.math.asin(-direction.y)), hit.normal.y });
+        explain(map, snow, gun, eye, direction, length, depth);
+    }
+};
 
 /// Whether each shot of whole magazines, dragged over the snow as one would by hand, has a hole right where it goes
 /// into the snow and on through it. Prints where not.
@@ -164,7 +202,7 @@ fn isCut(cut: []const renderer.LooseGround.Tunnel, at: Vec3) bool {
     return false;
 }
 
-/// Whether all snow lies on something, up to where it is cut off at edges. Prints where not.
+/// Whether all snow lies on something, up to where it is cut off at edges, and has a mesh there. Prints where not.
 fn checkEdges(gpa: std.mem.Allocator, map: *const sim.Map, snow: *const SnowBores.Snow) !bool {
     var faces: DrawnFaces = try .init(gpa, map.data);
     defer faces.deinit();
@@ -172,6 +210,7 @@ fn checkEdges(gpa: std.mem.Allocator, map: *const sim.Map, snow: *const SnowBore
     const across: usize = @intFromFloat(@round(2 * ground.spacing / edge_step));
     var looked: u32 = 0;
     var past: u32 = 0;
+    var undrawn: u32 = 0;
     var places: std.AutoArrayHashMapUnmanaged([3]i32, u32) = .empty;
     defer places.deinit(gpa);
     for (ground.sheets, ground.outlines, 0..) |*sheet, *outline, i| {
@@ -185,6 +224,10 @@ fn checkEdges(gpa: std.mem.Allocator, map: *const sim.Map, snow: *const SnowBore
                 const z = corner[1] + 2 * ground.spacing * @as(f32, @floatFromInt(block / 8)) + edge_step * (@as(f32, @floatFromInt(spot / across)) + 0.5);
                 const lying = ground.topAt(i, snow.shares, x, z, &snow.loose) orelse continue;
                 looked += 1;
+                if (outline.covered >> @intCast(block) & 1 == 0) {
+                    if (undrawn < 12) std.debug.print("not drawn: at {d:.2} {d:.2} {d:.2}\n", .{ x, lying.floor, z });
+                    undrawn += 1;
+                }
                 if (faces.hold(.{ .x = x, .y = lying.floor, .z = z })) continue;
                 past += 1;
                 const entry = try places.getOrPutValue(gpa, .{ @intFromFloat(@floor(x)), @intFromFloat(@floor(lying.floor)), @intFromFloat(@floor(z)) }, 0);
@@ -198,8 +241,8 @@ fn checkEdges(gpa: std.mem.Allocator, map: *const sim.Map, snow: *const SnowBore
         std.debug.print("past an edge: {d} spots in the metre from {d} {d} {d}\n", .{ places.values()[worst], place[0], place[1], place[2] });
         places.values()[worst] = 0;
     }
-    std.debug.print("at edges: {d}, past them: {d}\n", .{ looked, past });
-    return @as(f32, @floatFromInt(past)) <= past_most * @as(f32, @floatFromInt(looked));
+    std.debug.print("at edges: {d}, past them: {d}, without a mesh: {d}\n", .{ looked, past, undrawn });
+    return undrawn == 0 and @as(f32, @floatFromInt(past)) <= past_most * @as(f32, @floatFromInt(looked));
 }
 
 /// The faces of a map that look up or down as they are drawn, by where they are, seen from above. Free with `deinit`.
