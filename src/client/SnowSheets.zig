@@ -1295,6 +1295,7 @@ const Finder = struct {
             const from = i * LooseGround.samples_per_sheet;
             finder.fill(sheet, grid, samples[from..][0..LooseGround.samples_per_sheet], sources[from..][0..LooseGround.samples_per_sheet]);
         }
+        lightFromBeside(sheets, samples);
         // Only the floors that are in a sheet are kept.
         const numbers = try finder.arena.alloc(u32, finder.hits.len);
         @memset(numbers, none);
@@ -1862,6 +1863,26 @@ fn lightFromSide(sample: *Sample, hit: *const Hit) void {
     const nearest = &sample.ledges[if (sample.ledges[0].away < sample.ledges[1].away) 0 else 1];
     sample.light_beside = Finder.lightOf(side);
     sample.beside = @floatCast(@max(1 - nearest.away / rounded, 0) * @min(nearest.drop / side_least, 1));
+}
+
+/// Where a floor has ended and another one at the same place goes on as high, as on two crates side by side, its light past
+/// the end is that of the other: snow that closes the gap between them is lit as both.
+fn lightFromBeside(sheets: []const Sheet, samples: []Sample) void {
+    for (sheets, 0..) |*sheet, i| {
+        var first = i;
+        while (first > 0 and std.meta.eql(sheets[first - 1].at, sheet.at)) first -= 1;
+        for (sheets[first..], first..) |*other, j| {
+            if (!std.meta.eql(other.at, sheet.at)) break;
+            if (j == i) continue;
+            for (samples[i * LooseGround.samples_per_sheet ..][0..LooseGround.samples_per_sheet], samples[j * LooseGround.samples_per_sheet ..][0..LooseGround.samples_per_sheet]) |*sample, *beside| {
+                if (sample.insideOf() > 0 or beside.insideOf() <= 0) continue;
+                if (@abs(sheet.base + sample.height - other.base - beside.height) > press_apart) continue;
+                sample.light = beside.light;
+                sample.light_beside = beside.light_beside;
+                sample.beside = beside.beside;
+            }
+        }
+    }
 }
 
 /// A triangle seen from above.

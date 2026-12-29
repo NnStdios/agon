@@ -14,6 +14,7 @@ const SnowBlasts = @import("SnowBlasts.zig");
 const SnowBores = @import("SnowBores.zig");
 const SnowGround = @import("SnowGround.zig");
 const SnowSheets = @import("SnowSheets.zig");
+const SnowSkin = @import("SnowSkin.zig");
 const snow_shapes = @import("snow_shapes.zig");
 
 const LooseGround = renderer.LooseGround;
@@ -53,7 +54,12 @@ pub const Settings = struct {
     grained: bool,
     /// Holes of shots are cut out of it; or else traced into its surface.
     cuts_holes: bool,
+    /// Near the camera it is one closed mesh that wraps round edges, once a worker has made that.
+    is_closed: bool,
 };
+
+/// How far from the camera that goes, m.
+const closed_reach = 14;
 
 /// How large cells are that are not near the camera, m.
 const cell_size = 0.04;
@@ -72,6 +78,7 @@ pressed_blasts: u32 = 0,
 fresh: std.ArrayList(Fresh) = .empty,
 params: Params = undefined,
 bores: SnowBores,
+skin: SnowSkin,
 /// Made with the first of them.
 data: ?*Data = null,
 material: renderer.DrawList.Material = .{},
@@ -79,11 +86,12 @@ material: renderer.DrawList.Material = .{},
 const Fresh = struct { slot: u32, told: u32, shown: SnowBlasts.Shown };
 
 pub fn init(gpa: std.mem.Allocator) SnowSurface {
-    return .{ .gpa = gpa, .bores = .init(gpa) };
+    return .{ .gpa = gpa, .bores = .init(gpa), .skin = .init(gpa) };
 }
 
 /// Takes it back from `gfx`, too. Before the `SnowGround` it was drawn with goes.
 pub fn deinit(surface: *SnowSurface, gfx: *renderer.Renderer) void {
+    surface.skin.deinit();
     if (surface.state == .made) gfx.setLooseGround(null) catch |err| log.warn(.client, "the snow's surface cannot be taken away: {t}", .{err});
     if (surface.shader) |shader| gfx.destroyShader(shader);
     surface.pressed.deinit(surface.gpa);
@@ -114,6 +122,8 @@ pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.Draw
     lying.settles = settings.settles;
     lying.fine = settings.fine_cell_size > 0;
     lying.shades = settings.shades;
+    if (settings.is_closed) surface.skin.update(gfx, ground.map, &sheets.ground);
+    if (settings.is_closed and surface.skin.isShown()) lying.skin_reach = closed_reach;
     gfx.stepLooseGround(seconds, lying);
     surface.params = .{
         .color = cover.look.color,

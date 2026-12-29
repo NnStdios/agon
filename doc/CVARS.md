@@ -219,6 +219,7 @@ read the same ones, so they apply both ways.
 | `render_snow_surface_shadows` | on | Let snow shade its own dents. Costs only where something was pressed in |
 | `render_snow_surface_grain` | on | Draw grain, wind ripples, and glints, on painted snow too. About 0.1 ms |
 | `render_snow_surface_holes` | on | Cut the holes of shots out of the snow, so that they are the same from every side; off traces them into its surface, as before |
+| `render_snow_surface_closed` | on | Draw the snow within 14 m of you as one closed mesh that follows every edge of the floors and wraps round them; off draws it as before. A worker makes it once per map, which takes seconds, and it takes about 115 MB of the graphics card's memory on `de_inferno_snow` |
 | `render_ground_fog` | off | Draw the map's ground fog, which players and bodies stir (`doc/MAPS.md`). Off by default as it costs up to a few tenths of a millisecond a frame, only on maps that have fog. `render_ground_fog_steps` and `render_ground_fog_half_resolution` are Ousia's |
 | `render_debug_light` | off | Carry a light, for testing how things look lit |
 | `render_debug_light_shape` | 1 | 0 a lamp just ahead that shines all round, 1 a torch held just below the view that shines where the player looks |

@@ -12,6 +12,8 @@ const Skin = renderer.LooseGroundSkin;
 
 /// Of all sides, how many may be open, and of all sheets with an edge, how many may have no mesh.
 const open_most = 0.0005;
+/// And of all corners those astray.
+const astray_most = 0.001;
 const failed_most = 0.03;
 /// Corners of two sheets no farther from each other than this are at one place, m.
 const same = 0.002;
@@ -32,21 +34,78 @@ pub fn main(init: std.process.Init) !u8 {
     var sheets: SnowSheets = try .init(gpa, map, &reach);
     defer sheets.deinit();
     const started = std.Io.Clock.now(.awake, init.io);
-    var made = try SnowSkin.make(gpa, map, &sheets.ground);
+    var made = try SnowSkin.make(gpa, map, &sheets.ground, &.init(false));
     defer made.deinit();
     const taken = started.durationTo(std.Io.Clock.now(.awake, init.io));
     const skin = &made.skin;
     try skin.validate(sheets.ground.sheets.len);
     const size = skin.vertices.len * @sizeOf(Skin.Vertex) + skin.indices.len * 2 + skin.rings.len * @sizeOf(Skin.Ring) + skin.runs.len * @sizeOf(Skin.Run);
-    std.debug.print("{d} of {d} sheets, {d} more that cannot be, {d} outlines open; {d} vertices, {d} triangles, {d} rings, {d} MB, in {d} ms\n", .{ skin.pieces.len, sheets.ground.sheets.len, made.failed_sheets, made.open_outlines, skin.vertices.len, skin.indices.len / 3, skin.rings.len, size >> 20, @divTrunc(taken.nanoseconds, std.time.ns_per_ms) });
+    std.debug.print("{d} pieces for {d} of {d} sheets, {d} more that cannot be, {d} outlines open; {d} vertices, {d} triangles, {d} rings, {d} MB, in {d} ms\n", .{ skin.pieces.len, skin.by_sheet.len - std.mem.count(u32, skin.by_sheet, &.{Skin.none}), sheets.ground.sheets.len, made.failed_pieces, made.open_outlines, skin.vertices.len, skin.indices.len / 3, skin.rings.len, size >> 20, @divTrunc(taken.nanoseconds, std.time.ns_per_ms) });
     var counted: Counted = .{ .arena = init.arena.allocator(), .skin = skin };
     for (skin.pieces) |*piece| try counted.add(piece);
     try counted.lookAtSeams();
     std.debug.print("{d} sides, {d} open; {d} between sheets, {d} of them with none that fits, {d} next to a sheet without a mesh\n", .{ counted.sides, counted.open, counted.seams, counted.seams_open, counted.alone });
+    var astray: u32 = 0;
+    for (skin.vertices) |*vertex| astray += @intFromBool(isAstray(&sheets.ground, vertex));
+    std.debug.print("{d} corners on the floor of a sheet that ends far from there\n", .{astray});
+    const covered_twice = coveredTwice(&sheets.ground, skin);
+    std.debug.print("{d} sheets without one are under that of another\n", .{covered_twice});
     const all: f32 = @floatFromInt(counted.sides);
-    const sheet_count: f32 = @floatFromInt(skin.pieces.len + made.failed_sheets);
+    const piece_count: f32 = @floatFromInt(skin.pieces.len + made.failed_pieces);
     const is_closed = @as(f32, @floatFromInt(counted.open + counted.seams_open)) <= open_most * all;
-    return if (is_closed and @as(f32, @floatFromInt(made.failed_sheets)) <= failed_most * sheet_count) 0 else 1;
+    return if (is_closed and @as(f32, @floatFromInt(made.failed_pieces + covered_twice)) <= failed_most * piece_count and @as(f32, @floatFromInt(astray)) <= astray_most * @as(f32, @floatFromInt(skin.vertices.len))) 0 else 1;
+}
+
+/// Whether a corner has the snow of a floor that is not there: higher or lower, or long ended.
+fn isAstray(ground: *const renderer.LooseGround, vertex: *const Skin.Vertex) bool {
+    const sheet = &ground.sheets[vertex.of.sheet];
+    const corner = ground.cornerOf(sheet);
+    var place: [2]i32 = undefined;
+    for (&place, corner, [_]f32{ vertex.at[0], vertex.at[2] }) |*own, low, at| own.* = @intFromFloat(@round(std.math.clamp((at - low) / ground.spacing, 0, renderer.LooseGround.sheet_quads)));
+    const sample = &ground.samplesOf(vertex.of.sheet)[renderer.LooseGround.sampleIndex(place[0], place[1])];
+    return @abs(sheet.base + sample.height - vertex.at[1]) > 0.15 or sample.insideOf() < -0.2;
+}
+
+/// How many sheets have no mesh though one of another sheet covers some of their floor, so that both are drawn.
+fn coveredTwice(ground: *const renderer.LooseGround, skin: *const Skin) u32 {
+    var found: u32 = 0;
+    for (ground.sheets, skin.by_sheet, 0..) |*sheet, own, i| {
+        if (own != Skin.none) continue;
+        found += for (ground.sheets, skin.by_sheet) |*other, number| {
+            if (number == Skin.none or !std.meta.eql(sheet.at, other.at) or @abs(sheet.base - other.base) > same_height) continue;
+            if (isUnder(ground, @intCast(i), skin, &skin.pieces[number])) break 1;
+        } else 0;
+    }
+    return found;
+}
+
+/// Sheets farther over each other than this are not looked at, m.
+const same_height = 0.1;
+
+fn isUnder(ground: *const renderer.LooseGround, sheet: u32, skin: *const Skin, piece: *const Skin.Piece) bool {
+    const corner = ground.cornerOf(&ground.sheets[sheet]);
+    const samples = ground.samplesOf(sheet);
+    const vertices = skin.vertices[piece.first_vertex..];
+    const indices = skin.indices[piece.first_index..][0..piece.index_count];
+    for (0..renderer.LooseGround.sheet_quads) |z| for (0..renderer.LooseGround.sheet_quads) |x| {
+        const sample = &samples[renderer.LooseGround.sampleIndex(@intCast(x), @intCast(z))];
+        if (sample.insideOf() < 0.01) continue;
+        const at = [2]f32{ corner[0] + @as(f32, @floatFromInt(x)) * ground.spacing, corner[1] + @as(f32, @floatFromInt(z)) * ground.spacing };
+        const height = ground.sheets[sheet].base + sample.height;
+        var i: usize = 0;
+        while (i < indices.len) : (i += 3) {
+            const a = vertices[indices[i]].at;
+            const b = vertices[indices[i + 1]].at;
+            const c = vertices[indices[i + 2]].at;
+            if (@abs(a[1] - height) < same_height and insideOf(a, b, at) >= 0 and insideOf(b, c, at) >= 0 and insideOf(c, a, at) >= 0) return true;
+        }
+    };
+    return false;
+}
+
+/// More than 0 where `at` is on the inner side of a triangle's, which face up.
+fn insideOf(a: Place, b: Place, at: [2]f32) f32 {
+    return (b[2] - a[2]) * (at[0] - a[0]) - (b[0] - a[0]) * (at[1] - a[2]);
 }
 
 const Place = [3]f32;
@@ -88,7 +147,7 @@ const Counted = struct {
         while (left.next()) |entry| {
             if (entry.value_ptr.* <= 0) continue;
             counted.open += 1;
-            if (counted.open <= 12) std.debug.print("open: sheet {d} from and to {any}\n", .{ piece.sheet, @as([6]f32, @bitCast(entry.key_ptr.*)) });
+            if (counted.open <= 12) std.debug.print("open: about sheet {d} from and to {any}\n", .{ skin.vertices[piece.first_vertex].of.sheet, @as([6]f32, @bitCast(entry.key_ptr.*)) });
         }
     }
 
