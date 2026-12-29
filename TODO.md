@@ -1644,6 +1644,10 @@ How they like to work: one small step at a time that they can look at in the gam
       - Do, not urgent: what is held in the hand (guns, grenades, knives) disturbs snow as it is moved through it, with the shape it has, so that thrown guns no longer open deep snow all the way up. Not only in VR.
       - Do: nothing holds a grenade back in snow: it flies and rolls through half a metre of it as on bare ground. Slow it down by how deep it is in it, on the server.
       - Do: guns and magazines that slide under deep snow still open it to the top, as only round things leave tunnels.
+      - Their look of 2026-12-29, 20:20 (pictures 135 to 141): not fixed, and the human doubts the approach ("I am starting to question whether you have a good approach to start with").
+        - Seen: a flat side with a slanted gap beside a wooden post (135); a crack across an edge on banana (136); a dark corner with a gap on a crate there (137); from T to middle, a ledge snowed in half from afar and whole from nearer (138, 139); a low wall with a lattice whose snow starts and stops along it, with thin lines in the air (140, 141).
+        - Ask: whether to make snow one closed mesh for each floor instead of more fixes: `doc/research/13.29-solid-snow.md`, "Is the approach right?". A trial outside of the game comes first. No more fixes to lips until that is decided.
+        - `lip_check.zig` works out strips anew instead of reading what is drawn, and sees no gaps between patches of different spacing, between a strip and the top, or where a strip is missing.
     - c. Falling snow fills them without steps in the motion, blasts and steps lay them open; measure 30, 300, and 1000 holes.
     - d. Take out the old way: `SnowBores`, `snow_bores.slang`, `ShotWay`, most of `shot_mark`. `snow-check` fires at the triangles that are drawn.
   - Done when: the human finds no shot that leaves nothing, no hole that looks different from another side, and no snow past an edge.
