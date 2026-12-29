@@ -164,10 +164,10 @@ fn joinNear(closer: *OutlineCloser) std.mem.Allocator.Error!void {
             best = start;
         }
         const start = best orelse break;
-        const kind = for (closer.edges.items) |edge| {
-            if (edge.to == end) break edge.kind;
-        } else .ledge;
-        try closer.edges.append(closer.gpa, .{ .from = end, .to = start, .kind = kind });
+        const beside = for (closer.edges.items) |edge| {
+            if (edge.to == end) break edge;
+        } else closer.edges.items[0];
+        try closer.edges.append(closer.gpa, .{ .from = end, .to = start, .kind = beside.kind, .size = beside.size });
         try closer.is_gone.append(closer.arena, false);
         closer.balance[end] += 1;
         closer.balance[start] -= 1;

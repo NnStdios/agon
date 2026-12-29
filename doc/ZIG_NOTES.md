@@ -168,3 +168,4 @@ When unsure about any std function, grep the std source for its definition befor
 - **The self-hosted ELF linker ignores `compress_debug_sections`,** so it cannot shrink Debug binaries.
 - **`b.args` is gone from `std.Build` in 0.17:** what follows `--` on the command line reaches a step only through `run.addPassthruArgs()`; a build script that needs a value itself takes a `b.option`.
 - **`break` out of a loop in a Slang helper may leave the wrong values behind:** a search over neighbours left that way returned the index of another one (2026-12-28, `looseTopAt` in Ousia). Keep the best so far and let the loop end by itself.
+- **`at = .{ .x = to[0], .y = heightFrom(at, to) }` reads its own new `x`:** the fields are written into `at` one by one, so the call sees it half changed. Work the value out in a `const` first.

@@ -38,6 +38,8 @@ const piece_least = 0.0004;
 /// How wide a gap may be that snow closes, m, and how finely it is looked for.
 const gap_most = 0.08;
 const gap_step = 0.01;
+/// Drops deeper than this are told as this, m.
+const deepest = 50;
 /// How far each way a cell of the faces' grid goes, m.
 const cell_size = 0.2;
 
@@ -50,6 +52,8 @@ pub const Edge = struct {
     from: u32,
     to: u32,
     kind: Kind,
+    /// How far the floor drops there, or how wide the gap is, m; 0 at a wall.
+    size: f32 = 0,
 };
 
 /// What is past an edge.
@@ -66,10 +70,14 @@ pub const Kind = enum {
 pub fn init(gpa: std.mem.Allocator, map: format.Map) std.mem.Allocator.Error!FloorOutlines {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    const grid: Grid = try .init(arena.allocator(), map);
-    const stamps = try arena.allocator().alloc(u32, grid.faces.len);
+    return .ofGrid(gpa, arena.allocator(), try .init(arena.allocator(), map));
+}
+
+/// The same for one who needs the grid, too. `arena` is for what is only needed meanwhile.
+pub fn ofGrid(gpa: std.mem.Allocator, arena: std.mem.Allocator, grid: Grid) std.mem.Allocator.Error!FloorOutlines {
+    const stamps = try arena.alloc(u32, grid.faces.len);
     @memset(stamps, 0);
-    var finder: Finder = .{ .arena = arena.allocator(), .grid = grid, .stamps = stamps };
+    var finder: Finder = .{ .arena = arena, .grid = grid, .stamps = stamps };
     for (finder.grid.faces, 0..) |*face, number| if (face.kind == .floor) try finder.cutFace(@intCast(number));
     return finder.weld(gpa);
 }
@@ -350,16 +358,34 @@ pub const Grid = struct {
         drop: f64,
     };
 
-    /// What is at `at`, for one who comes from a floor at `height`.
-    pub fn look(grid: *const Grid, at: Flat, height: f64) Spot {
+    /// The height of the open floor at a spot that is the nearest to `near`, at most `apart` over or under it, m.
+    pub fn floorNear(grid: *const Grid, at: Flat, near: f64, apart: f64) ?f64 {
+        const column = grid.columnAt(at);
+        var best: ?f64 = null;
+        for (column.items[0..column.len], 0..) |hit, i| {
+            if (hit.kind != .floor or @abs(hit.y - near) > apart) continue;
+            if (best) |other| if (@abs(other - near) <= @abs(hit.y - near)) continue;
+            if (isOpen(column.items[0..column.len], i)) best = hit.y;
+        }
+        return best;
+    }
+
+    /// All faces over and under a spot, highest first.
+    fn columnAt(grid: *const Grid, at: Flat) Hits {
         var hits: Hits = .{};
         var cells = grid.cellsIn(at, at);
-        const cell = cells.next() orelse return .{ .drop = std.math.inf(f64) };
+        const cell = cells.next() orelse return hits;
         for (grid.numbers[grid.first[cell]..grid.first[cell + 1]]) |number| {
             const face = &grid.faces[number];
             if (face.kind != .upright and face.isAt(at)) hits.add(.{ .y = face.heightAt(at), .kind = face.kind });
         }
         hits.sort();
+        return hits;
+    }
+
+    /// What is at `at`, for one who comes from a floor at `height`.
+    pub fn look(grid: *const Grid, at: Flat, height: f64) Spot {
+        const hits = grid.columnAt(at);
         const column = hits.items[0..hits.len];
         for (column, 0..) |hit, i| {
             if (hit.y > height + step_least) continue;
@@ -460,7 +486,8 @@ const Finder = struct {
     stamps: []u32,
     stamp: u32 = 0,
 
-    const Piece = struct { from: Vec3, to: Vec3, kind: Kind };
+    const Piece = struct { from: Vec3, to: Vec3, kind: Kind, size: f32 };
+    const Past = struct { kind: Kind, size: f32 };
 
     /// Adds the pieces of outlines on a face that is a floor.
     fn cutFace(finder: *Finder, number: u32) std.mem.Allocator.Error!void {
@@ -550,9 +577,9 @@ const Finder = struct {
             // Another floor a little over or under this one has its own lines.
             if (if (is_ahead) @abs(spots[0].floor - face.heightAt(ahead)) > same_height else @abs(spots[1].floor - face.heightAt(behind)) > same_height) continue;
             const out: Flat = if (is_ahead) .{ -across[0] / beside, -across[1] / beside } else .{ across[0] / beside, across[1] / beside };
-            const kind = if (finder.hasWallAt(face, middle)) .wall else finder.kindPast(middle, out, height, if (is_ahead) spots[1] else spots[0]);
+            const past: Past = if (finder.hasWallAt(face, middle)) .{ .kind = .wall, .size = 0 } else finder.lookPast(middle, out, height, if (is_ahead) spots[1] else spots[0]);
             const ends = [2]Vec3{ placeOf(face, between(line, from)), placeOf(face, between(line, to)) };
-            try finder.pieces.append(finder.arena, if (is_ahead) .{ .from = ends[1], .to = ends[0], .kind = kind } else .{ .from = ends[0], .to = ends[1], .kind = kind });
+            try finder.pieces.append(finder.arena, if (is_ahead) .{ .from = ends[1], .to = ends[0], .kind = past.kind, .size = past.size } else .{ .from = ends[0], .to = ends[1], .kind = past.kind, .size = past.size });
         }
     }
 
@@ -590,21 +617,25 @@ const Finder = struct {
         return false;
     }
 
-    fn kindPast(finder: *const Finder, middle: Flat, out: Flat, height: f64, past: Grid.Spot) Kind {
-        if (past == .solid) return .wall;
+    fn lookPast(finder: *const Finder, middle: Flat, out: Flat, height: f64, past: Grid.Spot) Past {
+        const drop = switch (past) {
+            .solid => return .{ .kind = .wall, .size = 0 },
+            .floor => 0,
+            .drop => |drop| drop,
+        };
         var far: f64 = gap_step;
         while (far <= gap_most) : (far += gap_step) switch (finder.grid.look(.{ middle[0] + out[0] * far, middle[1] + out[1] * far }, height)) {
-            .floor, .solid => return .gap,
+            .floor, .solid => return .{ .kind = .gap, .size = @floatCast(far) },
             .drop => {},
         };
-        return .ledge;
+        return .{ .kind = .ledge, .size = @floatCast(@min(drop, deepest)) };
     }
 
     /// Makes points at the same place one, cuts edges at every point on them, and leaves out those that are there twice.
     fn weld(finder: *Finder, gpa: std.mem.Allocator) std.mem.Allocator.Error!FloorOutlines {
         var points: Points = .{ .arena = finder.arena };
         const whole = try finder.arena.alloc(Edge, finder.pieces.items.len);
-        for (whole, finder.pieces.items) |*edge, piece| edge.* = .{ .from = try points.numberAt(piece.from), .to = try points.numberAt(piece.to), .kind = piece.kind };
+        for (whole, finder.pieces.items) |*edge, piece| edge.* = .{ .from = try points.numberAt(piece.from), .to = try points.numberAt(piece.to), .kind = piece.kind, .size = piece.size };
         var edges: std.ArrayList(Edge) = .empty;
         errdefer edges.deinit(gpa);
         var known: std.AutoHashMapUnmanaged([2]u32, void) = .empty;
@@ -613,7 +644,7 @@ const Finder = struct {
             for (try points.between(edge.from, edge.to)) |to| {
                 defer from = to;
                 if (from == to or (try known.getOrPut(finder.arena, .{ from, to })).found_existing) continue;
-                try edges.append(gpa, .{ .from = from, .to = to, .kind = edge.kind });
+                try edges.append(gpa, .{ .from = from, .to = to, .kind = edge.kind, .size = edge.size });
             }
         }
         // Floors with less than a point's width between them go on into each other.
