@@ -1579,6 +1579,9 @@ How they like to work: one small step at a time that they can look at in the gam
       - Do: ask whether far throws need more: an exponent over 1 gives hard swings more and light ones less.
       - Do: a grenade is no real body while it is in the hand; make it one, if the seam still shows.
       - Do: hints of modules (`hud_text`) still show on the UI's panel; put those of use near the hand.
+    - k. From their play of 2026-12-29, 14:20 ("a massive step up"):
+      - Done the same day, waits for their look, none of it tried in a headset: a hole begins behind the muzzle, so that a barrel in snow shoots through it (`ShotWay.back`); throws at 3; health and rounds in the middle of their panel; recentering in the headset's own way leaves the player looking where they did (`Body.recenterRoom`); keys to point at while something is typed into (`vr/Keyboard.zig`), as the window gets those of the real keyboard only with focus; the belt as they proposed: rifle at the hip, pistol at the shoulder, knife and grenades at the other side, nothing in front.
+      - Do, not urgent, with e: the knife cuts by how fast it is swung: a weak swing does little damage and leaves a thin mark in snow, a fast one more of both.
   - Done when: the human has played with each and likes it.
 
 - [ ] **13.25 Shot holes like those in real snow**
@@ -1621,6 +1624,12 @@ How they like to work: one small step at a time that they can look at in the gam
         - Do: see a shot go through what hangs over a ledge; `isTunnelledOut` cuts it, but no picture shows it yet.
         - Do, with 13.28: measure both. Each line of a ledge has 24 corners in place of 12, and what is seen from below is drawn once more.
         - Do: a glass roof, a grate, and a thin shelf with snow on them for the playground, to look at both from below.
+      - Their look of 2026-12-29, 14:20 ("snow overhangs are an absolutely massive upgrade"; picture 122):
+        - Done, waits for their look: snow wraps round an edge as a lip with a thickness, round at corners, with a ragged end (`LooseLip`, `lipAt`, `rimVertex`, `shadedLip` in Ousia; it took the place of the flat side and what hung there). It closes the left wall of B site up to the building, `-18.4 3.3 -64.6 90`.
+        - Done, waits for their look: shots right below an edge go through what hangs there (`ShotWay.throughLip`); they had no ground under them, and so left nothing.
+        - Do: a shot that only grazes a lip, without hitting what it hangs on, leaves nothing.
+        - Do, with 13.28: measure the lip: each square of a ledge has 90 corners in place of 24, and its shader takes long to compile, so that raised snow shows up late at the first start after an update.
+      - Do, not urgent: what is held in the hand (guns, grenades, knives) disturbs snow as it is moved through it, with the shape it has, so that thrown guns no longer open deep snow all the way up. Not only in VR.
       - Do: nothing holds a grenade back in snow: it flies and rolls through half a metre of it as on bare ground. Slow it down by how deep it is in it, on the server.
       - Do: guns and magazines that slide under deep snow still open it to the top, as only round things leave tunnels.
     - c. Falling snow fills them without steps in the motion, blasts and steps lay them open; measure 30, 300, and 1000 holes.
@@ -1646,6 +1655,7 @@ How they like to work: one small step at a time that they can look at in the gam
     - From below, a line of single white pixels may show along the edges of roofs.
     - Snow blown into a building should build up from the bottom, as if carried in: in Inferno's boiler room it came back at the top first after a blast. Stronger wind should also bring clearly more of it indoors.
     - Particles that are close to walls or the ground fade out: done for haze; use the same for smoke, and offer it to all effect files and shaders.
+    - Done 2026-12-29: a grenade thrown by a hand in a headset had a fuse of 3 s; now 1.5 s, as by a button.
     - A choice for flakes that land: shrink or be cropped away, not only fade.
     - How hard to make bunnyhops is a setting: what one loses for scrolling long before the landing (their idea, to think about; not sure they want it).
     - Ousia's VR example could not be built on the laptop, as the download of FreeType failed there: build it once elsewhere.

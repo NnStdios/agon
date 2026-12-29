@@ -291,7 +291,7 @@ fn resolveShot(server: *Server, shooter: sim.PlayerId) void {
     // An arm held out reaches no farther than who looks along their blade.
     const reach = @max(stats.range_metres - from.sub(eye).length(), 0);
     const found = server.hitscan(shooter, from, direction.scale(reach));
-    server.markShot(&stats, from, direction, reach, found, seed);
+    server.markShot(&stats, from, if (world.players[shooter].?.input.hand.kind == .aims) barrel_most else 0, direction, reach, found, seed);
     const hit = found orelse return;
     const damage: i32 = @intCast(stats.damage);
     if (hit.player) |victim| {
@@ -305,8 +305,12 @@ fn resolveShot(server: *Server, shooter: sim.PlayerId) void {
     }
 }
 
-/// Leaves what a shot from `from` along `direction` that got to `hit`, or `reach` far, m, does to the snow on its way.
-fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, from: core.math.Vec3, direction: core.math.Vec3, reach: f32, hit: ?sim.Hitscan.Hit, seed: u64) void {
+/// How long the barrel behind a muzzle is that may be in snow, m, and the hand round it.
+const barrel_most = 0.4;
+
+/// Leaves what a shot from `from` along `direction` that got to `hit`, or `reach` far, m, does to the snow on its way,
+/// and to that round the last `back` m before it.
+fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, from: core.math.Vec3, back: f32, direction: core.math.Vec3, reach: f32, hit: ?sim.Hitscan.Hit, seed: u64) void {
     const world = &server.world;
     const on_map = if (hit) |one| one.player == null and one.mover == null else false;
     if (on_map and hit.?.normal.y < sim.ShotWay.snowy_up) {
@@ -329,7 +333,7 @@ fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, from: cor
     if (stats.snow_mark_width_metres <= 0) return;
     // Drifts and rims are higher than the rest.
     const height = @min(depth * sim.shot_mark.higher_most, sim.SnowPrint.over_max);
-    var way: sim.ShotWay = .{ .collision = server.collision, .from = from, .direction = direction, .length = end.sub(from).length(), .reach = height };
+    var way: sim.ShotWay = .{ .collision = server.collision, .from = from, .direction = direction, .length = end.sub(from).length(), .reach = height, .back = back };
     while (way.next()) |stretch| if (sim.shot_mark.ofShot(stats, stretch)) |print| server.pressMark(print);
 }
 
