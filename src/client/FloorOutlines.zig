@@ -618,7 +618,8 @@ const Finder = struct {
     }
 
     fn lookPast(finder: *const Finder, middle: Flat, out: Flat, height: f64, past: Grid.Spot) Past {
-        const drop = switch (past) {
+        // The deepest there: a rim may slant down first.
+        var drop: f64 = switch (past) {
             .solid => return .{ .kind = .wall, .size = 0 },
             .floor => 0,
             .drop => |drop| drop,
@@ -626,7 +627,7 @@ const Finder = struct {
         var far: f64 = gap_step;
         while (far <= gap_most) : (far += gap_step) switch (finder.grid.look(.{ middle[0] + out[0] * far, middle[1] + out[1] * far }, height)) {
             .floor, .solid => return .{ .kind = .gap, .size = @floatCast(far) },
-            .drop => {},
+            .drop => |lower| drop = @max(drop, lower),
         };
         return .{ .kind = .ledge, .size = @floatCast(@min(drop, deepest)) };
     }
@@ -880,4 +881,17 @@ test "a floor inside of solids that overlap high over it is buried" {
     try expectClosed(&outlines);
     try testing.expectApproxEqAbs(16, lengthOf(&outlines, .ledge, 0), 0.001);
     try testing.expectApproxEqAbs(8, lengthOf(&outlines, .wall, 0), 0.001);
+}
+
+test "a rim that slants down first drops as far as what is past it" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addBox(.{ .x = -1, .y = 2.9, .z = 0 }, .{ .x = 0, .y = 3, .z = 1 }, 0.04);
+    try built.addBox(.{ .x = -3, .y = -1, .z = -3 }, .{ .x = 3, .y = 0, .z = 3 }, 0);
+    var outlines = try built.find();
+    defer outlines.deinit();
+    for (outlines.edges) |edge| if (outlines.points[edge.from].y > 2) {
+        try testing.expectEqual(.ledge, edge.kind);
+        try testing.expectApproxEqAbs(3, edge.size, 0.01);
+    };
 }
