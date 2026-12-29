@@ -12,7 +12,7 @@
                 .mass_kilograms = 0.4,
                 .bounce = 0.45,
                 .friction = 0.6,
-                .rolling_resistance = 0.15,
+                .rolling_resistance = 0.3,
             },
         },
     },

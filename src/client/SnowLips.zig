@@ -4,6 +4,7 @@
 const std = @import("std");
 const core = @import("core");
 const renderer = @import("renderer");
+const SheetPair = @import("SheetPair.zig");
 
 const LooseGround = renderer.LooseGround;
 const Sample = LooseGround.Sample;
@@ -24,6 +25,8 @@ const look_in = 0.02;
 const look_out = 0.03;
 const look_over = 0.04;
 const look_under = 0.03;
+/// Where so much is free past an edge, m, it is one, whatever it was taken for.
+const open_least = 0.3;
 /// From so far past the edge that is, m, not from inside of what the floor lies on.
 const look_past = 0.005;
 /// How far along an edge a wall is looked for, m, and how much farther off one past the edge may be to be the same.
@@ -75,8 +78,9 @@ const Edges = struct {
     ends: std.ArrayList(End) = .empty,
 };
 
-/// Sets `Sample.lip` of all `samples`, which are those of `ground`. Reads `map` only during the call.
-pub fn find(gpa: std.mem.Allocator, map: format.Map, ground: *const LooseGround, samples: []Sample) std.mem.Allocator.Error!void {
+/// Sets `Sample.lip` of all `samples`, which are those of `ground`, whose outlines it does not read, and `pairs` all of its
+/// sheets'. Reads `map` only during the call.
+pub fn find(gpa: std.mem.Allocator, map: format.Map, ground: *const LooseGround, pairs: []const SheetPair, samples: []Sample) std.mem.Allocator.Error!void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const edges = try arena.allocator().alloc(Edges, ground.sheets.len);
@@ -99,20 +103,17 @@ pub fn find(gpa: std.mem.Allocator, map: format.Map, ground: *const LooseGround,
             sample.lip = lipOf(near.slice(), at);
         }
     }
-    for (ground.sheets, 0..) |*sheet, i| for (Sheet.neighbors, sheet.links) |to, link| {
-        if (link != Sheet.none and link > i) agree(samples, i, link, to);
-    };
+    for (0..2) |_| for (pairs) |pair| agree(ground, pair, samples);
 }
 
 /// Has the samples that both of two sheets have say the same, also where one knew of more edges.
-fn agree(samples: []Sample, one: usize, other: usize, to: [2]i32) void {
-    for (0..quads + 1) |z| for (0..quads + 1) |x| {
-        const own = [2]i32{ @intCast(x), @intCast(z) };
-        const there = [2]i32{ own[0] - to[0] * quads, own[1] - to[1] * quads };
-        if (@min(there[0], there[1]) < 0 or @max(there[0], there[1]) > quads) continue;
-        const a = &samples[one * LooseGround.samples_per_sheet + LooseGround.sampleIndex(own[0], own[1])].lip;
-        const b = &samples[other * LooseGround.samples_per_sheet + LooseGround.sampleIndex(there[0], there[1])].lip;
-        if (std.meta.eql(a.*, b.*) or @abs(samples[one * LooseGround.samples_per_sheet + LooseGround.sampleIndex(own[0], own[1])].insideOf()) > near_most) continue;
+fn agree(ground: *const LooseGround, pair: SheetPair, samples: []Sample) void {
+    var shared = pair.sharedSamples(ground, samples);
+    while (shared.next()) |spot| {
+        const sample = &samples[SheetPair.indexOf(pair.one, spot.one)];
+        const a = &sample.lip;
+        const b = &samples[SheetPair.indexOf(pair.other, spot.other)].lip;
+        if (std.meta.eql(a.*, b.*) or @abs(sample.insideOf()) > near_most) continue;
         const is_first = longOf(a) >= longOf(b);
         var both = if (is_first) a.* else b.*;
         const less = if (is_first) b else a;
@@ -122,7 +123,7 @@ fn agree(samples: []Sample, one: usize, other: usize, to: [2]i32) void {
         }
         a.* = both;
         b.* = both;
-    };
+    }
 }
 
 fn longOf(lip: *const LooseGround.Lip) i32 {
@@ -233,15 +234,12 @@ fn lipOf(near: []const *const Edges, at: [2]f32) LooseGround.Lip {
 
 /// Finds those in the sheet `index` where its mesh is cut off, by the triangles of that.
 fn findEdges(arena: std.mem.Allocator, walls: *Walls, ground: *const LooseGround, index: usize, edges: *Edges) std.mem.Allocator.Error!void {
-    const outline = &ground.outlines[index];
-    const rims = outline.rims[0] | outline.rims[1];
-    if (rims == 0) return;
     const sheet = &ground.sheets[index];
     const samples = ground.samplesOf(index);
     for (0..quads * quads) |square| {
         const x = square % quads;
         const z = square / quads;
-        if (rims >> @intCast(z / 2 * LooseGround.Outline.blocks + x / 2) & 1 == 0) continue;
+        if (!mayEndIn(samples, x, z)) continue;
         for ([_][3][2]u1{ .{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 } }, .{ .{ 1, 1 }, .{ 0, 1 }, .{ 1, 0 } } }) |triangle| {
             var corners: [3]Corner = undefined;
             for (&corners, triangle) |*corner, step| {
@@ -265,6 +263,18 @@ fn findEdges(arena: std.mem.Allocator, walls: *Walls, ground: *const LooseGround
     }
 }
 
+/// Whether the floor may end in the square of samples from `x` and `z` on.
+fn mayEndIn(samples: *const [LooseGround.samples_per_sheet]Sample, x: usize, z: usize) bool {
+    var is_in = false;
+    var is_out = false;
+    for ([_][2]usize{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |step| {
+        const sample = &samples[LooseGround.sampleIndex(@intCast(x + step[0]), @intCast(z + step[1]))];
+        is_in = is_in or @max(sample.inside, sample.inside_other) >= 0;
+        is_out = is_out or sample.insideOf() < 0;
+    }
+    return is_in and is_out;
+}
+
 const Corner = struct {
     at: [2]f32,
     height: f32,
@@ -285,8 +295,10 @@ const Corner = struct {
 const Cut = struct {
     ends: [2]Corner,
     out: [2]f32,
+    /// Whether what is there is known to be a ledge, and not a wall.
+    is_ledge: bool,
 
-    /// Null where it does not, or goes along a wall, or only past the other line.
+    /// Null where it does not, or only past the other line.
     fn of(corners: *const [3]Corner, line: usize, spacing: f32) ?Cut {
         var ends: [2]Corner = undefined;
         var count: usize = 0;
@@ -304,7 +316,6 @@ const Cut = struct {
         const whole = ends;
         if (others[0] < 0) ends[0] = whole[0].towards(&whole[1], others[0] / (others[0] - others[1]));
         if (others[1] < 0) ends[1] = whole[0].towards(&whole[1], others[0] / (others[0] - others[1]));
-        if (@abs(ends[0].ledge + ends[1].ledge) / 2 > ledge_same) return null;
         // Its first corner is the one at the right angle.
         const way = corners[1].at[0] - corners[0].at[0] + corners[1].at[1] - corners[0].at[1];
         const first = (corners[1].insides[line] - corners[0].insides[line]) / way;
@@ -312,7 +323,7 @@ const Cut = struct {
         const rises = if (corners[1].at[0] != corners[0].at[0]) [2]f32{ first, second } else [2]f32{ second, first };
         const steep = std.math.hypot(rises[0], rises[1]);
         if (steep * spacing < 1e-4) return null;
-        return .{ .ends = ends, .out = .{ -rises[0] / steep, -rises[1] / steep } };
+        return .{ .ends = ends, .out = .{ -rises[0] / steep, -rises[1] / steep }, .is_ledge = @abs(ends[0].ledge + ends[1].ledge) / 2 <= ledge_same };
     }
 };
 
@@ -328,6 +339,8 @@ fn take(arena: std.mem.Allocator, walls: *Walls, ground: *const LooseGround, ind
         .z = ground.origin[1] + (from[1] + to[1]) / 2,
     };
     const over = middle.add(.{ .x = -out[0] * look_in, .y = look_over, .z = -out[1] * look_in });
+    // What the finder of floors takes for a wall may be a thin roof over the edge.
+    if (!cut.is_ledge and walls.cast(over, out, look_in + open_least) != null) return;
     var piece: Piece = .{ .from = from, .to = to, .out = out, .free = LooseGround.Lip.room_most };
     const ahead = walls.cast(over, out, look_in + LooseGround.Lip.room_most);
     const is_buried = if (ahead) |hit| hit.is_back else false;
@@ -382,7 +395,7 @@ fn insideAt(ground: *const LooseGround, index: usize, at: [2]f32) f32 {
 }
 
 /// The faces of a map that something level can run into, by where they are, seen from above.
-const Walls = struct {
+pub const Walls = struct {
     faces: []const [3]Vec3,
     low: [2]f32,
     count: [2]usize,
@@ -394,13 +407,14 @@ const Walls = struct {
     /// Faces that look up or down more than this are none.
     const level_most = 0.95;
 
-    const Hit = struct {
+    pub const Hit = struct {
         away: f32,
         /// Whether it looks the same way, so that what looked is inside of something.
         is_back: bool,
     };
 
-    fn init(arena: std.mem.Allocator, map: format.Map) std.mem.Allocator.Error!Walls {
+    /// All of it is `arena`'s.
+    pub fn init(arena: std.mem.Allocator, map: format.Map) std.mem.Allocator.Error!Walls {
         var faces: std.ArrayList([3]Vec3) = .empty;
         var low = [2]f32{ std.math.floatMax(f32), std.math.floatMax(f32) };
         var high = [2]f32{ -std.math.floatMax(f32), -std.math.floatMax(f32) };
@@ -482,7 +496,7 @@ const Walls = struct {
     }
 
     /// The nearest from `from` on, level along `way`, up to `reach` m.
-    fn cast(walls: *const Walls, from: Vec3, way: [2]f32, reach: f32) ?Hit {
+    pub fn cast(walls: *const Walls, from: Vec3, way: [2]f32, reach: f32) ?Hit {
         if (walls.faces.len == 0) return null;
         const direction: Vec3 = .{ .x = way[0], .y = 0, .z = way[1] };
         const to = from.add(direction.scale(reach));

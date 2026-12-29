@@ -8,7 +8,9 @@ const std = @import("std");
 const core = @import("core");
 const sim = @import("sim");
 const renderer = @import("renderer");
+const SheetPair = @import("SheetPair.zig");
 const SnowLips = @import("SnowLips.zig");
+const lip_check = @import("lip_check.zig");
 const SnowReach = @import("SnowReach.zig");
 const SnowSides = @import("SnowSides.zig");
 const SnowShelter = @import("SnowShelter.zig");
@@ -1318,16 +1320,71 @@ const Finder = struct {
         errdefer gpa.free(kept_sheets);
         const outlines = try gpa.alloc(LooseGround.Outline, sheets.len);
         var ground: LooseGround = .{ .origin = finder.origin, .spacing = spacing, .sheets = kept_sheets, .samples = samples, .outlines = &.{} };
+        errdefer gpa.free(outlines);
+        const pairs = try SheetPair.findAll(finder.arena, &ground, samples);
+        joinSides(pairs, &ground, samples);
+        try SnowLips.find(gpa, finder.map, &ground, pairs, samples);
         for (outlines, 0..) |*outline, i| outline.* = .of(&ground, i);
         ground.outlines = outlines;
-        errdefer gpa.free(outlines);
-        try SnowLips.find(gpa, finder.map, &ground, samples);
         return .{
             .gpa = gpa,
             .ground = ground,
             .sources = sources,
             .floors = kept_floors,
         };
+    }
+
+    /// Has the samples that sheets beside each other both have say the same about where the floor ends, which each found
+    /// from what it knows of it alone: or it would be cut off elsewhere on either side, with a crack between.
+    fn joinSides(pairs: []const SheetPair, ground: *const LooseGround, samples: []Sample) void {
+        // Up to four have one, and what the last two of them agree on may be new to the first.
+        for (0..2) |_| for (pairs) |pair| {
+            var shared = pair.sharedSamples(ground, samples);
+            while (shared.next()) |spot| {
+                const one = &samples[SheetPair.indexOf(pair.one, spot.one)];
+                const other = &samples[SheetPair.indexOf(pair.other, spot.other)];
+                if (!isSameEnd(one, other)) continue;
+                const is_other = knowsMore(ground.samplesOf(pair.other), spot.other, ground.samplesOf(pair.one), spot.one);
+                const from = if (is_other) other else one;
+                const into = if (is_other) one else other;
+                into.inside = from.inside;
+                into.inside_other = from.inside_other;
+                into.ledges = from.ledges;
+            }
+        };
+    }
+
+    /// Whether two samples at the same spot are to say the same of the end near it. Far from any they may count from others,
+    /// as those beside them in their sheets do.
+    fn isSameEnd(one: *const Sample, other: *const Sample) bool {
+        const own = one.insideOf();
+        const there = other.insideOf();
+        return @abs(own - there) < 2 * spacing and @min(@abs(own), @abs(there)) < joined_near;
+    }
+
+    /// Whether the sample `at` of a sheet says better where the floor ends than the one `there` of another, which is at the
+    /// same spot.
+    fn knowsMore(samples: *const [LooseGround.samples_per_sheet]Sample, at: [2]i32, others: *const [LooseGround.samples_per_sheet]Sample, there: [2]i32) bool {
+        const sample = &samples[LooseGround.sampleIndex(at[0], at[1])];
+        const other = &others[LooseGround.sampleIndex(there[0], there[1])];
+        // Past its end is what is not known to be on it.
+        if ((sample.insideOf() > 0) != (other.insideOf() > 0)) return sample.insideOf() > 0;
+        const own = floorRound(samples, at);
+        const theirs = floorRound(others, there);
+        if (own != theirs) return own > theirs;
+        return sample.inside != sample.inside_other and other.inside == other.inside_other;
+    }
+
+    /// How many samples round `at` are on the floor, of those that its sheet has.
+    fn floorRound(samples: *const [LooseGround.samples_per_sheet]Sample, at: [2]i32) u32 {
+        const reach = 3;
+        var count: u32 = 0;
+        var z = @max(at[1] - reach, -1);
+        while (z <= @min(at[1] + reach, sheet_quads + 1)) : (z += 1) {
+            var x: i32 = @max(at[0] - reach, -1);
+            while (x <= @min(at[0] + reach, sheet_quads + 1)) : (x += 1) count += @intFromBool(samples[LooseGround.sampleIndex(x, z)].insideOf() > 0);
+        }
+        return count;
     }
 
     /// Writes a sheet's samples, going on past the ends of its floor.
@@ -1415,6 +1472,8 @@ const into_wall = 0.001;
 /// may be from what is known of a sample, m, but for those as near to it as `corner_near`.
 const end_least = 0.01;
 const corner_near = 2 * spacing;
+/// How near an end samples that two sheets have are to say the same of it, m: as far as meshes seen from afar look for it.
+const joined_near = 5 * spacing;
 const corner_same = 0.015;
 /// Of the corners in a sheet, how many are sharp.
 const corners_most = 32;
@@ -2097,6 +2156,27 @@ test "nothing ends what wraps round the corners of a crate, however it is turned
         }
         try testing.expect(looked > 50);
     }
+}
+
+test "what wraps round the edges of a crate has no gap, over the sides of sheets and from afar too" {
+    var open: u32 = 0;
+    for (0..24) |i| {
+        var built: Built = .{};
+        defer built.deinit();
+        const turn = 0.065 * @as(f32, @floatFromInt(i));
+        const along: Vec3 = .{ .x = 1.3 * @cos(turn), .y = 0, .z = 1.3 * @sin(turn) };
+        const from: Vec3 = .{ .x = 3 + 0.053 * @as(f32, @floatFromInt(i)), .y = 1, .z = 3 + 0.031 * @as(f32, @floatFromInt(i)) };
+        try built.add(from, along, .{ .x = -along.z, .y = 0, .z = along.x });
+        var found = try built.find();
+        defer found.deinit();
+        for ([_]f32{ 0.04, 0.08, 0.16 }) |apart| {
+            const strips = try lip_check.findOpen(testing.allocator, built.asMap(), &found.ground, apart, 0);
+            try testing.expect(strips.ends > 20);
+            open += strips.open + strips.differing;
+        }
+    }
+    // One of them has the tip of a corner past the side of its sheet, where the next one has no sample on it.
+    try testing.expect(open <= 2 * 3);
 }
 
 test "sheets beside each other are linked both ways, and share the floors at their sides" {

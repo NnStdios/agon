@@ -9,6 +9,7 @@ const renderer = @import("renderer");
 const SnowBores = @import("SnowBores.zig");
 const SnowReach = @import("SnowReach.zig");
 const SnowSheets = @import("SnowSheets.zig");
+const lip_check = @import("lip_check.zig");
 
 const Vec3 = core.math.Vec3;
 
@@ -58,7 +59,7 @@ pub fn main(init: std.process.Init) !u8 {
     const gpa = init.gpa;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len < 2) {
-        std.debug.print("usage: snow_check <map.oumap> [depth, m]\n", .{});
+        std.debug.print("usage: snow_check <map.oumap> [depth, m] [lips, for only whether those are whole]\n", .{});
         return 2;
     }
     const depth = if (args.len > 2) try std.fmt.parseFloat(f32, args[2]) else 0.5;
@@ -73,6 +74,7 @@ pub fn main(init: std.process.Init) !u8 {
     const left: SnowReach.Left = .init(.zero);
     var shares = try sheets.shares(gpa, &reach, .{ .x = 5, .y = 0, .z = 0 }, &left);
     defer shares.deinit(gpa);
+    if (args.len > 3) return if (try lip_check.check(gpa, map.data, &sheets.ground)) 0 else 1;
     const snow: SnowBores.Snow = .{ .sheets = &sheets, .shares = shares.samples, .shares_version = 1, .loose = .{ .depth = depth } };
 
     var prng: std.Random.DefaultPrng = .init(0x5eed);
@@ -107,10 +109,11 @@ pub fn main(init: std.process.Init) !u8 {
     std.debug.print("shots that end on ground under snow: {d}, that do not bare it: {d}, and where little lies: {d}, {d}\n", .{ bare.ended, bare.covered, bare.ended_thin, bare.covered_thin });
     const wrong: f32 = @floatFromInt(fired - counts.get(.right));
     const is_held = try checkEdges(gpa, &map, &snow);
+    const are_lips_whole = try lip_check.check(gpa, map.data, &sheets.ground);
     const are_lips_cut = checkLips(init.io, &map, &snow, &gun, random, depth);
     const are_cut = try checkCuts(gpa, &map, &snow, &gun, random, depth);
     const is_bared = bare.ended > shots / 10 and @as(f32, @floatFromInt(bare.covered + bare.covered_thin)) <= covered_most * @as(f32, @floatFromInt(bare.ended + bare.ended_thin));
-    return if (is_held and are_lips_cut and are_cut and is_bared and fired >= shots / 2 and wrong <= wrong_most * @as(f32, @floatFromInt(fired)) and counts.get(.no_print) == 0) 0 else 1;
+    return if (is_held and are_lips_whole and are_lips_cut and are_cut and is_bared and fired >= shots / 2 and wrong <= wrong_most * @as(f32, @floatFromInt(fired)) and counts.get(.no_print) == 0) 0 else 1;
 }
 
 /// Whether shots bare the ground they end on, however flat they come.
