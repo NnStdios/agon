@@ -1655,6 +1655,7 @@ How they like to work: one small step at a time that they can look at in the gam
 
 - [ ] **13.26 Snow that comes down**
   - Next up. From 13.20c, and the human's ideas of 2026-12-26 and 27.
+  - Sliding that loses nothing, and grains that run over an edge to the ground below: `doc/research/13.29-solid-snow.md`, "Atomics Physics Engine".
   - Do, each a small step to look at:
     - a. Too much snow on a steep roof, a ledge, or a branch comes down: once what lies there is deeper than its slope holds, a slab breaks off, slides, falls as clumps with powder round them, and is added to the snow below. Where and when it breaks is the server's to say, so all see the same, late joiners too. No popping: it slides off, and the bare patch fills again as more falls.
     - b. It also breaks off when shot, when warmed, or when a blast shakes it, in a wider area than the blast digs.
