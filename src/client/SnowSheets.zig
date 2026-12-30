@@ -645,6 +645,7 @@ const Finder = struct {
     first: []u32 = &.{},
     hits: []Hit = &.{},
     slivers: std.AutoHashMapUnmanaged(SliverKey, std.ArrayList(Sliver)) = .empty,
+    sides: SnowSides = .{ .squares = .empty },
 
     /// Looks down every column.
     fn look(finder: *Finder) std.mem.Allocator.Error!void {
@@ -969,7 +970,7 @@ const Finder = struct {
 
     /// Works out how far every floor is from the next ledge and wall.
     fn findEnds(finder: *Finder) std.mem.Allocator.Error!void {
-        const sides: SnowSides = try .init(finder.arena, finder.map);
+        finder.sides = try .init(finder.arena, finder.map);
         for (0..finder.count[1]) |z| for (0..finder.count[0]) |x| {
             const column = [2]i32{ @intCast(x), @intCast(z) };
             for (finder.hitsIn(column)) |*hit| {
@@ -987,7 +988,7 @@ const Finder = struct {
                             const drop = down + if (hit.gaps[way]) 0 else finder.pastNarrow(there, hit.y, way);
                             const which = ledgeOf(drop);
                             const nearest = &along[which][if (to[0] != 0) 0 else 1];
-                            if (exit.* < @min(along[0][0], along[0][1], along[1][0], along[1][1])) hit.side = finder.sideAt(&sides, column, hit, way, drop) orelse hit.side;
+                            if (exit.* < @min(along[0][0], along[0][1], along[1][0], along[1][1])) hit.side = finder.sideAt(column, hit, way, drop) orelse hit.side;
                             nearest.* = @min(nearest.*, exit.*);
                             hit.drops[which] = @max(hit.drops[which], drop);
                         },
@@ -1002,12 +1003,20 @@ const Finder = struct {
     }
 
     /// Where the light is of what goes `drop` m down where the floor of `hit` ends that `way`.
-    fn sideAt(finder: *const Finder, sides: *const SnowSides, column: [2]i32, hit: *const Hit, way: usize, drop: f32) ?Vec2 {
+    fn sideAt(finder: *const Finder, column: [2]i32, hit: *const Hit, way: usize, drop: f32) ?Vec2 {
         const out = [2]f32{ @floatFromInt(ways[way][0]), @floatFromInt(ways[way][1]) };
         const place = finder.placeOf(column);
         const gone = hit.exits[way];
         const y = hit.y + gone * (out[0] * hit.slope[0] + out[1] * hit.slope[1]);
-        return sides.lightBelow(.{ .x = place[0] + gone * out[0], .y = y, .z = place[1] + gone * out[1] }, out, drop);
+        return finder.sides.lightBelow(.{ .x = place[0] + gone * out[0], .y = y, .z = place[1] + gone * out[1] }, out, drop);
+    }
+
+    /// The light past where the floor of `hit` ends that `way`, `end` being which of `Hit.ledges` that is, null for a wall.
+    fn lightPast(finder: *const Finder, column: [2]i32, hit: *const Hit, way: usize, end: ?u1) PastLight {
+        const own = lightOf(hit.uv);
+        const drop = hit.drops[end orelse return .{ .at = own }];
+        const side = finder.sideAt(column, hit, way, drop) orelse hit.side orelse return .{ .at = own };
+        return .{ .at = own, .beside = lightOf(side), .share = @min(drop / side_least, 1) };
     }
 
     /// Which of `Hit.ledges` one is that is `drop` m deep.
@@ -1830,6 +1839,8 @@ const Filling = struct {
         var height: f32 = 0;
         var inside: f32 = 0;
         var ledges: [2][2]f32 = @splat(@splat(0));
+        // The light past each edge that it is past, as round a corner there are two.
+        var lit: [ways.len]PastLight = undefined;
         // Past each of `Hit.ledges`, and past walls.
         var past: [3]u32 = @splat(0);
         for (ways, 0..) |to, way| {
@@ -1852,9 +1863,11 @@ const Filling = struct {
                 sum[0] += if (end != which) ledge.away else (if (is_first) 0 else ledge.away) - gone;
                 sum[1] += ledge.drop;
             }
+            lit[@as(usize, @intFromFloat(count)) - 1] = if (is_first) finder.lightPast(.{ column[0] + to[0], column[1] + to[1] }, hit, way ^ 1, end) else .of(sample);
             filling.sources[index] = filling.sources[beside];
         }
         if (count == 0) return;
+        const light = PastLight.between(lit[0..@intFromFloat(count)]);
         filling.known[index] = true;
         filling.past[index] = if (past[2] > past[0] + past[1]) null else @intFromBool(past[1] > 0);
         filling.heights[index] = height / count;
@@ -1863,9 +1876,35 @@ const Filling = struct {
             .inside = @floatCast(inside / count),
             .inside_other = 0,
             .ledges = .{ .{ .away = @floatCast(ledges[0][0] / count), .drop = @floatCast(ledges[0][1] / count) }, .{ .away = @floatCast(ledges[1][0] / count), .drop = @floatCast(ledges[1][1] / count) } },
-            .light = Finder.lightOf(finder.hits[filling.sources[index]].uv),
+            .light = light.at,
+            .light_beside = light.beside,
+            .beside = @floatCast(light.share),
         };
-        lightFromSide(&filling.samples[index], &finder.hits[filling.sources[index]]);
+    }
+};
+
+/// The light of a sample past the end of its floor, as `Sample` has it.
+const PastLight = struct {
+    at: [2]u16,
+    beside: [2]u16 = @splat(0),
+    share: f32 = 0,
+
+    fn of(sample: *const Sample) PastLight {
+        return .{ .at = sample.light, .beside = sample.light_beside, .share = sample.beside };
+    }
+
+    /// Round a corner, where it is past two edges, half that of each.
+    fn between(found: []const PastLight) PastLight {
+        const last = found[found.len - 1];
+        for (found[0 .. found.len - 1]) |*other| {
+            if (std.meta.eql(other.most(), last.most())) continue;
+            return .{ .at = other.most(), .beside = last.most(), .share = 0.5 };
+        }
+        return last;
+    }
+
+    fn most(light: *const PastLight) [2]u16 {
+        return if (light.share >= 0.5) light.beside else light.at;
     }
 };
 
@@ -2695,4 +2734,11 @@ test "small spots of snow on a bare floor go, but not all the snow of a small fl
     var on_rung: [5]f32 = @splat(0.5);
     try rung.dropIslands(testing.allocator, &on_rung);
     try testing.expectEqual(0.5, on_rung[2]);
+}
+
+test "past a corner of a floor the light is half that below either edge" {
+    const one: PastLight = .{ .at = .{ 1, 1 }, .beside = .{ 2, 2 }, .share = 1 };
+    const other: PastLight = .{ .at = .{ 1, 1 }, .beside = .{ 3, 3 }, .share = 1 };
+    try testing.expectEqual(PastLight{ .at = .{ 2, 2 }, .beside = .{ 3, 3 }, .share = 0.5 }, PastLight.between(&.{ one, other }));
+    try testing.expectEqual(one, PastLight.between(&.{ one, one }));
 }
