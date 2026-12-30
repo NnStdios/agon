@@ -18,6 +18,7 @@ const SnowPrint = @import("snow/SnowPrint.zig").SnowPrint;
 const SnowPrints = @import("snow/SnowPrints.zig");
 const SnowTrail = @import("snow/SnowTrail.zig");
 const MoverPlough = @import("snow/MoverPlough.zig");
+const BlastWays = @import("snow/BlastWays.zig");
 const thrown_clods = @import("snow/thrown_clods.zig");
 const Footsteps = @import("snow/Footsteps.zig");
 const HeatClasses = @import("snow/HeatClasses.zig");
@@ -710,9 +711,10 @@ fn throwClods(world: *World, collision: *const CollisionWorld) void {
     for (world.throwing[0..world.throwing_count], 0..) |*thrown, i| {
         const clods: usize = @intFromFloat(@round(thrown.left * thrown_clods.count));
         const seed = std.hash.int(@as(u64, world.tick_count) << 8 | i);
+        const ways: BlastWays = .of(collision, thrown.blast.position, thrown.blast.half_width);
         for (0..clods) |index| {
             if (world.flying_count == flying_max) return;
-            const landed = thrown_clods.land(collision, &thrown.blast, index, seed) orelse continue;
+            const landed = thrown_clods.land(collision, &thrown.blast, &ways, index, seed) orelse continue;
             world.flying[world.flying_count] = .{
                 .print = landed.print,
                 .lands_on = world.tick_count +% @as(u32, @intFromFloat(landed.seconds / world.tickSeconds())),

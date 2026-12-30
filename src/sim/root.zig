@@ -19,6 +19,7 @@ pub const SnowCover = @import("snow/SnowCover.zig").SnowCover;
 pub const HeatClasses = @import("snow/HeatClasses.zig");
 /// A place pressed into the snow, such as a footprint.
 pub const SnowPrint = @import("snow/SnowPrint.zig").SnowPrint;
+pub const BlastWays = @import("snow/BlastWays.zig");
 /// What shots and slashes leave in snow.
 pub const shot_mark = @import("snow/shot_mark.zig");
 /// Where a shot could go through snow.
@@ -122,6 +123,7 @@ test {
     _ = SnowCover;
     _ = SnowPrints;
     _ = SnowTrail;
+    _ = BlastWays;
     _ = @import("snow/thrown_clods.zig");
     _ = MoverPlough;
     _ = @import("snow/Footsteps.zig");

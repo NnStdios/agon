@@ -21,10 +21,8 @@ pub const SnowBlasts = @This();
 
 /// Rays a frame: a third of a millisecond or so.
 const rays_per_frame = 600;
-/// The farthest a blast goes for what could not spread to the other sides, of its radius.
-const farther_most = 1.3;
-/// How much longer each bend makes the way, of the radius: round corners little is left.
-const bend_share = 0.25;
+/// How much longer a bend by a right angle makes the way, of the radius: round sharp corners next to nothing is left.
+const bend_share = 0.8;
 /// How long a hole takes to open, s, fast at first, and how long between two steps of it; what is drawn goes smoothly from one to the next.
 const opens_seconds = 0.36;
 const step_seconds: f32 = 1.0 / 90.0;
@@ -38,7 +36,7 @@ const Blast = struct {
     /// How far from its middle it is known what is in its way, m, bends included.
     known_to: f32 = 0,
     found: bool = false,
-    /// How much farther it goes.
+    /// How many times farther it goes for what could not spread to the other sides; known once it is begun.
     farther: f32 = 1,
     /// How long it has been opening, s, and how long as of the last step.
     age: f32 = 0,
@@ -99,9 +97,10 @@ pub fn update(blasts: *SnowBlasts, gfx: *renderer.Renderer, world: *const physic
         blasts.spread = spread;
         break :new spread;
     };
-    const radius = radiusOf(&blast.print);
     if (blasts.current == null) {
-        try spread.begin(.{ .from = blast.print.position, .cell_size = cellSize(radius), .reach = 3 * radius, .bend_length = bend_share * radius });
+        const radius = radiusOf(&blast.print);
+        blast.farther = sim.BlastWays.of(world, blast.print.position, radius).farther();
+        try spread.begin(.{ .from = blast.print.position, .cell_size = cellSize(blast), .reach = 4 * radius, .bend_length = bend_share * radius });
         blast.place = blasts.takePlace(gfx, slot) catch |err| none: {
             log.warn(.client, "a blast in the snow goes through walls: {t}", .{err});
             break :none null;
@@ -117,7 +116,6 @@ pub fn update(blasts: *SnowBlasts, gfx: *renderer.Renderer, world: *const physic
     blasts.version +%= 1;
     blasts.current = null;
     blast.found = true;
-    blast.farther = std.math.clamp(std.math.cbrt(1 / @max(spread.openShare(radius), 1e-3)), 1, farther_most);
 }
 
 /// Has all that are open somewhat open farther.
@@ -145,14 +143,14 @@ pub fn shown(blasts: *const SnowBlasts, slot: usize, print: *const sim.SnowPrint
     result.print.half_length = whole[1] * opened;
     if (!blast.found) {
         // Between two cells both have to be known.
-        const known_to = blast.known_to - 2 * cellSize(radiusOf(print));
+        const known_to = blast.known_to - 2 * cellSize(blast);
         if (blast.place == null or known_to <= 0) return null;
         // Its rim is where it ends.
         if (result.print.half_width * SnowPrintTable.rim_reach > known_to) result.print.rim = 0;
         result.print.half_width = @min(result.print.half_width, known_to);
         result.print.half_length = @min(result.print.half_length, known_to);
     }
-    if (blast.place) |place| result.spread = .{ .place = place, .cell_size = cellSize(radiusOf(print)) };
+    if (blast.place) |place| result.spread = .{ .place = place, .cell_size = cellSize(blast) };
     return result;
 }
 
@@ -160,8 +158,8 @@ fn radiusOf(print: *const sim.SnowPrint) f32 {
     return @min(print.half_width, print.half_length);
 }
 
-fn cellSize(radius: f32) f32 {
-    return radius * farther_most * SnowPrintTable.rim_reach / reach_cells;
+fn cellSize(blast: *const Blast) f32 {
+    return radiusOf(&blast.print) * blast.farther * SnowPrintTable.rim_reach / reach_cells;
 }
 
 fn take(blasts: *SnowBlasts, prints: *const netcode.SeenPrints) error{OutOfMemory}!void {

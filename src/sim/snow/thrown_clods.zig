@@ -6,6 +6,7 @@
 const std = @import("std");
 const core = @import("core");
 const physics = @import("physics");
+const BlastWays = @import("BlastWays.zig");
 const SnowPrint = @import("SnowPrint.zig").SnowPrint;
 
 const Vec3 = core.math.Vec3;
@@ -18,6 +19,8 @@ const near = 0.8;
 const far = 3.6;
 const height_least = 0.25;
 const height_most = 0.7;
+/// What is under a roof flies as much flatter.
+const height_under = 0.15;
 /// How far below the blast they still come down, m.
 const down_most = 6;
 /// They start over the ground the blast may be right on, m.
@@ -46,20 +49,24 @@ pub const Landed = struct {
 };
 
 /// What clod number `index` of `blast` leaves, whose `depth` is that of the snow, or null where it comes
-/// down on nothing that holds any. The same `seed` gives the same.
-pub fn land(collision: *const physics.CollisionWorld, blast: *const SnowPrint, index: usize, seed: u64) ?Landed {
+/// down on nothing that holds any. `ways` are those round it. The same `seed` gives the same.
+pub fn land(collision: *const physics.CollisionWorld, blast: *const SnowPrint, ways: *const BlastWays, index: usize, seed: u64) ?Landed {
     var random_state: std.Random.DefaultPrng = .init(seed +% index *% 0x9e3779b97f4a7c15);
     const random = random_state.random();
-    const heading = headingOf(random, seed);
+    const heading = ways.openHeading(headingOf(random, seed), random.float(f32));
     // Most come down near.
     const out = std.math.pow(f32, random.float(f32), 2.2);
-    const reach = std.math.lerp(near, far, out) * blast.half_width;
-    const height = std.math.lerp(height_least, height_most, random.float(f32)) * reach;
+    const reach = std.math.lerp(near, far, out) * blast.half_width * ways.farther();
+    var height = std.math.lerp(height_least, height_most, random.float(f32)) * reach;
     const way: Vec3 = .{ .x = @sin(heading), .y = 0, .z = @cos(heading) };
     const start = blast.position.add(.{ .x = 0, .y = start_over, .z = 0 });
     // Its arc as two straight lines: up to the top of it, and down as steeply as far as it goes.
-    const up = way.scale(reach / 2).add(.{ .x = 0, .y = height, .z = 0 });
-    if (collision.castRay(start, up) != null) return null;
+    var up = way.scale(reach / 2).add(.{ .x = 0, .y = height, .z = 0 });
+    if (collision.castRay(start, up) != null) {
+        height *= height_under;
+        up.y = height;
+        if (collision.castRay(start, up) != null) return null;
+    }
     const falls = height + start_over + down_most;
     const down = way.scale(reach / 2 * falls / (height + start_over)).add(.{ .x = 0, .y = -falls, .z = 0 });
     const hit = collision.castRay(start.add(up), down) orelse return null;
@@ -104,20 +111,21 @@ test "clods come down all round a blast, the large ones near it, but not behind 
     // 2 m to its +X, facing it.
     try collision.addMesh(&.{ v(2, 0, -20), v(2, 9, -20), v(2, 9, 20), v(2, 0, 20) }, &.{ .{ 0, 2, 1 }, .{ 0, 3, 2 }, .{ 0, 1, 2 }, .{ 0, 2, 3 } });
     const blast: SnowPrint = .{ .position = .zero, .half_width = 1.6, .half_length = 1.6, .share = 1, .shape = .blast, .depth = 0.3 };
+    const ways: BlastWays = .of(&collision, blast.position, blast.half_width);
     var landed: usize = 0;
     var lumps: usize = 0;
     for (0..count) |i| {
-        const clod = land(&collision, &blast, i, 7) orelse continue;
+        const clod = land(&collision, &blast, &ways, i, 7) orelse continue;
         landed += 1;
         try clod.print.validate();
         try testing.expect(clod.print.position.x < 2);
         try testing.expectApproxEqAbs(0, clod.print.position.y, 1e-3);
         const out = std.math.hypot(clod.print.position.x, clod.print.position.z);
-        try testing.expect(out > near * 1.6 and out < 2 * far * 1.6);
+        try testing.expect(out > near * 1.6 and out < 2 * far * 1.6 * ways.farther());
         try testing.expect(clod.seconds > 0.3 and clod.seconds < 3);
         if (clod.print.shape == .lump) lumps += 1;
         if (out > 5) try testing.expect(clod.print.half_width < half_width_most / 2.0);
-        try testing.expectEqual(clod, land(&collision, &blast, i, 7).?);
+        try testing.expectEqual(clod, land(&collision, &blast, &ways, i, 7).?);
     }
     try testing.expect(landed >= count / 3 and landed < count);
     try testing.expect(lumps > 3 and lumps < landed);

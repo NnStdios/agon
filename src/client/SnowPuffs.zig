@@ -54,6 +54,12 @@ const wade_least = 0.08;
 const wade_all = 0.32;
 /// Of all it can, what the thinnest throws.
 const amount_least = 0.1;
+/// What a blast in a gap throws comes out of its ends this fast, m/s, and up, of all it throws as much at each; from
+/// this far out, m, for none to begin in what is beside the gap.
+const gap_speed = 9;
+const gap_lift = 2.5;
+const gap_amount = 0.7;
+const gap_out = 0.45;
 /// How fast legs throw it the way they go, and up, m/s.
 const wade_speed = 1.5;
 const wade_lift = 0.7;
@@ -99,6 +105,14 @@ pub fn update(puffs: *SnowPuffs, prints: *netcode.SeenPrints, ground: *const Sno
         const left = prints.leftUnder(print, fresh.told, cover);
         if (kind == .blast) {
             const blown = blownBy(print, ground, collision, left) orelse continue;
+            const ways: sim.BlastWays = .of(collision, print.position, print.half_width);
+            var found: [sim.BlastWays.mouths_max]sim.BlastWays.Mouth = undefined;
+            const mouths = ways.mouths(collision, &found);
+            for (mouths) |mouth| {
+                const from = mouth.at.add(mouth.way.scale(gap_out));
+                effects.playAs(kind.path(), particles, lights, from, .{ .amount = blown.amount * gap_amount, .velocity = mouth.way.scale(gap_speed).add(.{ .x = 0, .y = gap_lift, .z = 0 }), .wind = sheltered_wind.at(collision, from, wind) });
+            }
+            if (mouths.len > 0) continue;
             effects.playAs(kind.path(), particles, lights, blown.from, .{ .amount = blown.amount, .wind = sheltered_wind.at(collision, blown.from, wind) });
             continue;
         }
