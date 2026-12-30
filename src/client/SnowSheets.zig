@@ -857,14 +857,26 @@ const Finder = struct {
         const to = ways[way];
         const axis: usize = if (to[0] != 0) 0 else 1;
         const gone = finder.exitOf(column, hit, way);
-        const left = spacing - gone - finder.exitOf(.{ column[0] + to[0], column[1] + to[1] }, other, way ^ 1);
+        const next = [2]i32{ column[0] + to[0], column[1] + to[1] };
+        const left = spacing - gone - finder.exitOf(next, other, way ^ 1);
         if (left < gap_least) return false;
+        const halfway = gone + left / 2;
+        if (finder.reaches(column, hit.y, way, halfway) or finder.reaches(next, other.y, way ^ 1, spacing - halfway)) return false;
         const pieces = finder.slivers.get(.{ .along = @intCast(axis), .row = column[1 - axis], .cell = column[axis] }) orelse return true;
-        const middle = finder.placeOf(column)[axis] + gone + left / 2;
+        const middle = finder.placeOf(column)[axis] + halfway;
         for (pieces.items) |*piece| {
             if (piece.from <= middle and piece.to >= middle and @abs(piece.from_y - hit.y) < gap_filled) return false;
         }
         return true;
+    }
+
+    /// Whether any face as high as `height` in a column goes on that way for as far as `gone`, m, such as a floor that
+    /// what stands on it hides.
+    fn reaches(finder: *const Finder, column: [2]i32, height: f32, way: usize, gone: f32) bool {
+        for (finder.hitsIn(column)) |*hit| {
+            if (!hit.kind.facesDown() and @abs(hit.y - height) < layer_most and hit.exits[way] >= gone) return true;
+        }
+        return false;
     }
 
     fn numberOf(finder: *const Finder, hit: *const Hit) u32 {
@@ -2176,6 +2188,24 @@ test "nothing ends what wraps round the corners of a crate, however it is turned
             looked += 1;
         }
         try testing.expect(looked > 50);
+    }
+}
+
+test "a floor has no gap where a ramp begins on it right past the seam of two of its faces" {
+    var built: Built = .{};
+    defer built.deinit();
+    // Both between two columns, at 0.973 and 1.053.
+    const seam = 1;
+    const foot = 1.03;
+    try built.addFloor(0, .{ -1, -1 }, .{ seam, 1 });
+    try built.addFloor(0, .{ seam, -1 }, .{ 3, 1 });
+    try built.add(.{ .x = foot, .y = 0, .z = -1 }, .{ .x = 3 - foot, .y = 0.1 * (3 - foot), .z = 0 }, .{ .x = 0, .y = 0, .z = 2 });
+    var found = try built.find();
+    defer found.deinit();
+    for ([_]f32{ 0.9, 0.973, 1.053, 1.133 }) |x| {
+        const at = sampleAt(&found, .{ .x = x, .y = @max(0.1 * (x - foot), 0), .z = 0 }).?;
+        try testing.expectEqual(0, at.drop);
+        try testing.expect(at.inside > 0.5);
     }
 }
 
