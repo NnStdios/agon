@@ -57,9 +57,6 @@ pub const Settings = struct {
     is_closed: bool,
 };
 
-/// How far from the camera that goes, m.
-const closed_reach = 14;
-
 /// How large cells are that are not near the camera, m.
 const cell_size = 0.04;
 
@@ -122,7 +119,7 @@ pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.Draw
     lying.fine = settings.fine_cell_size > 0;
     lying.shades = settings.shades;
     if (settings.is_closed and !surface.is_closed) surface.is_closed = ground.giveSkin(gfx);
-    if (settings.is_closed and surface.is_closed) lying.skin_reach = closed_reach;
+    lying.has_skin = settings.is_closed and surface.is_closed;
     gfx.stepLooseGround(seconds, lying);
     surface.params = .{
         .color = cover.look.color,

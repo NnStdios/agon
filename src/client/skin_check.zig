@@ -42,10 +42,18 @@ pub fn main(init: std.process.Init) !u8 {
     try skin.validate(sheets.ground.sheets.len);
     const size = skin.vertices.len * @sizeOf(Skin.Vertex) + skin.indices.len * 2 + skin.rings.len * @sizeOf(Skin.Ring) + skin.runs.len * @sizeOf(Skin.Run);
     std.debug.print("{d} pieces for {d} of {d} sheets, {d} more that cannot be, {d} outlines open; {d} vertices, {d} triangles, {d} rings, {d} MB, in {d} ms\n", .{ skin.pieces.len, skin.by_sheet.len - std.mem.count(u32, skin.by_sheet, &.{Skin.none}), sheets.ground.sheets.len, made.failed_pieces, made.open_outlines, skin.vertices.len, skin.indices.len / 3, skin.rings.len, size >> 20, @divTrunc(taken.nanoseconds, std.time.ns_per_ms) });
-    var counted: Counted = .{ .arena = init.arena.allocator(), .skin = skin };
-    for (skin.pieces) |*piece| try counted.add(piece);
-    try counted.lookAtSeams();
-    std.debug.print("{d} sides, {d} open; {d} between sheets, {d} of them with none that fits, {d} next to a sheet without a mesh\n", .{ counted.sides, counted.open, counted.seams, counted.seams_open, counted.alone });
+    var is_closed = true;
+    for (0..Skin.level_count) |level| {
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        var counted: Counted = .{ .arena = arena.allocator(), .skin = skin, .level = level };
+        for (skin.pieces) |*piece| try counted.add(piece);
+        try counted.lookAtSeams();
+        std.debug.print("level {d}: {d} triangles, {d} pieces of edges, {d} folded; {d} sides, {d} open; {d} between sheets, {d} of them with none that fits, {d} next to a sheet without a mesh\n", .{ level, counted.sides / 3, counted.edges, counted.folded, counted.sides, counted.open, counted.seams, counted.seams_open, counted.alone });
+        // Far off, what does not fit is hidden by what hangs down there.
+        const open = counted.open + if (level == 0) counted.seams_open else 0;
+        if (@as(f32, @floatFromInt(open)) > open_most * @as(f32, @floatFromInt(counted.sides))) is_closed = false;
+    }
     var astray: u32 = 0;
     for (skin.vertices) |*vertex| astray += @intFromBool(isAstray(&sheets.ground, vertex));
     std.debug.print("{d} corners on the floor of a sheet that ends far from there\n", .{astray});
@@ -58,9 +66,7 @@ pub fn main(init: std.process.Init) !u8 {
     std.debug.print("{d} sheets without a mesh whose floor ends, of which {d} are known of\n", .{ ended, made.failed_pieces });
     const covered_twice = coveredTwice(&sheets.ground, skin);
     std.debug.print("{d} sheets without one are under that of another\n", .{covered_twice});
-    const all: f32 = @floatFromInt(counted.sides);
     const piece_count: f32 = @floatFromInt(skin.pieces.len + made.failed_pieces);
-    const is_closed = @as(f32, @floatFromInt(counted.open + counted.seams_open)) <= open_most * all;
     return if (is_closed and @as(f32, @floatFromInt(made.failed_pieces + covered_twice)) <= failed_most * piece_count and @as(f32, @floatFromInt(astray)) <= astray_most * @as(f32, @floatFromInt(skin.vertices.len))) 0 else 1;
 }
 
@@ -70,8 +76,9 @@ fn unevenSeams(ground: *const LooseGround, shares: []const u8, skin: *const Skin
     var found: u32 = 0;
     for (skin.rings) |*ring| {
         if (ring.width != Skin.Ring.seam) continue;
-        const at = ring.vertex.at;
-        const own = lying(ground, shares, ring.vertex.of.sheet, .{ at[0], at[2] });
+        const vertex = &skin.vertices[ring.vertex];
+        const at = vertex.at;
+        const own = lying(ground, shares, vertex.of.sheet, .{ at[0], at[2] });
         for (ground.sheets, 0..) |*sheet, number| {
             const corner = ground.cornerOf(sheet);
             const size = ground.spacing * LooseGround.sheet_quads;
@@ -80,7 +87,7 @@ fn unevenSeams(ground: *const LooseGround, shares: []const u8, skin: *const Skin
             if (@abs(other.floor - at[1]) > same_height or other.inside < 0.02) continue;
             if (@abs(own.share - other.share) < uneven_least and @abs(own.floor - other.floor) < uneven_least) continue;
             found += 1;
-            if (found <= 12) std.debug.print("uneven {d:.3} {d:.3} {d:.3} sheets {d} {d}: share {d:.3} {d:.3} floor {d:.3} {d:.3} inside {d:.3} {d:.3}\n", .{ at[0], at[1], at[2], ring.vertex.of.sheet, number, own.share, other.share, own.floor, other.floor, own.inside, other.inside });
+            if (found <= 12) std.debug.print("uneven {d:.3} {d:.3} {d:.3} sheets {d} {d}: share {d:.3} {d:.3} floor {d:.3} {d:.3} inside {d:.3} {d:.3}\n", .{ at[0], at[1], at[2], vertex.of.sheet, number, own.share, other.share, own.floor, other.floor, own.inside, other.inside });
         }
     }
     return found;
@@ -165,7 +172,7 @@ fn isUnder(ground: *const renderer.LooseGround, sheet: u32, skin: *const Skin, p
     const corner = ground.cornerOf(&ground.sheets[sheet]);
     const samples = ground.samplesOf(sheet);
     const vertices = skin.vertices[piece.first_vertex..];
-    const indices = skin.indices[piece.first_index..][0..piece.index_count];
+    const indices = skin.indices[piece.levels[0].first_index..][0..piece.levels[0].index_count];
     for (0..renderer.LooseGround.sheet_quads) |z| for (0..renderer.LooseGround.sheet_quads) |x| {
         const sample = &samples[renderer.LooseGround.sampleIndex(@intCast(x), @intCast(z))];
         if (sample.insideOf() < 0.01) continue;
@@ -192,7 +199,11 @@ const Place = [3]f32;
 const Counted = struct {
     arena: std.mem.Allocator,
     skin: *const Skin,
+    level: usize,
     sides: u32 = 0,
+    /// Triangles that do not face up.
+    folded: u32 = 0,
+    edges: u32 = 0,
     open: u32 = 0,
     seams: u32 = 0,
     seams_open: u32 = 0,
@@ -206,27 +217,35 @@ const Counted = struct {
         var balance: std.AutoHashMapUnmanaged([6]u32, i32) = .empty;
         defer balance.deinit(counted.arena);
         const vertices = skin.vertices[piece.first_vertex..];
-        const indices = skin.indices[piece.first_index..][0..piece.index_count];
+        const level = &piece.levels[counted.level];
+        const indices = skin.indices[level.first_index..][0..level.index_count];
         var i: usize = 0;
-        while (i < indices.len) : (i += 3) for (0..3) |k| {
-            try counted.count(&balance, vertices[indices[i + k]].at, vertices[indices[i + (k + 1) % 3]].at);
-            counted.sides += 1;
-        };
-        for (skin.runs[piece.first_run..][0..piece.run_count]) |run| {
+        while (i < indices.len) : (i += 3) {
+            const a = vertices[indices[i]].at;
+            const b = vertices[indices[i + 1]].at;
+            const c = vertices[indices[i + 2]].at;
+            if (insideOf(a, b, .{ c[0], c[2] }) < 0) counted.folded += 1;
+            for ([3][2]Place{ .{ a, b }, .{ b, c }, .{ c, a } }) |side| try counted.count(&balance, side[0], side[1]);
+            counted.sides += 3;
+        }
+        for (skin.runs[level.first_run..][0..level.run_count]) |run| {
+            counted.edges += run.count - 1;
             const rings = skin.rings[run.first..][0..run.count];
             for (rings[0 .. rings.len - 1], rings[1..]) |*a, *b| {
-                try counted.count(&balance, b.vertex.at, a.vertex.at);
-                if (a.width != Skin.Ring.seam or std.meta.eql(a.vertex.at, b.vertex.at)) continue;
+                const from = skin.vertices[a.vertex].at;
+                const to = skin.vertices[b.vertex].at;
+                try counted.count(&balance, to, from);
+                if (a.width != Skin.Ring.seam or std.meta.eql(from, to)) continue;
                 counted.seams += 1;
-                const entry = try counted.by_place.getOrPutValue(counted.arena, cellOf(middleOf(a.vertex.at, b.vertex.at)), .empty);
-                try entry.value_ptr.append(counted.arena, .{ a.vertex.at, b.vertex.at });
+                const entry = try counted.by_place.getOrPutValue(counted.arena, cellOf(middleOf(from, to)), .empty);
+                try entry.value_ptr.append(counted.arena, .{ from, to });
             }
         }
         var left = balance.iterator();
         while (left.next()) |entry| {
             if (entry.value_ptr.* <= 0) continue;
             counted.open += 1;
-            if (counted.open <= 12) std.debug.print("open: about sheet {d} from and to {any}\n", .{ skin.vertices[piece.first_vertex].of.sheet, @as([6]f32, @bitCast(entry.key_ptr.*)) });
+            if (counted.open <= 4) std.debug.print("open: about sheet {d} from and to {any}\n", .{ skin.vertices[piece.first_vertex].of.sheet, @as([6]f32, @bitCast(entry.key_ptr.*)) });
         }
     }
 
@@ -266,7 +285,7 @@ const Counted = struct {
                 continue;
             }
             counted.seams_open += 1;
-            if (counted.seams_open <= 12) std.debug.print("no side to {any} {any}\n", .{ side[0], side[1] });
+            if (counted.seams_open <= 4) std.debug.print("no side to {any} {any}\n", .{ side[0], side[1] });
         };
     }
 
