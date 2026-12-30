@@ -34,6 +34,7 @@ pub const sliders = [_]Slider{
     .{ .name = "sv_snow_frost_seconds", .description = "How long the cold takes to bring frost back to where a blast took it off, s", .default = defaults.frost_seconds, .min = Params.seconds_min, .max = 3600 },
     .{ .name = "sv_snow_sun_warmth", .description = "How much warmer the sun, high up in a clear sky, makes what it shines on, degrees Celsius: near freezing it melts snow that stays in the shade", .default = defaults.sun_warmth, .min = 0, .max = Params.sun_warmth_max },
     .{ .name = "sv_snow_bare_share", .description = "How much of the ground, in patches, starts a map without snow, 0 to 1", .default = defaults.bare_share, .min = 0, .max = 1 },
+    .{ .name = "sv_snow_overhang", .description = "Multiplies how far snow wraps round the edges of what it lies on; it does farther near freezing, where it sticks, than in a hard frost, and the more of it there is", .default = defaults.overhang, .min = 0, .max = Params.overhang_max },
     .{ .name = "sv_snow_bumpiness", .description = "How uneven snow lies: 0 is flat, 1 as snow is", .default = defaults.look.bumpiness, .min = 0, .max = look_limit },
     .{ .name = "sv_snow_sparkle", .description = "How much snow glints: 0 is not at all", .default = defaults.look.sparkle, .min = 0, .max = look_limit },
     .{ .name = "sv_snow_color_red", .description = "Red of the snow, linear", .default = defaults.look.color[0], .min = 0, .max = 1 },
@@ -82,6 +83,7 @@ pub fn read(cvars: *const CvarRegistry) error{UnknownName}!?Params {
         .frost_seconds = try float(cvars, "sv_snow_frost_seconds"),
         .sun_warmth = try float(cvars, "sv_snow_sun_warmth"),
         .bare_share = try float(cvars, "sv_snow_bare_share"),
+        .overhang = try float(cvars, "sv_snow_overhang"),
         .look = .{
             .color = .{ try float(cvars, "sv_snow_color_red"), try float(cvars, "sv_snow_color_green"), try float(cvars, "sv_snow_color_blue") },
             .bumpiness = try float(cvars, "sv_snow_bumpiness"),

@@ -28,8 +28,8 @@ const end_near = 0.4;
 /// How far before what the shot hit the ground is looked for, m.
 const end_apart = 0.02;
 /// How far below the edge of a floor what hangs over that is hit at most, m, and how far past it.
-const hangs_most = 0.09;
-const stands_out_most = 0.08;
+const hangs_most = 0.2;
+const stands_out_most = 0.18;
 /// How far apart that is looked for, m, and how much of the way before and after it is taken along.
 const lip_step = 0.05;
 const lip_more = 0.06;

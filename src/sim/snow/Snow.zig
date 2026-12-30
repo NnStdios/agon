@@ -53,6 +53,8 @@ pub const Params = struct {
     sun_warmth: f32 = 5,
     /// The share of the ground, in patches, that starts without snow, 0 to 1.
     bare_share: f32 = 0,
+    /// Multiplies how far it wraps round the edges of what it lies on, 0 to 3; `sticking` has how the cold changes that.
+    overhang: f32 = 1,
     look: SnowCover.Look = .{},
 
     pub const frost_max = 2;
@@ -60,6 +62,7 @@ pub const Params = struct {
     pub const footprint_depth_max = 2;
     pub const footstep_height_max = 2;
     pub const print_fill_max = 10;
+    pub const overhang_max = 3;
     pub const seconds_min = 1;
     pub const seconds_max = 36000;
 
@@ -76,6 +79,7 @@ pub const Params = struct {
         result.frost = within(params.frost, 0, frost_max);
         result.sun_warmth = within(params.sun_warmth, 0, sun_warmth_max);
         result.bare_share = within(params.bare_share, 0, 1);
+        result.overhang = within(params.overhang, 0, overhang_max);
         for (&result.look.color, &result.look.frost_color) |*snow, *white| {
             snow.* = within(snow.*, 0, 1);
             white.* = within(white.*, 0, 1);
@@ -125,6 +129,7 @@ const Properties = struct {
     frost_seconds: f32 = defaults.frost_seconds,
     sun_warmth: f32 = defaults.sun_warmth,
     bare_share: f32 = defaults.bare_share,
+    overhang: f32 = defaults.overhang,
     color: [3]f32 = defaults.look.color,
     bumpiness: f32 = defaults.look.bumpiness,
     sparkle: f32 = defaults.look.sparkle,
@@ -148,6 +153,7 @@ const Properties = struct {
             .frost_seconds = said.frost_seconds,
             .sun_warmth = said.sun_warmth,
             .bare_share = said.bare_share,
+            .overhang = said.overhang,
             .look = .{ .color = said.color, .bumpiness = said.bumpiness, .sparkle = said.sparkle, .frost_color = said.frost_color },
         }).clamped();
     }
@@ -164,6 +170,13 @@ const frost_cold = 10;
 /// How long frost takes to come most of the way, and to go when it thaws, s.
 const frost_seconds = 90;
 const thaw_seconds = 20;
+/// Between the first two, degrees Celsius, snow sticks together as usual at the second and that much more at the first,
+/// and down to the last ever less, as dry powder does.
+const sticks_most_at = -1;
+const sticks_as_usual_at = -5;
+const sticks_least_at = -20;
+const sticks_most = 1.6;
+const sticks_least = 0.4;
 
 classes: HeatClasses,
 /// Of the surfaces of each class, in the shade and in the sun, degrees Celsius.
@@ -181,6 +194,7 @@ pub fn init(classes: HeatClasses, params: Params, weather: Weather, sunshine: Ve
         }
         for (0..classes.count) |i| place.frosts[i] = frostOn(classes.heats[i], place.temperatures[i], params);
     }
+    snow.cover.overhang = params.overhang * sticking(snow.shadeTemperature());
     snow.cover.bare_share = params.bare_share;
     snow.cover.bare_depth = if (params.bare_share > 0) snow.cover.deepest() else 0;
     return snow;
@@ -203,6 +217,17 @@ fn warmthOf(sunshine: Vec3, params: Params, weather: Weather) f32 {
     return params.sun_warmth * @max(sunshine.y, 0) * clear;
 }
 
+/// How far it wraps round edges at `temperature`, of what it does as a rule.
+fn sticking(temperature: f32) f32 {
+    if (temperature > sticks_as_usual_at) return std.math.lerp(1, sticks_most, @min((temperature - sticks_as_usual_at) / (sticks_most_at - sticks_as_usual_at), 1));
+    return std.math.lerp(1, sticks_least, @min((sticks_as_usual_at - temperature) / (sticks_as_usual_at - sticks_least_at), 1));
+}
+
+/// How warm what is not heated itself is out of the sun, degrees Celsius.
+fn shadeTemperature(snow: *const Snow) f32 {
+    return snow.temperatures[0] - snow.classes.heats[0].warmth;
+}
+
 /// How much frost there is in the end on something at `temperature`.
 fn frostOn(heat: core.material_format.Heat, temperature: f32, params: Params) f32 {
     return std.math.clamp(-temperature / (frost_cold * heat.inertia) * params.frost, 0, 1);
@@ -219,6 +244,7 @@ pub fn step(snow: *Snow, params: Params, weather: Weather, sunshine: Vec3, secon
     // Fresh snow evens the ground out, and no more can be missing than lies beside it.
     snow.cover.bare_depth = @min(@max(snow.cover.bare_depth - falling, 0), snow.cover.deepest());
     snow.cover.look = params.look;
+    snow.cover.overhang = params.overhang * sticking(snow.shadeTemperature());
     // What a raised `depth_min` lays at once buries prints as if it had fallen.
     const raised = @max(params.depth_min - before, 0);
     snow.cover.fallen += @max(falling, raised) * params.print_fill;
@@ -291,6 +317,17 @@ test "a thaw melts it from metal before stone, down to the lowest depth" {
     pass(&snow, params, mild, 600);
     try testing.expectEqual(params.depth_min, snow.cover.depths[0]);
     try testing.expectEqual(params.depth_min, snow.cover.depths[1]);
+}
+
+test "it hangs farther over edges near freezing than in a hard frost" {
+    const params: Params = .{ .overhang = 2 };
+    var snow: Snow = .init(classesOf(&.{.{}}), params, .{ .temperature = -5 }, .zero);
+    try testing.expectApproxEqAbs(2, snow.cover.overhang, 1e-4);
+    pass(&snow, params, .{ .temperature = -1 }, 600);
+    try testing.expectApproxEqAbs(2 * sticks_most, snow.cover.overhang, 0.01);
+    pass(&snow, params, .{ .temperature = -30 }, 600);
+    try testing.expectApproxEqAbs(2 * sticks_least, snow.cover.overhang, 0.01);
+    try snow.cover.validate();
 }
 
 test "rain or a still sky adds nothing, and the wind counts by how much fell with it" {

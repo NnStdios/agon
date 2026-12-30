@@ -295,6 +295,7 @@ const sky = [_]Item{
     .{ .cvar = "sv_snow_frost" },
     .{ .cvar = "sv_snow_frost_seconds" },
     .{ .cvar = "sv_snow_bare_share" },
+    .{ .cvar = "sv_snow_overhang" },
     .{ .cvar = "sv_snow_bumpiness" },
     .{ .cvar = "sv_snow_sparkle" },
     .{ .cvar = "sv_snow_color_red" },

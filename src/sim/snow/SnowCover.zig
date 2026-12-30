@@ -33,6 +33,8 @@ pub const SnowCover = extern struct {
     /// How often frost could have come back whole since the map started, on
     /// what a blast bared (`SnowPrint.frosted`).
     frosted: f32 = 0,
+    /// How far it wraps round the edges of what it lies on, of what it does as a rule.
+    overhang: f32 = 1,
     look: Look = .{},
 
     pub const Look = extern struct {
@@ -51,6 +53,7 @@ pub const SnowCover = extern struct {
     pub const bare_seed_max = 1000;
     /// The most of `Look.bumpiness` and `Look.sparkle`.
     pub const look_limit = 4;
+    pub const overhang_limit = 5;
 
     pub const Error = error{InvalidSnow};
 
@@ -71,6 +74,7 @@ pub const SnowCover = extern struct {
         if (!std.meta.eql(cover.look.frost_color, other.look.frost_color)) return false;
         if (cover.deepest() == 0 and other.deepest() == 0) return true;
         if (!std.meta.eql(cover.look, other.look)) return false;
+        if (@abs(cover.overhang - other.overhang) > overhang_step) return false;
         if (cover.sun.sub(other.sun).length() > sun_step) return false;
         for (cover.depths ++ cover.sunned_depths, other.depths ++ other.sunned_depths) |a, b| {
             if (@abs(a - b) > depth_step or (a == 0) != (b == 0)) return false;
@@ -88,6 +92,7 @@ pub const SnowCover = extern struct {
     /// m/s
     const wind_step = 0.1;
     const sun_step = 0.03;
+    const overhang_step = 0.02;
 
     /// Fails for one that no server sends: a value that is not finite or past its limit.
     pub fn validate(cover: *const SnowCover) Error!void {
@@ -102,6 +107,7 @@ pub const SnowCover = extern struct {
         for (cover.look.color ++ cover.look.frost_color) |channel| try inRange(channel, 1);
         try inRange(cover.look.bumpiness, look_limit);
         try inRange(cover.look.sparkle, look_limit);
+        try inRange(cover.overhang, overhang_limit);
     }
 
     fn inRange(value: f32, limit: f32) Error!void {
