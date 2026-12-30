@@ -1475,8 +1475,8 @@ const Finder = struct {
 /// How many samples past its ends a floor goes on: over all of its sheet, as the corners of the coarsest
 /// meshes are that far apart, and one nothing is known at would lift the ground's edge toward it.
 const past_ends = 2 * sheet_side;
-/// How far from a ledge snow goes round it, for its light, m.
-const rounded = 0.12;
+/// How far in from a ledge snow has some of the light of what is below, m: hardly, as what goes round it is lit from past it.
+const rounded = 0.02;
 /// All of its light is from what is below where that goes down this far, m.
 const side_least = 0.3;
 /// What ends at a wall ends a little into it, m.

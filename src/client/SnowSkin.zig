@@ -89,10 +89,15 @@ pub fn make(gpa: std.mem.Allocator, map: core.map_format.Map, ground: *const ren
             .gap => .gap,
         },
     };
-    return Maker.make(gpa, ground, .{ .points = outlines.points, .edges = edges }, .{ .context = &grid, .heightAt = heightAt }, is_stopped);
+    return Maker.make(gpa, ground, .{ .points = outlines.points, .edges = edges }, .{ .context = &grid, .heightAt = heightAt, .isSolid = isSolid }, is_stopped);
 }
 
 fn heightAt(context: *const anyopaque, at: [2]f32, near: f32, apart: f32) ?f32 {
     const grid: *const FloorOutlines.Grid = @ptrCast(@alignCast(context));
     return @floatCast(grid.floorNear(.{ at[0], at[1] }, near, apart) orelse return null);
+}
+
+fn isSolid(context: *const anyopaque, at: [2]f32, height: f32) bool {
+    const grid: *const FloorOutlines.Grid = @ptrCast(@alignCast(context));
+    return grid.look(.{ at[0], at[1] }, height) == .solid;
 }
