@@ -14,7 +14,6 @@ const SnowBlasts = @import("SnowBlasts.zig");
 const SnowBores = @import("SnowBores.zig");
 const SnowGround = @import("SnowGround.zig");
 const SnowSheets = @import("SnowSheets.zig");
-const SnowSkin = @import("SnowSkin.zig");
 const snow_shapes = @import("snow_shapes.zig");
 
 const LooseGround = renderer.LooseGround;
@@ -78,7 +77,8 @@ pressed_blasts: u32 = 0,
 fresh: std.ArrayList(Fresh) = .empty,
 params: Params = undefined,
 bores: SnowBores,
-skin: SnowSkin,
+/// Whether the renderer has its closed meshes.
+is_closed: bool = false,
 /// Made with the first of them.
 data: ?*Data = null,
 material: renderer.DrawList.Material = .{},
@@ -86,12 +86,11 @@ material: renderer.DrawList.Material = .{},
 const Fresh = struct { slot: u32, told: u32, shown: SnowBlasts.Shown };
 
 pub fn init(gpa: std.mem.Allocator) SnowSurface {
-    return .{ .gpa = gpa, .bores = .init(gpa), .skin = .init(gpa) };
+    return .{ .gpa = gpa, .bores = .init(gpa) };
 }
 
 /// Takes it back from `gfx`, too. Before the `SnowGround` it was drawn with goes.
 pub fn deinit(surface: *SnowSurface, gfx: *renderer.Renderer) void {
-    surface.skin.deinit();
     if (surface.state == .made) gfx.setLooseGround(null) catch |err| log.warn(.client, "the snow's surface cannot be taken away: {t}", .{err});
     if (surface.shader) |shader| gfx.destroyShader(shader);
     surface.pressed.deinit(surface.gpa);
@@ -103,7 +102,7 @@ pub fn deinit(surface: *SnowSurface, gfx: *renderer.Renderer) void {
 /// Shows it in `list`, as deep as `ground` says and moved on by `seconds`, seen from `eye`.
 /// Does nothing until `ground` knows where it lies, which it starts on with the
 /// first snow, long before there is enough to show here.
-pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.DrawList, view: *const MapView, cover: *const sim.SnowCover, prints: *const netcode.SeenPrints, blasts: *const SnowBlasts, ground: *const SnowGround, settings: Settings, eye: Vec3, seconds: f32) std.mem.Allocator.Error!void {
+pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.DrawList, view: *const MapView, cover: *const sim.SnowCover, prints: *const netcode.SeenPrints, blasts: *const SnowBlasts, ground: *SnowGround, settings: Settings, eye: Vec3, seconds: f32) std.mem.Allocator.Error!void {
     if (surface.state == .failed) return;
     const sheets = ground.foundSheets() orelse return;
     if (surface.state == .unmade) surface.make(gfx, sheets.ground) catch |err| switch (err) {
@@ -122,8 +121,8 @@ pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.Draw
     lying.settles = settings.settles;
     lying.fine = settings.fine_cell_size > 0;
     lying.shades = settings.shades;
-    if (settings.is_closed) surface.skin.update(gfx, ground.map, &sheets.ground);
-    if (settings.is_closed and surface.skin.isShown()) lying.skin_reach = closed_reach;
+    if (settings.is_closed and !surface.is_closed) surface.is_closed = ground.giveSkin(gfx);
+    if (settings.is_closed and surface.is_closed) lying.skin_reach = closed_reach;
     gfx.stepLooseGround(seconds, lying);
     surface.params = .{
         .color = cover.look.color,

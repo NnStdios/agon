@@ -7,7 +7,7 @@ const renderer = @import("renderer");
 const LooseGround = renderer.LooseGround;
 const SnowReach = @import("SnowReach.zig");
 const SnowSheets = @import("SnowSheets.zig");
-const SnowSkin = @import("SnowSkin.zig");
+const snow_skin = @import("snow_skin.zig");
 
 const Skin = renderer.LooseGroundSkin;
 
@@ -35,7 +35,7 @@ pub fn main(init: std.process.Init) !u8 {
     var sheets: SnowSheets = try .init(gpa, map, &reach);
     defer sheets.deinit();
     const started = std.Io.Clock.now(.awake, init.io);
-    var made = try SnowSkin.make(gpa, map, &sheets.ground, &.init(false));
+    var made = try snow_skin.make(gpa, map, &sheets.ground, &.init(false));
     defer made.deinit();
     const taken = started.durationTo(std.Io.Clock.now(.awake, init.io));
     const skin = &made.skin;

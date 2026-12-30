@@ -17,6 +17,7 @@ const SnowReach = @import("SnowReach.zig");
 const SnowSheets = @import("SnowSheets.zig");
 const SnowShelter = @import("SnowShelter.zig");
 const snow_shapes = @import("snow_shapes.zig");
+const snow_skin = @import("snow_skin.zig");
 
 const Overlay = renderer.Overlay;
 const Texture = renderer.Texture;
@@ -107,6 +108,11 @@ sun: Vec3 = .zero,
 shaded: ?SnowReach.Shaded = null,
 /// What the worker finds in its first run.
 sheets: ?SnowSheets = null,
+/// The closed meshes of `sheets`, which it makes in its first run, too, so that snow does not change its look once they
+/// are there; null once they are given away.
+skin: ?renderer.LooseGroundSkinMaker.Made = null,
+/// Asks the worker to leave those.
+is_stopped: std.atomic.Value(bool) = .init(false),
 /// What it made of `sheets` last, until that is taken.
 next_shares: ?[]u8 = null,
 /// By sample of `sheets`, how much of the deepest snow each has, as `SnowSheets.Shares` has it.
@@ -161,7 +167,9 @@ fn lightmapSize(gpa: std.mem.Allocator, vfs: *core.Vfs, map: core.map_format.Map
 
 /// Waits for the worker.
 pub fn deinit(ground: *SnowGround, gfx: *renderer.Renderer) void {
+    ground.is_stopped.store(true, .monotonic);
     if (ground.worker) |worker| worker.join();
+    if (ground.skin) |*skin| skin.deinit();
     if (ground.shaded) |*shaded| shaded.deinit(ground.gpa);
     if (ground.sheets) |*sheets| sheets.deinit();
     if (ground.next_shares) |shares| ground.gpa.free(shares);
@@ -386,15 +394,45 @@ fn work(ground: *SnowGround) void {
     defer ground.done.store(true, .release);
     const start = std.Io.Timestamp.now(ground.io, .awake);
     if (ground.shape_texels == null and ground.shapes == null) ground.shape_texels = snow_shapes.imageTexels(ground.gpa) catch |err| return noneWorkedOut(err);
-    if (ground.reach == null) {
+    const is_first = ground.reach == null;
+    if (is_first) {
         ground.find() catch |err| return noneWorkedOut(err);
         log.debug(.client, "how snow gets to {d} by {d} spots of the map and {d} sheets of floor was found in {d:.1} ms", .{ ground.reach.?.size[0], ground.reach.?.size[1], if (ground.sheets) |*sheets| sheets.ground.sheets.len else 0, millisecondsSince(ground.io, start) });
     }
+    // Without a thread it only takes longer.
+    const thread: ?std.Thread = if (is_first) std.Thread.spawn(.{}, makeSkin, .{ground}) catch null else null;
+    defer if (thread) |one| one.join() else if (is_first) ground.makeSkin();
     const reach = &ground.reach.?;
     const shading = std.Io.Timestamp.now(ground.io, .awake);
     ground.shaded = reach.shade(ground.wind, &ground.left.?) catch |err| return noneWorkedOut(err);
     if (ground.sheets) |*sheets| ground.shareOut(sheets, reach) catch |err| return noneWorkedOut(err);
     log.debug(.client, "where snow lies was worked out in {d:.1} ms", .{millisecondsSince(ground.io, shading)});
+}
+
+fn makeSkin(ground: *SnowGround) void {
+    const sheets = &(ground.sheets orelse return);
+    const start = std.Io.Timestamp.now(ground.io, .awake);
+    ground.skin = snow_skin.make(ground.gpa, ground.map, &sheets.ground, &ground.is_stopped) catch |err| switch (err) {
+        error.Stopped => return,
+        error.OutOfMemory => return log.warn(.client, "the snow has no closed surface: {t}", .{err}),
+    };
+    const made = &ground.skin.?;
+    log.info(.client, "the snow has a closed surface: {d} pieces, {d} more that cannot be, {d} vertices, in {d:.0} ms", .{ made.skin.pieces.len, made.failed_pieces, made.skin.vertices.len, millisecondsSince(ground.io, start) });
+}
+
+/// Gives `gfx`, which has the ground of `foundSheets`, the closed meshes of that, and frees them here. False if there are
+/// none. Only once `foundSheets` has some, as they are the worker's before.
+pub fn giveSkin(ground: *SnowGround, gfx: *renderer.Renderer) bool {
+    const made = &(ground.skin orelse return false);
+    defer {
+        made.deinit();
+        ground.skin = null;
+    }
+    gfx.setLooseGroundSkin(&made.skin) catch |err| {
+        log.warn(.client, "the snow has no closed surface: {t}", .{err});
+        return false;
+    };
+    return true;
 }
 
 /// Finds where snow gets in the map and the floors it can lie on.
