@@ -1681,6 +1681,12 @@ How they like to work: one small step at a time that they can look at in the gam
           - Do: a few small flakes are left where the top of the ladder, the wall, and the roof's edge meet in one corner (-0.05 8 -23).
           - Do: `skin-check` still counts 83 sheets of `de_inferno_snow` whose floor ends or drops though no outline goes there, by far the most on roofs and out of reach, such as the row from -22.8 to -14 9.5 -44.8. Look what they are.
           - Do: tiny dark dots, single pixels, all over the snow up close from a low angle, on the laptop at least. Not looked into.
+        - Their look of 2026-12-30, 05:00 ("this is insane now tbh", "extremely close to desired results now"; pictures 158 to 162):
+          - Built the same night, waits for their look:
+            - Dark or yellow shading at the corners of crates, "present for a while" (158): past an edge the share of the light from the side below went far over 1 (`lightFromSide`). Edges are lit by the side's light alone now, wherever they lie between the samples (`skin_light_past` in Ousia). Seen at -35.9 4.7 -69.4 180, `K3 U4`.
+            - A second grenade in the gap of the crates at -36.3 3.2 -70 "makes the snow somehow grow back a lot" (160 to 162): it piled what it threw up against the crates, in the hole of the first; blasts pile up nothing in holes now (`ball_piles_from`). The rest of it is the falling snow, at their `sv_snow_fill_seconds 100`. Also, a shallower print or a blast higher up no longer takes the place of a deeper one (`SnowPrint.hides`).
+          - Do: snow round an edge ends as an open tube where a crate stands on another with their faces flush, as at -36.7 3.6 -69.3 180 (`U-4 L10`, gravity 0) and seen from -36.27 3.3 -68.3. Close it with a round end there; where the wall goes on past the edge it is to go into that, as now.
+          - Do: the ladder is "in a better shape, not perfect but it's getting closer" (159): the flakes above, a dark dent beside them, and a step along the snow where the ladder's meets the roof's.
         - `lip_check.zig` works out strips anew instead of reading what is drawn, and sees no gaps between patches of different spacing, between a strip and the top, or where a strip is missing.
     - c. Falling snow fills them without steps in the motion, blasts and steps lay them open; measure 30, 300, and 1000 holes.
     - d. Take out the old way: `SnowBores`, `snow_bores.slang`, `ShotWay`, most of `shot_mark`. `snow-check` fires at the triangles that are drawn.
