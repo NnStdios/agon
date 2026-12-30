@@ -1670,9 +1670,17 @@ How they like to work: one small step at a time that they can look at in the gam
             - A blast in a gap goes out at its ends, `sim.BlastWays`, and its powder begins there, not inside the crates (149).
             - Snow of floors a little higher or lower meets as one: an edge knows along all of its length how far it drops (150, 151).
             - Snow wraps further round: `sv_snow_overhang`, more near freezing and less in hard frost.
-          - Do: a small nub and a row of faint dents are left at the top of the ladder, and a faint dimple at each step where stairs meet a ramp. What to do about the first: find what the dents follow, the rings at the wall or the samples of the sheet.
+          - Do: a faint dimple at each step where stairs meet a ramp.
           - Do: snow of two sheets still are two meshes that meet; where they overlap, neither is cut away. One mesh over all floors that touch would be the end of it.
           - Do: an area on the playground for `sv_snow_overhang`, with a gap between crates for a grenade.
+        - Their look of 2026-12-30, 03:30 ("Massive stepup", "Nades between crates are insanely good now", frame rate about the same or a bit better; pictures 152 to 157):
+          - Built the same night, waits for their look:
+            - The slits next to the boiler, and one more beside them: where a ramp begins right past the seam of two faces of a floor, `SnowSheets` took the floor for ended, as it missed that it goes on under the ramp. Snow then got thin there as at a deep edge. `skin-check` now counts such places.
+            - The ladder's top: steps and deep edges near a spot are told apart now (`LooseGroundSkin.Vertex.step`), so what lies on both sides of a step is as high there also with a deep edge beside it. That was the lump, and the row of dents (152).
+            - Thin snow ends flush with what it lies on, and stands out and hangs down the farther the more of it there is, in full from 30 cm on (`round_grown` in Ousia's `loose_ground.slang`): "It should grow outwards as it grows in height too, not just be a square that's wider than the box the entire time".
+          - Do: a few small flakes are left where the top of the ladder, the wall, and the roof's edge meet in one corner (-0.05 8 -23).
+          - Do: `skin-check` still counts 83 sheets of `de_inferno_snow` whose floor ends or drops though no outline goes there, by far the most on roofs and out of reach, such as the row from -22.8 to -14 9.5 -44.8. Look what they are.
+          - Do: tiny dark dots, single pixels, all over the snow up close from a low angle, on the laptop at least. Not looked into.
         - `lip_check.zig` works out strips anew instead of reading what is drawn, and sees no gaps between patches of different spacing, between a strip and the top, or where a strip is missing.
     - c. Falling snow fills them without steps in the motion, blasts and steps lay them open; measure 30, 300, and 1000 holes.
     - d. Take out the old way: `SnowBores`, `snow_bores.slang`, `ShotWay`, most of `shot_mark`. `snow-check` fires at the triangles that are drawn.
@@ -1707,6 +1715,9 @@ How they like to work: one small step at a time that they can look at in the gam
 - [ ] **13.28 Fast with all the weather on** `PLAN FIRST`
   - Not before 13.17 to 13.26, says the human, who then wants to go all out on it ("optimizing everything to its max potential, because we can probably utilize many clever tricks"). They play at 2560x1440 on an RTX 3060, with traced glass and reflections, 0.5 m of snow, and wind at 5 m/s, and saw 100 to 400 frames a second in Inferno's middle on 2026-12-27.
   - Do: measure first, with their settings and at the places they named on `de_inferno_snow`: middle; where the terrorists' apartments meet the others, and by the blue door there; the underpass; the corner of the boiler room; and wherever closed places meet open ones. In their profiles `loose_ground draw` was 2.3 to 3.0 ms, the largest, then `scene world` and `scene transparent`.
+  - The human's idea (2026-12-30), optional and to be set for each effect: not all particles are moved in every frame. Split them into groups, say 10, move one group each frame by the time that has passed for it, and draw the others where they are by then on their way, with what they hit predicted.
+    - Looked at (measured before, `doc/research/13-particles.md`): fits, as flakes fly straight for most of the time. A million on a large map take 0.85 ms to move, of about 3.5 ms they cost in all; sorting (0.8 ms) and drawing (1.8 ms) stay. So it pays from hundreds of thousands on. Volumetric fog and ground fog are no particles; ground fog has its own fixed steps already.
+    - Do: for weather first. Each flake's way until it hits something is found once and kept, so that all of them only have to be drawn further along it; groups look again in turn, for what moves. Not for the powder of blasts and shots: that is seen up close and starts at once. Count how many groups by the time, not by frames, or it lags more at a low frame rate. Then the same for sorting: far flakes need not be put in order in every frame.
   - The closed mesh (13.29) runs "way weaker", at about 100 frames a second, but with "no bad drops" (the human, 2026-12-30). They want it good first, and then to "hyper focus on optimizations".
   - Do: find out whether it gets slower the longer one plays, as they felt on 2026-12-27.
   - Do: what was added since and never measured: pixels full of shot holes (13.25), the check for walls that haze makes, snow on more walls, and the server's search for snow along each shot.
