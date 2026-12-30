@@ -1655,13 +1655,17 @@ How they like to work: one small step at a time that they can look at in the gam
         - Their look at the lines, 2026-12-29, 22:10 (pictures 143 to 145): posts at a ladder and in CT spawn, and a blue line at a crate where a ladder stands. Done: all outlines of `de_inferno_snow` close, and ladders and other things seen through are no walls. On the playground 8 points of 17130 do not close, all at the ends of the thin walls of the house at -10.2 0 24.2, and it takes 2 s there in place of 9.
         - Do: those 8 points; and find the outlines beside the game's start, not when they are first asked for.
         - Built 2026-12-30, waits for their look: the closed mesh in the game, within 14 m, by `render_snow_surface_closed` (on). Ousia: `LooseGroundSkin`, `LooseGroundSkinMaker`, `skinTopAt`, `skinEdgeVertex`; here: `SnowSkin.zig`. `zig build skin-check -- <map>` looks for open sides, sheets drawn twice, and corners lit by another floor (none of the three on Inferno). Seen in stills only, on the laptop.
-        - Do, each a small step to look at: coarser far off, by sliding corners, in place of the hard switch to the old one at 14 m (not looked at yet); then footprints and holes fully in it (a hole right at an edge looks hollow now); then take out the old one.
+        - Done 2026-12-30, for them to look at: coarser far off, by sliding corners, in place of the hard switch to the old one at 14 m (`LooseGroundSkinCoarser` in Ousia): six levels, 5.2 million triangles down to 0.07 on Inferno, none open or folded. The laptop takes 96 ms for the snow at B site (-16 4.1 -71.5 60), before 131.
+          - Do: look at craters and footprints near edges from 12 m on, whose shape may be too fine for the corners there (11 cm apart from 12 m, 20 cm from 24 m); if so, keep pieces that were pressed in finer, as `reach_touched` does for patches.
+          - Do: how far off it gets coarser goes by distance alone: with a scope it has to go by the size on the screen.
+          - Do: along borders of sheets 0.4 to 0.7 % of the sides differ between the two from the third level on, as corners get stuck in small triangles (`skin-check` counts them). What hangs down 8 cm there hides it.
+          - Do: the rows that hang down at borders are as many as round an edge; two would do.
+        - Do, each a small step to look at: footprints and holes fully in it (a hole right at an edge looks hollow now); then take out the old one.
         - Do: 38 pieces of `de_inferno_snow` and 12 of the playground have no mesh and keep the old snow (`skin-check` counts them as "cannot be"). 30 of those are floors that meet one 2.5 cm higher without snow, as at -10.2 3.2 17.9 and -32 6.8 9: an outline goes on over it (`past_most`). End it where the snow ends. The rest: outlines that cross at narrow slanted floors, such as 33.3 9.8 2.6.
-        - Do: it takes 115 MB for Inferno: smaller corners, and none for floors that never get snow.
+        - Do: it takes 159 MB for Inferno, with all levels: smaller corners, and none for floors that never get snow.
         - Do: thin dark lines where the stairs of CT spawn meet the ramp by the house (-52 3.2 -48.7), in the old snow too.
         - Do: 4 seams of the playground have no fit, and 6 sides are open (-12.8 1.5 10.3 and -9 0 72.3). Then an area for the closed mesh there: two crates with a gap, stairs beside a ramp, a floor cut by a wall.
         - Do, with 13.28: measure the mesh on their card, from B site and CT spawn.
-        - Do, with the coarser one: twice the points up close are still 1.9 times as many triangles at 12 and 50 m in the trial, as no two neighbours leave in one step; begin with a step for half the error.
         - Their look at the closed mesh, 2026-12-30, 01:00 ("Massive upgrade", "much more stable", "it just does have real flaws as you are still working on it"; pictures 146 to 149):
           - Built the same night, all of it waits for their look:
             - The wedge between B site's low wall and the building is filled: a gap that ends at a wall gets snow all the way (146).
@@ -1701,6 +1705,7 @@ How they like to work: one small step at a time that they can look at in the gam
           - Not known: gaps under about 10 cm, and those that lie at other angles than along the grid or right across it, may still stop it.
         - Their look of 2026-12-30, 20:35 ("Massive upgrade", "I didn't find any issues", "Snow now beautifully expands through obstacles"; picture 174):
           - Done, for them to look at: snow that hangs into the gap between the crates on banana "doesn't really blob in both sides so then it never connects to the crate it initially fell from". Its underside went from its lowest straight up to the edge. It is round now, and comes back to the side of the crate (`SkinRound`). Seen at -8.85 3.2 -48.75 210, `K3 U3`, gravity 0.
+          - Do: a fold with a light strip and dark ends, 2 m long, in the snow on B site's floor, seen at the lower left from -16 4.1 -71.5 60, `K3 U2`. It was there before, too.
           - Done, for them to look at: "the shading/falloff of the geometry is maybe slightly harsh". It is rounder at the top, its light goes over from the top's to the side's without teeth (`skinLitBelow`), and there is no crease where snow sinks into a gap (`Vertex.from_gap`).
         - `lip_check.zig` works out strips anew instead of reading what is drawn, and sees no gaps between patches of different spacing, between a strip and the top, or where a strip is missing.
     - c. Falling snow fills them without steps in the motion, blasts and steps lay them open; measure 30, 300, and 1000 holes.
