@@ -147,6 +147,8 @@ pub const SnowPrint = extern struct {
         if (print.shape == .knock or other.shape == .knock) return false;
         // Nothing is hidden by what lies on it or did not get as low.
         if (print.shape == .lump or @max(print.over[0], print.over[1]) > @min(other.over[0], other.over[1]) + over_apart) return false;
+        if (print.shape == .blast and @abs(offset.y) > hidden_apart_max) return false;
+        if (print.share * print.depth < other.share * other.depth - @max(print.fallen - other.fallen, 0) - shallower_most) return false;
         const reach = @min(print.half_width, print.half_length);
         const other_reach = @max(other.half_width, other.half_length);
         const apart = std.math.hypot(offset.x, offset.z);
@@ -158,6 +160,8 @@ pub const SnowPrint = extern struct {
     pub const floor_apart = 0.5;
     /// This much higher, m, is still as low.
     const over_apart = 0.01;
+    /// This much less deep than what is left of another, m, is still as deep.
+    const shallower_most = 0.02;
     /// Of a print's reach, how near its middle another must be to be taken over.
     const hidden_share = 0.8;
     /// However wide it is, one farther from its middle than this, m, still sticks out.

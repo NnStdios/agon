@@ -1874,7 +1874,7 @@ fn lightFromSide(sample: *Sample, hit: *const Hit) void {
     const side = hit.side orelse return;
     const nearest = &sample.ledges[if (sample.ledges[0].away < sample.ledges[1].away) 0 else 1];
     sample.light_beside = Finder.lightOf(side);
-    sample.beside = @floatCast(@max(1 - nearest.away / rounded, 0) * @min(nearest.drop / side_least, 1));
+    sample.beside = @floatCast(std.math.clamp(1 - nearest.away / rounded, 0, 1) * @min(nearest.drop / side_least, 1));
 }
 
 /// Where a floor has ended and another one at the same place goes on as high, as on two crates side by side, its light past
@@ -2569,6 +2569,20 @@ test "all of a sheet knows how far it is past the floor's end, however small the
     var found = try built.find();
     defer found.deinit();
     for (found.ground.samples) |*sample| try testing.expect(sample.inside > -far_off);
+}
+
+test "past the end of a floor all of the light is that of the side below it, and never more than all" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addFloor(0, .{ 0, 0 }, .{ 4, 4 });
+    try built.addFloor(1, .{ 1, 1 }, .{ 3, 3 });
+    try built.add(.{ .x = 3, .y = 0, .z = 1 }, .{ .x = 0, .y = 0, .z = 2 }, .{ .x = 0, .y = 1, .z = 0 });
+    try built.add(.{ .x = 3, .y = 0, .z = 1 }, .{ .x = 0, .y = 1, .z = 0 }, .{ .x = 0, .y = 0, .z = 2 });
+    var found = try built.find();
+    defer found.deinit();
+    var most: f32 = 0;
+    for (found.ground.samples) |*sample| most = @max(most, sample.beside);
+    try testing.expectEqual(1, most);
 }
 
 test "what a spot right by a wall sees of the open air is not taken for its own" {

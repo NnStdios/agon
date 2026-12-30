@@ -200,6 +200,25 @@ test "a crater leaves the one beside it that it only partly covers" {
     try testing.expectEqual(2, all.prints.items.len);
 }
 
+test "a deep hole is not filled by a shallower print in it, or by a blast over it, until enough snow fell" {
+    var all: SnowPrints = .{};
+    defer all.deinit(testing.allocator);
+    const hole: SnowPrint = .{ .position = .zero, .half_width = 1, .half_length = 1, .share = 1, .depth = 0.5, .shape = .blast };
+    _ = all.add(testing.allocator, hole);
+    var shallower = hole;
+    shallower.share = 0.4;
+    _ = all.add(testing.allocator, shallower);
+    var higher = hole;
+    higher.position.y = 0.4;
+    _ = all.add(testing.allocator, higher);
+    try testing.expectEqual(3, all.prints.items.len);
+    try testing.expectEqual(1, all.prints.items[0].share);
+    shallower.fallen = 0.3;
+    _ = all.add(testing.allocator, shallower);
+    try testing.expectEqual(3, all.prints.items.len);
+    try testing.expectEqual(0.4, all.prints.items[0].share);
+}
+
 fn knockAt(x: f32, y: f32) SnowPrint {
     return .{ .position = .{ .x = x, .y = y, .z = 0 }, .half_width = 0.2, .half_length = 0.2, .share = 1, .shape = .knock };
 }
