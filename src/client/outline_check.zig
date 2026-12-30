@@ -52,7 +52,7 @@ pub fn main(init: std.process.Init) !u8 {
         std.debug.print("open: at {d:.3} {d:.3} {d:.3}\n", .{ at.x, at.y, at.z });
     }
     const wants_all = args.len == 3 and std.mem.eql(u8, args[2], "edges");
-    if (wants_all) for (outlines.edges) |edge| std.debug.print("E {t} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4}\n", .{ edge.kind, outlines.points[edge.from].x, outlines.points[edge.from].y, outlines.points[edge.from].z, outlines.points[edge.to].x, outlines.points[edge.to].y, outlines.points[edge.to].z });
+    if (wants_all) for (outlines.edges) |edge| std.debug.print("E {t} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} {d:.3} {d:.3}\n", .{ edge.kind, outlines.points[edge.from].x, outlines.points[edge.from].y, outlines.points[edge.from].z, outlines.points[edge.to].x, outlines.points[edge.to].y, outlines.points[edge.to].z, edge.size[0], edge.size[1] });
     const is_met = try checkWalks(gpa, map, &outlines);
     var i: usize = 2;
     while (i + 3 <= args.len) : (i += 3) try explain(gpa, map, &outlines, .{ .x = try std.fmt.parseFloat(f32, args[i]), .y = try std.fmt.parseFloat(f32, args[i + 1]), .z = try std.fmt.parseFloat(f32, args[i + 2]) });

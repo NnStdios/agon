@@ -40,6 +40,12 @@ const gap_most = 0.08;
 const gap_step = 0.01;
 /// Drops deeper than this are told as this, m.
 const deepest = 50;
+/// Floors up to this much higher or lower are close enough for their snow to meet, m: there it is told how far that is to
+/// `size_step`, m, along the whole edge, in pieces down to `split_least`, m; asked for so far in from their ends, of them.
+const rise_most = 0.6;
+const size_step = 0.015;
+const split_least = 0.04;
+const size_in = 0.02;
 /// How far each way a cell of the faces' grid goes, m.
 const cell_size = 0.2;
 
@@ -52,8 +58,10 @@ pub const Edge = struct {
     from: u32,
     to: u32,
     kind: Kind,
-    /// How far the floor drops there, or how wide the gap is, m; 0 at a wall.
-    size: f32 = 0,
+    /// At both its ends how far the floor drops there, or how wide the gap is, m, twice that before a wall, as no snow comes
+    /// from there; at a wall how much higher the next floor is, or 0 for none up to
+    /// `rise_most`.
+    size: [2]f32 = @splat(0),
 };
 
 /// What is past an edge.
@@ -486,7 +494,7 @@ const Finder = struct {
     stamps: []u32,
     stamp: u32 = 0,
 
-    const Piece = struct { from: Vec3, to: Vec3, kind: Kind, size: f32 };
+    const Piece = struct { from: Vec3, to: Vec3, kind: Kind, size: [2]f32 };
     const Past = struct { kind: Kind, size: f32 };
 
     /// Adds the pieces of outlines on a face that is a floor.
@@ -578,9 +586,43 @@ const Finder = struct {
             if (if (is_ahead) @abs(spots[0].floor - face.heightAt(ahead)) > same_height else @abs(spots[1].floor - face.heightAt(behind)) > same_height) continue;
             const out: Flat = if (is_ahead) .{ -across[0] / beside, -across[1] / beside } else .{ across[0] / beside, across[1] / beside };
             const past: Past = if (finder.hasWallAt(face, middle)) .{ .kind = .wall, .size = 0 } else finder.lookPast(middle, out, height, if (is_ahead) spots[1] else spots[0]);
-            const ends = [2]Vec3{ placeOf(face, between(line, from)), placeOf(face, between(line, to)) };
-            try finder.pieces.append(finder.arena, if (is_ahead) .{ .from = ends[1], .to = ends[0], .kind = past.kind, .size = past.size } else .{ .from = ends[0], .to = ends[1], .kind = past.kind, .size = past.size });
+            try finder.addPieces(face, line, .{ from, to }, out, is_ahead, past);
         }
+    }
+
+    /// Adds the piece of `line` from the first to the second of `shares`, in several if what is `past` it gets higher or
+    /// lower other than evenly.
+    fn addPieces(finder: *Finder, face: *const Face, line: Line, shares: [2]f64, out: Flat, is_ahead: bool, past: Past) std.mem.Allocator.Error!void {
+        var size: [2]f32 = @splat(past.size);
+        if (past.kind != .gap) {
+            const middle = (shares[0] + shares[1]) / 2;
+            var sizes: [3]f32 = undefined;
+            for (&sizes, [3]f64{ size_in, 0.5, 1 - size_in }) |*own, share| own.* = finder.sizeAt(face, between(line, std.math.lerp(shares[0], shares[1], share)), out, past.kind) orelse past.size;
+            // How much deeper than `rise_most` it is makes no difference.
+            const least = @min(sizes[0], sizes[1], sizes[2]);
+            const uneven = @abs(@min(sizes[1], rise_most) - (@min(sizes[0], rise_most) + @min(sizes[2], rise_most)) / 2);
+            if (uneven > size_step) {
+                if ((shares[1] - shares[0]) * distance(line[0], line[1]) > split_least) {
+                    try finder.addPieces(face, line, .{ shares[0], middle }, out, is_ahead, .{ .kind = past.kind, .size = sizes[1] });
+                    return finder.addPieces(face, line, .{ middle, shares[1] }, out, is_ahead, .{ .kind = past.kind, .size = sizes[1] });
+                }
+                size = @splat(sizes[1]);
+            } else if (least < rise_most) size = .{ sizes[0], sizes[2] };
+        }
+        const ends = [2]Vec3{ placeOf(face, between(line, shares[0])), placeOf(face, between(line, shares[1])) };
+        try finder.pieces.append(finder.arena, if (is_ahead) .{ .from = ends[1], .to = ends[0], .kind = past.kind, .size = .{ size[1], size[0] } } else .{ .from = ends[0], .to = ends[1], .kind = past.kind, .size = size });
+    }
+
+    /// `Edge.size` at a spot of an edge of `face` that is a ledge or a wall; null where it is something else.
+    fn sizeAt(finder: *const Finder, face: *const Face, at: Flat, out: Flat, kind: Kind) ?f32 {
+        const height = face.heightAt(at);
+        if (kind == .wall) {
+            const there: Flat = .{ at[0] + out[0] * gap_step, at[1] + out[1] * gap_step };
+            const next = finder.grid.floorNear(there, height + rise_most / 2.0, rise_most / 2.0) orelse return 0;
+            return @floatCast(@max(next - height, 0));
+        }
+        const past = finder.lookPast(at, out, height, finder.grid.look(.{ at[0] + out[0] * beside, at[1] + out[1] * beside }, height));
+        return if (past.kind == .ledge) past.size else null;
     }
 
     fn placeOf(face: *const Face, at: Flat) Vec3 {
@@ -626,7 +668,8 @@ const Finder = struct {
         };
         var far: f64 = gap_step;
         while (far <= gap_most) : (far += gap_step) switch (finder.grid.look(.{ middle[0] + out[0] * far, middle[1] + out[1] * far }, height)) {
-            .floor, .solid => return .{ .kind = .gap, .size = @floatCast(far) },
+            .floor => return .{ .kind = .gap, .size = @floatCast(far) },
+            .solid => return .{ .kind = .gap, .size = @floatCast(2 * far) },
             .drop => |lower| drop = @max(drop, lower),
         };
         return .{ .kind = .ledge, .size = @floatCast(@min(drop, deepest)) };
@@ -642,10 +685,14 @@ const Finder = struct {
         var known: std.AutoHashMapUnmanaged([2]u32, void) = .empty;
         for (whole) |edge| {
             var from = edge.from;
+            const start = points.places.items[edge.from];
+            const length = @max(points.places.items[edge.to].sub(start).length(), 1e-6);
             for (try points.between(edge.from, edge.to)) |to| {
                 defer from = to;
                 if (from == to or (try known.getOrPut(finder.arena, .{ from, to })).found_existing) continue;
-                try edges.append(gpa, .{ .from = from, .to = to, .kind = edge.kind, .size = edge.size });
+                var size: [2]f32 = undefined;
+                for (&size, [2]u32{ from, to }) |*own, point| own.* = std.math.lerp(edge.size[0], edge.size[1], @min(points.places.items[point].sub(start).length() / length, 1));
+                try edges.append(gpa, .{ .from = from, .to = to, .kind = edge.kind, .size = size });
             }
         }
         // Floors with less than a point's width between them go on into each other.
@@ -892,6 +939,52 @@ test "a rim that slants down first drops as far as what is past it" {
     defer outlines.deinit();
     for (outlines.edges) |edge| if (outlines.points[edge.from].y > 2) {
         try testing.expectEqual(.ledge, edge.kind);
-        try testing.expectApproxEqAbs(3, edge.size, 0.01);
+        for (edge.size) |size| try testing.expectApproxEqAbs(3, size, 0.01);
     };
+}
+
+test "beside a ramp a step's edge tells how much higher or lower that is along all of it" {
+    var built: Built = .{};
+    defer built.deinit();
+    // It goes down from 1 at x = 0 to 0 at x = 2.
+    try built.addBox(.{ .x = -1, .y = 0, .z = 0 }, .{ .x = 0, .y = 1, .z = 1 }, 2);
+    try built.addBox(.{ .x = 0, .y = 0, .z = 1 }, .{ .x = 1, .y = 0.8, .z = 2 }, 0);
+    var outlines = try built.find();
+    defer outlines.deinit();
+    try expectClosed(&outlines);
+    var walls: f32 = 0;
+    var ledges: f32 = 0;
+    for (outlines.edges) |edge| {
+        const ends = [2]Vec3{ outlines.points[edge.from], outlines.points[edge.to] };
+        // Where they cross, an end is on the ramp's point.
+        if (@abs(ends[0].y - 0.8) > weld_up or @abs(ends[1].y - 0.8) > weld_up or @abs(ends[0].z - 1) > 0.001 or @abs(ends[1].z - 1) > 0.001) continue;
+        const length = @abs(ends[1].x - ends[0].x);
+        if (edge.kind == .wall) walls += length else ledges += length;
+        for (edge.size, ends) |size, end| {
+            const over = 1 - end.x / 2 - 0.8;
+            if (length > 0.01) try testing.expectApproxEqAbs(if (edge.kind == .wall) over else -over, size, 0.025);
+        }
+    }
+    try testing.expectApproxEqAbs(0.4, walls, 0.05);
+    try testing.expectApproxEqAbs(0.6, ledges, 0.05);
+}
+
+test "an edge over a low step for a part and a deep drop for the rest tells where each is" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addBox(.{ .x = 0, .y = 0, .z = 0 }, .{ .x = 0.1, .y = 3, .z = 4 }, 0);
+    try built.addBox(.{ .x = -0.1, .y = 0, .z = 0 }, .{ .x = 0, .y = 2.9, .z = 0.8 }, 0);
+    try built.addBox(.{ .x = -3, .y = -1, .z = -3 }, .{ .x = 3, .y = 0, .z = 5 }, 0);
+    var outlines = try built.find();
+    defer outlines.deinit();
+    try expectClosed(&outlines);
+    var low: f32 = 0;
+    for (outlines.edges) |edge| {
+        const ends = [2]Vec3{ outlines.points[edge.from], outlines.points[edge.to] };
+        if (@abs(ends[0].y - 3) > 0.001 or @abs(ends[0].x) > 0.001 or @abs(ends[1].x) > 0.001) continue;
+        if (@max(ends[0].z, ends[1].z) < 0.75) for (edge.size) |size| try testing.expectApproxEqAbs(0.1, size, 0.01);
+        if (@min(ends[0].z, ends[1].z) > 0.85) for (edge.size) |size| try testing.expectApproxEqAbs(3, size, 0.01);
+        if (edge.size[0] < 1) low += @abs(ends[1].z - ends[0].z);
+    }
+    try testing.expectApproxEqAbs(0.8, low, 0.05);
 }
