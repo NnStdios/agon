@@ -1662,6 +1662,17 @@ How they like to work: one small step at a time that they can look at in the gam
         - Do: 4 seams of the playground have no fit, and 6 sides are open (-12.8 1.5 10.3 and -9 0 72.3). Then an area for the closed mesh there: two crates with a gap, stairs beside a ramp, a floor cut by a wall.
         - Do, with 13.28: measure the mesh on their card, from B site and CT spawn.
         - Do, with the coarser one: twice the points up close are still 1.9 times as many triangles at 12 and 50 m in the trial, as no two neighbours leave in one step; begin with a step for half the error.
+        - Their look at the closed mesh, 2026-12-30, 01:00 ("Massive upgrade", "much more stable", "it just does have real flaws as you are still working on it"; pictures 146 to 149):
+          - Built the same night, all of it waits for their look:
+            - The wedge between B site's low wall and the building is filled: a gap that ends at a wall gets snow all the way (146).
+            - Holes at an edge have no opening round them (147): it was cut a little wider past the edge than over the floor, and what lay before a slanted shot fell off. Only what hangs under the floor falls now, where holes leave it nothing to hold on to for 12 cm.
+            - The top of the ladder has no torn hole (148): an edge over a low step for a part and a deep drop for the rest knew only of the drop.
+            - A blast in a gap goes out at its ends, `sim.BlastWays`, and its powder begins there, not inside the crates (149).
+            - Snow of floors a little higher or lower meets as one: an edge knows along all of its length how far it drops (150, 151).
+            - Snow wraps further round: `sv_snow_overhang`, more near freezing and less in hard frost.
+          - Do: a small nub and a row of faint dents are left at the top of the ladder, and a faint dimple at each step where stairs meet a ramp. What to do about the first: find what the dents follow, the rings at the wall or the samples of the sheet.
+          - Do: snow of two sheets still are two meshes that meet; where they overlap, neither is cut away. One mesh over all floors that touch would be the end of it.
+          - Do: an area on the playground for `sv_snow_overhang`, with a gap between crates for a grenade.
         - `lip_check.zig` works out strips anew instead of reading what is drawn, and sees no gaps between patches of different spacing, between a strip and the top, or where a strip is missing.
     - c. Falling snow fills them without steps in the motion, blasts and steps lay them open; measure 30, 300, and 1000 holes.
     - d. Take out the old way: `SnowBores`, `snow_bores.slang`, `ShotWay`, most of `shot_mark`. `snow-check` fires at the triangles that are drawn.
@@ -1696,6 +1707,7 @@ How they like to work: one small step at a time that they can look at in the gam
 - [ ] **13.28 Fast with all the weather on** `PLAN FIRST`
   - Not before 13.17 to 13.26, says the human, who then wants to go all out on it ("optimizing everything to its max potential, because we can probably utilize many clever tricks"). They play at 2560x1440 on an RTX 3060, with traced glass and reflections, 0.5 m of snow, and wind at 5 m/s, and saw 100 to 400 frames a second in Inferno's middle on 2026-12-27.
   - Do: measure first, with their settings and at the places they named on `de_inferno_snow`: middle; where the terrorists' apartments meet the others, and by the blue door there; the underpass; the corner of the boiler room; and wherever closed places meet open ones. In their profiles `loose_ground draw` was 2.3 to 3.0 ms, the largest, then `scene world` and `scene transparent`.
+  - The closed mesh (13.29) runs "way weaker", at about 100 frames a second, but with "no bad drops" (the human, 2026-12-30). They want it good first, and then to "hyper focus on optimizations".
   - Do: find out whether it gets slower the longer one plays, as they felt on 2026-12-27.
   - Do: what was added since and never measured: pixels full of shot holes (13.25), the check for walls that haze makes, snow on more walls, and the server's search for snow along each shot.
   - Do: go through `doc/research/performance.md` and 12.34 to 12.37 for the rest of the frame.
