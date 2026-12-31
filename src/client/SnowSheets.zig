@@ -66,6 +66,13 @@ const thinned_most = 0.7;
 /// share of it on the narrowest.
 const narrow_most = 0.5;
 const narrow_share = 0.1;
+/// Snow so deep, m, lies on such a one as if its shape was evened out as often; less keeps more of it, but no ridge less than
+/// the share of what lies there.
+const round_depth = 0.4;
+const round_rounds = 3;
+const round_least = 0.2;
+/// Snow so deep, m, covers the ridges of such a one where they go between the columns.
+const ridge_depth = 0.25;
 /// How much more lies at the foot of a wall or slope, and how far that goes, m.
 const pile_share = 1.0;
 const pile_reach = 1.2;
@@ -126,10 +133,20 @@ const Floor = struct {
     set: u2,
     /// The share that stays of what lands there.
     holds: f32,
+    /// How much higher than the floor it lies here once it is rounded off, m; below 0 on ridges.
+    rounds: f32,
+    /// How far ridges may stick out between here and the floors beside it, m.
+    ridge: f32,
 
     /// The share of the snow in the open that lands there and has not melted, by itself.
     fn landing(floor: *const Floor, ways_in: *const SnowShelter.Shares, reach: *const SnowReach, left: *const SnowReach.Left) f32 {
         return floor.holds * SnowReach.withoutStrays(ways_in.of(floor.open, floor.set)) * left.of(reach.classes[floor.surface], floor.open, floor.set);
+    }
+
+    /// What more lies there than `share`, so that no ridge sticks out: narrow floors hold too little for that by themselves.
+    fn overRidges(floor: *const Floor, share: f32) f32 {
+        if (floor.ridge == 0) return 0;
+        return @min(share / @max(floor.holds, narrow_share), 1) * floor.ridge / ridge_depth;
     }
 };
 
@@ -183,6 +200,7 @@ pub const Begun = struct {
         try finder.findTaking();
         try finder.findEnds();
         finder.thinNarrow();
+        try finder.roundNarrow();
         return finder.cut(begun.gpa);
     }
 };
@@ -229,7 +247,7 @@ pub fn shares(sheets: *const SnowSheets, gpa: std.mem.Allocator, reach: *const S
         @memcpy(now, next);
     };
     for (0..spread_rounds) |_| sheets.spreadOut(now, next);
-    for (now, sheets.floors) |*share, *floor| share.* = std.math.clamp(share.* * (1 + pile_share * floor.pile), 0, LooseGround.share_most);
+    for (now, sheets.floors) |*share, *floor| share.* = std.math.clamp(share.* * (1 + pile_share * floor.pile) * @max(1 + floor.rounds / round_depth, round_least) + floor.overRidges(share.*), 0, LooseGround.share_most);
     const samples = try gpa.alloc(u8, sheets.sources.len);
     for (samples, sheets.sources) |*byte, source| {
         byte.* = if (source == none) 0 else @intFromFloat(@round(now[source] / LooseGround.share_most * 255));
@@ -591,6 +609,8 @@ const Hit = struct {
     open: u32 = 0,
     set: u2 = 0,
     holds: f32 = 0,
+    rounds: f32 = 0,
+    ridge: f32 = 0,
     /// Whether any can lie there, also by evening out from beside.
     takes: bool = false,
 
@@ -1049,6 +1069,39 @@ const Finder = struct {
         };
     }
 
+    /// Has snow on narrow tops lie round, as on a lamp's: with all their ridges it would have teeth, as those do not go
+    /// along the columns.
+    fn roundNarrow(finder: *Finder) std.mem.Allocator.Error!void {
+        const now = try finder.arena.alloc(f32, finder.hits.len);
+        const next = try finder.arena.alloc(f32, finder.hits.len);
+        for (now, finder.hits) |*height, *hit| height.* = hit.y;
+        for (0..round_rounds) |_| for (0..2) |axis| {
+            for (next, now, finder.hits) |*height, own, *hit| {
+                const beside = hit.links[2 * axis ..][0..2];
+                height.* = if (beside[0] == none or beside[1] == none) own else (now[beside[0]] + 2 * own + now[beside[1]]) / 4;
+            }
+            @memcpy(now, next);
+        };
+        for (finder.hits, now) |*hit, height| {
+            if (hit.kind != .floor or hit.ledges[1] >= narrow_most) continue;
+            hit.rounds = height - hit.y;
+            hit.ridge = finder.ridgeBeside(hit);
+        }
+    }
+
+    /// How far a ridge between `hit` and the floors beside it is over the straight line from one to the other at most.
+    fn ridgeBeside(finder: *const Finder, hit: *const Hit) f32 {
+        var over: f32 = 0;
+        for (hit.slope, 0..) |rise, axis| {
+            var bend: f32 = 0;
+            for (hit.links[2 * axis ..][0..2], [_]f32{ -1, 1 }) |other, sign| {
+                if (other != none) bend = @max(bend, sign * (rise - finder.hits[other].slope[axis]));
+            }
+            over += bend * spacing / 4;
+        }
+        return over;
+    }
+
     /// How wide the floor of `hit` is along x or z, m, `far_off` for `narrow_most` or more. What ends at a wall or a
     /// step is held there: a ledge on the other side is as if there was one as far off on both.
     fn widthAlong(finder: *const Finder, column: [2]i32, hit: *const Hit, axis: usize) f32 {
@@ -1423,7 +1476,7 @@ const Finder = struct {
                 number.* = @intCast(floors.items.len);
                 const hit = &finder.hits[source.*];
                 const near = @max(1 - hit.wall / pile_reach, 0);
-                try floors.append(gpa, .{ .links = hit.links, .surface = hit.surface, .slope = hit.slope, .pile = near * near, .is_covered = hit.is_covered, .is_by_wall = hit.is_by_wall, .open = hit.open, .set = hit.set, .holds = hit.holds });
+                try floors.append(gpa, .{ .links = hit.links, .surface = hit.surface, .slope = hit.slope, .pile = near * near, .is_covered = hit.is_covered, .is_by_wall = hit.is_by_wall, .open = hit.open, .set = hit.set, .holds = hit.holds, .rounds = hit.rounds, .ridge = hit.ridge });
             }
             source.* = number.*;
         }
@@ -2143,6 +2196,18 @@ const Built = struct {
         for ([_]u32{ 0, 1, 2, 0, 2, 3 }) |corner_index| try built.indices.append(testing.allocator, first + corner_index);
     }
 
+    /// Facing `(b - a) x (c - a)`.
+    fn addTriangle(built: *Built, corners: [3]Vec3) !void {
+        const first: u32 = @intCast(built.vertices.items.len);
+        const left: f32 = @floatFromInt(built.surfaces.items.len);
+        const normal = corners[1].sub(corners[0]).cross(corners[2].sub(corners[0])).normalized();
+        for (corners, [_][2]f32{ .{ 0, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |corner, at| {
+            try built.vertices.append(testing.allocator, .{ .position = corner, .normal = normal, .uv = .zero, .lightmap_uv = .{ .x = (left + at[0]) / places, .y = at[1] } });
+        }
+        try built.surfaces.append(testing.allocator, .{ .first_index = @intCast(built.indices.items.len), .index_count = 3, .material = 0, .lightmap = 0 });
+        for (0..3) |i| try built.indices.append(testing.allocator, first + @as(u32, @intCast(i)));
+    }
+
     /// Level and facing up, from `low` to `high`, x and z.
     fn addFloor(built: *Built, y: f32, low: [2]f32, high: [2]f32) !void {
         try built.add(.{ .x = low[0], .y = y, .z = low[1] }, .{ .x = high[0] - low[0], .y = 0, .z = 0 }, .{ .x = 0, .y = 0, .z = high[1] - low[1] });
@@ -2523,7 +2588,7 @@ fn rowsOf(across: u32, rows: u32, slope: f32) !SnowSheets {
         const x = i % across;
         const z = i / across;
         const at: u32 = @intCast(i);
-        floor.* = .{ .links = .{ if (x > 0) at - 1 else none, if (x + 1 < across) at + 1 else none, if (z > 0) at - across else none, if (z + 1 < rows) at + across else none }, .surface = 0, .slope = .{ slope, 0 }, .pile = 0, .is_covered = false, .is_by_wall = false, .open = 0, .set = 0, .holds = 1 };
+        floor.* = .{ .links = .{ if (x > 0) at - 1 else none, if (x + 1 < across) at + 1 else none, if (z > 0) at - across else none, if (z + 1 < rows) at + across else none }, .surface = 0, .slope = .{ slope, 0 }, .pile = 0, .is_covered = false, .is_by_wall = false, .open = 0, .set = 0, .holds = 1, .rounds = 0, .ridge = 0 };
     }
     return .{ .gpa = testing.allocator, .ground = undefined, .sources = &.{}, .floors = floors };
 }
@@ -2638,6 +2703,29 @@ test "narrow floors hold less snow, as much all along them, but none less beside
         for ([_]f32{ 0.05, 0.5, 2 }) |in| try testing.expectEqual(1, holdsAt(&found, at + 2 + in, 2, at + 2));
         try testing.expectEqual(1, holdsAt(&found, at + 5.1, 0.2, at + 2));
     }
+}
+
+test "snow on a small roof is round, also where its ridges go across the columns" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addFloor(0, .{ 0, 0 }, .{ 6, 6 });
+    // Four sides that rise 45 degrees to a tip.
+    const tip: Vec3 = .{ .x = 3.03, .y = 2.3, .z = 3.05 };
+    const corners = [4]Vec3{ .{ .x = 2.73, .y = 2, .z = 2.75 }, .{ .x = 2.73, .y = 2, .z = 3.35 }, .{ .x = 3.33, .y = 2, .z = 3.35 }, .{ .x = 3.33, .y = 2, .z = 2.75 } };
+    for (corners, 0..) |corner, i| try built.addTriangle(.{ corner, corners[(i + 1) % 4], tip });
+    var found = try built.find();
+    defer found.deinit();
+    const at = found.floorAt(tip).?;
+    const middle = found.floors[at.floor];
+    try testing.expect(middle.rounds < -0.05 and middle.rounds > -0.2);
+    // The slope from there to beside it is less steep once deep snow lies there.
+    for (middle.links) |link| if (link != none) {
+        try testing.expect(found.floors[link].rounds > middle.rounds);
+    };
+    // Enough for a ridge where sides of 45 degrees meet halfway between two columns.
+    try testing.expect(middle.ridge >= spacing / 2 - 1e-4);
+    try testing.expectEqual(0, found.floors[found.floorAt(.{ .x = 1, .y = 0, .z = 1 }).?.floor].rounds);
+    try testing.expectEqual(0, found.floors[found.floorAt(.{ .x = 1, .y = 0, .z = 1 }).?.floor].ridge);
 }
 
 test "snow on a crate is a heap that ends at its rim, and what goes through it from the side comes from outside" {
