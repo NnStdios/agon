@@ -44,7 +44,7 @@ const texture_sources = [_][]const u8{ "assets/dev/checker.png", "assets/dev/muz
 
 /// Every sound, installed under `ContentTools.data_dir` at its own path: unchanged,
 /// or with `-Dopus-sounds` as Opus when it is FLAC or WAV.
-const sound_sources = [_][]const u8{ "assets/dev/test_tone.flac", "assets/dev/test_tone_opus.opus", test_noise_source, "assets/dev/shot_rifle.flac", "assets/dev/shot_pistol.flac", "assets/dev/swing_knife.flac" };
+const sound_sources = [_][]const u8{ "assets/dev/test_tone.flac", "assets/dev/test_tone_opus.opus", test_noise_source, "assets/dev/shot_rifle.flac", "assets/dev/shot_pistol.flac", "assets/dev/swing_knife.flac", "assets/dev/rain_open.flac", "assets/dev/rain_roof.flac", "assets/dev/wind_low.flac", "assets/dev/wind_howl.flac" };
 
 /// Pink noise for hearing placement with `audio_play_orbit`: a tone has no highs to place by.
 const test_noise_source = "assets/dev/test_noise.flac";

@@ -30,6 +30,7 @@ const Hud = @import("Hud.zig");
 const ParticleEffects = @import("ParticleEffects.zig");
 const ScriptPresentation = @import("ScriptPresentation.zig");
 const ShotEffects = @import("ShotEffects.zig");
+const WeatherSound = @import("WeatherSound.zig");
 const SnowPuffs = @import("SnowPuffs.zig");
 const SnowDrift = @import("SnowDrift.zig");
 const ViewModels = @import("ViewModels.zig");
@@ -158,6 +159,7 @@ pub fn main(init: std.process.Init) u8 {
     var body_models: BodyModels = .init(gpa, io);
     defer body_models.deinit(gfx);
     var shot_effects: ShotEffects = .{};
+    var weather_sound: WeatherSound = .{};
     var snow_puffs: SnowPuffs = .{};
     var server_effects: ServerEffects = .{};
     var snow_drift: SnowDrift = .{};
@@ -261,6 +263,7 @@ pub fn main(init: std.process.Init) u8 {
         }
         if (game_changed) {
             shot_effects = .{};
+            weather_sound = .{};
             snow_puffs = .{};
             server_effects = .{};
             snow_drift = .{};
@@ -402,6 +405,7 @@ pub fn main(init: std.process.Init) u8 {
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, sight.hand, sight.hand_forward, sight.muzzle);
         scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
         script_presentation.weather.update(&particles, &particle_effects, &scene.particle_collisions, &scene.view, session.weather, eye, cvars.boolean("render_weather"), frame.dt);
+        weather_sound.update(sound, &scene.map.collision, &session.weather, script_presentation.weather.gusts.at(session.weather.wind, eye), eye, @floatCast(cvars.get("audio_volume_weather").?.value.floating), frame.dt);
         particles.update(frame.dt);
         particles.draw(draw_list);
         effect_lights.update(frame.dt);
@@ -627,6 +631,14 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .boolean = true },
     });
     _ = try cvars.register(.{
+        .name = "audio_volume_weather",
+        .description = "Volume of rain and wind, 0 to 1, before audio_volume_effects",
+        .flags = .initOne(.client),
+        .default = .{ .floating = 1 },
+        .min = 0,
+        .max = 1,
+    });
+    _ = try cvars.register(.{
         .name = "render_weather",
         .description = "Draw weather that a server's modules put in the air, such as snow; it takes up to half of render_particles_max",
         .flags = .initOne(.client),
@@ -779,6 +791,7 @@ test {
     _ = ParticleEffects;
     _ = ScriptPresentation;
     _ = ShotEffects;
+    _ = WeatherSound;
     _ = ViewModels;
     _ = BodyModels;
     _ = @import("view_model.zig");

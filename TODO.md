@@ -1476,6 +1476,9 @@ How they like to work: one small step at a time that they can look at in the gam
 - [ ] **13.17 Snow and rain are heard** `PLAN FIRST`
   - Do: fresh snow soaks up most of the sound that hits it, from 0.45 at 125 Hz to 0.95 from 1 kHz on at 10 cm; packed snow much less. Rain and flakes in the air take next to nothing: rain drowns out sounds instead. Steam Audio can change a mesh's materials while it runs, but baked reverb does not follow, so blend a room's reverb toward a shorter one by how much of it has snow, or bake it twice. Steps in snow sound like it.
   - Do: the same for what is wet, by 13.21's state of the weather: `iplStaticMeshSetMaterial` changes a material of a mesh while it runs. Wind is heard louder where it reaches, by the same openness that snow uses, and howls through narrow gaps; rain sounds like what it lands on.
+  - Done, for them to hear (2026-12-31): rain and wind, `src/client/WeatherSound.zig`, `audio_volume_weather`: loops made by `assets/dev/weather_sounds.py` that go by how hard it rains, by the gusts, and by how much of the sky is seen, so under a roof only a dull roar is left (11 dB quieter, its highs 21 dB). Measured from what the game plays; nobody has listened to it yet.
+    - Do: it comes from everywhere: have it come from the door or window it gets in by. Rain on tin, glass, and leaves; drips; wind that howls in narrow gaps only. Real recordings in place of the made ones, if any with a fit licence are found.
+    - Do: steps make no sound at all yet, nor do blasts of grenades.
   - Done when: a snowed-in yard sounds duller than a dry one; the human likes it; enemies are as easy to hear.
 
 - [ ] **13.18 More weather** `PLAN FIRST`
@@ -1516,7 +1519,6 @@ How they like to work: one small step at a time that they can look at in the gam
     - Do: puddles lie wherever the floor is level, not where it is lowest.
   - Done, for them to look at (2026-12-31): rain, the module `rain` (`sv_modules "... rain"`, `sv_weather_precipitation rain`, or `env_rain` in a map): streaks that splash where they land (`streak_seconds` and `landed_growth` of a particle emitter, for sparks too), and rings on puddles.
     - Do: the sky does not know of it: a sun in a clear sky shines through the heaviest rain. Clouds that come with what falls, less sun, more haze far off (`sim.Sky`, 13.18).
-    - Do: it is silent; its sound by how hard it falls and on what, muffled indoors (13.17).
     - Do: walls under eaves stay as wet as those in the open, and floors under roofs that stand open get wet, as how open a spot is decides, not where rain falls. Rain that the wind drives at walls is to go by the wind as stuck snow does.
     - Do: measure it: 18000 streaks, and the rings.
   - Do: how hard snow is, by place: packed by steps, wind, and time, loose where it just fell. Shot holes (13.25), the sound of steps (13.17), and how much snow slows (13.19) read it.

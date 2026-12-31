@@ -322,6 +322,7 @@ const other = [_]Item{
     .{ .cvar = "sv_script_memory_max_megabytes" },
     .{ .cvar = "audio_volume" },
     .{ .cvar = "audio_volume_effects" },
+    .{ .cvar = "audio_volume_weather" },
     .{ .cvar = "audio_volume_music" },
     .{ .cvar = "audio_volume_voice" },
     .{ .cvar = "audio_volume_ui" },
