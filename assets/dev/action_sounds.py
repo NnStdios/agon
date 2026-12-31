@@ -95,6 +95,20 @@ def snow_thump(random):
     return body + 0.35 * grains(random, length, 160, 0.0, 0.32, 500, 4000)
 
 
+def ice_shatter(random):
+    length = 0.7
+    times = seconds_of(length)
+    made = 0.5 * burst(random, length, 1500, 9000, 0.001, 0.0005, 0.012)
+    # Pieces that ring for a moment, first where it breaks and then as they skip on.
+    for n in range(16):
+        at = 0.002 if n < 5 else 0.03 + 0.4 * random.random() ** 1.5
+        since = np.maximum(times - at, 0)
+        loud = (0.5 if n < 5 else 0.32 * (1 - at)) * random.random()
+        ring = np.sin(2 * np.pi * (2200 + 6200 * random.random()) * since) * np.exp(-since / (0.006 + 0.03 * random.random()))
+        made += loud * np.where(times < at, 0, ring)
+    return made
+
+
 if __name__ == "__main__":
     random = np.random.default_rng(2)
     for name, make, loud in (("step_hard", hard_step, 0.1), ("step_snow", snow_step, 0.1), ("step_wet", wet_step, 0.1)):
@@ -103,3 +117,4 @@ if __name__ == "__main__":
     save("blast", finished(blast(random)), 0.24)
     save("snow_slide", finished(snow_slide(random)), 0.12)
     save("snow_thump", finished(snow_thump(random)), 0.12)
+    save("ice_shatter", finished(ice_shatter(random)), 0.08)

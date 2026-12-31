@@ -20,7 +20,12 @@ const flash_distance = 0.8;
 /// A prediction replay can step the count back; only forward steps are shots.
 const forward_steps_max = 128;
 
+/// Where a shot came from and which way it went, unit length.
+pub const Fired = struct { from: Vec3, direction: Vec3 };
+
 own_shots: ?u8 = null,
+/// The player's own shot in the last `update`, if there was one.
+fired: ?Fired = null,
 others: [players_max]?u8 = @splat(null),
 weapons_preloaded: u8 = 0,
 
@@ -38,10 +43,12 @@ pub fn update(
     muzzle: ?Vec3,
 ) void {
     effects.preload(&session.weapons, sound, flashes);
+    effects.fired = null;
     const own = session.playerId() orelse return;
     if (session.prediction) |*prediction| {
         var state = prediction.current;
         if (moved(&effects.own_shots, state.weapon.shots_fired)) {
+            effects.fired = .{ .from = eye, .direction = forward };
             playShot(&session.weapons, &state, sound, .{ .particles = particles, .lights = lights, .flashes = flashes }, muzzle orelse eye.add(forward.scale(flash_distance)), .{ .position = eye, .centre_radius = own_shot_centre_radius });
         }
     }

@@ -6,7 +6,10 @@ const core = @import("core");
 const sim = @import("sim");
 const App = @import("app").App;
 const renderer = @import("renderer");
+const EaveDrips = @import("EaveDrips.zig");
+const Eaves = @import("Eaves.zig");
 const FloorOutlineLines = @import("FloorOutlineLines.zig");
+const Icicles = @import("Icicles.zig");
 const MapFog = @import("MapFog.zig");
 const WeatherHaze = @import("WeatherHaze.zig");
 const MapModels = @import("MapModels.zig");
@@ -41,6 +44,9 @@ sky: MapSky,
 movers: MapMovers,
 fog: MapFog,
 haze: WeatherHaze,
+eaves: Eaves,
+eave_drips: EaveDrips,
+icicles: Icicles,
 models: MapModels,
 settings: MapSettings,
 panels: WorldPanels,
@@ -80,6 +86,10 @@ pub fn init(scene: *MapScene, app: *App, map: sim.Map) !void {
     errdefer scene.fog.deinit();
     scene.haze = .init(gpa);
     errdefer scene.haze.deinit(gfx);
+    scene.eaves = .init(gpa, data);
+    errdefer scene.eaves.deinit();
+    scene.eave_drips = .{ .gpa = gpa };
+    scene.icicles = .init(gpa);
     scene.models = try .init(gpa, io, vfs, gfx, data);
     errdefer scene.models.deinit(gfx);
     scene.settings = try .apply(gpa, data, &app.cvars);
@@ -116,6 +126,9 @@ pub fn deinit(scene: *MapScene, app: *App) void {
     scene.panels.deinit();
     scene.settings.undo(&app.cvars);
     scene.models.deinit(gfx);
+    scene.icicles.deinit(gfx);
+    scene.eave_drips.deinit();
+    scene.eaves.deinit();
     scene.haze.deinit(gfx);
     scene.fog.takeAway(gfx);
     scene.fog.deinit();

@@ -28,6 +28,9 @@ const Waiting = struct { effect: sim.EffectPlay, seconds: f32 = 0 };
 random: std.Random.DefaultPrng = .init(0x9a4d),
 waiting: [waiting_max]Waiting = undefined,
 count: usize = 0,
+/// Where balls of fire came to be in the last `update`: `blasts[0..blast_count]`.
+blasts: [waiting_max]Vec3 = undefined,
+blast_count: usize = 0,
 
 /// Plays what came to `session` since the last call, `seconds` ago, as soon as it is loaded, on the snow of `ground`.
 pub fn update(shown: *ServerEffects, session: *netcode.ServerSession, sound: *audio.Audio, collision: *const physics.CollisionWorld, ground: *const SnowGround, particles: *Particles, lights: *EffectLights, effects: *ParticleEffects, seconds: f32) void {
@@ -38,12 +41,18 @@ pub fn update(shown: *ServerEffects, session: *netcode.ServerSession, sound: *au
         shown.count += 1;
     }
     session.effects_count = 0;
+    shown.blast_count = 0;
     var kept: usize = 0;
     for (shown.waiting[0..shown.count]) |one| {
         const path = one.effect.pathText();
         if (effects.emittersOf(path).len > 0) {
             const at = one.effect.position;
-            const lit_from = if (effects.lightOf(path)) |light| shinesFrom(at, light.radius, ground, collision) else at;
+            const ball: f32 = if (effects.lightOf(path)) |light| light.radius else 0;
+            const lit_from = shinesFrom(at, ball, ground, collision);
+            if (ball > 0) {
+                shown.blasts[shown.blast_count] = at;
+                shown.blast_count += 1;
+            }
             effects.playLitFrom(path, particles, lights, at, lit_from, .{ .wind = sheltered_wind.at(collision, at, session.weather.wind) });
             if (effects.soundOf(path)) |heard| heard.play(sound, at, shown.random.random().float(f32));
         } else if (one.seconds < wait_seconds) {

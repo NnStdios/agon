@@ -412,8 +412,17 @@ pub fn main(init: std.process.Init) u8 {
         }, eye, @floatCast(frame.dt * time_multiplier));
         server_effects.update(session, sound, &scene.map.collision, &scene.snow, &particles, &effect_lights, &particle_effects, frame.dt);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, sight.hand, sight.hand_forward, sight.muzzle);
+        breakIcicles(&scene, &shot_effects, &server_effects) catch return outOfMemory();
         scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
         script_presentation.weather.update(&particles, &particle_effects, &scene.particle_collisions, &scene.view, session.weather, eye, cvars.boolean("render_weather"), frame.dt);
+        if (cvars.boolean("render_icicles")) {
+            scene.icicles.step(&session.weather, session.snow.deepest(), .{ .eaves = &scene.eaves, .collision = &scene.map.collision, .view = &scene.view, .particles = &particles, .lights = &effect_lights, .effects = &particle_effects, .sound = sound, .eye = eye }, frame.dt) catch return outOfMemory();
+            scene.icicles.draw(gfx, draw_list) catch |err| {
+                core.log.err(.client, "drawing icicles: {t}", .{err});
+                return 1;
+            };
+        }
+        if (cvars.boolean("render_weather")) scene.eave_drips.update(&scene.eaves, &scene.map.collision, &particles, &effect_lights, &particle_effects, &session.weather, if (session.weather.temperature > 0) scene.icicles.growth else 0, script_presentation.weather.gusts.at(session.weather.wind, eye), eye, frame.dt) catch return outOfMemory();
         step_sounds.update(session, sound, &scene.snow, &scene.map.collision, frame.dt);
         weather_sound.update(sound, &scene.map.collision, &session.weather, script_presentation.weather.gusts.at(session.weather.wind, eye), eye, @floatCast(cvars.get("audio_volume_weather").?.value.floating), frame.dt);
         lightning.sound(sound, &session.weather, server_seconds, weather_sound.openness(), @floatCast(cvars.get("audio_volume_weather").?.value.floating));
@@ -536,6 +545,12 @@ fn modelLight(map_view: *const MapView, position: core.math.Vec3) ?LightProbes.L
 
 /// Height above a model's feet where its light is sampled, m: about a player's chest.
 const model_light_height = 1.0;
+
+/// Breaks the icicles that the shot in the last update of `shots` passed, and those near the blasts in that of `shown`.
+fn breakIcicles(scene: *MapScene, shots: *const ShotEffects, shown: *const ServerEffects) std.mem.Allocator.Error!void {
+    if (shots.fired) |shot| try scene.icicles.shoot(&scene.map.collision, shot.from, shot.direction);
+    for (shown.blasts[0..shown.blast_count]) |at| try scene.icicles.blast(at);
+}
 
 /// The server's time that is shown, since its first tick; 0 before anything is.
 fn serverSeconds(session: *const netcode.ServerSession) f64 {
@@ -672,6 +687,12 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     _ = try cvars.register(.{
         .name = "render_snow",
         .description = "Draw the snow lying on the ground",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = true },
+    });
+    _ = try cvars.register(.{
+        .name = "render_icicles",
+        .description = "Hang icicles at the edges of roofs while it freezes and snow lies",
         .flags = .initOne(.client),
         .default = .{ .boolean = true },
     });
@@ -835,6 +856,10 @@ test {
     _ = @import("HazeCover.zig");
     _ = @import("WeatherHaze.zig");
     _ = @import("Lightning.zig");
+    _ = @import("Eaves.zig");
+    _ = @import("EaveDrips.zig");
+    _ = @import("Icicles.zig");
+    _ = @import("icicle_shape.zig");
     _ = @import("MapModels.zig");
     _ = @import("WorldPanels.zig");
     _ = debug_light;
