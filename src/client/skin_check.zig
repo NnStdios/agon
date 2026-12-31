@@ -23,7 +23,7 @@ pub fn main(init: std.process.Init) !u8 {
     const gpa = init.gpa;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len < 2) {
-        std.debug.print("usage: skin_check <map.oumap>\n", .{});
+        std.debug.print("usage: skin_check <map.oumap> [x y z ..., to tell what lies there]\n", .{});
         return 2;
     }
     const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, args[1], gpa, .unlimited);
@@ -42,6 +42,8 @@ pub fn main(init: std.process.Init) !u8 {
     try skin.validate(sheets.ground.sheets.len);
     const size = skin.vertices.len * @sizeOf(Skin.Vertex) + skin.indices.len * 2 + skin.rings.len * @sizeOf(Skin.Ring) + skin.runs.len * @sizeOf(Skin.Run);
     std.debug.print("{d} pieces for {d} of {d} sheets, {d} more that cannot be, {d} outlines open; {d} vertices, {d} triangles, {d} rings, {d} MB, in {d} ms\n", .{ skin.pieces.len, skin.by_sheet.len - std.mem.count(u32, skin.by_sheet, &.{Skin.none}), sheets.ground.sheets.len, made.failed_pieces, made.open_outlines, skin.vertices.len, skin.indices.len / 3, skin.rings.len, size >> 20, @divTrunc(taken.nanoseconds, std.time.ns_per_ms) });
+    var i: usize = 2;
+    while (i + 3 <= args.len) : (i += 3) explain(&sheets.ground, skin, .{ try std.fmt.parseFloat(f32, args[i]), try std.fmt.parseFloat(f32, args[i + 1]), try std.fmt.parseFloat(f32, args[i + 2]) });
     var is_closed = true;
     for (0..Skin.level_count) |level| {
         var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -64,11 +66,35 @@ pub fn main(init: std.process.Init) !u8 {
     std.debug.print("{d} corners at the border of a sheet where the snow of the next one is higher or lower\n", .{uneven});
     const ended = falseEnds(&sheets.ground, skin);
     std.debug.print("{d} sheets without a mesh whose floor ends, of which {d} are known of\n", .{ ended, made.failed_pieces });
+    printBare(&sheets.ground, skin);
     const covered_twice = coveredTwice(&sheets.ground, skin);
     std.debug.print("{d} sheets without one are under that of another\n", .{covered_twice});
     const piece_count: f32 = @floatFromInt(skin.pieces.len + made.failed_pieces);
     return if (is_closed and @as(f32, @floatFromInt(made.failed_pieces + covered_twice)) <= failed_most * piece_count and @as(f32, @floatFromInt(astray)) <= astray_most * @as(f32, @floatFromInt(skin.vertices.len))) 0 else 1;
 }
+
+/// Prints the sheets with a floor within `explained` m of a place, and what their pieces go over there.
+fn explain(ground: *const LooseGround, skin: *const Skin, at: [3]f32) void {
+    std.debug.print("near {d:.2} {d:.2} {d:.2}:\n", .{ at[0], at[1], at[2] });
+    for (ground.sheets, 0..) |*sheet, number| {
+        const corner = ground.cornerOf(sheet);
+        var inside: u32 = 0;
+        for (0..LooseGround.sheet_quads + 1) |z| for (0..LooseGround.sheet_quads + 1) |x| {
+            const sample = &ground.samplesOf(number)[LooseGround.sampleIndex(@intCast(x), @intCast(z))];
+            const off = [3]f32{ corner[0] + @as(f32, @floatFromInt(x)) * ground.spacing - at[0], sheet.base + sample.height - at[1], corner[1] + @as(f32, @floatFromInt(z)) * ground.spacing - at[2] };
+            if (sample.insideOf() >= 0 and @abs(off[0]) < explained and @abs(off[1]) < explained and @abs(off[2]) < explained) inside += 1;
+        };
+        if (inside == 0) continue;
+        std.debug.print("  sheet {d} from {d:.3} {d:.3}, {d} samples there", .{ number, corner[0], corner[1], inside });
+        if (skin.by_sheet[number] != Skin.none) {
+            const box = skin.pieces[skin.by_sheet[number]].box;
+            std.debug.print(", piece {d} from {d:.3} {d:.3} {d:.3} to {d:.3} {d:.3} {d:.3}", .{ skin.by_sheet[number], box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z });
+        }
+        std.debug.print("\n", .{});
+    }
+}
+
+const explained = 0.25;
 
 /// How many corners at the border of a sheet lie on a floor on which the next sheet has more or less snow, or that is higher
 /// or lower there: one sees through between the two.
@@ -150,6 +176,23 @@ fn falseEnds(ground: *const LooseGround, skin: *const Skin) u32 {
         if (found <= 60) std.debug.print("ends without an outline: sheet {d} at {d:.2} {d:.2} {d:.2}\n", .{ i, corner[0] + @as(f32, @floatFromInt(place[0])) * ground.spacing, ground.sheets[i].base, corner[1] + @as(f32, @floatFromInt(place[1])) * ground.spacing });
     }
     return found;
+}
+
+/// Prints how much floor sheets have that have no mesh, by how many of their samples are on it.
+fn printBare(ground: *const LooseGround, skin: *const Skin) void {
+    const side = LooseGround.sheet_quads + 1;
+    const least = [_]u32{ 1, 4, 16, 64, 256 };
+    var counts: [least.len]u32 = @splat(0);
+    var none_at_all: u32 = 0;
+    for (skin.by_sheet, 0..) |number, i| {
+        if (number != Skin.none) continue;
+        const samples = ground.samplesOf(i);
+        var inside: u32 = 0;
+        for (0..side * side) |n| inside += @intFromBool(samples[LooseGround.sampleIndex(@intCast(n % side), @intCast(n / side))].insideOf() > 0);
+        if (inside == 0) none_at_all += 1;
+        for (&counts, least) |*count, from| count.* += @intFromBool(inside >= from);
+    }
+    std.debug.print("sheets without a mesh by samples on their floor: {d} have none, {d} from {d} on, {d} from {d}, {d} from {d}, {d} from {d}, {d} from {d}\n", .{ none_at_all, counts[0], least[0], counts[1], least[1], counts[2], least[2], counts[3], least[3], counts[4], least[4] });
 }
 
 /// How many sheets have no mesh though one of another sheet covers some of their floor, so that both are drawn.

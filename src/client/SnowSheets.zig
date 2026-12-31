@@ -66,8 +66,8 @@ const pile_reach = 1.2;
 const face_slope_apart = 0.03;
 /// The least turn between two lines a floor ends at that makes a corner, as its cosine.
 const corner_cos = 0.9;
-/// Smaller floors than this many columns are left out.
-const columns_least = 6;
+/// Smaller floors than this many columns are left out, all sheets that they are in counted.
+const columns_least = 4;
 /// How far each way what a spot gets is evened out with those beside it, columns, and how
 /// often: well past the texels of a lightmap, whose steps would show, and as nothing in the open ends at once.
 const smooth_reach = 3;
@@ -1185,10 +1185,23 @@ const Finder = struct {
             }
         }
         finder.addEdge(&grid);
-        // Few of them may still be the last of a large floor.
-        const goes_on = std.mem.countScalar(u32, &grid, none) < grid.len - placed.items.len;
-        if (!takes or (placed.items.len < columns_least and !goes_on)) return null;
+        if (!takes or (placed.items.len < columns_least and !finder.isLarge(start))) return null;
         return grid;
+    }
+
+    /// Whether a floor has `columns_least` columns or more, in any sheets.
+    fn isLarge(finder: *const Finder, start: u32) bool {
+        var found: [columns_least]u32 = undefined;
+        found[0] = start;
+        var count: usize = 1;
+        var next: usize = 0;
+        while (next < count) : (next += 1) for (finder.hits[found[next]].links) |beside| {
+            if (beside == none or std.mem.indexOfScalar(u32, found[0..count], beside) != null) continue;
+            found[count] = beside;
+            count += 1;
+            if (count == columns_least) return true;
+        };
+        return false;
     }
 
     fn isInSheet(sample: [2]i32) bool {
@@ -2284,6 +2297,25 @@ test "sheets beside each other are linked both ways, and share the floors at the
         found.sources[middle.sheet * LooseGround.samples_per_sheet + LooseGround.sampleIndex(sheet_quads, row)],
         found.sources[right * LooseGround.samples_per_sheet + LooseGround.sampleIndex(0, row)],
     );
+}
+
+test "a small floor has snow all over it wherever the borders of sheets are, and a tiny one has none" {
+    var i: u32 = 0;
+    while (i < 27) : (i += 1) {
+        const at = @as(f32, @floatFromInt(i)) * 0.05;
+        var built: Built = .{};
+        defer built.deinit();
+        try built.addFloor(0, .{ -1, -1 }, .{ 3, 3 });
+        try built.addFloor(1, .{ at, at }, .{ at + 0.2, at + 0.2 });
+        try built.addFloor(1, .{ 2, at }, .{ 2.06, at + 0.06 });
+        var found = try built.find();
+        defer found.deinit();
+        for ([_][2]f32{ .{ 0.05, 0.05 }, .{ 0.15, 0.05 }, .{ 0.05, 0.15 }, .{ 0.15, 0.15 } }) |corner| {
+            const there = sampleAt(&found, .{ .x = at + corner[0], .y = 1, .z = at + corner[1] });
+            try testing.expect(there != null);
+        }
+        try testing.expectEqual(null, sampleAt(&found, .{ .x = 2.03, .y = 1, .z = at + 0.03 }));
+    }
 }
 
 test "snow does not bridge a gap between two crates, however narrow, but goes on over the seam of two that touch" {
