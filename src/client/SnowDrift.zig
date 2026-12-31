@@ -46,7 +46,7 @@ const hardest = 1.5;
 /// The size of the clouds it goes in, m.
 const gust_size = 7;
 /// Snow no wetter than this blows, degrees Celsius.
-const temperature_most = 0;
+pub const temperature_most = 0;
 
 prng: std.Random.DefaultPrng = .init(0),
 /// How many places are owed, as a whole one is played at a time.
@@ -60,7 +60,7 @@ pub fn update(drift: *SnowDrift, weather: *const sim.Weather, gusts: core.Gusts,
     if (!drift.preloaded) for ([_][]const u8{ path, billow_path }) |one| effects.preload(one);
     drift.preloaded = true;
     const wind: Vec3 = .{ .x = weather.wind.x, .y = 0, .z = weather.wind.z };
-    const amount = strengthOf(wind.length() * (1 + hardest * gusts.strength));
+    const amount = strengthIn(wind, gusts);
     const deepest = ground.deepest();
     if (amount == 0 or deepest <= 0 or weather.temperature > temperature_most) {
         drift.owed = 0;
@@ -92,8 +92,13 @@ pub fn update(drift: *SnowDrift, weather: *const sim.Weather, gusts: core.Gusts,
     }
 }
 
-/// How much of the most a `wind` this fast picks up, 0 to 1: it takes much more the faster it is.
-fn strengthOf(wind: f32) f32 {
+/// How much of the most the hardest of `gusts` of `wind` picks up, 0 to 1.
+pub fn strengthIn(wind: Vec3, gusts: core.Gusts) f32 {
+    return strengthOf(wind.length() * (1 + hardest * gusts.strength));
+}
+
+/// How much of the most a `wind` this fast, m/s, picks up, 0 to 1: it takes much more the faster it is.
+pub fn strengthOf(wind: f32) f32 {
     const share = std.math.clamp((wind - wind_least) / (wind_most - wind_least), 0, 1);
     return share * (0.3 + 0.7 * share);
 }

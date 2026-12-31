@@ -10,6 +10,7 @@ const EaveDrips = @import("EaveDrips.zig");
 const Eaves = @import("Eaves.zig");
 const FloorOutlineLines = @import("FloorOutlineLines.zig");
 const Icicles = @import("Icicles.zig");
+const RoofDrift = @import("RoofDrift.zig");
 const MapFog = @import("MapFog.zig");
 const WeatherHaze = @import("WeatherHaze.zig");
 const MapModels = @import("MapModels.zig");
@@ -46,6 +47,7 @@ fog: MapFog,
 haze: WeatherHaze,
 eaves: Eaves,
 eave_drips: EaveDrips,
+roof_drift: RoofDrift,
 icicles: Icicles,
 models: MapModels,
 settings: MapSettings,
@@ -89,6 +91,7 @@ pub fn init(scene: *MapScene, app: *App, map: sim.Map) !void {
     scene.eaves = .init(gpa, data);
     errdefer scene.eaves.deinit();
     scene.eave_drips = .{ .gpa = gpa };
+    scene.roof_drift = .{ .gpa = gpa };
     scene.icicles = .init(gpa);
     scene.models = try .init(gpa, io, vfs, gfx, data);
     errdefer scene.models.deinit(gfx);
@@ -128,6 +131,7 @@ pub fn deinit(scene: *MapScene, app: *App) void {
     scene.models.deinit(gfx);
     scene.icicles.deinit(gfx);
     scene.eave_drips.deinit();
+    scene.roof_drift.deinit();
     scene.eaves.deinit();
     scene.haze.deinit(gfx);
     scene.fog.takeAway(gfx);

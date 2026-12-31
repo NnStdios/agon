@@ -399,6 +399,7 @@ pub fn main(init: std.process.Init) u8 {
         });
         particle_effects.update(gfx);
         if (cvars.boolean("render_snow") and cvars.boolean("render_weather")) snow_drift.update(&session.weather, script_presentation.weather.gusts, &scene.snow, &scene.map.collision, &particles, &effect_lights, &particle_effects, eye, frame.dt);
+        if (cvars.boolean("render_snow") and cvars.boolean("render_weather")) scene.roof_drift.update(&scene.eaves, &scene.map.collision, &scene.snow, &particles, &effect_lights, &particle_effects, &session.weather, script_presentation.weather.gusts, eye, frame.dt) catch return outOfMemory();
         if (cvars.boolean("render_snow")) snow_puffs.update(&session.snow_prints, &session.snow, .{
             .ground = &scene.snow,
             .collision = &scene.map.collision,
@@ -858,6 +859,7 @@ test {
     _ = @import("Lightning.zig");
     _ = @import("Eaves.zig");
     _ = @import("EaveDrips.zig");
+    _ = @import("RoofDrift.zig");
     _ = @import("Icicles.zig");
     _ = @import("icicle_shape.zig");
     _ = @import("MapModels.zig");

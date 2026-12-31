@@ -31,6 +31,8 @@ const off = 0.03;
 pub const Spot = struct {
     /// The lower rim, which water hangs from.
     at: Vec3,
+    /// The upper rim, over it.
+    top: Vec3,
     /// Level, away from the wall, unit length.
     out: Vec3,
     /// How far down the next thing is, m.
@@ -152,7 +154,7 @@ fn spotAt(collision: *const physics.CollisionWorld, at: Vec3, out: Vec3) ?Spot {
     const rim: Vec3 = .{ .x = at.x - out.x * 0.02, .y = height, .z = at.z - out.z * 0.02 };
     const drop = if (collision.castRay(rim.sub(.{ .x = 0, .y = 0.02, .z = 0 }), .{ .x = 0, .y = -sky_far, .z = 0 })) |hit| rim.y - hit.point.y else sky_far;
     if (drop < drop_least) return null;
-    return .{ .at = rim, .out = out, .drop = drop };
+    return .{ .at = rim, .top = at, .out = out, .drop = drop };
 }
 
 const testing = std.testing;
