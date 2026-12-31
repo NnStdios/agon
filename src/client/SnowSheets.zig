@@ -1484,8 +1484,8 @@ const Finder = struct {
 /// How many samples past its ends a floor goes on: over all of its sheet, as the corners of the coarsest
 /// meshes are that far apart, and one nothing is known at would lift the ground's edge toward it.
 const past_ends = 2 * sheet_side;
-/// How far in from a ledge snow has some of the light of what is below, m: hardly, as what goes round it is lit from past it.
-const rounded = 0.02;
+/// A sample is taken to lie on a ledge that is no farther away than this, m.
+const on_ledge = 0.001;
 /// All of its light is from what is below where that goes down this far, m.
 const side_least = 0.3;
 /// What ends at a wall ends a little into it, m.
@@ -1908,12 +1908,13 @@ const PastLight = struct {
     }
 };
 
-/// Has the light at `sample`, of `hit`, go over into that of what is below the ledge next to it, on past it, too.
+/// Gives `sample`, of `hit`, the light of what is below the ledge next to it if it lies on that, as all past it have. Not
+/// a little of it near one: every sample on a narrow wall is.
 fn lightFromSide(sample: *Sample, hit: *const Hit) void {
     const side = hit.side orelse return;
     const nearest = &sample.ledges[if (sample.ledges[0].away < sample.ledges[1].away) 0 else 1];
     sample.light_beside = Finder.lightOf(side);
-    sample.beside = @floatCast(std.math.clamp(1 - nearest.away / rounded, 0, 1) * @min(nearest.drop / side_least, 1));
+    sample.beside = @floatCast(if (nearest.away <= on_ledge) @min(nearest.drop / side_least, 1) else 0);
 }
 
 /// Where a floor has ended and another one at the same place goes on as high, as on two crates side by side, its light past
@@ -2608,6 +2609,31 @@ test "all of a sheet knows how far it is past the floor's end, however small the
     var found = try built.find();
     defer found.deinit();
     for (found.ground.samples) |*sample| try testing.expect(sample.inside > -far_off);
+}
+
+test "what lies on a narrow wall has none of the light of what is below" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addFloor(0, .{ 0, 0 }, .{ 4, 4 });
+    try built.addFloor(1, .{ 1, 1 }, .{ 1.1, 3 });
+    for ([_]f32{ 1, 1.1 }) |x| {
+        try built.add(.{ .x = x, .y = 0, .z = 1 }, .{ .x = 0, .y = 0, .z = 2 }, .{ .x = 0, .y = 1, .z = 0 });
+        try built.add(.{ .x = x, .y = 0, .z = 1 }, .{ .x = 0, .y = 1, .z = 0 }, .{ .x = 0, .y = 0, .z = 2 });
+    }
+    var found = try built.find();
+    defer found.deinit();
+    var on_wall: usize = 0;
+    var past_it: f32 = 0;
+    for (found.ground.sheets, 0..) |*sheet, i| if (sheet.base > 0.5) for (found.ground.samplesOf(i)) |*sample| {
+        if (sample.insideOf() <= on_ledge) {
+            past_it = @max(past_it, sample.beside);
+            continue;
+        }
+        try testing.expectEqual(0, sample.beside);
+        on_wall += 1;
+    };
+    try testing.expect(on_wall > 0);
+    try testing.expectEqual(1, past_it);
 }
 
 test "past the end of a floor all of the light is that of the side below it, and never more than all" {
