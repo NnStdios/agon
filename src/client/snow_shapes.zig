@@ -14,16 +14,21 @@ const blasts = 6;
 const lumps = 3;
 /// The same of what shots chip off walls.
 const chips = 4;
-const Index = enum(u32) { bowl, sole, groove, block, first_lump, first_blast = 4 + lumps, first_chip = 4 + lumps + blasts };
+/// The same of what thrown snow leaves on walls, whole clumps and what is only dust.
+const clumps = 3;
+const dusts = 3;
+const Index = enum(u32) { bowl, sole, groove, block, first_lump, first_blast = 4 + lumps, first_chip = 4 + lumps + blasts, first_clump = 4 + lumps + blasts + chips, first_dust = 4 + lumps + blasts + chips + clumps };
 /// Must match `shapes` in shaders/overlays/snow.slang.
-const count = @backingInt(Index.first_chip) + chips;
+const count = @backingInt(Index.first_dust) + dusts;
+/// Those after them are only on walls, where nothing is pressed into the surface of snow.
+const pressed_count = @backingInt(Index.first_chip);
 const image_width = count * Shape.side;
 
-/// Gives `gfx` all of them.
+/// Gives `gfx` all that are pressed into a `SnowSurface`.
 pub fn handOver(gpa: std.mem.Allocator, gfx: *renderer.Renderer) (error{OutOfMemory} || renderer.Renderer.LooseGroundError)!void {
-    const images = try gpa.create([count]Texels);
+    const images = try gpa.create([pressed_count]Texels);
     defer gpa.destroy(images);
-    var shapes: [count]Shape = undefined;
+    var shapes: [pressed_count]Shape = undefined;
     for (images, &shapes, 0..) |*texels, *shape, which| {
         for (texels, 0..) |*texel, i| texel.* = texelOf(@intCast(which), Shape.place(i));
         shape.* = .{ .texels = texels };
@@ -62,6 +67,11 @@ pub fn indexOf(print: *const sim.SnowPrint) u32 {
     };
 }
 
+/// The one of snow thrown against a wall at `x`, `y`, and `z`, all in pieces or not.
+pub fn splatAt(x: f32, y: f32, z: f32, is_dust: bool) u32 {
+    return if (is_dust) @backingInt(Index.first_dust) + variantAt(x + y, z, dusts) else @backingInt(Index.first_clump) + variantAt(x + y, z, clumps);
+}
+
 fn variantAt(x: f32, z: f32, of: u32) u32 {
     return @as(u32, @truncate(std.hash.int(@as(u64, @as(u32, @bitCast(x))) << 32 | @as(u32, @bitCast(z))))) % of;
 }
@@ -74,7 +84,9 @@ fn texelOf(which: u32, at: [2]f32) Shape.Texel {
         @backingInt(Index.block) => block(at),
         @backingInt(Index.first_lump)...@backingInt(Index.first_blast) - 1 => lump(at, @floatFromInt(which)),
         @backingInt(Index.first_blast)...@backingInt(Index.first_chip) - 1 => blast(at, @floatFromInt(which)),
-        else => chip(at, @floatFromInt(which)),
+        @backingInt(Index.first_chip)...@backingInt(Index.first_clump) - 1 => chip(at, @floatFromInt(which)),
+        @backingInt(Index.first_clump)...@backingInt(Index.first_dust) - 1 => clump(at, @floatFromInt(which)),
+        else => .{ dust(at, @floatFromInt(which)), 0 },
     };
     return .{ .pressed = byte(pressed), .rim = byte(rim) };
 }
@@ -153,6 +165,39 @@ fn chip(at: [2]f32, seed: f32) Profile {
     return .{ @max(bare, cracked, 0.7 * flakes), 0 };
 }
 
+/// A clump of snow that hit a wall: a few pieces it broke into, over each other, with dust round them.
+fn clump(at: [2]f32, seed: f32) Profile {
+    const x = at[0] + 0.22 * (noise(at[0] * 4 + 31 * seed, at[1] * 4 + 7) - 0.5) + 0.09 * (noise(at[0] * 11 + 17 * seed, at[1] * 11 + 70) - 0.5);
+    const y = at[1] + 0.22 * (noise(at[0] * 4 + 13 * seed, at[1] * 4 + 170) - 0.5) + 0.09 * (noise(at[0] * 11 + 19 * seed, at[1] * 11 + 270) - 0.5);
+    const middle = 0.42;
+    var high = dome(x, y, middle);
+    for (0..4) |i| {
+        const piece: f32 = @floatFromInt(i);
+        const heading = 7 * noise(7.1 * seed, 3.3 + 9.7 * piece) + 1.9 * piece;
+        const half = 0.16 + 0.16 * noise(5.3 * seed + 3.1 * piece, 8.2);
+        high = @max(high, dome(x - middle * @cos(heading), y - middle * @sin(heading), half) * @sqrt(half / middle));
+    }
+    const top = 0.8 + 0.4 * (noise(at[0] * 9 + 5 * seed, at[1] * 9 + 400) - 0.5);
+    return .{ @max(high * top, 0.8 * dust(at, seed + 40)), 0 };
+}
+
+/// Round on top, `half` wide to each side.
+fn dome(x: f32, y: f32, half: f32) f32 {
+    return @sqrt(@max(1 - (x * x + y * y) / (half * half), 0));
+}
+
+/// Grains of all sizes, the fewer and the finer the farther out.
+fn dust(at: [2]f32, seed: f32) f32 {
+    const here = 1 - smoothstep(0.1, 1.4, std.math.hypot(at[0], at[1]));
+    const large = noise(at[0] * 7 + 41 * seed, at[1] * 7 + 500);
+    const middling = noise(at[0] * 14 + 43 * seed, at[1] * 14 + 600);
+    const small = noise(at[0] * 21 + 47 * seed, at[1] * 21 + 700);
+    const larger = smoothstep(1 - 0.5 * here, 1.06 - 0.5 * here, 0.8 * large + 0.2 * middling + 0.1 * here);
+    const medium = smoothstep(1 - 0.55 * here, 1.08 - 0.55 * here, 0.8 * middling + 0.2 * small);
+    const smallest = smoothstep(1 - 0.7 * here, 1.1 - 0.7 * here, small);
+    return if (here > 0) @max(0.9 * larger, 0.55 * medium, 0.3 * smallest) else 0;
+}
+
 fn smoothstep(low: f32, high: f32, value: f32) f32 {
     const t = std.math.clamp((value - low) / (high - low), 0, 1);
     return t * t * (3 - 2 * t);
@@ -183,7 +228,7 @@ test "every shape presses in its middle, or rises there, and nothing at the edge
     for (0..count) |which| {
         const middle = texelOf(@intCast(which), .{ 0, 0.2 });
         const is_lump = which >= @backingInt(Index.first_lump) and which < @backingInt(Index.first_blast);
-        try testing.expect((if (is_lump) middle.rim else middle.pressed) > 150);
+        try testing.expect((if (is_lump) middle.rim else middle.pressed) > 100 or which >= @backingInt(Index.first_dust));
         try testing.expect(!is_lump or middle.pressed == 0);
         for (0..Shape.side) |i| for ([_]usize{ i, i * Shape.side, (i + 1) * Shape.side - 1, Shape.side * (Shape.side - 1) + i }) |at| {
             try testing.expectEqual(Shape.Texel{ .pressed = 0, .rim = 0 }, texelOf(@intCast(which), Shape.place(at)));

@@ -1,5 +1,6 @@
 //! Snow in the air over each new print, by what made it and how hard: running steps, legs
-//! wading through deep snow, landings, bullets, blades, and blasts. Only for looks.
+//! wading through deep snow, landings, bullets, blades, and blasts. All of it goes through `Air.giveOff`,
+//! as powder that is only seen and clumps that stick to what they hit. Only for looks.
 
 const std = @import("std");
 const core = @import("core");
@@ -11,6 +12,8 @@ const ParticleEffects = @import("ParticleEffects.zig");
 const Particles = @import("Particles.zig");
 const SnowBores = @import("SnowBores.zig");
 const SnowGround = @import("SnowGround.zig");
+const SnowSplats = @import("SnowSplats.zig");
+const Throw = @import("Throw.zig");
 const sheltered_wind = @import("sheltered_wind.zig");
 
 const Vec3 = core.math.Vec3;
@@ -33,6 +36,56 @@ const Kind = enum {
             .hit => "/assets/effects/snow_hit.zon",
             .blast => "/assets/effects/snow_blast.zon",
         };
+    }
+
+    /// What of it flies as clumps where it throws up all it can.
+    fn clumps(kind: Kind) Clumps {
+        return switch (kind) {
+            .step => .{ .volume = 0, .count = 0 },
+            .wade => .{ .volume = 0.0004, .count = 2, .faster = 2, .spread = 1.2 },
+            .landing => .{ .volume = 0.0008, .count = 4, .lift = 2, .spread = 2.5 },
+            .hit => .{ .volume = 0.0002, .count = 3, .faster = 2, .lift = 1, .spread = 2.5 },
+            .blast => .{ .volume = 0.22, .count = Throw.clumps_max, .lift = 7, .spread = 15 },
+        };
+    }
+};
+
+const Clumps = struct {
+    /// m^3
+    volume: f32,
+    count: u32,
+    /// How many times faster than the powder they fly, how much of that is up besides, and how far off from it, m/s.
+    faster: f32 = 1,
+    lift: f32 = 0,
+    spread: f32 = 0,
+};
+
+/// The world as it is round what throws snow up, and all that shows it.
+pub const Air = struct {
+    ground: *const SnowGround,
+    collision: *const physics.CollisionWorld,
+    weather: *const sim.Weather,
+    splats: *SnowSplats,
+    particles: *Particles,
+    lights: *EffectLights,
+    effects: *ParticleEffects,
+
+    /// Has snow fly up at `from`, as much and as fast as `how` says: the one way for whatever does. The wind there is added here.
+    fn giveOff(air: *const Air, kind: Kind, from: Vec3, how: Particles.Play) void {
+        var play = how;
+        play.wind = sheltered_wind.at(air.collision, from, air.weather.wind);
+        air.effects.playAs(kind.path(), air.particles, air.lights, from, play);
+        const clumps = kind.clumps();
+        if (clumps.count == 0) return;
+        const place = [3]u32{ @bitCast(from.x), @bitCast(from.y), @bitCast(from.z) };
+        air.splats.take(&.{
+            .from = from,
+            .velocity = how.velocity.scale(clumps.faster).add(.{ .x = 0, .y = clumps.lift, .z = 0 }),
+            .spread = clumps.spread,
+            .volume = clumps.volume * how.amount,
+            .clumps = clumps.count,
+            .seed = std.hash.Wyhash.hash(0, std.mem.asBytes(&place)),
+        }, air.collision, air.ground, air.weather);
     }
 };
 
@@ -87,41 +140,44 @@ const distance_max = 80;
 
 preloaded: bool = false,
 
-/// Plays one for each of the new prints of `prints`, which it then forgets. `wind` carries them, m/s, but where something keeps
-/// it off. `eye` is where they are seen from.
-pub fn update(puffs: *SnowPuffs, prints: *netcode.SeenPrints, ground: *const SnowGround, cover: *const sim.SnowCover, collision: *const physics.CollisionWorld, wind: Vec3, particles: *Particles, lights: *EffectLights, effects: *ParticleEffects, eye: Vec3) void {
+/// Has each of the new prints of `prints` throw up its snow into `air`, and then forgets them. `eye` is where they are seen from.
+pub fn update(puffs: *SnowPuffs, prints: *netcode.SeenPrints, cover: *const sim.SnowCover, air: Air, eye: Vec3) void {
     defer prints.fresh_count = 0;
-    if (!puffs.preloaded) for (std.enums.values(Kind)) |kind| effects.preload(kind.path());
+    if (!puffs.preloaded) for (std.enums.values(Kind)) |kind| air.effects.preload(kind.path());
     puffs.preloaded = true;
     for (prints.fresh[0..prints.fresh_count]) |*fresh| {
         const print = &fresh.print;
         const kind = kindOf(print) orelse continue;
+        // Before its own snow gets there.
+        if (kind == .blast) air.splats.blow(print, cover);
         if (print.position.sub(eye).length() > distance_max) continue;
         if (print.isWay()) {
-            const snow = ground.asDrawn() orelse continue;
-            splash(print, &SnowBores.throughs(print, fresh.told, prints, cover, &snow), collision, wind, particles, lights, effects);
+            const snow = air.ground.asDrawn() orelse continue;
+            splash(print, &SnowBores.throughs(print, fresh.told, prints, cover, &snow), &air);
             continue;
         }
         const left = prints.leftUnder(print, fresh.told, cover);
         if (kind == .blast) {
-            const blown = blownBy(print, ground, collision, left) orelse continue;
-            const ways: sim.BlastWays = .of(collision, print.position, print.half_width);
-            var found: [sim.BlastWays.mouths_max]sim.BlastWays.Mouth = undefined;
-            const mouths = ways.mouths(collision, &found);
-            for (mouths) |mouth| {
-                const from = mouth.at.add(mouth.way.scale(gap_out));
-                effects.playAs(kind.path(), particles, lights, from, .{ .amount = blown.amount * gap_amount, .velocity = mouth.way.scale(gap_speed).add(.{ .x = 0, .y = gap_lift, .z = 0 }), .wind = sheltered_wind.at(collision, from, wind) });
-            }
-            if (mouths.len > 0) continue;
-            effects.playAs(kind.path(), particles, lights, blown.from, .{ .amount = blown.amount, .wind = sheltered_wind.at(collision, blown.from, wind) });
+            burst(print, left, &air);
             continue;
         }
-        const depth = ground.depthNear(print.position, 0) * left;
-        var thrown = thrownBy(kind, print, depth) orelse continue;
-        const from = print.position.add(.{ .x = 0, .y = depth + start_over, .z = 0 }).add(thrown.ahead);
-        thrown.how.wind = sheltered_wind.at(collision, from, wind);
-        effects.playAs(kind.path(), particles, lights, from, thrown.how);
+        const depth = air.ground.depthNear(print.position, 0) * left;
+        const thrown = thrownBy(kind, print, depth) orelse continue;
+        air.giveOff(kind, print.position.add(.{ .x = 0, .y = depth + start_over, .z = 0 }).add(thrown.ahead), thrown.how);
     }
+}
+
+/// What the blast `print` throws up where `left` of the snow was still there: out of the ends of a gap if it is in one.
+fn burst(print: *const sim.SnowPrint, left: f32, air: *const Air) void {
+    const blown = blownBy(print, air.ground, air.collision, left) orelse return;
+    const ways: sim.BlastWays = .of(air.collision, print.position, print.half_width);
+    var found: [sim.BlastWays.mouths_max]sim.BlastWays.Mouth = undefined;
+    const mouths = ways.mouths(air.collision, &found);
+    for (mouths) |mouth| {
+        const velocity = mouth.way.scale(gap_speed).add(.{ .x = 0, .y = gap_lift, .z = 0 });
+        air.giveOff(.blast, mouth.at.add(mouth.way.scale(gap_out)), .{ .amount = blown.amount * gap_amount, .velocity = velocity });
+    }
+    if (mouths.len == 0) air.giveOff(.blast, blown.from, .{ .amount = blown.amount });
 }
 
 const Blown = struct { from: Vec3, amount: f32 };
@@ -199,16 +255,14 @@ fn shareBetween(value: f32, least: f32, most: f32) f32 {
 }
 
 /// What the shot that left `print` throws up where it goes in, and out where it comes out again, by how much snow it goes through.
-fn splash(print: *const sim.SnowPrint, passes: *const SnowBores.Passes, collision: *const physics.CollisionWorld, wind: Vec3, particles: *Particles, lights: *EffectLights, effects: *ParticleEffects) void {
+fn splash(print: *const sim.SnowPrint, passes: *const SnowBores.Passes, air: *const Air) void {
     const out = sim.shot_mark.wayOf(print).out();
-    const over: Vec3 = .{ .x = 0, .y = splash_over, .z = 0 };
     for (passes.slice(), 0..) |*pass, i| {
-        const gusts = sheltered_wind.at(collision, pass.mouth, wind);
         const amount = std.math.lerp(amount_least, 1, shareBetween(pass.mouth.sub(pass.end).length(), depth_least, splash_all));
         // Back the way it came, and up; only where it goes in first, as it slows down.
-        if (i == 0) effects.playAs(Kind.hit.path(), particles, lights, pass.mouth.add(over), .{ .amount = amount, .velocity = out.scale(splash_speed / 2.0).add(.{ .x = 0, .y = splash_speed, .z = 0 }), .wind = gusts });
+        if (i == 0) air.giveOff(.hit, pass.mouth.add(.{ .x = 0, .y = splash_over, .z = 0 }), .{ .amount = amount, .velocity = out.scale(splash_speed / 2.0).add(.{ .x = 0, .y = splash_speed, .z = 0 }) });
         // On the way it goes.
-        if (pass.is_open) effects.playAs(Kind.hit.path(), particles, lights, pass.end.sub(out.scale(splash_over)), .{ .amount = amount, .velocity = out.scale(-exit_speed), .wind = gusts });
+        if (pass.is_open) air.giveOff(.hit, pass.end.sub(out.scale(splash_over)), .{ .amount = amount, .velocity = out.scale(-exit_speed) });
     }
 }
 

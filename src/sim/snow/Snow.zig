@@ -184,7 +184,7 @@ const thaw_seconds = 20;
 const sticks_most_at = -1;
 const sticks_as_usual_at = -5;
 const sticks_least_at = -20;
-const sticks_most = 1.6;
+pub const sticks_most = 1.6;
 const sticks_least = 0.4;
 
 classes: HeatClasses,
@@ -227,8 +227,8 @@ fn warmthOf(sunshine: Vec3, params: Params, weather: Weather) f32 {
     return params.sun_warmth * @max(sunshine.y, 0) * clear;
 }
 
-/// How far it wraps round edges at `temperature`, of what it does as a rule.
-fn sticking(temperature: f32) f32 {
+/// How well it holds together at `temperature`, of how it does as a rule: up to `sticks_most`.
+pub fn sticking(temperature: f32) f32 {
     if (temperature > sticks_as_usual_at) return std.math.lerp(1, sticks_most, @min((temperature - sticks_as_usual_at) / (sticks_most_at - sticks_as_usual_at), 1));
     return std.math.lerp(1, sticks_least, @min((sticks_as_usual_at - temperature) / (sticks_as_usual_at - sticks_least_at), 1));
 }

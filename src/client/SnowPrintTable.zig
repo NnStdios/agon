@@ -8,6 +8,7 @@ const snow_shapes = @import("snow_shapes.zig");
 const netcode = @import("netcode");
 const SnowBlasts = @import("SnowBlasts.zig");
 const SnowSheets = @import("SnowSheets.zig");
+const SnowSplats = @import("SnowSplats.zig");
 
 const Vec3 = core.math.Vec3;
 
@@ -55,8 +56,10 @@ pub const SnowPrintTable = extern struct {
         spread_cell: f32,
         /// Of a knock, how much of its length goes level along the wall and how much up it, unit length.
         over: [2]f32,
+        /// Of two on a wall, the later has the greater.
+        order: u32,
 
-        fn of(shown: *const SnowBlasts.Shown) Print {
+        fn of(shown: *const SnowBlasts.Shown, told: u32) Print {
             const print = &shown.print;
             const turn = print.turn * std.math.tau;
             return .{
@@ -78,6 +81,28 @@ pub const SnowPrintTable = extern struct {
                 .spread = if (shown.spread) |spread| spread.place + 1 else 0,
                 .spread_cell = if (shown.spread) |spread| spread.cell_size else 1,
                 .over = if (print.shape == .knock) .{ @sqrt(1 - print.riseOfKnock() * print.riseOfKnock()), print.riseOfKnock() } else print.over,
+                .order = told,
+            };
+        }
+
+        /// `fallen` is when it landed and `frosted` how long it stays, by `SnowSplats.clock`, and `depth` how thick it is.
+        fn ofSplat(splat: *const SnowSplats.Splat) Print {
+            return .{
+                .position = .{ splat.at.x, splat.at.y, splat.at.z },
+                .half_width = splat.half_width,
+                .half_length = splat.half_length,
+                .along = splat.level,
+                .fallen = splat.landed,
+                .frosted = splat.lasts,
+                .depth = splat.thickness,
+                .share = 1,
+                .rim = 0,
+                .shape = snow_shapes.splatAt(splat.at.x, splat.at.y, splat.at.z, splat.is_dust),
+                .ball = 3,
+                .spread = 0,
+                .spread_cell = 1,
+                .over = splat.along,
+                .order = splat.told,
             };
         }
     };
@@ -87,9 +112,9 @@ pub const SnowPrintTable = extern struct {
 
     /// Fills it with those of `seen` near `eye` that `cover` has not filled in, nor frost has come back to, nor a
     /// later blast took away, blasts as `blasts` has them and shots by how deep it is on `sheets`, by
-    /// `shares`, and by whether their holes are cut through that; returns how many small and how many large ones there are,
-    /// and how many of the small ones get to walls.
-    pub fn fill(table: *SnowPrintTable, seen: *const netcode.SeenPrints, blasts: *const SnowBlasts, sheets: ?*const SnowSheets, shares: []const u8, cover: *const sim.SnowCover, is_cut: bool, eye: Vec3) [3]u32 {
+    /// `shares`, and by whether their holes are cut through that, and `splats`; returns how many small and how many
+    /// large ones there are, and how many of the small ones get to walls.
+    pub fn fill(table: *SnowPrintTable, seen: *const netcode.SeenPrints, blasts: *const SnowBlasts, splats: []const SnowSplats.Splat, sheets: ?*const SnowSheets, shares: []const u8, cover: *const sim.SnowCover, is_cut: bool, eye: Vec3) [3]u32 {
         const slots = seen.slots.items;
         @memset(std.mem.asBytes(&table.small), 0xff);
         @memset(std.mem.asBytes(&table.large), 0xff);
@@ -117,7 +142,7 @@ pub const SnowPrintTable = extern struct {
                     wiping_count += 1;
                 }
             } else if (isWiped(wiping[0..wiping_count], print, seen.told.items[i], cover)) continue;
-            table.list[count] = .of(&shown);
+            table.list[count] = .of(&shown, seen.told.items[i]);
             // Blasts stay, whatever comes after them.
             ages[count] = if (is_blast) std.math.maxInt(u32) else seen.told.items[i];
             const large = @max(print.half_width, print.half_length) > large_half;
@@ -126,6 +151,16 @@ pub const SnowPrintTable = extern struct {
             if (!large and print.isBall()) counts[2] += 1;
             count += 1;
         };
+        for (splats) |*splat| {
+            if (count == count_max) break;
+            if (splat.flies > 0 or splat.at.sub(eye).length() > reach) continue;
+            table.list[count] = .ofSplat(splat);
+            ages[count] = splat.told;
+            enter(&table.small, small_cell, &.{ .position = splat.at, .half_width = splat.half_width, .half_length = splat.half_length, .share = 1 }, count, &ages);
+            counts[0] += 1;
+            counts[2] += 1;
+            count += 1;
+        }
         return counts;
     }
 
@@ -207,7 +242,7 @@ pub const SnowPrintTable = extern struct {
     }
 
     comptime {
-        std.debug.assert(@sizeOf(Print) == 72);
+        std.debug.assert(@sizeOf(Print) == 76);
     }
 };
 
@@ -219,7 +254,7 @@ fn filled(table: *SnowPrintTable, slots: []const ?sim.SnowPrint, cover: *const s
     defer seen.deinit(testing.allocator);
     try seen.slots.appendSlice(testing.allocator, slots);
     for (0..slots.len) |i| try seen.told.append(testing.allocator, @intCast(i + 1));
-    return table.fill(&seen, &no_blasts, null, &.{}, cover, false, .zero);
+    return table.fill(&seen, &no_blasts, &.{}, null, &.{}, cover, false, .zero);
 }
 
 test "every spot of a print finds it, and filled in or far ones are left out" {

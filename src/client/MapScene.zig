@@ -19,6 +19,7 @@ const ParticleCollisions = @import("ParticleCollisions.zig");
 const SnowBlasts = @import("SnowBlasts.zig");
 const SnowPloughs = @import("SnowPloughs.zig");
 const SnowThings = @import("SnowThings.zig");
+const SnowSplats = @import("SnowSplats.zig");
 const SnowSurface = @import("SnowSurface.zig");
 const SnowGround = @import("SnowGround.zig");
 const WorldPanels = @import("WorldPanels.zig");
@@ -45,6 +46,7 @@ particle_collisions: ParticleCollisions,
 snow: SnowGround,
 snow_surface: SnowSurface,
 snow_blasts: SnowBlasts,
+snow_splats: SnowSplats,
 snow_ploughs: SnowPloughs,
 snow_things: SnowThings,
 floor_lines: FloorOutlineLines,
@@ -85,6 +87,7 @@ pub fn init(scene: *MapScene, app: *App, map: sim.Map) !void {
     errdefer scene.snow.deinit(gfx);
     scene.snow_surface = .init(gpa);
     scene.snow_blasts = .{ .gpa = gpa };
+    scene.snow_splats = .{ .gpa = gpa };
     scene.snow_things = try .init(gpa, data);
     errdefer scene.snow_things.deinit();
     scene.snow_ploughs = try .init(gpa, data);
@@ -100,6 +103,7 @@ pub fn deinit(scene: *MapScene, app: *App) void {
     const gfx = &app.gfx;
     scene.floor_lines.deinit(gfx);
     scene.snow_surface.deinit(gfx);
+    scene.snow_splats.deinit();
     scene.snow_blasts.deinit(gfx);
     scene.snow_ploughs.deinit();
     scene.snow_things.deinit();

@@ -35,7 +35,9 @@ struct Params
     uint small_balls;
     // How much of the most snow the wind sticks to a wall facing it, as how long this is along its normal.
     float2 sticks;
-    uint2 padding_2;
+    // `SnowSplats.clock`, s, and 1 while there are any.
+    float splat_clock;
+    uint has_splats;
     float3 frost_color;
     // `SnowCover.frosted`.
     float frosted;
@@ -56,7 +58,9 @@ struct Print
     float rim;
     // Which one of image 1.
     uint shape;
-    // 1 if it reaches up and down as far as to its sides, and walls, and 2 if it lies along a wall.
+    // 1 if it reaches up and down as far as to its sides, and walls, 2 if it lies along a wall, and 3 if it does and is
+    // snow that was thrown there. Of that, `depth` is how thick it is, and `fallen` when it landed and `frosted` how
+    // long it stays, by `Params.splat_clock`.
     uint ball;
     // 1 more than its place in image 2, or 0, and how large the cells there are, m.
     uint spread;
@@ -64,6 +68,8 @@ struct Print
     // How far over `position` its underside is at its back and its front end, m; along a wall how much of its length
     // goes level and how much up, unit length.
     float2 over;
+    // Of two on a wall, the later has the greater.
+    uint order;
 };
 
 struct Bucket
@@ -78,10 +84,20 @@ static const float small_cell = 0.25;
 static const float large_cell = 2.0;
 static const float rim_reach = 1.5;
 // Must match `count` in src/client/snow_shapes.zig, and `Shape.side` in LooseGround.zig of Ousia.
-static const float shapes = 17.0;
+static const float shapes = 23.0;
 static const float shape_side = 128.0;
 // How high rims pile up, of the depth round them.
 static const float rise_max = 2.0;
+// The most that sticks to one spot of what was thrown there, m, and how much steeper than it is its sides look.
+static const float thrown_most = 0.03;
+static const float thrown_steep = 1.2;
+// It has gaps of its own, so all it does toward its edges is to thin out, up to this deep, m. It is as bright as other
+// snow from the second on.
+static const float thrown_closed = 0.005;
+static const float thrown_bright = 0.016;
+static const float thrown_dark = 0.66;
+// Farther behind a surface than this, m, it is on the other side of a wall, or round an edge.
+static const float thrown_behind = 0.03;
 // How much darker a hole as deep as half its width is.
 static const float narrow_shade = 0.5;
 
@@ -274,6 +290,8 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         if (index == 0xffff)
             break;
         Print print = prints.list[index];
+        if (print.ball == 3)
+            continue;
         float3 from = input.position - print.position;
         float2 at;
         // What is too low for a ball, m.
@@ -315,6 +333,74 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
             most.xzw = float3(gone, min(hole, there) * profile.x / print.half_width, fresh);
     }
     return most;
+}
+
+// How much of what was thrown at a wall is left there by what those of `bucket` knocked off after `order`, 0 to 1.
+float leftOfThrown(SurfaceInput input, Bucket* bucket, Prints* prints, uint order)
+{
+    float left = 1.0;
+    for (uint i = 0; i < 32; i++)
+    {
+        uint index = (bucket.prints[i >> 1] >> ((i & 1) * 16)) & 0xffff;
+        if (index == 0xffff)
+            break;
+        Print print = prints.list[index];
+        if (print.ball != 2 || print.order <= order)
+            continue;
+        float2 at = onWall(print, input.position - print.position, input.normal);
+        if (all(abs(at) < rim_reach))
+            left = min(left, 1.0 - print.share * profileOf(input, print.shape, at).x);
+    }
+    return left;
+}
+
+// How thick what was thrown here lies, m (src/client/SnowSplats.zig).
+float thrownAt(SurfaceInput input, Params p)
+{
+    if (!snow_prints_on || p.has_splats == 0 || input.values.z > 0.0)
+        return 0.0;
+    Prints* prints = &pointToParams<Data>(input).prints;
+    Bucket* bucket = &prints.small[bucketOf(input.position, small_cell) & (small_buckets - 1)];
+    float thick = 0.0;
+    for (uint i = 0; i < 32; i++)
+    {
+        uint index = (bucket.prints[i >> 1] >> ((i & 1) * 16)) & 0xffff;
+        if (index == 0xffff)
+            break;
+        Print print = prints.list[index];
+        if (print.ball != 3)
+            continue;
+        float3 from = input.position - print.position;
+        if (dot(from, input.normal) > thrown_behind)
+            continue;
+        float2 at = onWall(print, from, input.normal);
+        if (any(abs(at) >= rim_reach))
+            continue;
+        // It goes from its thin edges in, not all over at once.
+        float gone = saturate((p.splat_clock - print.fallen) / print.frosted);
+        float there = print.depth * max(profileOf(input, print.shape, at).x - gone, 0.0);
+        if (there > 0.0)
+            thick += there * leftOfThrown(input, bucket, prints, print.order);
+    }
+    if (thick <= 0.0)
+        return 0.0;
+    // The image of its shape is too coarse for its finest grains.
+    thick *= lerp(0.55, 1.3, noise(mul(turn, input.position) * 110.0));
+    return thrown_most * (1.0 - exp(-thick / thrown_most));
+}
+
+// `normal` of a surface that `height`, m, is laid on, by how that changes from pixel to pixel.
+float3 raisedBy(float3 normal, float3 position, float height)
+{
+    float3 right = ddx(position);
+    float3 down = ddy(position);
+    float3 across = cross(down, normal);
+    float3 along = cross(normal, right);
+    float turn = dot(right, across);
+    if (abs(turn) < 1e-12)
+        return normal;
+    float3 rise = (ddx(height) * across + ddy(height) * along) / turn;
+    return normalize(normal - rise);
 }
 
 // How much of snow `depth` deep is left by all that was pressed into it, over 1 at rims,
@@ -386,10 +472,14 @@ public struct Snow : IOverlay
         s.base_color *= left.y;
         // Snow gathers in the joints and dents of a normal map before it does on their sides.
         float dent = 1.0 - saturate(dot(s.normal, input.normal));
+        float thrown = thrownAt(input, p);
+        float3 raised = raisedBy(input.normal, input.position, thrown * thrown_steep);
+        float lying = depth * left.x + thrown;
+        float hides = smoothstep(0.0, thrown_closed, thrown);
         float filled = depth * left.x / closed_depth;
         if (filled < 1.0)
-            applyFrost(s, p.frost_color, reach.frost * p.frosts[reach.heat_class] * frosted, saturate(1.0 - 1.5 * abs(input.normal.y)), at, dent);
-        if (filled < 0.05)
+            applyFrost(s, p.frost_color, reach.frost * p.frosts[reach.heat_class] * frosted * (1.0 - hides), saturate(1.0 - 1.5 * abs(input.normal.y)), at, dent);
+        if (filled < 0.05 && hides <= 0.0)
             return;
 
         // It has no gaps left where the surface over it starts.
@@ -408,16 +498,19 @@ public struct Snow : IOverlay
             covered = lerp(covered, film, pressed);
             covered = max(covered, smoothstep(0.6, 1.0, filled));
         }
+        covered = max(covered, hides);
         if (covered <= 0.0)
             return;
 
         // It hides what is under it only once it is thick.
-        float3 lies = normalize(lerp(s.normal, input.normal, saturate(filled)));
+        float3 lies = normalize(lerp(s.normal, raised, saturate(filled + hides)));
         SnowLook look = { p.color, p.bumpiness, p.sparkle, p.grained != 0 };
         SnowGrid grid = snowGrid(input.normal);
-        SnowSkin skin = snowSkin(look, grid, snowPlace(grid, input.object_position), lies, pixel, pressed * exp(-fresh / packed_under));
+        SnowSkin skin = snowSkin(look, grid, snowPlace(grid, input.object_position), lies, pixel, pressed * exp(-fresh / packed_under) * (1.0 - hides));
         s.normal = normalize(lerp(s.normal, skin.normal, covered));
-        s.base_color = lerp(s.base_color, skin.color * left.y, covered);
+        // Light goes through where it is thin, and does not get between its grains.
+        float bright = lerp(1.0, lerp(thrown_dark, 1.0, saturate(thrown / thrown_bright)), thrown / max(lying, 1e-5));
+        s.base_color = lerp(s.base_color, skin.color * left.y * bright, covered);
         s.roughness = lerp(s.roughness, skin.roughness, covered);
         s.metalness *= 1.0 - covered;
         s.specular_weight = lerp(s.specular_weight, skin.specular_weight, covered);

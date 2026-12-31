@@ -15,6 +15,7 @@ const SnowBores = @import("SnowBores.zig");
 const SnowPrintTable = @import("SnowPrintTable.zig").SnowPrintTable;
 const SnowReach = @import("SnowReach.zig");
 const SnowSheets = @import("SnowSheets.zig");
+const SnowSplats = @import("SnowSplats.zig");
 const SnowShelter = @import("SnowShelter.zig");
 const snow_shapes = @import("snow_shapes.zig");
 const snow_skin = @import("snow_skin.zig");
@@ -53,7 +54,9 @@ const Params = extern struct {
     small_balls: u32 = 0,
     /// `SnowReach.sticksAt` the wind there is, for what moves.
     sticks: [2]f32 = @splat(0),
-    padding_2: [2]u32 = @splat(0),
+    /// `SnowSplats.clock`, and whether there are any.
+    splat_clock: f32 = 0,
+    has_splats: u32 = 0,
     frost_color: [3]f32 = @splat(1),
     frosted: f32 = 0,
 };
@@ -139,6 +142,7 @@ data: ?*Data = null,
 /// What the prints in `data` were taken from.
 prints_version: u32 = 0,
 prints_blasts: u32 = 0,
+prints_splats: u32 = 0,
 prints_fallen: f32 = 0,
 prints_deepest: f32 = 0,
 prints_surface: bool = false,
@@ -223,23 +227,27 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
     ground.params.sticks = SnowReach.sticksAt(cover.wind);
     if (most_depth > 0 or most_frost > 0 or cover.deepest() > 0) ground.follow(cover);
     for (view.surfaces, view.map_surfaces) |*surface, index| {
-        const shown = ground.shows(index) and !surface.material.isTransparent();
+        const is_pressed = ground.pressed.items.len > 0 and ground.pressed.items[index];
+        // Snow is thrown to where none falls, too.
+        const shown = (ground.shows(index) or (is_pressed and ground.params.has_splats != 0)) and !surface.material.isTransparent();
         surface.overlays.setValue(overlay_index, shown);
-        surface.overlays.setValue(prints_overlay_index, shown and ground.pressed.items.len > 0 and ground.pressed.items[index]);
+        surface.overlays.setValue(prints_overlay_index, shown and is_pressed);
     }
 }
 
-/// Has `prints` drawn in the snow of `cover`, those near `eye`, blasts as `blasts` has them, and shots by whether
+/// Has `prints` drawn in the snow of `cover`, those near `eye`, blasts as `blasts` has them, what was thrown at walls as `splats` has it, and shots by whether
 /// it `has_surface`, a `SnowSurface`, that they are cut out of. Call before
 /// `update`; does nothing until something changed.
-pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const netcode.SeenPrints, blasts: *const SnowBlasts, cover: *const sim.SnowCover, has_surface: bool, eye: Vec3) void {
+pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const netcode.SeenPrints, blasts: *const SnowBlasts, splats: *const SnowSplats, cover: *const sim.SnowCover, has_surface: bool, eye: Vec3) void {
+    ground.params.splat_clock = splats.clock;
     if (prints.slots.items.len == 0 or (cover.deepest() == 0 and cover.frostiest() == 0)) {
         ground.params.print_counts = @splat(0);
         ground.params.small_balls = 0;
+        ground.params.has_splats = 0;
         ground.pressed.clearRetainingCapacity();
         return;
     }
-    const same = ground.data != null and ground.prints_surface == has_surface and ground.prints_version == prints.version and ground.prints_blasts == blasts.version and
+    const same = ground.data != null and ground.prints_surface == has_surface and ground.prints_version == prints.version and ground.prints_blasts == blasts.version and ground.prints_splats == splats.version and
         @abs(ground.prints_fallen - ground.params.fallen) < full_step and @abs(ground.prints_frosted - ground.params.frosted) < frosted_step and @abs(ground.prints_deepest - ground.params.deepest) < full_step and eye.sub(ground.prints_eye).length() < eye_step;
     if (same) return;
     const data = ground.data orelse new: {
@@ -251,15 +259,18 @@ pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const ne
     shown.fallen = ground.params.fallen;
     shown.depths = ground.params.depths;
     shown.frosted = ground.params.frosted;
-    const counts = data.prints.fill(prints, blasts, ground.foundSheets(), ground.shares, &shown, has_surface, eye);
+    const counts = data.prints.fill(prints, blasts, splats.all.items, ground.foundSheets(), ground.shares, &shown, has_surface, eye);
     ground.params.print_counts = counts[0..2].*;
     ground.params.small_balls = counts[2];
+    // Only with those the shader is given, as it reads them unasked.
+    ground.params.has_splats = @intFromBool(counts[2] > 0 and splats.all.items.len > 0);
     const count = ground.params.print_counts[0] + ground.params.print_counts[1];
     ground.pressed.clearRetainingCapacity();
     ground.pressed.appendNTimes(ground.gpa, false, ground.map.surfaces.len) catch return;
     for (view.surfaces, view.map_surfaces) |*surface, index| ground.pressed.items[index] = data.prints.anyIn(count, surface.bounds.min, surface.bounds.max);
     ground.prints_version = prints.version;
     ground.prints_blasts = blasts.version;
+    ground.prints_splats = splats.version;
     ground.prints_fallen = ground.params.fallen;
     ground.prints_frosted = ground.params.frosted;
     ground.prints_deepest = ground.params.deepest;

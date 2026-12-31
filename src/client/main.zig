@@ -326,7 +326,8 @@ pub fn main(init: std.process.Init) u8 {
         scene.view.update(gfx);
         const no_snow: sim.SnowCover = .{};
         scene.snow_blasts.update(gfx, &scene.map.collision, &session.snow_prints, frame.dt) catch return outOfMemory();
-        scene.snow.updatePrints(&scene.view, &session.snow_prints, &scene.snow_blasts, &session.snow, cvars.boolean("render_snow_surface"), eye);
+        scene.snow_splats.step(&session.weather, frame.dt, session.snow_prints.told_count, session.snow_prints.epoch);
+        scene.snow.updatePrints(&scene.view, &session.snow_prints, &scene.snow_blasts, &scene.snow_splats, &session.snow, cvars.boolean("render_snow_surface"), eye);
         scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, cvars.boolean("render_snow_surface_grain"), frame.dt);
         scene.snow_things.frame(&scene.snow);
         scene.overlays = .{ scene.snow.overlay(&scene.snow_blasts), .{} };
@@ -387,7 +388,15 @@ pub fn main(init: std.process.Init) u8 {
         });
         particle_effects.update(gfx);
         if (cvars.boolean("render_snow") and cvars.boolean("render_weather")) snow_drift.update(&session.weather, &scene.snow, &scene.map.collision, &particles, &effect_lights, &particle_effects, eye, frame.dt);
-        if (cvars.boolean("render_snow")) snow_puffs.update(&session.snow_prints, &scene.snow, &session.snow, &scene.map.collision, session.weather.wind, &particles, &effect_lights, &particle_effects, eye);
+        if (cvars.boolean("render_snow")) snow_puffs.update(&session.snow_prints, &session.snow, .{
+            .ground = &scene.snow,
+            .collision = &scene.map.collision,
+            .weather = &session.weather,
+            .splats = &scene.snow_splats,
+            .particles = &particles,
+            .lights = &effect_lights,
+            .effects = &particle_effects,
+        }, eye);
         server_effects.update(session, &scene.map.collision, &scene.snow, &particles, &effect_lights, &particle_effects, frame.dt);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, sight.hand, sight.hand_forward, sight.muzzle);
         scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
@@ -801,6 +810,8 @@ test {
     _ = @import("face_blend.zig");
     _ = @import("SnowShelter.zig");
     _ = @import("SnowBlasts.zig");
+    _ = @import("SnowSplats.zig");
+    _ = @import("Throw.zig");
     _ = @import("SnowGround.zig");
     _ = @import("SnowSheets.zig");
     _ = @import("snow_skin.zig");
