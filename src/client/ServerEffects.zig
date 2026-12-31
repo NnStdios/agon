@@ -1,6 +1,7 @@
-//! Shows the particle effects the server has everyone see, in the wind there.
+//! Shows the particle effects the server has everyone see, in the wind there, and plays what they sound like.
 
 const std = @import("std");
+const audio = @import("audio");
 const core = @import("core");
 const netcode = @import("netcode");
 const physics = @import("physics");
@@ -24,11 +25,12 @@ const under_ceiling = 0.1;
 
 const Waiting = struct { effect: sim.EffectPlay, seconds: f32 = 0 };
 
+random: std.Random.DefaultPrng = .init(0x9a4d),
 waiting: [waiting_max]Waiting = undefined,
 count: usize = 0,
 
 /// Plays what came to `session` since the last call, `seconds` ago, as soon as it is loaded, on the snow of `ground`.
-pub fn update(shown: *ServerEffects, session: *netcode.ServerSession, collision: *const physics.CollisionWorld, ground: *const SnowGround, particles: *Particles, lights: *EffectLights, effects: *ParticleEffects, seconds: f32) void {
+pub fn update(shown: *ServerEffects, session: *netcode.ServerSession, sound: *audio.Audio, collision: *const physics.CollisionWorld, ground: *const SnowGround, particles: *Particles, lights: *EffectLights, effects: *ParticleEffects, seconds: f32) void {
     for (session.effects[0..session.effects_count]) |*effect| {
         effects.preload(effect.pathText());
         if (shown.count == waiting_max) break;
@@ -43,6 +45,7 @@ pub fn update(shown: *ServerEffects, session: *netcode.ServerSession, collision:
             const at = one.effect.position;
             const lit_from = if (effects.lightOf(path)) |light| shinesFrom(at, light.radius, ground, collision) else at;
             effects.playLitFrom(path, particles, lights, at, lit_from, .{ .wind = sheltered_wind.at(collision, at, session.weather.wind) });
+            if (effects.soundOf(path)) |heard| heard.play(sound, at, shown.random.random().float(f32));
         } else if (one.seconds < wait_seconds) {
             shown.waiting[kept] = .{ .effect = one.effect, .seconds = one.seconds + seconds };
             kept += 1;

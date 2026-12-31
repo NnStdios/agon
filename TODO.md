@@ -1478,7 +1478,10 @@ How they like to work: one small step at a time that they can look at in the gam
   - Do: the same for what is wet, by 13.21's state of the weather: `iplStaticMeshSetMaterial` changes a material of a mesh while it runs. Wind is heard louder where it reaches, by the same openness that snow uses, and howls through narrow gaps; rain sounds like what it lands on.
   - Done, for them to hear (2026-12-31): rain and wind, `src/client/WeatherSound.zig`, `audio_volume_weather`: loops made by `assets/dev/weather_sounds.py` that go by how hard it rains, by the gusts, and by how much of the sky is seen, so under a roof only a dull roar is left (11 dB quieter, its highs 21 dB). Measured from what the game plays; nobody has listened to it yet.
     - Do: it comes from everywhere: have it come from the door or window it gets in by. Rain on tin, glass, and leaves; drips; wind that howls in narrow gaps only. Real recordings in place of the made ones, if any with a fit licence are found.
-    - Do: steps make no sound at all yet, nor do blasts of grenades.
+  - Done, for them to hear (2026-12-31): steps of all players on hard, wet, and snowy ground, landings by how hard they are, and grenades' blasts (`.sound` of an effect file); made by `assets/dev/action_sounds.py`. `src/client/StepSounds.zig` runs the code that makes footprints (`sim.Footsteps`), so a step is heard when its print is made. Walking and crouching are silent, as in Counter-Strike 1.6.
+    - Do: ask them whether walking in snow is to stay silent, and whether servers are to set how fast one is heard.
+    - Do: more kinds by the material's substance (metal, wood, grass, tile): a ray does not say what it hit yet, `CollisionWorld.Hit` has no material. Deeper snow sounds deeper; how hard it is, too (13.21).
+    - Do: doors, bounces of grenades, bodies that fall, bullets that hit, and reloads are silent.
   - Done when: a snowed-in yard sounds duller than a dry one; the human likes it; enemies are as easy to hear.
 
 - [ ] **13.18 More weather** `PLAN FIRST`

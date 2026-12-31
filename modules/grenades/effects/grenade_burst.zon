@@ -51,4 +51,5 @@
         },
     },
     .light = .{ .color = .{ 1, 0.62, 0.32 }, .intensity = 200, .range = 12, .radius = 0.5, .lifetime_seconds = 0.25 },
+    .sound = .{ .path = "/assets/dev/blast", .uneven_pitch = 0.08, .distance_min = 4, .distance_max = 90 },
 }

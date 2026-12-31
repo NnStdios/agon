@@ -66,13 +66,14 @@ def save(name, samples, loud=0.16):
     subprocess.run(["flac", "--force", "--best", "--silent", "--delete-input-file", str(wav_path)], check=True)
 
 
-random = np.random.default_rng(1)
-# Under the open sky: the hiss of thousands of drops, and those close by.
-save("rain_open", noise(random, 7, band(900, 5200, 1)) + 0.55 * drops(random, 7, 420, 1400, 6500, 0.0035) + 0.3 * drops(random, 7, 60, 500, 1500, 0.009))
-# From under a roof: the low roar that is left of it, and drips.
-save("rain_roof", noise(random, 7, band(110, 520, 1.5)) + 0.22 * drops(random, 7, 14, 380, 900, 0.012))
-# Air that passes the ear.
-save("wind_low", noise(random, 11, band(45, 210, 1.5)) * swells(random, 11, 5.5, 0.35))
-# Wind that edges and gaps sing in.
-howl = sum(noise(random, 13, band(centre * 0.94, centre * 1.06, 6)) * swells(random, 13, slowest, 0.8) for centre, slowest in ((390, 6.5), (520, 13 / 3), (735, 3.25)))
-save("wind_howl", howl + 0.7 * noise(random, 13, band(250, 1100, 1)))
+if __name__ == "__main__":
+    random = np.random.default_rng(1)
+    # Under the open sky: the hiss of thousands of drops, and those close by.
+    save("rain_open", noise(random, 7, band(900, 5200, 1)) + 0.55 * drops(random, 7, 420, 1400, 6500, 0.0035) + 0.3 * drops(random, 7, 60, 500, 1500, 0.009))
+    # From under a roof: the low roar that is left of it, and drips.
+    save("rain_roof", noise(random, 7, band(110, 520, 1.5)) + 0.22 * drops(random, 7, 14, 380, 900, 0.012))
+    # Air that passes the ear.
+    save("wind_low", noise(random, 11, band(45, 210, 1.5)) * swells(random, 11, 5.5, 0.35))
+    # Wind that edges and gaps sing in.
+    howl = sum(noise(random, 13, band(centre * 0.94, centre * 1.06, 6)) * swells(random, 13, slowest, 0.8) for centre, slowest in ((390, 6.5), (520, 13 / 3), (735, 3.25)))
+    save("wind_howl", howl + 0.7 * noise(random, 13, band(250, 1100, 1)))

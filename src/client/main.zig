@@ -30,6 +30,7 @@ const Hud = @import("Hud.zig");
 const ParticleEffects = @import("ParticleEffects.zig");
 const ScriptPresentation = @import("ScriptPresentation.zig");
 const ShotEffects = @import("ShotEffects.zig");
+const StepSounds = @import("StepSounds.zig");
 const WeatherSound = @import("WeatherSound.zig");
 const SnowPuffs = @import("SnowPuffs.zig");
 const SnowDrift = @import("SnowDrift.zig");
@@ -160,6 +161,7 @@ pub fn main(init: std.process.Init) u8 {
     defer body_models.deinit(gfx);
     var shot_effects: ShotEffects = .{};
     var weather_sound: WeatherSound = .{};
+    var step_sounds: StepSounds = .{};
     var snow_puffs: SnowPuffs = .{};
     var server_effects: ServerEffects = .{};
     var snow_drift: SnowDrift = .{};
@@ -264,6 +266,7 @@ pub fn main(init: std.process.Init) u8 {
         if (game_changed) {
             shot_effects = .{};
             weather_sound = .{};
+            step_sounds = .{};
             snow_puffs = .{};
             server_effects = .{};
             snow_drift = .{};
@@ -401,10 +404,11 @@ pub fn main(init: std.process.Init) u8 {
             .lights = &effect_lights,
             .effects = &particle_effects,
         }, eye);
-        server_effects.update(session, &scene.map.collision, &scene.snow, &particles, &effect_lights, &particle_effects, frame.dt);
+        server_effects.update(session, sound, &scene.map.collision, &scene.snow, &particles, &effect_lights, &particle_effects, frame.dt);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, sight.hand, sight.hand_forward, sight.muzzle);
         scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
         script_presentation.weather.update(&particles, &particle_effects, &scene.particle_collisions, &scene.view, session.weather, eye, cvars.boolean("render_weather"), frame.dt);
+        step_sounds.update(session, sound, &scene.snow, &scene.map.collision, frame.dt);
         weather_sound.update(sound, &scene.map.collision, &session.weather, script_presentation.weather.gusts.at(session.weather.wind, eye), eye, @floatCast(cvars.get("audio_volume_weather").?.value.floating), frame.dt);
         particles.update(frame.dt);
         particles.draw(draw_list);
@@ -791,6 +795,7 @@ test {
     _ = ParticleEffects;
     _ = ScriptPresentation;
     _ = ShotEffects;
+    _ = StepSounds;
     _ = WeatherSound;
     _ = ViewModels;
     _ = BodyModels;

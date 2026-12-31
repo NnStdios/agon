@@ -1,9 +1,10 @@
 //! Particle effects that modules define in `.zon` files, each a list of
-//! emitters and an optional light. A file is read when first asked for, and
+//! emitters, with an optional light and sound. A file is read when first asked for, and
 //! its textures load on a worker thread; until they are in, the effect plays
 //! as nothing.
 
 const std = @import("std");
+const audio = @import("audio");
 const core = @import("core");
 const renderer = @import("renderer");
 const EffectLights = @import("EffectLights.zig");
@@ -103,6 +104,35 @@ const File = struct {
     emitters: []const FileEmitter,
     /// Lit where the effect plays; fields documented on `EffectLights.Flash`.
     light: ?EffectLights.Flash = null,
+    /// Heard from there.
+    sound: ?EffectSound = null,
+};
+
+/// What an effect sounds like.
+pub const EffectSound = struct {
+    /// VFS path without its extension.
+    path: []const u8,
+    volume: f32 = 1,
+    /// Each time it is higher or lower by up to so much.
+    uneven_pitch: f32 = 0,
+    /// As loud up to the first, silent from the second on, m.
+    distance_min: f32 = 1,
+    distance_max: f32 = 32,
+
+    fn valid(sound: EffectSound) bool {
+        return sound.path.len > 0 and sound.volume >= 0 and std.math.isFinite(sound.volume) and sound.uneven_pitch >= 0 and sound.uneven_pitch < 1 and
+            sound.distance_min > 0 and sound.distance_max > sound.distance_min and std.math.isFinite(sound.distance_max);
+    }
+
+    /// Plays it at `position`; `random`, 0 to 1, picks its pitch.
+    pub fn play(sound: EffectSound, out: *audio.Audio, position: Vec3, random: f32) void {
+        _ = out.play(sound.path, .{
+            .priority = .high,
+            .volume = sound.volume,
+            .pitch = 1 + sound.uneven_pitch * (2 * random - 1),
+            .emitter = .{ .position = position, .attenuation = .{ .distance_min = sound.distance_min, .distance_max = sound.distance_max } },
+        });
+    }
 };
 
 const ParseError = error{ InvalidEffectFile, OutOfMemory };
@@ -126,6 +156,9 @@ fn parse(arena: std.mem.Allocator, text: [:0]const u8) ParseError!File {
     if (file.light) |light| {
         if (!light.valid()) return error.InvalidEffectFile;
     }
+    if (file.sound) |sound| {
+        if (!sound.valid()) return error.InvalidEffectFile;
+    }
     return file;
 }
 
@@ -135,6 +168,7 @@ const Effect = struct {
     path: []const u8,
     emitters: []Emitter = &.{},
     light: ?EffectLights.Flash = null,
+    sound: ?EffectSound = null,
     /// One per emitter; empty for solid colour.
     texture_paths: [][]const u8 = &.{},
     loader: TextureLoader,
@@ -214,6 +248,7 @@ fn load(library: *ParticleEffects, effect: *Effect) !void {
     try effect.loader.start(unique.items);
     effect.emitters = emitters;
     effect.light = file.light;
+    effect.sound = file.sound;
 }
 
 fn contains(paths: []const []const u8, path: []const u8) bool {
@@ -277,6 +312,11 @@ pub fn playLitFrom(library: *const ParticleEffects, path: []const u8, particles:
 /// The light of the effect at `path`; null for one without, or until `preload` is done.
 pub fn lightOf(library: *const ParticleEffects, path: []const u8) ?EffectLights.Flash {
     return (library.find(path) orelse return null).light;
+}
+
+/// What the effect at `path` sounds like, for whoever plays it; null for one that is silent, or until `preload` is done.
+pub fn soundOf(library: *const ParticleEffects, path: []const u8) ?EffectSound {
+    return (library.find(path) orelse return null).sound;
 }
 
 /// The emitters of the effect at `path`; none until `preload` and its

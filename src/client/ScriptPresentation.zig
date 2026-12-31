@@ -83,6 +83,7 @@ fn effectPlay(ptr: *anyopaque, path: []const u8, position: Vec3) void {
     const target: *ScriptPresentation = @ptrCast(@alignCast(ptr));
     target.effects.preload(path);
     target.effects.play(path, target.particles, target.lights, position);
+    if (target.effects.soundOf(path)) |heard| heard.play(target.sound, position, 0.5);
 }
 
 fn weatherShow(ptr: *anyopaque, weather: ?Presentation.Weather) void {
