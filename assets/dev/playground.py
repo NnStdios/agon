@@ -816,7 +816,8 @@ def snow(booth):
             ("Dusting", "sv_snow_override true; sv_snow_depth_max 0.006; sv_snow_depth_min 0.006"),
             ("8 cm", "sv_snow_override true; sv_snow_depth_max 0.08; sv_snow_depth_min 0.08"),
             ("30 cm", "sv_snow_override true; sv_snow_depth_max 0.3; sv_snow_depth_min 0.3"),
-            ("Rain", "sv_weather_override true; sv_weather_temperature 10; sv_weather_precipitation rain; sv_weather_precipitation_amount 1; sv_snow_override true; sv_snow_depth_min 0"),
+            ("Rain", "sv_weather_override true; sv_weather_temperature 10; sv_weather_precipitation rain; sv_weather_precipitation_amount 1; sv_snow_override true; sv_snow_depth_min 0; sv_weather_lightning -1"),
+            ("Storm", "sv_weather_override true; sv_weather_temperature 10; sv_weather_precipitation rain; sv_weather_precipitation_amount 1; sv_snow_override true; sv_snow_depth_min 0; sv_weather_lightning 10; sv_weather_wind_speed 7"),
             ("Snowfall", "sv_weather_override true; sv_weather_temperature -5; sv_weather_precipitation snow; sv_weather_precipitation_amount 1; sv_snow_override true; sv_snow_depth_max 0.2; sv_snow_depth_min 0; sv_snow_fill_seconds 60"),
             ("Thaw", "sv_weather_override true; sv_weather_temperature 10; sv_weather_precipitation_amount 0; sv_snow_override true; sv_snow_depth_min 0; sv_snow_melt_seconds 20"),
             ("Map's own", "sv_weather_override false; sv_snow_override false"),
@@ -1185,7 +1186,7 @@ def build_snow_field(field):
         "A strong wind picks loose snow up and blows it low over the ground, in gusts. Walls keep it off.\nWalk into the door from either side: it pushes the snow aside. Shoot the ground at a slant, drop a magazine by reloading, and cut with the knife from near and far.",
         (-2.6, 5.5, 0),
         turn=0.35,
-        cvars=("sv_weather_wind_speed", "sv_weather_wind_gustiness", "sv_weather_wind_azimuth_degrees", "sv_weather_clouds", "sv_weather_haze", "render_weather"),
+        cvars=("sv_weather_wind_speed", "sv_weather_wind_gustiness", "sv_weather_wind_azimuth_degrees", "sv_weather_clouds", "sv_weather_haze", "sv_weather_lightning", "render_weather"),
         presets=(
             ("Still", f"{COLD}; sv_weather_wind_speed 0"),
             ("Windy", f"{COLD}; sv_weather_wind_speed 8"),

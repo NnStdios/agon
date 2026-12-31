@@ -80,8 +80,8 @@ fn tell(sounds: *WeatherSound, sound: *audio.Audio, loop: Loop, level: f32) void
     sounds.told[i] = level;
 }
 
-/// 0 where no sky is seen, 1 in the open.
-fn openness(sounds: *const WeatherSound) f32 {
+/// How open to the sky the ears are: 0 where none is seen, 1 in the open.
+pub fn openness(sounds: *const WeatherSound) f32 {
     const seen: f32 = @floatFromInt(std.mem.countScalar(bool, &sounds.sees_sky, true));
     return @min(seen / way_count / open_share, 1);
 }

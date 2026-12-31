@@ -63,7 +63,7 @@ pub const MapSun = enum {
 /// move until `deinit`, as those threads point into it.
 pub fn init(sky: *MapSky, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, gfx: *renderer.Renderer, map: format.Map, at_start: sim.Sky) void {
     sky.* = .{ .has_sky = map.skies.len > 0, .images = .init(gpa, io, vfs), .map_sun = .of(map), .is_baked = map.skies.len > 0 and map.skies[0].light != .live };
-    sky.show(gfx, null, at_start, &.{}, 0);
+    sky.show(gfx, null, at_start, &.{}, .{}, 0);
     sky.clouds = .{};
 }
 
@@ -75,8 +75,8 @@ pub fn deinit(sky: *MapSky, gfx: *renderer.Renderer) void {
 
 /// Shows `wanted` when it differs from what is shown, and has `reflections`
 /// capture it, as they do when suns' shadows come or go. While an image it names is loading, the sky shown before
-/// stays. The clouds `weather` brings come in front of it. Call once a frame, `dt` seconds after the last.
-pub fn show(sky: *MapSky, gfx: *renderer.Renderer, reflections: ?*MapReflections, wanted: sim.Sky, weather: *const sim.Weather, dt: f32) void {
+/// stays. The clouds `weather` brings come in front of it, and `flash` lights them. Call once a frame, `dt` seconds after the last.
+pub fn show(sky: *MapSky, gfx: *renderer.Renderer, reflections: ?*MapReflections, wanted: sim.Sky, weather: *const sim.Weather, flash: renderer.Sky.Flash, dt: f32) void {
     if (!sky.has_sky) return gfx.setSky(null);
     const has_shadows = gfx.drawsSunShadows();
     if (has_shadows != sky.had_shadows) if (reflections) |r| r.relight();
@@ -84,6 +84,7 @@ pub fn show(sky: *MapSky, gfx: *renderer.Renderer, reflections: ?*MapReflections
     const loaded = sky.images.poll(gfx);
     var drawn = rendererSky(wanted, &sky.images, sky.map_sun) orelse return;
     drawn.is_baked = sky.is_baked;
+    drawn.flash = flash;
     sky.clouds.step(weather, dt);
     if (sky.clouds.layer()) |clouds| addInFront(&drawn, clouds);
     const changed = if (sky.shown) |shown| !shown.onlyDrifts(drawn) else true;

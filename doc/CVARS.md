@@ -158,6 +158,7 @@ Registered by `game_server.weather_cvars`, on the dedicated server and the clien
 | `sv_weather_precipitation_amount` | 1 | How much falls, 0 to 1 of what the effect file has |
 | `sv_weather_clouds` | -1 | How much of the sky clouds cover, 0 to 1. They hide and dim the sun, also one baked into the map, and drift with the wind. -1 is as much as what falls needs, and a clear sky without |
 | `sv_weather_haze` | -1 | How thick the haze in the open is, 0 to 1: at 1 hardly anything is seen past 60 m. None is under roofs. -1 is as much as what falls needs, and none without |
+| `sv_weather_lightning` | -1 | How many times a minute lightning strikes, on average, 0 to 60. -1 is as much as what falls needs: up to 3 in the heaviest rain |
 | `sv_weather_wind_speed` | 1 | Wind speed, 0 to 30 m/s |
 | `sv_weather_wind_gustiness` | 0.5 | How much the wind comes in gusts, 0 to 1: 0 is always the same, 1 from still to more than twice as hard |
 | `sv_weather_wind_azimuth_degrees` | 70 | Compass direction the wind blows to, 0 to 360 degrees: 0 is toward +Z, 90 toward +X |
@@ -219,6 +220,7 @@ read the same ones, so they apply both ways.
 | `render_effect_lights` | on | Let muzzle flashes, explosions, and other effects light what is near them for a moment (an effect file's `light`); only with `render_light_shadows` on, as the light would show players through walls |
 | `audio_volume_weather` | 1 | Volume of rain and wind, 0 to 1, before `audio_volume_effects`; 0 for none |
 | `render_weather` | on | Draw what falls in the server's weather, such as snow, and the snow that a strong wind (over 4 m/s, below 0 degrees Celsius) picks up from the ground ("Weather" in `doc/HOST_API.md`). It takes up to half of `render_particles_max` and about 0.3 ms a frame |
+| `render_lightning_brightness` | 1 | How bright lightning lights up the sky and all under it, 0 to 1; 0 for none, for whom flashes are bad |
 | `render_snow` | on | Draw the snow on the ground. It costs about 0.2 ms a frame at 2560x1440 on an RTX 3060 while there is some, and floors with prints on them about 0.1 ms more, 0.2 with 2000 prints in view |
 | `render_snow_surface` | on | Give snow a surface of its own near you, on every floor, as high as it lies there, which feet and craters press in and which slides where it is too steep; off only paints it on. For looks only: players stand on the floor under it. On a whole map (`de_inferno_snow`) 0.2 to 0.45 ms a frame more than painted snow at 2560x1440 on an RTX 3060, as much at 45 cm as at 20, up to 0.35 ms on the processor, and about 170 MiB of the graphics card's memory and 180 MB of the computer's; 0.85 ms with an open field all trampled |
 | `render_snow_surface_fine` | on | Work out the snow near you in cells of `render_snow_surface_cell_centimeters`, not 4 cm, so that prints have edges and treads. Costs next to nothing |

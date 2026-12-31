@@ -67,6 +67,7 @@ An Empty, anywhere, with these custom properties. The wind blows where it faces,
 | `precipitation_amount` | Float | 1 | How much, 0 to 1 |
 | `clouds` | Float | -1 | How much of the sky clouds cover, 0 to 1; -1 is as much as what falls needs |
 | `haze` | Float | -1 | How thick the haze in the open is, 0 to 1; -1 is as much as what falls needs |
+| `lightning` | Float | -1 | How many times a minute lightning strikes, 0 to 60; -1 is as much as what falls needs |
 
 Without one it is a mild day with nothing falling. Server scripts and the `sv_weather_` cvars change it (`doc/HOST_API.md`, "Weather").
 

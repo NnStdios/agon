@@ -16,6 +16,7 @@ const Camera = @import("Camera.zig");
 const LoadingScreen = @import("LoadingScreen.zig");
 const GameClock = @import("GameClock.zig");
 const HopMeter = @import("HopMeter.zig");
+const Lightning = @import("Lightning.zig");
 const LocalServer = @import("LocalServer.zig");
 const ModuleLoader = @import("ModuleLoader.zig");
 const PlayerInput = @import("PlayerInput.zig");
@@ -161,6 +162,7 @@ pub fn main(init: std.process.Init) u8 {
     defer body_models.deinit(gfx);
     var shot_effects: ShotEffects = .{};
     var weather_sound: WeatherSound = .{};
+    var lightning: Lightning = .{};
     var step_sounds: StepSounds = .{};
     var snow_puffs: SnowPuffs = .{};
     var server_effects: ServerEffects = .{};
@@ -352,7 +354,9 @@ pub fn main(init: std.process.Init) u8 {
                 .grained = cvars.boolean("render_snow_surface_grain"),
             }, frame.dt) catch return outOfMemory();
         }
-        if (session.sky) |sky| scene.sky.show(gfx, &scene.reflections, sky, &session.weather, @floatCast(frame.dt * time_multiplier));
+        const server_seconds = serverSeconds(session);
+        const flash = Lightning.flash(&session.weather, server_seconds, if (cvars.boolean("render_weather")) @as(f32, @floatCast(cvars.get("render_lightning_brightness").?.value.floating)) else 0);
+        if (session.sky) |sky| scene.sky.show(gfx, &scene.reflections, sky, &session.weather, flash, @floatCast(frame.dt * time_multiplier));
         const reflection_settings: MapReflections.Settings = .{
             .enabled = cvars.boolean("render_reflection_probes"),
             .bounces = @intCast(cvars.integer("render_reflection_probe_bounces")),
@@ -412,6 +416,7 @@ pub fn main(init: std.process.Init) u8 {
         script_presentation.weather.update(&particles, &particle_effects, &scene.particle_collisions, &scene.view, session.weather, eye, cvars.boolean("render_weather"), frame.dt);
         step_sounds.update(session, sound, &scene.snow, &scene.map.collision, frame.dt);
         weather_sound.update(sound, &scene.map.collision, &session.weather, script_presentation.weather.gusts.at(session.weather.wind, eye), eye, @floatCast(cvars.get("audio_volume_weather").?.value.floating), frame.dt);
+        lightning.sound(sound, &session.weather, server_seconds, weather_sound.openness(), @floatCast(cvars.get("audio_volume_weather").?.value.floating));
         particles.update(frame.dt);
         particles.draw(draw_list);
         effect_lights.update(frame.dt);
@@ -532,6 +537,12 @@ fn modelLight(map_view: *const MapView, position: core.math.Vec3) ?LightProbes.L
 /// Height above a model's feet where its light is sampled, m: about a player's chest.
 const model_light_height = 1.0;
 
+/// The server's time that is shown, since its first tick; 0 before anything is.
+fn serverSeconds(session: *const netcode.ServerSession) f64 {
+    const interpolation = if (session.interpolation) |*interpolation| interpolation else return 0;
+    return (interpolation.shownTick() orelse return 0) / interpolation.tick_rate;
+}
+
 /// Draws every other player where interpolation shows them.
 fn drawOtherPlayers(list: *renderer.DrawList, session: *const netcode.ServerSession, mesh: renderer.Mesh, map_view: *const MapView) std.mem.Allocator.Error!void {
     const interpolation = if (session.interpolation) |*interpolation| interpolation else return;
@@ -649,6 +660,14 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .description = "Draw weather that a server's modules put in the air, such as snow; it takes up to half of render_particles_max",
         .flags = .initOne(.client),
         .default = .{ .boolean = true },
+    });
+    _ = try cvars.register(.{
+        .name = "render_lightning_brightness",
+        .description = "How bright lightning lights up the sky and all under it; 0 for none, for whom flashes are bad",
+        .flags = .initOne(.client),
+        .default = .{ .floating = 1 },
+        .min = 0,
+        .max = 1,
     });
     _ = try cvars.register(.{
         .name = "render_snow",
@@ -815,6 +834,7 @@ test {
     _ = @import("MapFog.zig");
     _ = @import("HazeCover.zig");
     _ = @import("WeatherHaze.zig");
+    _ = @import("Lightning.zig");
     _ = @import("MapModels.zig");
     _ = @import("WorldPanels.zig");
     _ = debug_light;

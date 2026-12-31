@@ -1525,7 +1525,7 @@ How they like to work: one small step at a time that they can look at in the gam
     - Do: measure it: 18000 streaks, and the rings.
   - Done, for them to look at (2026-12-31): clouds, which come with what falls or by `sv_weather_clouds` (-1 is by what falls), draw in over 20 s, drift with the wind, and dim the sun (`renderer.Sky.Clouds`, `src/client/SkyClouds.zig`). Snow melts slower and things dry slower under them. Converted Counter-Strike maps have sun and sky in one lightmap, so they have to be packed again (`zig build map`) for clouds to reach them.
     - Do: lamps outdoors dim with the baked sun, as the lightmap holds both in one. The map file knows its lamps: bake their light apart.
-    - Do: shadows of single clouds that pass over the ground; lightning (13.18).
+    - Do: shadows of single clouds that pass over the ground.
     - Do: the light a snowy ground throws back at the clouds makes real overcast days brighter; here it is a fixed gain (`light_gain` in `SkyClouds.zig`), as there is no exposure that adapts.
     - Do: measure it: six noises of four reads for each pixel of sky.
   - Done, for them to look at (2026-12-31): haze in rain and snow, or by `sv_weather_haze` (-1 is by what falls), that hides what is far off and has the sky's colour (`DrawList.haze` in Ousia, `src/client/WeatherHaze.zig`). None is under roofs: `HazeCover` looks with rays for the topmost thing over each cell, once per map.
@@ -1533,6 +1533,11 @@ How they like to work: one small step at a time that they can look at in the gam
     - Do: the haze in a doorway or under a bridge starts at the edge of a cell (0.5 m or more), and what is open at a height below something, such as under a bridge's arch, counts as covered.
     - Do: measure it: 10 steps of two reads at half resolution, and 3 more for each particle and sprite.
     - Do: haze over a cold morning with nothing falling, thicker in low places; heat haze is another thing.
+  - Done, for them to look at (2026-12-31): lightning, up to 3 a minute in the heaviest rain or by `sv_weather_lightning`. When and where it strikes follows from the time alone (`src/sim/lightning.zig`), so all see the same and nothing is sent. It lights up clouds, haze, and all that sees the sky (`Sky.Flash` in Ousia), some with a bolt; thunder comes later the farther off it is and cracks when near (`src/client/Lightning.zig`). `render_lightning_brightness` 0 is for whom flashes are bad.
+    - Do: listen to the thunder with the human: its sounds are made, as all of weather's (`weather_sounds.py`), and it comes from everywhere instead of from where it struck.
+    - Do: it casts no shadows and leaves what is indoors with no baked sky answer dark. A near one could be a sun with shadows for its few frames. Puddles and glass do not mirror the bolt.
+    - Do: the same strikes come at the same times after every start of a server, as nothing but the time picks them; a number from the server in the weather would change that.
+    - Do: strikes that hit something on the map, with a server's rule for who gets hurt, only if the human wants it.
   - Do: how hard snow is, by place: packed by steps, wind, and time, loose where it just fell. Shot holes (13.25), the sound of steps (13.17), and how much snow slows (13.19) read it.
   - Do: names of the cvars, once the parts are settled: the human wants to go over them together when the weather is done.
   - Done when: a small example of Ousia's has weather without Agon, one without weather pays nothing for it, and Agon behaves as before.

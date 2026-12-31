@@ -6,6 +6,8 @@
 const std = @import("std");
 const core = @import("core");
 
+const lightning_strikes = @import("lightning.zig");
+
 const Vec3 = core.math.Vec3;
 const format = core.map_format;
 
@@ -25,6 +27,8 @@ pub const Weather = extern struct {
     clouds: f32 = clouds_as_needed,
     /// How thick the haze in the open is, 0 to 1, or `haze_as_needed`.
     haze: f32 = haze_as_needed,
+    /// How many times a minute lightning strikes, on average, or `lightning_as_needed`.
+    lightning: f32 = lightning_as_needed,
     /// Names the particle effect clients draw it with, `/effects/<name>.zon`,
     /// padded with zeros; empty for nothing.
     precipitation: [precipitation_name_max]u8 = @splat(0),
@@ -35,6 +39,8 @@ pub const Weather = extern struct {
     pub const clouds_as_needed = -1;
     /// `haze` that leaves it to what falls: none until something does.
     pub const haze_as_needed = -1;
+    /// `lightning` that leaves it to what falls: some in heavy rain.
+    pub const lightning_as_needed = -1;
     pub const precipitation_name_max = 64;
     /// The hottest and coldest air accepted, degrees Celsius either way.
     pub const temperature_max = 100;
@@ -42,7 +48,7 @@ pub const Weather = extern struct {
     pub const wind_max = 100;
 
     comptime {
-        std.debug.assert(@sizeOf(Weather) == 8 * 4 + precipitation_name_max);
+        std.debug.assert(@sizeOf(Weather) == 9 * 4 + precipitation_name_max);
     }
 
     pub fn precipitationName(weather: *const Weather) []const u8 {
@@ -72,6 +78,14 @@ pub const Weather = extern struct {
         const in_snow = 0.28;
         const in_rain = 0.2;
         return if (weather.isFalling()) weather.precipitation_amount * @as(f32, if (weather.temperature >= 0) in_rain else in_snow) else 0;
+    }
+
+    /// How many times a minute lightning strikes, on average; see `sim.lightning`.
+    pub fn lightningPerMinute(weather: *const Weather) f32 {
+        if (weather.lightning >= 0) return weather.lightning;
+        const from = 0.6;
+        const in_heaviest = 3;
+        return in_heaviest * @max(weather.rain() - from, 0) / (1 - from);
     }
 
     /// Whether `name` can name what falls: letters, digits, `_`, and `-`, or
@@ -121,6 +135,7 @@ pub const Weather = extern struct {
             precipitation_amount: f32 = 1,
             clouds: f32 = clouds_as_needed,
             haze: f32 = haze_as_needed,
+            lightning: f32 = lightning_as_needed,
         };
         const text = map.string(entity.properties);
         const parsed = std.json.parseFromSlice(Properties, gpa, if (text.len == 0) "{}" else text, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
@@ -137,6 +152,7 @@ pub const Weather = extern struct {
             .precipitation = paddedPrecipitationName(said.precipitation),
             .clouds = said.clouds,
             .haze = said.haze,
+            .lightning = said.lightning,
         };
         if (said.wind_speed) |speed| weather.wind = entity.rotation.rotate(.{ .x = 0, .y = 0, .z = 1 }).scale(speed);
         try weather.validate();
@@ -152,6 +168,7 @@ pub const Weather = extern struct {
         try inRange(weather.precipitation_amount, 1);
         if (weather.clouds != clouds_as_needed) try inRange(weather.clouds, 1);
         if (weather.haze != haze_as_needed) try inRange(weather.haze, 1);
+        if (weather.lightning != lightning_as_needed) try inRange(weather.lightning, lightning_strikes.per_minute_max);
         const name = weather.precipitationName();
         if (!isPrecipitationName(name)) return error.InvalidWeather;
         for (weather.precipitation[name.len..]) |c| if (c != 0) return error.InvalidWeather;
@@ -206,6 +223,7 @@ test "weather no client could follow is refused" {
         .{ .clouds = std.math.nan(f32) },
         .{ .clouds = -0.5 },
         .{ .haze = 1.5 },
+        .{ .lightning = 61 },
     }) |weather| try testing.expectError(error.InvalidWeather, weather.validate());
     var hidden: Weather = .{ .precipitation = Weather.paddedPrecipitationName("snow") };
     hidden.precipitation[10] = 'x';

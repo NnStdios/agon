@@ -729,6 +729,14 @@ pub const functions = [_]Function{
         .impl = weatherSetHaze,
     },
     .{
+        .name = "weather_set_lightning",
+        .doc = "Sets how many times a minute lightning strikes, on average, from 0 to 60. Without it, or at -1, there is as much as what falls needs.",
+        .sides = .server,
+        .params = &.{.{ .name = "per_minute", .type = .number }},
+        .result = null,
+        .impl = weatherSetLightning,
+    },
+    .{
         .name = "weather_set_precipitation",
         .doc = "Has something fall everywhere: the name of a particle effect file in a module's effects folder, without .zon, and how much from 0 to 1. An empty name is nothing.",
         .sides = .server,
@@ -1432,6 +1440,13 @@ fn weatherSetHaze(host: *Host, caller: Caller, args: []const Value) Error!?Value
     _ = caller;
     var weather = host.world().weather;
     weather.haze = @floatCast(args[0].number);
+    return setWeather(host, weather);
+}
+
+fn weatherSetLightning(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    var weather = host.world().weather;
+    weather.lightning = @floatCast(args[0].number);
     return setWeather(host, weather);
 }
 

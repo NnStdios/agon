@@ -1,6 +1,6 @@
 # Builds the placeholder sounds of weather: noise shaped by what it is made of,
-# so nothing here comes from a recording. Each is a loop without a seam: made
-# of waves that go round a whole number of times. Needs numpy and the flac
+# so nothing here comes from a recording. Rain and wind are loops without a seam:
+# made of waves that go round a whole number of times. Needs numpy and the flac
 # tool. Run with
 #   python3 assets/dev/weather_sounds.py
 
@@ -53,6 +53,18 @@ def drops(random, seconds, per_second, low, high, ring):
     return made / np.sqrt(np.mean(made**2))
 
 
+def claps(random, seconds, count, rise, fall, spread):
+    """How loud it is over time: `count` claps, the later the fainter, each fading over about `fall` seconds."""
+    times = np.arange(int(seconds * RATE)) / RATE
+    made = np.zeros(len(times))
+    for n in range(count):
+        at = 0.02 + (0 if n == 0 else spread * random.random() ** 1.3)
+        since = np.maximum(times - at, 0)
+        loud = (1 if n == 0 else 0.25 + 0.7 * random.random()) * np.exp(-1.6 * at / spread)
+        made += loud * np.minimum(since / rise, 1) * np.exp(-since / (fall * (0.6 + 0.8 * random.random())))
+    return made * np.minimum((seconds - times) / 1.5, 1)
+
+
 def save(name, samples, loud=0.16):
     """`loud` is the mean loudness, of the most there is."""
     samples = samples / np.sqrt(np.mean(samples**2)) * loud
@@ -77,3 +89,11 @@ if __name__ == "__main__":
     # Wind that edges and gaps sing in.
     howl = sum(noise(random, 13, band(centre * 0.94, centre * 1.06, 6)) * swells(random, 13, slowest, 0.8) for centre, slowest in ((390, 6.5), (520, 13 / 3), (735, 3.25)))
     save("wind_howl", howl + 0.7 * noise(random, 13, band(250, 1100, 1)))
+    # Thunder, by how far off it is: a crack that tears, and what rolls on over the clouds.
+    tear = noise(random, 3.5, band(500, 5000, 1)) * claps(random, 3.5, 14, 0.002, 0.045, 0.5)
+    body = noise(random, 3.5, band(70, 420, 1.5)) * claps(random, 3.5, 7, 0.006, 0.4, 0.9)
+    save("thunder_crack", tear + 1.1 * body, 0.13)
+    for n, seconds in ((1, 11), (2, 13)):
+        low = noise(random, seconds, band(28, 110, 1.5)) * claps(random, seconds, 11, 0.12, 1.1, seconds * 0.55)
+        middle = noise(random, seconds, band(110, 330, 1.5)) * claps(random, seconds, 9, 0.05, 0.6, seconds * 0.4)
+        save(f"thunder_roll_{n}", low + 0.45 * middle, 0.15)
