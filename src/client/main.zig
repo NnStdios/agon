@@ -344,7 +344,6 @@ pub fn main(init: std.process.Init) u8 {
                 .shades = cvars.boolean("render_snow_surface_shadows"),
                 .grained = cvars.boolean("render_snow_surface_grain"),
                 .cuts_holes = cvars.boolean("render_snow_surface_holes"),
-                .is_closed = cvars.boolean("render_snow_surface_closed"),
             }, eye, frame.dt) catch return outOfMemory();
         }
         if (session.sky) |sky| scene.sky.show(gfx, &scene.reflections, sky);
@@ -671,12 +670,6 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     _ = try cvars.register(.{
         .name = "render_snow_surface_holes",
         .description = "Cut the holes of shots out of the snow, the same from every side; off traces them into its surface",
-        .flags = .initOne(.client),
-        .default = .{ .boolean = true },
-    });
-    _ = try cvars.register(.{
-        .name = "render_snow_surface_closed",
-        .description = "Draw the snow near you as one closed mesh that follows every edge; off draws it as before",
         .flags = .initOne(.client),
         .default = .{ .boolean = true },
     });

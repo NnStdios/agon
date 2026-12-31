@@ -9,7 +9,6 @@ const renderer = @import("renderer");
 const SnowBores = @import("SnowBores.zig");
 const SnowReach = @import("SnowReach.zig");
 const SnowSheets = @import("SnowSheets.zig");
-const lip_check = @import("lip_check.zig");
 
 const Vec3 = core.math.Vec3;
 
@@ -46,12 +45,11 @@ const paint_apart = 0.5;
 
 /// How many shots are fired at what wraps round edges, most of them with only air behind it, and of those, how many may
 /// leave no hole there.
-const lip_shots = 4000;
-const lips_whole_most = 0.005;
-
-/// By how much `LooseGround.Lip` may differ between two sheets, of 127, and for how many of their samples it may more.
-const lip_same = 6;
-const lips_apart_most = 0.01;
+const wrap_shots = 4000;
+const wraps_whole_most = 0.005;
+/// How far off what drops at an edge is from that at most, m, and how far it drops at least, for what lies there to hang over it.
+const ledge_same = 0.02;
+const ledge_least = 0.15;
 
 const Outcome = enum { right, no_print, nothing, begins_elsewhere, ends_early };
 
@@ -59,7 +57,7 @@ pub fn main(init: std.process.Init) !u8 {
     const gpa = init.gpa;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len < 2) {
-        std.debug.print("usage: snow_check <map.oumap> [depth, m] [lips, for only whether those are whole]\n", .{});
+        std.debug.print("usage: snow_check <map.oumap> [depth, m]\n", .{});
         return 2;
     }
     const depth = if (args.len > 2) try std.fmt.parseFloat(f32, args[2]) else 0.5;
@@ -74,7 +72,6 @@ pub fn main(init: std.process.Init) !u8 {
     const left: SnowReach.Left = .init(.zero);
     var shares = try sheets.shares(gpa, &reach, .{ .x = 5, .y = 0, .z = 0 }, &left);
     defer shares.deinit(gpa);
-    if (args.len > 3) return if (try lip_check.check(gpa, map.data, &sheets.ground)) 0 else 1;
     const snow: SnowBores.Snow = .{ .sheets = &sheets, .shares = shares.samples, .shares_version = 1, .loose = .{ .depth = depth } };
 
     var prng: std.Random.DefaultPrng = .init(0x5eed);
@@ -109,11 +106,10 @@ pub fn main(init: std.process.Init) !u8 {
     std.debug.print("shots that end on ground under snow: {d}, that do not bare it: {d}, and where little lies: {d}, {d}\n", .{ bare.ended, bare.covered, bare.ended_thin, bare.covered_thin });
     const wrong: f32 = @floatFromInt(fired - counts.get(.right));
     const is_held = try checkEdges(gpa, &map, &snow);
-    const are_lips_whole = try lip_check.check(gpa, map.data, &sheets.ground);
-    const are_lips_cut = checkLips(init.io, &map, &snow, &gun, random, depth);
+    const are_wraps_cut = checkWraps(init.io, &map, &snow, &gun, random, depth);
     const are_cut = try checkCuts(gpa, &map, &snow, &gun, random, depth);
     const is_bared = bare.ended > shots / 10 and @as(f32, @floatFromInt(bare.covered + bare.covered_thin)) <= covered_most * @as(f32, @floatFromInt(bare.ended + bare.ended_thin));
-    return if (is_held and are_lips_whole and are_lips_cut and are_cut and is_bared and fired >= shots / 2 and wrong <= wrong_most * @as(f32, @floatFromInt(fired)) and counts.get(.no_print) == 0) 0 else 1;
+    return if (is_held and are_wraps_cut and are_cut and is_bared and fired >= shots / 2 and wrong <= wrong_most * @as(f32, @floatFromInt(fired)) and counts.get(.no_print) == 0) 0 else 1;
 }
 
 /// Whether shots bare the ground they end on, however flat they come.
@@ -206,7 +202,7 @@ fn checkCuts(gpa: std.mem.Allocator, map: *const sim.Map, snow: *const SnowBores
 
 /// Whether shots leave holes in what wraps round edges, whatever is behind that. Prints where not, and how long finding
 /// the way of one takes.
-fn checkLips(io: std.Io, map: *const sim.Map, snow: *const SnowBores.Snow, gun: *const sim.WeaponDefinition.Stats, random: std.Random, depth: f32) bool {
+fn checkWraps(io: std.Io, map: *const sim.Map, snow: *const SnowBores.Snow, gun: *const sim.WeaponDefinition.Stats, random: std.Random, depth: f32) bool {
     const LooseGround = renderer.LooseGround;
     const ground = &snow.sheets.ground;
     var fired: u32 = 0;
@@ -214,22 +210,25 @@ fn checkLips(io: std.Io, map: *const sim.Map, snow: *const SnowBores.Snow, gun: 
     var tries: u32 = 0;
     var longest: i96 = 0;
     var took: i96 = 0;
-    while (fired < lip_shots and tries < lip_shots * 2000) : (tries += 1) {
+    while (fired < wrap_shots and tries < wrap_shots * 2000) : (tries += 1) {
         const i = random.uintLessThan(usize, ground.sheets.len);
         const x = random.uintLessThan(u8, LooseGround.sheet_quads);
         const z = random.uintLessThan(u8, LooseGround.sheet_quads);
         const index = i * LooseGround.samples_per_sheet + LooseGround.sampleIndex(x, z);
         const sample = &ground.samples[index];
         const inside = sample.insideOf();
-        if (inside <= 0 or inside > ground.spacing or snow.shares[index] < 40 or sample.lip.free < 120 or sample.lip.room < 60) continue;
-        const out = [2]f32{ @as(f32, @floatFromInt(sample.lip.out[0])) / 127, @as(f32, @floatFromInt(sample.lip.out[1])) / 127 };
-        if (std.math.hypot(out[0], out[1]) < 0.98) continue;
+        if (inside <= 0 or inside > ground.spacing or snow.shares[index] < 40) continue;
+        const ledge = if (sample.ledges[0].away < sample.ledges[1].away) &sample.ledges[0] else &sample.ledges[1];
+        if (@abs(ledge.away - inside) > ledge_same or ledge.drop < ledge_least) continue;
+        const out = wayOut(ground.samplesOf(i), x, z, ground.spacing) orelse continue;
         const corner = ground.cornerOf(&ground.sheets[i]);
         const target: Vec3 = .{
             .x = corner[0] + ground.spacing * @as(f32, @floatFromInt(x)) + out[0] * (inside + 0.02),
             .y = ground.sheets[i].base + sample.height + random.float(f32) * 0.07 - 0.02,
             .z = corner[1] + ground.spacing * @as(f32, @floatFromInt(z)) + out[1] * (inside + 0.02),
         };
+        const beside_it: Vec3 = .{ .x = target.x + 0.1 * out[0], .y = ground.sheets[i].base + sample.height + 0.06, .z = target.z + 0.1 * out[1] };
+        if (map.collision.overlapsStatic(.{ .half_extents = .{ .x = 0.1, .y = 0.05, .z = 0.1 } }, beside_it)) continue;
         // Any way that comes from outside of the floor, up or down a little.
         const turn = (random.float(f32) - 0.5) * std.math.pi;
         const back: Vec3 = .{ .x = out[0] * @cos(turn) - out[1] * @sin(turn), .y = random.float(f32) * 1.6 - 0.4, .z = out[0] * @sin(turn) + out[1] * @cos(turn) };
@@ -253,10 +252,21 @@ fn checkLips(io: std.Io, map: *const sim.Map, snow: *const SnowBores.Snow, gun: 
         took += nanoseconds;
         if (is_cut) continue;
         whole += 1;
-        if (whole <= 12) std.debug.print("lip not cut: from {d:.2} {d:.2} {d:.2} at {d:.2} {d:.2} {d:.2}, hits {d:.2} m on\n", .{ eye.x, eye.y, eye.z, target.x, target.y, target.z, length });
+        if (whole <= 12) std.debug.print("what wraps round is not cut: from {d:.2} {d:.2} {d:.2} at {d:.2} {d:.2} {d:.2}, hits {d:.2} m on\n", .{ eye.x, eye.y, eye.z, target.x, target.y, target.z, length });
     }
     std.debug.print("shots at what wraps round edges: {d}, without a hole there: {d}; their ways took {d} us on average, {d} at most\n", .{ fired, whole, @divTrunc(took, 1000 * @max(fired, 1)), @divTrunc(longest, 1000) });
-    return fired > lip_shots / 2 and @as(f32, @floatFromInt(whole)) <= lips_whole_most * @as(f32, @floatFromInt(fired));
+    return fired > wrap_shots / 2 and @as(f32, @floatFromInt(whole)) <= wraps_whole_most * @as(f32, @floatFromInt(fired));
+}
+
+/// Which way the floor ends that `samples` are of, along x and z, 1 long, seen from the one at `x` and `z`; null near a corner.
+fn wayOut(samples: *const [renderer.LooseGround.samples_per_sheet]renderer.LooseGround.Sample, x: i32, z: i32, spacing: f32) ?[2]f32 {
+    const indexOf = renderer.LooseGround.sampleIndex;
+    const way = [2]f32{
+        (samples[indexOf(x - 1, z)].insideOf() - samples[indexOf(x + 1, z)].insideOf()) / (2 * spacing),
+        (samples[indexOf(x, z - 1)].insideOf() - samples[indexOf(x, z + 1)].insideOf()) / (2 * spacing),
+    };
+    const length = std.math.hypot(way[0], way[1]);
+    return if (@abs(length - 1) < 0.02) .{ way[0] / length, way[1] / length } else null;
 }
 
 /// Whether any of `cut` has `at` inside of it.
@@ -270,32 +280,26 @@ fn isCut(cut: []const renderer.LooseGround.Tunnel, at: Vec3) bool {
     return false;
 }
 
-/// Whether all snow lies on something, up to where it is cut off at edges, and has a mesh there. Prints where not.
+/// Whether all snow lies on something, up to where it is cut off at edges. Prints where not.
 fn checkEdges(gpa: std.mem.Allocator, map: *const sim.Map, snow: *const SnowBores.Snow) !bool {
     var faces: DrawnFaces = try .init(gpa, map.data);
     defer faces.deinit();
     const ground = &snow.sheets.ground;
-    const across: usize = @intFromFloat(@round(2 * ground.spacing / edge_step));
+    const across: usize = @intFromFloat(@round(ground.spacing / edge_step));
     var looked: u32 = 0;
     var past: u32 = 0;
-    var undrawn: u32 = 0;
     var places: std.AutoArrayHashMapUnmanaged([3]i32, u32) = .empty;
     defer places.deinit(gpa);
-    for (ground.sheets, ground.outlines, 0..) |*sheet, *outline, i| {
-        const rims = outline.rims[0] | outline.rims[1];
-        if (rims == 0) continue;
+    const quads = renderer.LooseGround.sheet_quads;
+    for (ground.sheets, 0..) |*sheet, i| {
         const corner = ground.cornerOf(sheet);
-        for (0..64) |block| {
-            if (rims >> @intCast(block) & 1 == 0) continue;
+        for (0..quads * quads) |quad| {
+            if (!hasEnd(ground.samplesOf(i), quad % quads, quad / quads)) continue;
             for (0..across * across) |spot| {
-                const x = corner[0] + 2 * ground.spacing * @as(f32, @floatFromInt(block % 8)) + edge_step * (@as(f32, @floatFromInt(spot % across)) + 0.5);
-                const z = corner[1] + 2 * ground.spacing * @as(f32, @floatFromInt(block / 8)) + edge_step * (@as(f32, @floatFromInt(spot / across)) + 0.5);
+                const x = corner[0] + ground.spacing * @as(f32, @floatFromInt(quad % quads)) + edge_step * (@as(f32, @floatFromInt(spot % across)) + 0.5);
+                const z = corner[1] + ground.spacing * @as(f32, @floatFromInt(quad / quads)) + edge_step * (@as(f32, @floatFromInt(spot / across)) + 0.5);
                 const lying = ground.topAt(i, snow.shares, x, z, &snow.loose) orelse continue;
                 looked += 1;
-                if (outline.covered >> @intCast(block) & 1 == 0) {
-                    if (undrawn < 12) std.debug.print("not drawn: at {d:.2} {d:.2} {d:.2}\n", .{ x, lying.floor, z });
-                    undrawn += 1;
-                }
                 if (faces.hold(.{ .x = x, .y = lying.floor, .z = z })) continue;
                 past += 1;
                 const entry = try places.getOrPutValue(gpa, .{ @intFromFloat(@floor(x)), @intFromFloat(@floor(lying.floor)), @intFromFloat(@floor(z)) }, 0);
@@ -309,40 +313,20 @@ fn checkEdges(gpa: std.mem.Allocator, map: *const sim.Map, snow: *const SnowBore
         std.debug.print("past an edge: {d} spots in the metre from {d} {d} {d}\n", .{ places.values()[worst], place[0], place[1], place[2] });
         places.values()[worst] = 0;
     }
-    std.debug.print("at edges: {d}, past them: {d}, without a mesh: {d}\n", .{ looked, past, undrawn });
-    const is_whole = lipsMeet(ground);
-    return undrawn == 0 and is_whole and @as(f32, @floatFromInt(past)) <= past_most * @as(f32, @floatFromInt(looked));
+    std.debug.print("at edges: {d}, past them: {d}\n", .{ looked, past });
+    return @as(f32, @floatFromInt(past)) <= past_most * @as(f32, @floatFromInt(looked));
 }
 
-/// Whether what wraps round edges is the same for all sheets that have a sample, or there would be cracks. Prints where not.
-fn lipsMeet(ground: *const renderer.LooseGround) bool {
-    const LooseGround = renderer.LooseGround;
-    var shared: u32 = 0;
-    var apart: u32 = 0;
-    for (ground.sheets, 0..) |*sheet, i| for (LooseGround.Sheet.neighbors, sheet.links) |to, link| {
-        if (link == LooseGround.Sheet.none or link < i) continue;
-        for (0..LooseGround.sheet_quads + 1) |z| for (0..LooseGround.sheet_quads + 1) |x| {
-            const own = [2]i32{ @intCast(x), @intCast(z) };
-            const there = [2]i32{ own[0] - to[0] * LooseGround.sheet_quads, own[1] - to[1] * LooseGround.sheet_quads };
-            if (@min(there[0], there[1]) < 0 or @max(there[0], there[1]) > LooseGround.sheet_quads) continue;
-            const one = &ground.samplesOf(i)[LooseGround.sampleIndex(own[0], own[1])];
-            const other = &ground.samplesOf(link)[LooseGround.sampleIndex(there[0], there[1])];
-            if (@abs(one.insideOf()) > ground.spacing or @abs(one.insideOf() - other.insideOf()) > ground.spacing) continue;
-            if (std.meta.eql(one.lip, LooseGround.Lip{}) and std.meta.eql(other.lip, LooseGround.Lip{})) continue;
-            shared += 1;
-            const a = [4]i32{ one.lip.out[0], one.lip.out[1], one.lip.room, one.lip.free };
-            const b = [4]i32{ other.lip.out[0], other.lip.out[1], other.lip.room, other.lip.free };
-            const differs = for (a, b) |first, second| {
-                if (@abs(first - second) > lip_same) break true;
-            } else false;
-            if (!differs) continue;
-            apart += 1;
-            const corner = ground.cornerOf(sheet);
-            if (apart <= 12) std.debug.print("lips apart: at {d:.2} {d:.2} {d:.2}, {any} and {any}\n", .{ corner[0] + ground.spacing * @as(f32, @floatFromInt(x)), sheet.base + one.height, corner[1] + ground.spacing * @as(f32, @floatFromInt(z)), a, b });
-        };
-    };
-    std.debug.print("samples at edges that sheets share: {d}, that differ: {d}\n", .{ shared, apart });
-    return @as(f32, @floatFromInt(apart)) <= lips_apart_most * @as(f32, @floatFromInt(shared));
+/// Whether the floor that `samples` are of ends somewhere between the four from `x` and `z` on.
+fn hasEnd(samples: *const [renderer.LooseGround.samples_per_sheet]renderer.LooseGround.Sample, x: usize, z: usize) bool {
+    var is_in = false;
+    var is_out = false;
+    for (0..4) |i| {
+        const is_past = samples[renderer.LooseGround.sampleIndex(@intCast(x + i % 2), @intCast(z + i / 2))].insideOf() < 0;
+        is_in = is_in or !is_past;
+        is_out = is_out or is_past;
+    }
+    return is_in and is_out;
 }
 
 /// The faces of a map that look up or down as they are drawn, by where they are, seen from above. Free with `deinit`.

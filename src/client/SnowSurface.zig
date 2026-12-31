@@ -53,8 +53,6 @@ pub const Settings = struct {
     grained: bool,
     /// Holes of shots are cut out of it; or else traced into its surface.
     cuts_holes: bool,
-    /// Near the camera it is one closed mesh that wraps round edges, once a worker has made that.
-    is_closed: bool,
 };
 
 /// How large cells are that are not near the camera, m.
@@ -75,7 +73,7 @@ fresh: std.ArrayList(Fresh) = .empty,
 params: Params = undefined,
 bores: SnowBores,
 /// Whether the renderer has its closed meshes.
-is_closed: bool = false,
+has_skin: bool = false,
 /// Made with the first of them.
 data: ?*Data = null,
 material: renderer.DrawList.Material = .{},
@@ -118,8 +116,7 @@ pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.Draw
     lying.settles = settings.settles;
     lying.fine = settings.fine_cell_size > 0;
     lying.shades = settings.shades;
-    if (settings.is_closed and !surface.is_closed) surface.is_closed = ground.giveSkin(gfx);
-    lying.has_skin = settings.is_closed and surface.is_closed;
+    if (!surface.has_skin) surface.has_skin = ground.giveSkin(gfx);
     gfx.stepLooseGround(seconds, lying);
     surface.params = .{
         .color = cover.look.color,

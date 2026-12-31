@@ -9,8 +9,6 @@ const core = @import("core");
 const sim = @import("sim");
 const renderer = @import("renderer");
 const SheetPair = @import("SheetPair.zig");
-const SnowLips = @import("SnowLips.zig");
-const lip_check = @import("lip_check.zig");
 const SnowReach = @import("SnowReach.zig");
 const SnowSides = @import("SnowSides.zig");
 const SnowShelter = @import("SnowShelter.zig");
@@ -1441,7 +1439,6 @@ const Finder = struct {
         errdefer gpa.free(outlines);
         const pairs = try SheetPair.findAll(finder.arena, &ground, samples);
         joinSides(pairs, &ground, samples);
-        try SnowLips.find(gpa, finder.map, &ground, pairs, samples);
         for (outlines, 0..) |*outline, i| outline.* = .of(&ground, i);
         ground.outlines = outlines;
         return .{
@@ -2274,65 +2271,6 @@ test "ground that rises past a step until it is level with it is there in front 
     }
 }
 
-test "snow wraps round edges outward, round at corners, and stops at walls and what is right before an edge" {
-    var built: Built = .{};
-    defer built.deinit();
-    try built.addFloor(1, .{ 0, 0 }, .{ 3, 2 });
-    // A wall over all of its side at x 3, level with the edge at z 0, and one that stands 6 cm before that at z 2.
-    try built.add(.{ .x = 3, .y = 0, .z = 0 }, .{ .x = 0, .y = 3, .z = 0 }, .{ .x = 0, .y = 0, .z = 2 });
-    try built.add(.{ .x = 0, .y = 0, .z = 2.06 }, .{ .x = 3, .y = 0, .z = 0 }, .{ .x = 0, .y = 3, .z = 0 });
-    var found = try built.find();
-    defer found.deinit();
-    const ground = &found.ground;
-    var looked: [4]u32 = @splat(0);
-    for (ground.sheets, 0..) |*sheet, i| {
-        const corner = ground.cornerOf(sheet);
-        for (ground.samplesOf(i), 0..) |*sample, index| {
-            const x = corner[0] + spacing * (@as(f32, @floatFromInt(index % LooseGround.sheet_side)) - 1);
-            const z = corner[1] + spacing * (@as(f32, @floatFromInt(index / LooseGround.sheet_side)) - 1);
-            const lip = sample.lip;
-            if (@abs(z) < 0.07 and x > 0.5 and x < 2.5) {
-                try testing.expectEqual([2]i8{ 0, -127 }, lip.out);
-                try testing.expectEqual(127, lip.free);
-                looked[0] += 1;
-            }
-            if (@abs(z) < 0.07 and x > 2.86 and x < 2.99) {
-                try testing.expectApproxEqAbs((3 - x) / LooseGround.Lip.room_most * 127, @as(f32, @floatFromInt(lip.room)), 1.5);
-                looked[1] += 1;
-            }
-            if (@abs(x) < 0.05 and @abs(z) < 0.05) {
-                try testing.expect(lip.out[0] < -30 and lip.out[1] < -30);
-                looked[2] += 1;
-            }
-            if (@abs(z - 2) < 0.05 and x > 0.5 and x < 2.5) {
-                try testing.expectApproxEqAbs(0.06 / LooseGround.Lip.room_most * 127, @as(f32, @floatFromInt(lip.free)), 1.5);
-                looked[3] += 1;
-            }
-        }
-    }
-    for (looked) |count| try testing.expect(count > 0);
-}
-
-test "nothing ends what wraps round the corners of a crate, however it is turned and wherever it stands" {
-    for (0..24) |i| {
-        var built: Built = .{};
-        defer built.deinit();
-        const turn = 0.13 + @as(f32, @floatFromInt(i)) * 0.061;
-        const along: Vec3 = .{ .x = 1.3 * @cos(turn), .y = 0, .z = 1.3 * @sin(turn) };
-        const from: Vec3 = .{ .x = 3 + 0.017 * @as(f32, @floatFromInt(i)), .y = 1, .z = 3 + 0.029 * @as(f32, @floatFromInt(i)) };
-        try built.add(from, along, .{ .x = -along.z, .y = 0, .z = along.x });
-        var found = try built.find();
-        defer found.deinit();
-        var looked: u32 = 0;
-        for (found.ground.samples) |*sample| {
-            if (@abs(sample.insideOf()) > 0.05 or std.meta.eql(sample.lip, LooseGround.Lip{})) continue;
-            try testing.expectEqual(127, sample.lip.room);
-            looked += 1;
-        }
-        try testing.expect(looked > 50);
-    }
-}
-
 test "a floor has no gap where a ramp begins on it right past the seam of two of its faces" {
     var built: Built = .{};
     defer built.deinit();
@@ -2349,27 +2287,6 @@ test "a floor has no gap where a ramp begins on it right past the seam of two of
         try testing.expectEqual(0, at.drop);
         try testing.expect(at.inside > 0.5);
     }
-}
-
-test "what wraps round the edges of a crate has no gap, over the sides of sheets and from afar too" {
-    var open: u32 = 0;
-    for (0..24) |i| {
-        var built: Built = .{};
-        defer built.deinit();
-        const turn = 0.065 * @as(f32, @floatFromInt(i));
-        const along: Vec3 = .{ .x = 1.3 * @cos(turn), .y = 0, .z = 1.3 * @sin(turn) };
-        const from: Vec3 = .{ .x = 3 + 0.053 * @as(f32, @floatFromInt(i)), .y = 1, .z = 3 + 0.031 * @as(f32, @floatFromInt(i)) };
-        try built.add(from, along, .{ .x = -along.z, .y = 0, .z = along.x });
-        var found = try built.find();
-        defer found.deinit();
-        for ([_]f32{ 0.04, 0.08, 0.16 }) |apart| {
-            const strips = try lip_check.findOpen(testing.allocator, built.asMap(), &found.ground, apart, 0);
-            try testing.expect(strips.ends > 20);
-            open += strips.open + strips.differing;
-        }
-    }
-    // One of them has the tip of a corner past the side of its sheet, where the next one has no sample on it.
-    try testing.expect(open <= 2 * 3);
 }
 
 test "sheets beside each other are linked both ways, and share the floors at their sides" {
