@@ -118,7 +118,9 @@ pub fn step(lead: *InputLead, next_tick: u32) Step {
     lead.ticks_since_adjust +|= 1;
     if (lead.jump_to) |tick| {
         lead.jump_to = null;
-        return .{ .first_tick = tick, .count = 1 };
+        // A later snapshot that came with the one it is from may have taken the prediction past it.
+        const ahead: i32 = @bitCast(tick -% next_tick);
+        return .{ .first_tick = if (ahead > 0) tick else next_tick, .count = 1 };
     }
     if (lead.hold_ticks > 0) {
         lead.hold_ticks -= 1;
@@ -166,6 +168,15 @@ test "the first snapshot jumps the command ticks to the lead, then they run one 
         lead.observe(501 + @as(u32, @intCast(i)), next, testRtt(50, 0));
         try testing.expectEqual(Step{ .first_tick = next, .count = 1 }, lead.step(next));
     }
+}
+
+test "a jump never goes back, as after two snapshots at once on a slow start" {
+    var lead: InputLead = .init(.{}, 128);
+    lead.observe(500, 0, .empty);
+    // The prediction starts over from the second, which is past where the first had it jump to.
+    lead.observe(510, 510, .empty);
+    try testing.expectEqual(Step{ .first_tick = 510, .count = 1 }, lead.step(510));
+    try testing.expectEqual(Step{ .first_tick = 511, .count = 1 }, lead.step(511));
 }
 
 test "small drift is fixed one tick at a time, no faster than the interval" {
