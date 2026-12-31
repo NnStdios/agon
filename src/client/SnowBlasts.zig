@@ -2,7 +2,8 @@
 //! it is to every spot near it (`physics.Spread`), found a little each frame and
 //! kept in an image that both the snow's surface and painted snow read. Its hole
 //! grows as far as that has come. What walls and floors keep from spreading
-//! goes farther on the open sides.
+//! goes farther on the open sides. What slides off roofs is asked for here, too,
+//! as both grow.
 
 const std = @import("std");
 const core = @import("core");
@@ -11,6 +12,7 @@ const renderer = @import("renderer");
 const sim = @import("sim");
 const netcode = @import("netcode");
 const SnowPrintTable = @import("SnowPrintTable.zig").SnowPrintTable;
+const SnowSlabs = @import("SnowSlabs.zig");
 
 const Image = renderer.LooseGround.SpreadImage;
 const Spread = physics.Spread;
@@ -64,6 +66,7 @@ pub const Shown = struct {
 gpa: std.mem.Allocator,
 /// By the server's slots; null for all that is no blast.
 blasts: std.ArrayList(?Blast) = .empty,
+slabs: SnowSlabs,
 /// Which of `blasts` is in each place of the image.
 places: [Image.places]?u32 = @splat(null),
 next_place: u32 = 0,
@@ -76,7 +79,12 @@ seen_version: ?u32 = null,
 /// Another number means that `shown` has more to say.
 version: u32 = 0,
 
+pub fn init(gpa: std.mem.Allocator) SnowBlasts {
+    return .{ .gpa = gpa, .slabs = .{ .gpa = gpa } };
+}
+
 pub fn deinit(blasts: *SnowBlasts, gfx: *renderer.Renderer) void {
+    blasts.slabs.deinit();
     blasts.blasts.deinit(blasts.gpa);
     if (blasts.spread) |spread| {
         spread.deinit();
@@ -89,6 +97,7 @@ pub fn deinit(blasts: *SnowBlasts, gfx: *renderer.Renderer) void {
 pub fn update(blasts: *SnowBlasts, gfx: *renderer.Renderer, world: *const physics.CollisionWorld, prints: *const netcode.SeenPrints, seconds: f32) error{OutOfMemory}!void {
     if (blasts.seen_version != prints.version) try blasts.take(prints);
     blasts.open(seconds);
+    if (try blasts.slabs.update(prints, seconds)) blasts.version +%= 1;
     const slot = blasts.current orelse blasts.firstUnknown() orelse return;
     const blast = &blasts.blasts.items[slot].?;
     const spread = blasts.spread orelse new: {
@@ -129,8 +138,12 @@ fn open(blasts: *SnowBlasts, seconds: f32) void {
     };
 }
 
-/// As the print in `slot` is to be drawn now; null while nothing is known of what is in its way.
+/// As the print in `slot` is to be drawn now; null while nothing is known of what is in its way, or nothing of it is seen.
 pub fn shown(blasts: *const SnowBlasts, slot: usize, print: *const sim.SnowPrint) ?Shown {
+    if (print.shape == .slab) {
+        const slab = blasts.slabs.shown(slot, print) orelse return null;
+        return .{ .print = slab.print, .grows = slab.moves };
+    }
     if (print.shape != .blast) return .{ .print = print.* };
     if (slot >= blasts.blasts.items.len) return null;
     const blast = &(blasts.blasts.items[slot] orelse return null);
@@ -221,7 +234,7 @@ comptime {
 
 test "a blast grows while it is found, and is forgotten when another print takes its slot" {
     const testing = std.testing;
-    var blasts: SnowBlasts = .{ .gpa = testing.allocator };
+    var blasts: SnowBlasts = .init(testing.allocator);
     defer blasts.blasts.deinit(testing.allocator);
     var prints: netcode.SeenPrints = .{ .version = 1 };
     defer prints.deinit(testing.allocator);

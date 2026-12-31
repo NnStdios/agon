@@ -34,10 +34,10 @@ const open_height = 60;
 /// How much of what pulls it down is left to snow that rubs over tiles.
 const slippery = 0.55;
 const gravity = 9.8;
-/// How far past the edge it takes along what hangs over it, m.
-const lip = 0.3;
+/// How far past the edge what it leaves bare goes on once all of it is gone, for each m of its length: its front end is uneven.
+pub const past_share = 0.26;
 /// How far strips go over each other, for nothing to stay between them, m.
-const overlap = 0.2;
+const overlap = 0.36;
 
 /// A floor that snow slides off, over its edge.
 pub const Slope = struct {
@@ -154,7 +154,7 @@ pub const Strip = struct {
     /// What it has left bare.
     pub fn print(strip: *const Strip) SnowPrint {
         const way = strip.slope.way;
-        const left = strip.length - strip.slid - lip * strip.slid / strip.length;
+        const left = strip.length - strip.slid * (1 + past_share);
         const back = (strip.length + left) / 2;
         return .{
             .position = strip.slope.point(back, strip.aside),
@@ -295,5 +295,5 @@ test "a strip slides ever faster from its top to the edge, and its snow lands in
         try testing.expect(landed.seconds > 0.3 and landed.seconds < 1.2);
     }
     try testing.expect(steps > 10 and steps < 60);
-    try testing.expectEqual(-lip, strip.print().over[0]);
+    try testing.expectApproxEqAbs(-past_share * strip.length, strip.print().over[0], 1e-4);
 }

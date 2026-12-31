@@ -247,7 +247,7 @@ pub const SnowPrintTable = extern struct {
 };
 
 const testing = std.testing;
-const no_blasts: SnowBlasts = .{ .gpa = testing.allocator };
+const no_blasts: SnowBlasts = .init(testing.allocator);
 
 fn filled(table: *SnowPrintTable, slots: []const ?sim.SnowPrint, cover: *const sim.SnowCover) ![3]u32 {
     var seen: netcode.SeenPrints = .{};

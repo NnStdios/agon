@@ -103,7 +103,7 @@ pub fn init(scene: *MapScene, app: *App, map: sim.Map) !void {
     scene.snow = .init(gpa, io, vfs, data);
     errdefer scene.snow.deinit(gfx);
     scene.snow_surface = .init(gpa);
-    scene.snow_blasts = .{ .gpa = gpa };
+    scene.snow_blasts = .init(gpa);
     scene.snow_splats = .{ .gpa = gpa };
     scene.snow_things = try .init(gpa, data);
     errdefer scene.snow_things.deinit();

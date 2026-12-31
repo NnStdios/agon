@@ -142,11 +142,13 @@ fn block(at: [2]f32) Profile {
     return .{ 1 - smoothstep(0.84, 1.0, out), smoothstep(0.94, 1.08, out) * (1 - smoothstep(1.08, 1.45, out)) };
 }
 
-/// Broken off along no straight line at its back end, and straight at its front end, which goes over an edge.
+/// Broken off along no straight line at its back end, and the snow that slides away from there ends as unevenly at the front
+/// end. That goes on past the edge it falls over, by `slabs.past_share`, so that nothing is left there.
 fn slab(at: [2]f32, seed: f32) Profile {
     const broken = 0.3 * noise(at[0] * 1.6 + 13 * seed, 700) + 0.09 * noise(at[0] * 6 + 7 * seed, 740);
-    const side = 1 - 0.1 * noise(at[1] * 4 + 11 * seed, if (at[0] < 0) 780 else 800);
-    const inside = (1 - smoothstep(side - 0.12, side, @abs(at[0]))) * (1 - smoothstep(0.95, 1.0, at[1]));
+    const side = 1 - 0.24 * noise(at[1] * 2.3 + 11 * seed, if (at[0] < 0) 780 else 800) - 0.06 * noise(at[1] * 9 + 5 * seed, if (at[0] < 0) 820 else 840);
+    const front = 1 - 0.2 * noise(at[0] * 1.9 + 19 * seed, 860) - 0.06 * noise(at[0] * 7 + 3 * seed, 880) - 0.1 * at[0] * at[0];
+    const inside = (1 - smoothstep(side - 0.12, side, @abs(at[0]))) * (1 - smoothstep(front - 0.05, front, at[1]));
     return .{ inside * smoothstep(broken - 1.02, broken - 0.94, at[1]), 0 };
 }
 
