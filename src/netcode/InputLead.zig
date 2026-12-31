@@ -1,5 +1,6 @@
 const std = @import("std");
 const RoundTripTime = @import("net").RoundTripTime;
+const Prediction = @import("Prediction.zig");
 
 /// Keeps the client's command ticks far enough ahead of the server's that
 /// each command arrives before its tick runs: about a round trip ahead of
@@ -82,13 +83,17 @@ pub fn setParams(lead: *InputLead, params: Params) void {
     lead.ticks = .at(params, lead.tick_rate);
 }
 
+/// The farthest ahead commands run, s, however long the round trip seems, as after the whole machine stood still:
+/// the prediction has to remember that far back.
+pub const lead_seconds_max = 1;
+
 /// Ticks a command needs ahead of the newest snapshot's tick, given the
 /// round trip.
 pub fn leadTicks(lead: *const InputLead, rtt: RoundTripTime) u32 {
     const ns = rtt.smoothed.nanoseconds + 2 * rtt.variation.nanoseconds;
     const seconds = @as(f64, @floatFromInt(ns)) / std.time.ns_per_s;
     const rate: f64 = @floatFromInt(lead.tick_rate);
-    return @as(u32, @intFromFloat(@ceil(seconds * rate))) + lead.ticks.extra;
+    return @as(u32, @intFromFloat(@ceil(@min(seconds, lead_seconds_max) * rate))) + lead.ticks.extra;
 }
 
 /// Takes in a decoded snapshot: the server had run `snapshot_tick` ticks,
@@ -177,6 +182,13 @@ test "a jump never goes back, as after two snapshots at once on a slow start" {
     lead.observe(510, 510, .empty);
     try testing.expectEqual(Step{ .first_tick = 510, .count = 1 }, lead.step(510));
     try testing.expectEqual(Step{ .first_tick = 511, .count = 1 }, lead.step(511));
+}
+
+test "a round trip that seems endless has commands run no farther ahead than the prediction remembers" {
+    for ([_]u32{ 1, 64, 128, 1000 }) |rate| {
+        const lead: InputLead = .init(.{}, rate);
+        try testing.expect(lead.leadTicks(testRtt(5000, 60000)) <= Prediction.history_seconds * rate);
+    }
 }
 
 test "small drift is fixed one tick at a time, no faster than the interval" {
