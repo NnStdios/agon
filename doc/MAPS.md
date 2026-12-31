@@ -19,7 +19,7 @@ zig build map -Dmap=../counter-strike-to-ousia/converted/de_dust2.glb
 
 This also adds the skies in the folder `skies` beside the map. A map converted by an older counter-strike-to-ousia has no sky, doors, breakables, buttons, ladders, glass, invisible walls, or sounds of its surfaces until you convert it again with `--overwrite`.
 
-Its entities keep their names. Of those, Agon knows `info_player_start` and `info_player_deathmatch`, which are spawns like `player_spawn`, `env_snow`, which brings the `snow` module, and `worldspawn`, whose `skyname` names the image in `skies` drawn as the sky (`src/sim/counter_strike.zig`). `sv_sky_override` still replaces that sky, and without the image the map has the sky every other map has. `func_ladder` is a `ladder`. Breakables, doors, and buttons are Ousia's movers, linked to each other and to areas as below ("Buttons and triggers"). Never commit such a map: it is Valve's, or its maker's.
+Its entities keep their names. Of those, Agon knows `info_player_start` and `info_player_deathmatch`, which are spawns like `player_spawn`, `env_snow` and `env_rain`, which bring the `snow` and `rain` modules, and `worldspawn`, whose `skyname` names the image in `skies` drawn as the sky (`src/sim/counter_strike.zig`). `sv_sky_override` still replaces that sky, and without the image the map has the sky every other map has. `func_ladder` is a `ladder`. Breakables, doors, and buttons are Ousia's movers, linked to each other and to areas as below ("Buttons and triggers"). Never commit such a map: it is Valve's, or its maker's.
 
 ## Entity classes
 

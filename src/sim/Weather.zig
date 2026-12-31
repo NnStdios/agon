@@ -46,6 +46,11 @@ pub const Weather = extern struct {
         return weather.precipitation_amount > 0 and weather.precipitation[0] != 0;
     }
 
+    /// How hard it rains, 0 to 1: what falls and is not frozen.
+    pub fn rain(weather: *const Weather) f32 {
+        return if (weather.isFalling() and weather.temperature >= 0) weather.precipitation_amount else 0;
+    }
+
     /// Whether `name` can name what falls: letters, digits, `_`, and `-`, or
     /// nothing at all, so that it stays inside the effects' folder.
     pub fn isPrecipitationName(name: []const u8) bool {

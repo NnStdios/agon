@@ -328,7 +328,7 @@ pub fn main(init: std.process.Init) u8 {
         scene.snow_blasts.update(gfx, &scene.map.collision, &session.snow_prints, frame.dt) catch return outOfMemory();
         scene.snow_splats.step(&session.weather, frame.dt, session.snow_prints.told_count, session.snow_prints.epoch);
         scene.snow.updatePrints(&scene.view, &session.snow_prints, &scene.snow_blasts, &scene.snow_splats, &session.snow, cvars.boolean("render_snow_surface"), eye);
-        scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, cvars.boolean("render_snow_surface_grain"), frame.dt);
+        scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, session.weather.rain(), cvars.boolean("render_snow_surface_grain"), frame.dt);
         scene.snow_things.frame(&scene.snow);
         scene.overlays = .{ scene.snow.overlay(&scene.snow_blasts), .{} };
         draw_list.overlays = &scene.overlays;

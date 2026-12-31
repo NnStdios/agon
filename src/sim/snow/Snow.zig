@@ -294,7 +294,7 @@ fn wet(snow: *Snow, params: Params, weather: Weather, before: *const [HeatClasse
         // On what is cold it lies as snow even if none may get deeper there.
         const melted = if (temperature > 0) @max(depth + falling - left, 0) else 0;
         wets.* = wetness.after(wets.*, .{
-            .rain = if (weather.isFalling() and weather.temperature >= 0) weather.precipitation_amount else 0,
+            .rain = weather.rain(),
             .melted = melted,
             .temperature = temperature,
             .wind = weather.wind.length(),

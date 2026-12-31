@@ -60,6 +60,10 @@ const Params = extern struct {
     has_splats: u32 = 0,
     frost_color: [3]f32 = @splat(1),
     frosted: f32 = 0,
+    raining: f32 = 0,
+    /// Goes round from `rain_clock_max` to 0, s.
+    rain_clock: f32 = 0,
+    padding: [2]u32 = @splat(0),
 };
 
 /// All that `snow.slang` reads. `prints` is left out while there are none.
@@ -74,6 +78,8 @@ const Data = extern struct {
 
 /// Where less than this lies, m, no speck shows. Must stay below what `snow.slang` shows first.
 const depth_seen = 0.0012;
+/// All rings that drops make begin anew after so long, s. Must be a whole number of `ring_seconds` in `snow.slang`.
+const rain_clock_max = 700;
 /// Less frost than this does not show.
 const frost_seen = 0.02;
 /// Nor less water.
@@ -195,9 +201,9 @@ pub fn deinit(ground: *SnowGround, gfx: *renderer.Renderer) void {
 }
 
 /// Puts `cover` on the surfaces of `view` that show any, and takes it off the
-/// others, with grain and glints if `grained`; `delta_seconds` is the frame's. Costs
+/// others, with grain and glints if `grained`, and drops falling on it if `raining`, 0 to 1; `delta_seconds` is the frame's. Costs
 /// nothing without snow. Call once a frame.
-pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cover: *const sim.SnowCover, grained: bool, delta_seconds: f32) void {
+pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cover: *const sim.SnowCover, raining: f32, grained: bool, delta_seconds: f32) void {
     if (ground.worker != null and ground.done.load(.acquire)) ground.takeShaded(gfx);
     const share = 1 - @exp(-delta_seconds / follow_seconds);
     var most_depth: f32 = 0;
@@ -212,6 +218,8 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
         if (frost == 0 and shown.* < frost_seen) shown.* = 0;
         most_frost = @max(most_frost, shown.*);
     }
+    ground.params.raining += (raining - ground.params.raining) * share;
+    ground.params.rain_clock = @mod(ground.params.rain_clock + delta_seconds, rain_clock_max);
     var most_wet: f32 = 0;
     for (&ground.params.wets, cover.wets) |*shown, wet| {
         shown.* += (wet - shown.*) * share;

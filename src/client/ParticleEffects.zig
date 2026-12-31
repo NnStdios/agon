@@ -44,6 +44,8 @@ const FileEmitter = struct {
     gravity: f32 = 0,
     drag: f32 = 0,
     landed_seconds: f32 = 0,
+    landed_growth: f32 = 1,
+    streak_seconds: f32 = 0,
     spin: Range = .exactly(0),
     collision: ?Emitter.Collision = null,
     fade: ?Emitter.Fade = null,
@@ -59,6 +61,7 @@ const FileEmitter = struct {
         for (emitter.color_start ++ emitter.color_end ++ [_]f32{ emitter.gravity, emitter.drag, emitter.landed_seconds }) |value| {
             if (!std.math.isFinite(value)) return false;
         }
+        for ([_]f32{ emitter.streak_seconds, emitter.landed_growth }) |value| if (!(value >= 0 and std.math.isFinite(value))) return false;
         if (emitter.collision) |collision| {
             if (!(collision.bounce >= 0 and collision.bounce <= 1 and collision.friction >= 0 and std.math.isFinite(collision.friction) and collision.standoff >= 0 and std.math.isFinite(collision.standoff))) return false;
         }
@@ -85,6 +88,8 @@ const FileEmitter = struct {
             .gravity = emitter.gravity,
             .drag = emitter.drag,
             .landed_seconds = emitter.landed_seconds,
+            .landed_growth = emitter.landed_growth,
+            .streak_seconds = emitter.streak_seconds,
             .spin = emitter.spin,
             .collision = emitter.collision,
             .fade = emitter.fade,

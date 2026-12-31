@@ -43,6 +43,10 @@ struct Params
     float3 frost_color;
     // `SnowCover.frosted`.
     float frosted;
+    // How hard it rains, 0 to 1, and a clock for that, s.
+    float raining;
+    float rain_clock;
+    uint2 padding;
 };
 
 // The rest must match src/client/SnowPrintTable.zig.
@@ -463,18 +467,50 @@ static const float puddle_share = 0.5;
 static const float2 wet_open = float2(0.04, 0.3);
 // Of what the ground gets, walls get this much where nothing runs down them.
 static const float wall_wet = 0.5;
+// Rings of drops: each spot so large, m, has one that runs for so long, s, then one elsewhere in it; how steep they are.
+static const float ring_cell = 0.24;
+static const float ring_seconds = 0.7;
+static const float ring_steep = 0.5;
 
-// Wets what is outdoors: `wet` is how much water there is in the open and `open` how much of the open air it sees, both 0
-// to 1.
-void applyWet(inout Surface s, float3 normal, float wet, float open, float3 at, float dent, float pixel)
+// How far rings of drops tilt level water at `at`, `clock` as `Params.rain_clock`; `count` is the share of spots that have one.
+float2 ringsAt(float2 at, float clock, float count)
 {
+    float2 tilt = float2(0.0);
+    for (uint layer = 0; layer < 2; layer++)
+    {
+        float2 place = at / ring_cell + float(layer) * float2(0.5, 0.37);
+        float2 cell = floor(place);
+        float3 chance = hash(int3(int2(cell), layer));
+        float time = clock / ring_seconds + chance.x;
+        // Where in its spot, another one each time.
+        float3 now = hash(int3(int2(cell), 2 + layer + 7 * uint(time)));
+        if (now.z > count)
+            continue;
+        float age = frac(time);
+        // Its middle stays far enough from the spot's border that the whole ring is in it.
+        float2 off = frac(place) - lerp(float2(0.35), float2(0.65), now.xy);
+        float far = length(off);
+        float behind = far - 0.34 * age;
+        float wave = sin(behind * 70.0) * exp(-behind * behind * 700.0);
+        tilt += off / max(far, 1e-3) * wave * (1.0 - age) * smoothstep(0.0, 0.1, age);
+    }
+    return tilt * ring_steep;
+}
+
+// Wets what is outdoors, the more of the open air it sees.
+void applyWet(inout Surface s, Params p, float3 normal, Reach reach, float3 at, float dent, float pixel)
+{
+    float wet = p.wets[reach.heat_class];
+    float open = reach.frost;
     if (wet <= 0.0 || open <= wet_open.x)
         return;
     float level = smoothstep(0.35, 0.8, normal.y);
     // It runs down walls in streaks, and soaks and dries in patches.
     // By where it is alone: by the way the wall faces, two that meet at a slight angle would not match.
-    float runs = 0.6 * noise(at * float3(3.1, 0.35, 3.1)) + 0.4 * noise(at.zyx * float3(9.0, 0.8, 9.0));
-    float gets = smoothstep(wet_open.x, wet_open.y, open) * lerp(lerp(wall_wet, 1.0, smoothstep(0.45, 0.75, runs)), 1.0, level);
+    float2 aside = 0.3 * noisePair(at * float3(1.3, 0.9, 1.3));
+    float3 run = at + float3(aside.x, 0.0, aside.y);
+    float runs = 0.55 * noise(run * float3(3.1, 0.35, 3.1)) + 0.3 * noise(run.zyx * float3(9.0, 0.8, 9.0)) + 0.15 * noise(at * 13.0);
+    float gets = smoothstep(wet_open.x, wet_open.y, open) * lerp(lerp(wall_wet, 1.0, smoothstep(0.3, 0.8, runs)), 1.0, level);
     float amount = wet * gets * saturate(1.0 + min(normal.y, 0.0));
     float2 patches = noisePair(at * 0.8);
     float gap = 0.45 * patches.x + 0.3 * noise(at.zxy * 3.7) + 0.15 * noise(at.yzx * 19.0) - 0.4 * dent;
@@ -490,6 +526,13 @@ void applyWet(inout Surface s, float3 normal, float wet, float open, float3 at, 
     float rim = 1.0 - puddle_share * amount;
     float puddle = flat_ * smoothstep(0.4, 0.9, amount) * smoothstep(rim - 0.04 - pixel, rim + 0.04 + pixel, lows);
     s.normal = normalize(lerp(s.normal, normal, puddle));
+    // Far off they are smaller than a pixel.
+    float ringed = p.raining * soaked * level * smoothstep(0.1, 0.4, reach.snow) * (1.0 - smoothstep(0.006, 0.02, pixel));
+    if (ringed > 0.0)
+    {
+        float2 rings = ringsAt(at.xz, p.rain_clock, p.raining) * ringed * lerp(0.35, 1.0, puddle);
+        s.normal = normalize(s.normal + float3(rings.x, 0.0, rings.y));
+    }
     s.roughness = lerp(s.roughness, 0.03, puddle);
     s.specular_weight = lerp(s.specular_weight, 1.0, puddle);
     s.ior = lerp(s.ior, 1.33, puddle);
@@ -522,7 +565,7 @@ public struct Snow : IOverlay
         float hides = smoothstep(0.0, thrown_closed, thrown);
         float filled = depth * left.x / closed_depth;
         if (filled < 1.0)
-            applyWet(s, input.normal, p.wets[reach.heat_class], reach.frost, input.object_position, dent, pixel);
+            applyWet(s, p, input.normal, reach, input.object_position, dent, pixel);
         if (filled < 1.0)
             applyFrost(s, p.frost_color, reach.frost * p.frosts[reach.heat_class] * frosted * (1.0 - hides), saturate(1.0 - 1.5 * abs(input.normal.y)), at, dent);
         if (filled < 0.05 && hides <= 0.0)

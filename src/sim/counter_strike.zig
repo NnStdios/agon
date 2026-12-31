@@ -17,6 +17,7 @@ pub const triggers_module = "map_triggers";
 
 /// Classes a module of ours does the work of.
 const module_classes = [_]struct { class: []const u8, module: []const u8 }{
+    .{ .class = "env_rain", .module = "rain" },
     .{ .class = "env_snow", .module = "snow" },
     .{ .class = "trigger_auto", .module = triggers_module },
     .{ .class = "trigger_multiple", .module = triggers_module },

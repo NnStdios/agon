@@ -1,0 +1,42 @@
+// Rain, as weather. See "Weather" in doc/HOST_API.md.
+// Drops fall at gravity / drag: 8 and 9 m/s, as large ones do. Near the eye
+// they are thin and many; farther off, wide and faint, for whole sheets of them.
+.{
+    .version = 1,
+    .emitters = .{
+        .{
+            .count = 9000,
+            .texture = "/assets/dev/particle_soft.ktx2",
+            .blend = .alpha,
+            .lifetime_seconds = .{ .min = 1.6, .max = 2.6 },
+            .start_radius = .{ .min = 0, .max = 9 },
+            .size_start = .{ .min = 0.008, .max = 0.014 },
+            .size_end = .{ .min = 0.008, .max = 0.014 },
+            .color_start = .{ 0.75, 0.8, 0.85, 0.4 },
+            .color_end = .{ 0.75, 0.8, 0.85, 0.4 },
+            .gravity = 32,
+            .drag = 4,
+            .streak_seconds = 0.035,
+            .landed_seconds = 0.16,
+            .landed_growth = 5,
+            .sorted = false,
+        },
+        .{
+            .count = 9000,
+            .texture = "/assets/dev/particle_soft.ktx2",
+            .blend = .alpha,
+            .lifetime_seconds = .{ .min = 2, .max = 3.5 },
+            .start_radius = .{ .min = 0, .max = 26 },
+            .size_start = .{ .min = 0.02, .max = 0.035 },
+            .size_end = .{ .min = 0.02, .max = 0.035 },
+            .color_start = .{ 0.75, 0.8, 0.85, 0.22 },
+            .color_end = .{ 0.75, 0.8, 0.85, 0.22 },
+            .gravity = 36,
+            .drag = 4,
+            .streak_seconds = 0.045,
+            .landed_seconds = 0.16,
+            .landed_growth = 3,
+            .sorted = false,
+        },
+    },
+}

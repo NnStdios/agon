@@ -1514,6 +1514,11 @@ How they like to work: one small step at a time that they can look at in the gam
     - Do: what the sun dries first, as it melts snow in the sun first. Now shade and sun dry alike.
     - Do: its uses: steps and hits sound wet, it freezes to ice below 0, and frost comes sooner on it. The cvar moves to `sv_weather_` with the state.
     - Do: puddles lie wherever the floor is level, not where it is lowest.
+  - Done, for them to look at (2026-12-31): rain, the module `rain` (`sv_modules "... rain"`, `sv_weather_precipitation rain`, or `env_rain` in a map): streaks that splash where they land (`streak_seconds` and `landed_growth` of a particle emitter, for sparks too), and rings on puddles.
+    - Do: the sky does not know of it: a sun in a clear sky shines through the heaviest rain. Clouds that come with what falls, less sun, more haze far off (`sim.Sky`, 13.18).
+    - Do: it is silent; its sound by how hard it falls and on what, muffled indoors (13.17).
+    - Do: walls under eaves stay as wet as those in the open, and floors under roofs that stand open get wet, as how open a spot is decides, not where rain falls. Rain that the wind drives at walls is to go by the wind as stuck snow does.
+    - Do: measure it: 18000 streaks, and the rings.
   - Do: how hard snow is, by place: packed by steps, wind, and time, loose where it just fell. Shot holes (13.25), the sound of steps (13.17), and how much snow slows (13.19) read it.
   - Do: names of the cvars, once the parts are settled: the human wants to go over them together when the weather is done.
   - Done when: a small example of Ousia's has weather without Agon, one without weather pays nothing for it, and Agon behaves as before.
