@@ -132,6 +132,8 @@ shapes: ?Texture = null,
 params: Params = .{},
 /// `SnowCover.overhang` as it is shown, which follows that smoothly.
 overhang: f32 = 1,
+/// The same of `SnowCover.waviness`.
+waviness: [2]f32 = (sim.SnowCover{}).waviness,
 /// Null until there is a print.
 data: ?*Data = null,
 /// What the prints in `data` were taken from.
@@ -205,6 +207,7 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
     }
     ground.params.deepest = most_depth;
     ground.overhang += (cover.overhang - ground.overhang) * share;
+    for (&ground.waviness, cover.waviness) |*shown, wavy| shown.* += (wavy - shown.*) * share;
     const more = cover.fallen - ground.params.fallen;
     ground.params.fallen = if (more < 0 or more > fallen_jump) cover.fallen else ground.params.fallen + more * share;
     const more_frost = cover.frosted - ground.params.frosted;
@@ -312,7 +315,7 @@ pub fn asDrawn(ground: *const SnowGround) ?SnowBores.Snow {
 
 /// How it lies, as the renderer is to draw it.
 pub fn asLoose(ground: *const SnowGround) renderer.LooseGround.State {
-    return .{ .depth = ground.deepest(), .laid = ground.fallen(), .overhang = ground.overhang, .bare_share = ground.params.bare_share, .bare_depth = ground.params.bare_depth, .bare_seed = ground.params.bare_seed };
+    return .{ .depth = ground.deepest(), .laid = ground.fallen(), .overhang = ground.overhang, .waviness = ground.waviness, .bare_share = ground.params.bare_share, .bare_depth = ground.params.bare_depth, .bare_seed = ground.params.bare_seed };
 }
 
 /// The floors it can lie on; null until they are known, and where there are none.

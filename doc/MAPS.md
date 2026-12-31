@@ -122,7 +122,8 @@ What falls while the air is under 0 degrees stays on the ground, and melts above
 | `bare_share` | Float | 0 | How much of the ground, in patches, starts without snow, 0 to 1 |
 | `overhang` | Float | 1 | Multiplies how far it wraps round the edges of what it lies on, at most 3; farther near freezing than in a hard frost |
 | `frost_color` | Float Array of 3 | 0.74, 0.81, 0.9 | The colour of frost, linear |
-| `bumpiness`, `sparkle` | Float | 1 | How uneven it lies and how much it glints; 0 is not at all, at most 4 |
+| `waviness_min`, `waviness_max` | Float | 0.5, 1.6 | How wavy it lies where it does the least and where the most, at most 3; 0 is flat |
+| `bumpiness`, `sparkle` | Float | 1 | How rough it is up close and how much it glints; 0 is not at all, at most 4 |
 
 Two more kinds of Empty, as many as a map needs, keep it off places:
 

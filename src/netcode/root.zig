@@ -61,7 +61,7 @@ pub const netcode_cvars = @import("netcode_cvars.zig");
 
 /// The version of everything the game sends, the game's part of
 /// `net.ProtocolVersion`; bump it on any change.
-pub const protocol_version: u16 = 47;
+pub const protocol_version: u16 = 48;
 
 test {
     _ = @import("Welcome.zig");

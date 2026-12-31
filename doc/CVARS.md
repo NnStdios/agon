@@ -181,7 +181,8 @@ Registered by `game_server.snow_cvars`, on the dedicated server and the client (
 | `sv_snow_sun_warmth` | 5 | How much warmer the sun, high up in a clear sky, makes what it shines on, degrees Celsius: near freezing it melts snow and frost that stay in the shade |
 | `sv_snow_bare_share` | 0 | How much of the ground, in patches, starts a map without snow, 0 to 1; new snow fills them up |
 | `sv_snow_overhang` | 1 | Multiplies how far snow wraps round the edges of what it lies on, at most 3; 0 for not at all. It does 1.6 times as far just below freezing, where it sticks, 0.4 times at -20 degrees Celsius, and the farther the more of it there is |
-| `sv_snow_bumpiness` | 1 | How uneven snow lies: 0 is flat, 1 as snow is |
+| `sv_snow_waviness_min`, `_max` | 0.5, 1.6 | How wavy snow lies where it does the least and where the most, at most 3, which goes over into each other every few metres: its top, and the edges that hang down. 0 is flat |
+| `sv_snow_bumpiness` | 1 | How rough snow is up close: 0 is smooth, 1 as snow is |
 | `sv_snow_sparkle` | 1 | How much snow glints: 0 is not at all |
 | `sv_snow_color_red`, `_green`, `_blue` | 0.86, 0.89, 0.94 | Its colour, linear, 0 to 1 each |
 | `sv_snow_frost_color_red`, `_green`, `_blue` | 0.74, 0.81, 0.9 | The same of frost |

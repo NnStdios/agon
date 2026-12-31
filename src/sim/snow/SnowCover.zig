@@ -35,12 +35,14 @@ pub const SnowCover = extern struct {
     frosted: f32 = 0,
     /// How far it wraps round the edges of what it lies on, of what it does as a rule.
     overhang: f32 = 1,
+    /// How wavy it lies where it is the least and where the most, of what it is as a rule; 0 is flat.
+    waviness: [2]f32 = .{ 0.5, 1.6 },
     look: Look = .{},
 
     pub const Look = extern struct {
         /// Linear RGB, 0 to 1.
         color: [3]f32 = .{ 0.86, 0.89, 0.94 },
-        /// How uneven it lies: 0 is flat, 1 as snow is.
+        /// How rough it is up close: 0 is smooth, 1 as snow is.
         bumpiness: f32 = 1,
         /// How much of it glints: 0 is none.
         sparkle: f32 = 1,
@@ -54,6 +56,7 @@ pub const SnowCover = extern struct {
     /// The most of `Look.bumpiness` and `Look.sparkle`.
     pub const look_limit = 4;
     pub const overhang_limit = 5;
+    pub const waviness_limit = 3;
 
     pub const Error = error{InvalidSnow};
 
@@ -74,7 +77,7 @@ pub const SnowCover = extern struct {
         if (!std.meta.eql(cover.look.frost_color, other.look.frost_color)) return false;
         if (cover.deepest() == 0 and other.deepest() == 0) return true;
         if (!std.meta.eql(cover.look, other.look)) return false;
-        if (@abs(cover.overhang - other.overhang) > overhang_step) return false;
+        if (@abs(cover.overhang - other.overhang) > overhang_step or !std.meta.eql(cover.waviness, other.waviness)) return false;
         if (cover.sun.sub(other.sun).length() > sun_step) return false;
         for (cover.depths ++ cover.sunned_depths, other.depths ++ other.sunned_depths) |a, b| {
             if (@abs(a - b) > depth_step or (a == 0) != (b == 0)) return false;
@@ -108,6 +111,7 @@ pub const SnowCover = extern struct {
         try inRange(cover.look.bumpiness, look_limit);
         try inRange(cover.look.sparkle, look_limit);
         try inRange(cover.overhang, overhang_limit);
+        for (cover.waviness) |wavy| try inRange(wavy, waviness_limit);
     }
 
     fn inRange(value: f32, limit: f32) Error!void {

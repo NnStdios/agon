@@ -16,6 +16,7 @@ const server_only = core.Cvar.Flags.initOne(.server);
 const defaults: Params = .{};
 const depth_limit = sim.SnowCover.depth_limit;
 const look_limit = sim.SnowCover.look_limit;
+const waviness_limit = sim.SnowCover.waviness_limit;
 
 const Slider = struct { name: []const u8, description: []const u8, default: f64, min: f64, max: f64 };
 
@@ -35,7 +36,9 @@ pub const sliders = [_]Slider{
     .{ .name = "sv_snow_sun_warmth", .description = "How much warmer the sun, high up in a clear sky, makes what it shines on, degrees Celsius: near freezing it melts snow that stays in the shade", .default = defaults.sun_warmth, .min = 0, .max = Params.sun_warmth_max },
     .{ .name = "sv_snow_bare_share", .description = "How much of the ground, in patches, starts a map without snow, 0 to 1", .default = defaults.bare_share, .min = 0, .max = 1 },
     .{ .name = "sv_snow_overhang", .description = "Multiplies how far snow wraps round the edges of what it lies on; it does farther near freezing, where it sticks, than in a hard frost, and the more of it there is", .default = defaults.overhang, .min = 0, .max = Params.overhang_max },
-    .{ .name = "sv_snow_bumpiness", .description = "How uneven snow lies: 0 is flat, 1 as snow is", .default = defaults.look.bumpiness, .min = 0, .max = look_limit },
+    .{ .name = "sv_snow_waviness_min", .description = "How wavy snow lies, its top and the edges that hang down, where it does the least: 0 is flat", .default = defaults.waviness_min, .min = 0, .max = waviness_limit },
+    .{ .name = "sv_snow_waviness_max", .description = "The same where it does the most; it goes over from one to the other every few metres", .default = defaults.waviness_max, .min = 0, .max = waviness_limit },
+    .{ .name = "sv_snow_bumpiness", .description = "How rough snow is up close: 0 is smooth, 1 as snow is", .default = defaults.look.bumpiness, .min = 0, .max = look_limit },
     .{ .name = "sv_snow_sparkle", .description = "How much snow glints: 0 is not at all", .default = defaults.look.sparkle, .min = 0, .max = look_limit },
     .{ .name = "sv_snow_color_red", .description = "Red of the snow, linear", .default = defaults.look.color[0], .min = 0, .max = 1 },
     .{ .name = "sv_snow_color_green", .description = "Green of the snow, linear", .default = defaults.look.color[1], .min = 0, .max = 1 },
@@ -84,6 +87,8 @@ pub fn read(cvars: *const CvarRegistry) error{UnknownName}!?Params {
         .sun_warmth = try float(cvars, "sv_snow_sun_warmth"),
         .bare_share = try float(cvars, "sv_snow_bare_share"),
         .overhang = try float(cvars, "sv_snow_overhang"),
+        .waviness_min = try float(cvars, "sv_snow_waviness_min"),
+        .waviness_max = try float(cvars, "sv_snow_waviness_max"),
         .look = .{
             .color = .{ try float(cvars, "sv_snow_color_red"), try float(cvars, "sv_snow_color_green"), try float(cvars, "sv_snow_color_blue") },
             .bumpiness = try float(cvars, "sv_snow_bumpiness"),

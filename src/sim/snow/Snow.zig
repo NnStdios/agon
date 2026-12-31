@@ -55,6 +55,9 @@ pub const Params = struct {
     bare_share: f32 = 0,
     /// Multiplies how far it wraps round the edges of what it lies on, 0 to 3; `sticking` has how the cold changes that.
     overhang: f32 = 1,
+    /// How wavy it lies where it is the least and where the most, 0 to 3; 0 is flat.
+    waviness_min: f32 = (SnowCover{}).waviness[0],
+    waviness_max: f32 = (SnowCover{}).waviness[1],
     look: SnowCover.Look = .{},
 
     pub const frost_max = 2;
@@ -80,6 +83,8 @@ pub const Params = struct {
         result.sun_warmth = within(params.sun_warmth, 0, sun_warmth_max);
         result.bare_share = within(params.bare_share, 0, 1);
         result.overhang = within(params.overhang, 0, overhang_max);
+        result.waviness_max = within(params.waviness_max, 0, SnowCover.waviness_limit);
+        result.waviness_min = within(params.waviness_min, 0, result.waviness_max);
         for (&result.look.color, &result.look.frost_color) |*snow, *white| {
             snow.* = within(snow.*, 0, 1);
             white.* = within(white.*, 0, 1);
@@ -130,6 +135,8 @@ const Properties = struct {
     sun_warmth: f32 = defaults.sun_warmth,
     bare_share: f32 = defaults.bare_share,
     overhang: f32 = defaults.overhang,
+    waviness_min: f32 = defaults.waviness_min,
+    waviness_max: f32 = defaults.waviness_max,
     color: [3]f32 = defaults.look.color,
     bumpiness: f32 = defaults.look.bumpiness,
     sparkle: f32 = defaults.look.sparkle,
@@ -154,6 +161,8 @@ const Properties = struct {
             .sun_warmth = said.sun_warmth,
             .bare_share = said.bare_share,
             .overhang = said.overhang,
+            .waviness_min = said.waviness_min,
+            .waviness_max = said.waviness_max,
             .look = .{ .color = said.color, .bumpiness = said.bumpiness, .sparkle = said.sparkle, .frost_color = said.frost_color },
         }).clamped();
     }
@@ -195,6 +204,7 @@ pub fn init(classes: HeatClasses, params: Params, weather: Weather, sunshine: Ve
         for (0..classes.count) |i| place.frosts[i] = frostOn(classes.heats[i], place.temperatures[i], params);
     }
     snow.cover.overhang = params.overhang * sticking(snow.shadeTemperature());
+    snow.cover.waviness = .{ params.waviness_min, params.waviness_max };
     snow.cover.bare_share = params.bare_share;
     snow.cover.bare_depth = if (params.bare_share > 0) snow.cover.deepest() else 0;
     return snow;
@@ -245,6 +255,7 @@ pub fn step(snow: *Snow, params: Params, weather: Weather, sunshine: Vec3, secon
     snow.cover.bare_depth = @min(@max(snow.cover.bare_depth - falling, 0), snow.cover.deepest());
     snow.cover.look = params.look;
     snow.cover.overhang = params.overhang * sticking(snow.shadeTemperature());
+    snow.cover.waviness = .{ params.waviness_min, params.waviness_max };
     // What a raised `depth_min` lays at once buries prints as if it had fallen.
     const raised = @max(params.depth_min - before, 0);
     snow.cover.fallen += @max(falling, raised) * params.print_fill;

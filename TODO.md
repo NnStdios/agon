@@ -1721,6 +1721,11 @@ How they like to work: one small step at a time that they can look at in the gam
           - Done, for them to look at: flicker in footprints (191, 192). The closed mesh gets coarser twice as far off where anything was pressed in, and the soft and the sharp way to read that go over into each other.
           - Do: a crater next to an edge is still made of corners 6 cm apart at best, those in the open of 1 to 2 cm: footprints and holes fully in the mesh.
           - How to see jumps: `tools/ks.sh` of the project's Claude folder moves only what detail goes by, the camera being still, and `kd2.py` counts what changed from picture to picture.
+        - Their look of 2026-12-31, 02:45 (pictures 195 to 197): fade "close to perfect", "besides that this is extremely good".
+          - Done, for them to look at: snow was too flat in places, crates above all (195). `sv_snow_waviness_min` and `_max` (0.5 and 1.6) say how wavy it lies, top and hanging edges alike, going from one to the other every few metres; waves half a metre long are twice as high as before, and edges have no straight stretches from a limit any more. `sv_snow_bumpiness` never changed the shape, only the grain up close.
+          - Done, for them to look at: a footprint lost most of its shading from about 4 m on and got it back as one came near (196, 197). Cells of 1 cm go to 10 m, not 5, and where they get smaller than a pixel those of 4 cm take over, instead of their shading fading out.
+          - Do: past 10 m a print is still smoothed over 4 cells of 4 cm, so narrow ones get pale; the averages of the finer cells would keep them.
+          - Do: the reach of the fine cells is to shrink bit by bit when there is no room for more tiles (4096), or the farthest of them jump to the coarse ones; about 3900 of them are a floor within 10 m that was blown up all over.
         - `lip_check.zig` works out strips anew instead of reading what is drawn, and sees no gaps between patches of different spacing, between a strip and the top, or where a strip is missing.
     - c. Falling snow fills them without steps in the motion, blasts and steps lay them open; measure 30, 300, and 1000 holes.
     - d. Take out the old way: `SnowBores`, `snow_bores.slang`, `ShotWay`, most of `shot_mark`. `snow-check` fires at the triangles that are drawn.
