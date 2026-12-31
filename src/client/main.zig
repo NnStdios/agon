@@ -326,7 +326,7 @@ pub fn main(init: std.process.Init) u8 {
         scene.view.update(gfx);
         const no_snow: sim.SnowCover = .{};
         scene.snow_blasts.update(gfx, &scene.map.collision, &session.snow_prints, frame.dt) catch return outOfMemory();
-        scene.snow.updatePrints(&scene.view, &session.snow_prints, &scene.snow_blasts, &session.snow, cvars.boolean("render_snow_surface") and cvars.boolean("render_snow_surface_holes"), eye);
+        scene.snow.updatePrints(&scene.view, &session.snow_prints, &scene.snow_blasts, &session.snow, cvars.boolean("render_snow_surface"), eye);
         scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, cvars.boolean("render_snow_surface_grain"), frame.dt);
         scene.snow_things.frame(&scene.snow);
         scene.overlays = .{ scene.snow.overlay(&scene.snow_blasts), .{} };
@@ -343,8 +343,7 @@ pub fn main(init: std.process.Init) u8 {
                 .settles = cvars.boolean("render_snow_surface_slides"),
                 .shades = cvars.boolean("render_snow_surface_shadows"),
                 .grained = cvars.boolean("render_snow_surface_grain"),
-                .cuts_holes = cvars.boolean("render_snow_surface_holes"),
-            }, eye, frame.dt) catch return outOfMemory();
+            }, frame.dt) catch return outOfMemory();
         }
         if (session.sky) |sky| scene.sky.show(gfx, &scene.reflections, sky);
         const reflection_settings: MapReflections.Settings = .{
@@ -664,12 +663,6 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     _ = try cvars.register(.{
         .name = "render_snow_surface_grain",
         .description = "Draw the grain, ripples, and glints of snow",
-        .flags = .initOne(.client),
-        .default = .{ .boolean = true },
-    });
-    _ = try cvars.register(.{
-        .name = "render_snow_surface_holes",
-        .description = "Cut the holes of shots out of the snow, the same from every side; off traces them into its surface",
         .flags = .initOne(.client),
         .default = .{ .boolean = true },
     });

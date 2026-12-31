@@ -29,19 +29,6 @@ const Params = extern struct {
     bumpiness: f32,
     sparkle: f32,
     grained: u32,
-    /// How many of `Data.bores` there are.
-    bore_count: u32 = 0,
-    fallen: f32 = 0,
-};
-
-/// All that `loose_snow.slang` reads, up to the last of its bores.
-const Data = extern struct {
-    params: Params,
-    bores: SnowBores.Table,
-
-    comptime {
-        std.debug.assert(@offsetOf(Data, "bores") == @sizeOf(Params));
-    }
 };
 
 /// What of it is drawn, as the player's settings say.
@@ -51,8 +38,6 @@ pub const Settings = struct {
     settles: bool,
     shades: bool,
     grained: bool,
-    /// Holes of shots are cut out of it; or else traced into its surface.
-    cuts_holes: bool,
 };
 
 /// How large cells are that are not near the camera, m.
@@ -74,8 +59,6 @@ params: Params = undefined,
 bores: SnowBores,
 /// Whether the renderer has its closed meshes.
 has_skin: bool = false,
-/// Made with the first of them.
-data: ?*Data = null,
 material: renderer.DrawList.Material = .{},
 
 const Fresh = struct { slot: u32, told: u32, shown: SnowBlasts.Shown };
@@ -91,13 +74,12 @@ pub fn deinit(surface: *SnowSurface, gfx: *renderer.Renderer) void {
     surface.pressed.deinit(surface.gpa);
     surface.fresh.deinit(surface.gpa);
     surface.bores.deinit();
-    if (surface.data) |data| surface.gpa.destroy(data);
 }
 
-/// Shows it in `list`, as deep as `ground` says and moved on by `seconds`, seen from `eye`.
+/// Shows it in `list`, as deep as `ground` says and moved on by `seconds`.
 /// Does nothing until `ground` knows where it lies, which it starts on with the
 /// first snow, long before there is enough to show here.
-pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.DrawList, view: *const MapView, cover: *const sim.SnowCover, prints: *const netcode.SeenPrints, blasts: *const SnowBlasts, ground: *SnowGround, settings: Settings, eye: Vec3, seconds: f32) std.mem.Allocator.Error!void {
+pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.DrawList, view: *const MapView, cover: *const sim.SnowCover, prints: *const netcode.SeenPrints, blasts: *const SnowBlasts, ground: *SnowGround, settings: Settings, seconds: f32) std.mem.Allocator.Error!void {
     if (surface.state == .failed) return;
     const sheets = ground.foundSheets() orelse return;
     if (surface.state == .unmade) surface.make(gfx, sheets.ground) catch |err| switch (err) {
@@ -124,9 +106,9 @@ pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.Draw
         .sparkle = cover.look.sparkle,
         .grained = @intFromBool(settings.grained),
     };
-    surface.material = .{ .shader = .{ .shader = surface.shader.?, .params = try surface.boredParams(prints, cover, ground, settings.cuts_holes, eye) } };
-    var shown: LooseGround.Draw = .{ .material = &surface.material };
-    if (settings.cuts_holes) shown.tunnels = try surface.bores.tunnels(ground.fallen());
+    surface.material = .{ .shader = .{ .shader = surface.shader.?, .params = std.mem.asBytes(&surface.params) } };
+    if (ground.asDrawn()) |snow| try surface.bores.update(prints, &snow);
+    var shown: LooseGround.Draw = .{ .material = &surface.material, .tunnels = try surface.bores.tunnels(ground.fallen()) };
     // All of the map's baked light is in the same images.
     for (view.surfaces) |*floor| if (floor.lightmap != null) {
         shown.lightmap = floor.lightmap;
@@ -143,22 +125,6 @@ fn make(surface: *SnowSurface, gfx: *renderer.Renderer, found: LooseGround) !voi
     }
     try gfx.setLooseGround(found);
     surface.state = .made;
-}
-
-/// `params`, with the holes of shots after it while there are any.
-fn boredParams(surface: *SnowSurface, prints: *const netcode.SeenPrints, cover: *const sim.SnowCover, ground: *const SnowGround, cuts_holes: bool, eye: Vec3) std.mem.Allocator.Error![]const u8 {
-    const bores = &surface.bores;
-    try bores.update(prints, cover, &(ground.asDrawn() orelse return std.mem.asBytes(&surface.params)), eye);
-    surface.params.bore_count = if (cuts_holes) 0 else bores.count;
-    surface.params.fallen = ground.fallen();
-    if (surface.params.bore_count == 0) return std.mem.asBytes(&surface.params);
-    const data = surface.data orelse try surface.gpa.create(Data);
-    surface.data = data;
-    const table = bores.table.?;
-    data.params = surface.params;
-    data.bores.buckets = table.buckets;
-    @memcpy(data.bores.bores[0..bores.count], table.bores[0..bores.count]);
-    return std.mem.asBytes(data)[0 .. @offsetOf(Data, "bores") + @offsetOf(SnowBores.Table, "bores") + bores.count * @sizeOf(@TypeOf(table.bores[0]))];
 }
 
 fn finenessOf(size: f32) u32 {

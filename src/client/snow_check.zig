@@ -72,7 +72,7 @@ pub fn main(init: std.process.Init) !u8 {
     const left: SnowReach.Left = .init(.zero);
     var shares = try sheets.shares(gpa, &reach, .{ .x = 5, .y = 0, .z = 0 }, &left);
     defer shares.deinit(gpa);
-    const snow: SnowBores.Snow = .{ .sheets = &sheets, .shares = shares.samples, .shares_version = 1, .loose = .{ .depth = depth } };
+    const snow: SnowBores.Snow = .{ .sheets = &sheets, .shares = shares.samples, .loose = .{ .depth = depth } };
 
     var prng: std.Random.DefaultPrng = .init(0x5eed);
     const random = prng.random();
@@ -180,7 +180,7 @@ fn checkCuts(gpa: std.mem.Allocator, map: *const sim.Map, snow: *const SnowBores
                 prints.slots.items[place.slot] = made.prints.items[place.slot];
                 prints.told.items[place.slot] = prints.told_count;
             }
-            try bores.update(&prints, &.{}, snow, eye);
+            try bores.update(&prints, snow);
             fired += 1;
             hits += 1;
             const cut = try bores.tunnels(0);
