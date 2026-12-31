@@ -1183,7 +1183,7 @@ def build_snow_field(field):
         "A strong wind picks loose snow up and blows it low over the ground, in gusts. Walls keep it off.\nWalk into the door from either side: it pushes the snow aside. Shoot the ground at a slant, drop a magazine by reloading, and cut with the knife from near and far.",
         (-2.6, 5.5, 0),
         turn=0.35,
-        cvars=("sv_weather_wind_speed", "sv_weather_wind_azimuth_degrees", "render_weather"),
+        cvars=("sv_weather_wind_speed", "sv_weather_wind_gustiness", "sv_weather_wind_azimuth_degrees", "render_weather"),
         presets=(
             ("Still", f"{COLD}; sv_weather_wind_speed 0"),
             ("Windy", f"{COLD}; sv_weather_wind_speed 8"),
@@ -1210,6 +1210,28 @@ def build_snow_field(field):
             ("Its own surface", "render_snow_surface true"),
             ("Only painted", "render_snow_surface false"),
             ("Map's own", "sv_weather_override false; sv_snow_override false"),
+        ),
+    )
+
+    # A corner and crates with gaps between them, for snow that is thrown to stick to.
+    field.box("Wall", (5, 21, 0), (11, 21.25, 3.2), paint.concrete)
+    field.box("Wall", (10.75, 16.5, 0), (11, 21, 3.2), paint.wood)
+    for low, size in (((9.1, 19.3), 1.2), ((7.7, 19.4), 1.2), ((6.4, 19.2), 1.2), ((8.3, 19.35, 1.2), 1.1)):
+        x, y, *up = low
+        z = up[0] if up else 0
+        field.box("Crate", (x, y, z), (x + size, y + size, z + size), paint.wood)
+    field.box("Plate", (5.2, 16.6, 0), (6.7, 16.68, 1.6), paint.metal)
+    field.panel(
+        "Snow that sticks",
+        "Throw a grenade into the corner: snow flies onto the walls and the crates. Shoot it off again, or let another grenade blow it away.\nThe colder it is, the less of it sticks and the longer it stays. Between the crates are gaps of 10 and 20 cm.",
+        (4.6, 13.6, 0),
+        turn=-0.35,
+        cvars=("sv_weather_temperature", "sv_weather_wind_speed", "sv_snow_depth_max"),
+        presets=(
+            ("Hard frost", f"{COLD}; sv_weather_temperature -20; sv_snow_depth_max 0.45; sv_snow_depth_min 0.45"),
+            ("Just freezing", f"{COLD}; sv_weather_temperature -1; sv_snow_depth_max 0.45; sv_snow_depth_min 0.45"),
+            ("Thaw", f"{COLD}; sv_weather_temperature 3"),
+            ("Grenades without end", "sv_infinite_ammo 2"),
         ),
     )
 

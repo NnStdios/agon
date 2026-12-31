@@ -65,6 +65,7 @@ pub const Air = struct {
     ground: *const SnowGround,
     collision: *const physics.CollisionWorld,
     weather: *const sim.Weather,
+    gusts: core.Gusts,
     splats: *SnowSplats,
     particles: *Particles,
     lights: *EffectLights,
@@ -73,7 +74,7 @@ pub const Air = struct {
     /// Has snow fly up at `from`, as much and as fast as `how` says: the one way for whatever does. The wind there is added here.
     fn giveOff(air: *const Air, kind: Kind, from: Vec3, how: Particles.Play) void {
         var play = how;
-        play.wind = sheltered_wind.at(air.collision, from, air.weather.wind);
+        play.wind = sheltered_wind.at(air.collision, from, air.gusts.at(air.weather.wind, from));
         air.effects.playAs(kind.path(), air.particles, air.lights, from, play);
         const clumps = kind.clumps();
         if (clumps.count == 0) return;

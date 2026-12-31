@@ -41,6 +41,8 @@ const effect_extension = ".zon";
 path_buffer: [core.vfs_path.max_path_len]u8 = undefined,
 path_len: usize = 0,
 wind: Vec3 = .zero,
+/// How the wind comes and goes, for all that it blows about on this client.
+gusts: core.Gusts = .{},
 /// Null where nothing is baked, or before the first frame.
 baked_light: ?[3]f32 = null,
 /// Whether an effect was found to be no weather, and logged.
@@ -72,7 +74,11 @@ pub fn update(weather: *Weather, particles: *Particles, effects: *ParticleEffect
     // Before the map is sorted it would fall through roofs.
     const emitters = if (shown and collisions.isReady()) weather.emittersNow(effects, server) else &.{};
     const wind = if (weather.path_len > 0) weather.wind else server.wind;
-    particles.setWeather(.{ .emitters = emitters, .center = eye, .wind = wind, .baked_light = weather.baked_light });
+    weather.gusts.strength = server.gustiness;
+    weather.gusts.advance(wind, seconds);
+    // All that is in the air has the gust that is where the view is: with another at each place, what blows out of its box
+    // on one side and comes in on the other would gather.
+    particles.setWeather(.{ .emitters = emitters, .center = eye, .wind = weather.gusts.at(wind, eye), .baked_light = weather.baked_light });
 }
 
 fn emittersNow(weather: *Weather, effects: *ParticleEffects, server: sim.Weather) []const Particles.Emitter {

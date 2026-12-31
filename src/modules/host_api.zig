@@ -705,6 +705,14 @@ pub const functions = [_]Function{
         .impl = weatherSetWind,
     },
     .{
+        .name = "weather_set_gustiness",
+        .doc = "Sets how much the wind comes in gusts, from 0, always the same, to 1, from still to more than twice as hard.",
+        .sides = .server,
+        .params = &.{.{ .name = "gustiness", .type = .number }},
+        .result = null,
+        .impl = weatherSetGustiness,
+    },
+    .{
         .name = "weather_set_precipitation",
         .doc = "Has something fall everywhere: the name of a particle effect file in a module's effects folder, without .zon, and how much from 0 to 1. An empty name is nothing.",
         .sides = .server,
@@ -1387,6 +1395,13 @@ fn weatherSetWind(host: *Host, caller: Caller, args: []const Value) Error!?Value
     _ = caller;
     var weather = host.world().weather;
     weather.wind = args[0].vec3;
+    return setWeather(host, weather);
+}
+
+fn weatherSetGustiness(host: *Host, caller: Caller, args: []const Value) Error!?Value {
+    _ = caller;
+    var weather = host.world().weather;
+    weather.gustiness = @floatCast(args[0].number);
     return setWeather(host, weather);
 }
 

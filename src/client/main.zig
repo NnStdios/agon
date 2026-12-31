@@ -387,11 +387,12 @@ pub fn main(init: std.process.Init) u8 {
             .collides = cvars.boolean("render_debug_particles_collide"),
         });
         particle_effects.update(gfx);
-        if (cvars.boolean("render_snow") and cvars.boolean("render_weather")) snow_drift.update(&session.weather, &scene.snow, &scene.map.collision, &particles, &effect_lights, &particle_effects, eye, frame.dt);
+        if (cvars.boolean("render_snow") and cvars.boolean("render_weather")) snow_drift.update(&session.weather, script_presentation.weather.gusts, &scene.snow, &scene.map.collision, &particles, &effect_lights, &particle_effects, eye, frame.dt);
         if (cvars.boolean("render_snow")) snow_puffs.update(&session.snow_prints, &session.snow, .{
             .ground = &scene.snow,
             .collision = &scene.map.collision,
             .weather = &session.weather,
+            .gusts = script_presentation.weather.gusts,
             .splats = &scene.snow_splats,
             .particles = &particles,
             .lights = &effect_lights,

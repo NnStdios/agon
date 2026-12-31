@@ -17,6 +17,8 @@ pub const Weather = extern struct {
     temperature: f32 = 15,
     /// m/s, where it blows to.
     wind: Vec3 = .{ .x = 0.8, .y = 0, .z = 0.3 },
+    /// How much harder and weaker it blows in gusts: 0 is always the same, 1 from still to more than twice as hard.
+    gustiness: f32 = 0.5,
     /// How much falls: 0 is nothing, 1 as much as its effect file has.
     precipitation_amount: f32 = 0,
     /// Names the particle effect clients draw it with, `/effects/<name>.zon`,
@@ -32,7 +34,7 @@ pub const Weather = extern struct {
     pub const wind_max = 100;
 
     comptime {
-        std.debug.assert(@sizeOf(Weather) == 5 * 4 + precipitation_name_max);
+        std.debug.assert(@sizeOf(Weather) == 6 * 4 + precipitation_name_max);
     }
 
     pub fn precipitationName(weather: *const Weather) []const u8 {
@@ -86,6 +88,7 @@ pub const Weather = extern struct {
         const Properties = struct {
             temperature: f32 = (Weather{}).temperature,
             wind_speed: ?f32 = null,
+            wind_gustiness: f32 = (Weather{}).gustiness,
             precipitation: []const u8 = "",
             precipitation_amount: f32 = 1,
         };
@@ -99,6 +102,7 @@ pub const Weather = extern struct {
         if (!isPrecipitationName(said.precipitation)) return error.InvalidWeather;
         var weather: Weather = .{
             .temperature = said.temperature,
+            .gustiness = said.wind_gustiness,
             .precipitation_amount = if (said.precipitation.len == 0) 0 else said.precipitation_amount,
             .precipitation = paddedPrecipitationName(said.precipitation),
         };
@@ -112,6 +116,7 @@ pub const Weather = extern struct {
     pub fn validate(weather: Weather) Error!void {
         try inRange(@abs(weather.temperature), temperature_max);
         for ([_]f32{ weather.wind.x, weather.wind.y, weather.wind.z }) |speed| try inRange(@abs(speed), wind_max);
+        try inRange(weather.gustiness, 1);
         try inRange(weather.precipitation_amount, 1);
         const name = weather.precipitationName();
         if (!isPrecipitationName(name)) return error.InvalidWeather;
@@ -163,6 +168,7 @@ test "weather no client could follow is refused" {
         .{ .temperature = std.math.nan(f32) },
         .{ .wind = .{ .x = 0, .y = std.math.inf(f32), .z = 0 } },
         .{ .precipitation_amount = 1.5 },
+        .{ .gustiness = std.math.nan(f32) },
     }) |weather| try testing.expectError(error.InvalidWeather, weather.validate());
     var hidden: Weather = .{ .precipitation = Weather.paddedPrecipitationName("snow") };
     hidden.precipitation[10] = 'x';

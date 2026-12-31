@@ -1504,8 +1504,9 @@ How they like to work: one small step at a time that they can look at in the gam
     - Do: on what moves too: players, doors, and bodies (`hit.body`); `SnowThings` has their coat, and splats would have to be kept in their own space.
     - Do: large ones fall off as a clump, with a puff, instead of only thinning out; wet ones slide down. Then doors that open and what is dropped throw some, too (`Kind`).
     - Do: who joins later sees none of those that are there, as only fresh prints throw any.
-    - Do: a place for it on the playground: a wall and some crates in deep snow.
     - Do: measure it on their card, in front of a wall full of them: each pixel looks at up to 32 prints, and for each splat there again for shots that came after it.
+  - Done, for them to look at (2026-12-31): wind in gusts, `sv_weather_wind_gustiness` (0.5 by default), a map's `wind_gustiness`, and `weather_set_gustiness` for scripts. Waves of 80 to 26 m go over the map with the wind (`core.Gusts` in Ousia). Falling flakes, snow blown off the ground, and what blasts throw up follow them. All flakes round the view have the same gust: with one for each place they gathered in stripes. Each client has its own; how snow lies goes by the wind without gusts.
+    - Do: smoke of grenades keeps the wind it began with; give it the gusts, too. Sounds of wind (13.17) and things that hang or sway go by `core.Gusts`. The same gusts for all players once anything in the game depends on them.
   - Do: how hard snow is, by place: packed by steps, wind, and time, loose where it just fell. Shot holes (13.25), the sound of steps (13.17), and how much snow slows (13.19) read it.
   - Do: names of the cvars, once the parts are settled: the human wants to go over them together when the weather is done.
   - Done when: a small example of Ousia's has weather without Agon, one without weather pays nothing for it, and Agon behaves as before.

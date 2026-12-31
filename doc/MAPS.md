@@ -62,6 +62,7 @@ An Empty, anywhere, with these custom properties. The wind blows where it faces,
 | `class` | String | | `weather` |
 | `temperature` | Float | 15 | Of the air, degrees Celsius, -100 to 100; snow lies below 0 |
 | `wind_speed` | Float | 0.85, toward +X | m/s |
+| `wind_gustiness` | Float | 0.5 | How much it comes in gusts, 0 to 1: 0 is always the same |
 | `precipitation` | String | none | What falls: a particle effect file of a module, such as `snow`, which the map must bring along with `map_modules` |
 | `precipitation_amount` | Float | 1 | How much, 0 to 1 |
 
