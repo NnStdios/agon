@@ -49,8 +49,8 @@ pub fn init(gpa: std.mem.Allocator, map: format.Map) error{OutOfMemory}!?LightPr
     const open = try gpa.alloc(bool, map.probes.len);
     for (cubes, skies, open, map.probes) |*cube, *sky, *is_open, probe| {
         for (cube, probe.light) |*face, light| face.* = widen(light);
-        for (sky, probe.sky_color, probe.sky_direction) |*face, color, direction| {
-            face.* = .{ .color = widen(color), .direction = widen(direction) };
+        for (sky, probe.sky_color, probe.sky_direction, probe.lamps) |*face, color, direction, lamps| {
+            face.* = .{ .color = widen(color), .direction = widen(direction), .lamps = lamps };
         }
         is_open.* = probe.place == .open;
     }
@@ -110,19 +110,21 @@ pub fn lightAt(probes: *const LightProbes, point: Vec3) Light {
 const SkyMoment = struct {
     color: [3]f32 = @splat(0),
     direction: [3]f32 = @splat(0),
+    lamps: f32 = 0,
 
     fn add(moment: *SkyMoment, face: renderer.DrawList.SkyResponse, share: f32) void {
         const weight = luminance(face.color) * share;
         for (&moment.color, face.color) |*m, c| m.* += c * share;
         for (&moment.direction, face.direction) |*m, d| m.* += d * weight;
+        moment.lamps += face.lamps * share;
     }
 
     fn response(moment: SkyMoment) renderer.DrawList.SkyResponse {
         const weight = luminance(moment.color);
-        if (!(weight > 1e-6)) return .{ .color = moment.color };
+        if (!(weight > 1e-6)) return .{ .color = moment.color, .lamps = moment.lamps };
         var direction: [3]f32 = undefined;
         for (&direction, moment.direction) |*d, m| d.* = m / weight;
-        return .{ .color = moment.color, .direction = direction };
+        return .{ .color = moment.color, .direction = direction, .lamps = moment.lamps };
     }
 
     fn luminance(rgb: [3]f32) f32 {

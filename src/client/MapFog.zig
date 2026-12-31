@@ -136,12 +136,13 @@ fn middleHeight(fog: GroundFog) f32 {
 
 /// The mean over the faces of `light`'s cubes.
 fn meanLight(light: LightProbes.Light) GroundFog.Light {
-    var mean: GroundFog.Light = .{};
+    var mean: GroundFog.Light = .{ .lamps = 0 };
     for (light.ambient, light.sky) |ambient, sky| for (0..3) |i| {
         mean.ambient[i] += ambient[i] / light.ambient.len;
         mean.sky_color[i] += sky.color[i] / light.sky.len;
         mean.sky_direction[i] += sky.direction[i] / light.sky.len;
     };
+    for (light.sky) |sky| mean.lamps += sky.lamps / light.sky.len;
     return mean;
 }
 

@@ -24,6 +24,8 @@ const forward_steps_max = 128;
 pub const Fired = struct { from: Vec3, direction: Vec3 };
 
 own_shots: ?u8 = null,
+/// Where the player's view faced in the last `update`: a shot's own recoil is in it only after that.
+faced: ?Vec3 = null,
 /// The player's own shot in the last `update`, if there was one.
 fired: ?Fired = null,
 others: [players_max]?u8 = @splat(null),
@@ -44,11 +46,12 @@ pub fn update(
 ) void {
     effects.preload(&session.weapons, sound, flashes);
     effects.fired = null;
+    defer effects.faced = forward;
     const own = session.playerId() orelse return;
     if (session.prediction) |*prediction| {
         var state = prediction.current;
         if (moved(&effects.own_shots, state.weapon.shots_fired)) {
-            effects.fired = .{ .from = eye, .direction = forward };
+            effects.fired = .{ .from = eye, .direction = effects.faced orelse forward };
             playShot(&session.weapons, &state, sound, .{ .particles = particles, .lights = lights, .flashes = flashes }, muzzle orelse eye.add(forward.scale(flash_distance)), .{ .position = eye, .centre_radius = own_shot_centre_radius });
         }
     }

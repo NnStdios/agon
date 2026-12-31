@@ -417,7 +417,7 @@ pub fn main(init: std.process.Init) u8 {
         scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
         script_presentation.weather.update(&particles, &particle_effects, &scene.particle_collisions, &scene.view, session.weather, eye, cvars.boolean("render_weather"), frame.dt);
         if (cvars.boolean("render_icicles")) {
-            scene.icicles.step(&session.weather, session.snow.deepest(), .{ .eaves = &scene.eaves, .collision = &scene.map.collision, .view = &scene.view, .particles = &particles, .lights = &effect_lights, .effects = &particle_effects, .sound = sound, .eye = eye }, frame.dt) catch return outOfMemory();
+            scene.icicles.step(&session.weather, session.snow.deepest(), .{ .eaves = &scene.eaves, .collision = &scene.map.collision, .view = &scene.view, .ground = &scene.snow, .prints = &session.snow_prints, .cover = &session.snow, .particles = &particles, .lights = &effect_lights, .effects = &particle_effects, .sound = sound, .eye = eye }, frame.dt) catch return outOfMemory();
             scene.icicles.draw(gfx, draw_list) catch |err| {
                 core.log.err(.client, "drawing icicles: {t}", .{err});
                 return 1;

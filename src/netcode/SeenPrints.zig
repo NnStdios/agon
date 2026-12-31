@@ -20,8 +20,14 @@ version: u32 = 0,
 /// Those just made, for whoever shows what they throw up and then sets `fresh_count` to 0; more are left out.
 fresh: [fresh_max]Fresh = undefined,
 fresh_count: usize = 0,
+/// The first slot of the client's own, once there is one, and how many there were.
+own_first: ?usize = null,
+own_count: usize = 0,
 
 const fresh_max = 64;
+/// The client's own go this far past the server's slots, for that to have room for more of them, and are so many.
+const own_past = 192;
+const own_max = 24;
 
 pub const Fresh = struct {
     print: sim.SnowPrint,
@@ -41,26 +47,48 @@ pub fn take(seen: *SeenPrints, gpa: std.mem.Allocator, prints: *const server_mes
         seen.slots.clearRetainingCapacity();
         seen.told.clearRetainingCapacity();
         seen.was_fresh.clearRetainingCapacity();
+        seen.own_first = null;
     }
     seen.epoch = prints.epoch;
     for (prints.items[0..prints.count]) |item| {
-        if (item.slot >= seen.slots.items.len) {
-            const more = item.slot + 1 - seen.slots.items.len;
-            try seen.told.ensureUnusedCapacity(gpa, more);
-            try seen.was_fresh.ensureUnusedCapacity(gpa, more);
-            try seen.slots.appendNTimes(gpa, null, more);
-            seen.told.appendNTimesAssumeCapacity(0, more);
-            seen.was_fresh.appendNTimesAssumeCapacity(false, more);
-        }
-        seen.told_count += 1;
-        seen.told.items[item.slot] = seen.told_count;
-        seen.slots.items[item.slot] = item.print;
-        seen.was_fresh.items[item.slot] = item.fresh;
+        // The server needs the room of the client's own.
+        if (seen.own_first) |first| if (item.slot >= first) {
+            seen.own_first = null;
+        };
+        try seen.put(gpa, item.slot, item.print, item.fresh);
         if (item.fresh and seen.fresh_count < fresh_max) {
             seen.fresh[seen.fresh_count] = .{ .print = item.print, .told = seen.told_count };
             seen.fresh_count += 1;
         }
     }
+}
+
+/// Presses `print` into the snow of this client only, under `cover`, for what only it knows of. The newest few are kept.
+pub fn addOwn(seen: *SeenPrints, gpa: std.mem.Allocator, cover: *const sim.SnowCover, print: sim.SnowPrint) std.mem.Allocator.Error!void {
+    const first = seen.own_first orelse seen.slots.items.len + own_past;
+    seen.own_first = first;
+    var made = print;
+    made.fallen = cover.fallen;
+    made.frosted = cover.frosted;
+    made.depth = cover.deepest();
+    seen.version +%= 1;
+    try seen.put(gpa, first + seen.own_count % own_max, made, true);
+    seen.own_count +%= 1;
+}
+
+fn put(seen: *SeenPrints, gpa: std.mem.Allocator, slot: usize, print: ?sim.SnowPrint, fresh: bool) std.mem.Allocator.Error!void {
+    if (slot >= seen.slots.items.len) {
+        const more = slot + 1 - seen.slots.items.len;
+        try seen.told.ensureUnusedCapacity(gpa, more);
+        try seen.was_fresh.ensureUnusedCapacity(gpa, more);
+        try seen.slots.appendNTimes(gpa, null, more);
+        seen.told.appendNTimesAssumeCapacity(0, more);
+        seen.was_fresh.appendNTimesAssumeCapacity(false, more);
+    }
+    seen.told_count += 1;
+    seen.told.items[slot] = seen.told_count;
+    seen.slots.items[slot] = print;
+    seen.was_fresh.items[slot] = fresh;
 }
 
 /// How much of the snow `print` is in was still there under `cover` when it, told as number `before`, was

@@ -19,6 +19,9 @@ pub const spacing = 0.18;
 pub const cell_size = 6;
 /// Lower edges than this, m, are curbs and crates.
 const drop_least = 1.4;
+/// How far over a place its underside may be, m, and how level it has to be, as the cosine of its slope.
+const underside_near = 0.12;
+const underside_level = 0.6;
 const candidates_per_frame = 96;
 /// What is over this height above a spot keeps no rain off it, m.
 const sky_far = 60;
@@ -148,13 +151,17 @@ fn spotAt(collision: *const physics.CollisionWorld, at: Vec3, out: Vec3) ?Spot {
         const front = at.add(out.scale(off)).add(.{ .x = 0, .y = -under, .z = 0 });
         if (collision.castRay(front, out.scale(-(off + inside))) == null) break at.y - under;
     } else return null;
-    // Then up to it, as exactly as it is there.
-    const beneath: Vec3 = .{ .x = at.x - out.x * inside, .y = lower, .z = at.z - out.z * inside };
-    const height = if (collision.castRay(beneath, .{ .x = 0, .y = 2 * off, .z = 0 })) |hit| hit.point.y else lower + off / 2.0;
-    const rim: Vec3 = .{ .x = at.x - out.x * 0.02, .y = height, .z = at.z - out.z * 0.02 };
+    const rim = undersideOver(collision, .{ .x = at.x - out.x * 0.02, .y = lower, .z = at.z - out.z * 0.02 }) orelse return null;
     const drop = if (collision.castRay(rim.sub(.{ .x = 0, .y = 0.02, .z = 0 }), .{ .x = 0, .y = -sky_far, .z = 0 })) |hit| rim.y - hit.point.y else sky_far;
     if (drop < drop_least) return null;
     return .{ .at = rim, .top = at, .out = out, .drop = drop };
+}
+
+/// Where what is over `at`, near it, has an underside that things can hang from; null where that is too steep, such as
+/// the sides of a lamp, or there is none.
+pub fn undersideOver(collision: *const physics.CollisionWorld, at: Vec3) ?Vec3 {
+    const hit = collision.castRay(at, .{ .x = 0, .y = underside_near, .z = 0 }) orelse return null;
+    return if (@abs(hit.normal.y) < underside_level) null else hit.point;
 }
 
 const testing = std.testing;
@@ -184,6 +191,15 @@ test "water hangs under the rim of a roof that juts out, and not on a flush wall
     try testing.expectApproxEqAbs(3, spot.drop, 0.05);
     try addBox(&world, .{ .x = -9, .y = 8, .z = -9 }, .{ .x = 9, .y = 8.2, .z = 9 });
     try testing.expectEqual(null, spotAt(&world, .{ .x = 0.4, .y = 3.2, .z = 0 }, out));
+}
+
+test "nothing hangs beside a lamp that gets narrower farther down" {
+    var world: physics.CollisionWorld = .init(testing.allocator);
+    defer world.deinit();
+    try addBox(&world, .{ .x = -5, .y = -1, .z = -9 }, .{ .x = 9, .y = 0, .z = 9 });
+    const corners = [_]Vec3{ .{ .x = 0.3, .y = 4, .z = -1 }, .{ .x = 0.3, .y = 4, .z = 1 }, .{ .x = 0.1, .y = 3.4, .z = 1 }, .{ .x = 0.1, .y = 3.4, .z = -1 }, .{ .x = -0.3, .y = 4, .z = -1 }, .{ .x = -0.3, .y = 4, .z = 1 } };
+    try world.addMesh(&corners, &.{ .{ 0, 1, 2 }, .{ 0, 2, 1 }, .{ 0, 2, 3 }, .{ 0, 3, 2 }, .{ 0, 1, 5 }, .{ 0, 5, 1 }, .{ 0, 5, 4 }, .{ 0, 4, 5 } });
+    try testing.expectEqual(null, spotAt(&world, .{ .x = 0.3, .y = 4, .z = 0 }, .{ .x = 1, .y = 0, .z = 0 }));
 }
 
 test "places share a cell only with their neighbours" {

@@ -60,12 +60,18 @@ pub fn playAs(particles: *Particles, effect: []const Emitter, origin: Vec3, how:
         var emitter = whole;
         emitter.count = @intFromFloat(@round(@as(f32, @floatFromInt(whole.count)) * how.amount));
         if (emitter.count == 0) continue;
-        emitter.wind = how.wind;
+        emitter.wind = roundedWind(how.wind);
         const seed = particles.prng.random().int(u32);
         particles.gfx.playParticles(.{ .emitter = emitter, .origin = origin, .velocity = how.velocity, .seed = seed }) catch |err| {
             return core.log.warn(.client, "playing particles: {t}", .{err});
         };
     }
+}
+
+/// All that differ in their wind are kinds of their own to the renderer, which has room for so many.
+fn roundedWind(wind: Vec3) Vec3 {
+    const step = 0.5;
+    return .{ .x = @round(wind.x / step) * step, .y = @round(wind.y / step) * step, .z = @round(wind.z / step) * step };
 }
 
 /// What baked light there is where the view is; see `renderer.Renderer.setParticleLight`.

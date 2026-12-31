@@ -19,7 +19,7 @@ const holds_least_steep = 0.34;
 const holds_steepest = 0.12;
 /// How long and wide a slab is, along the ground, m.
 const length_least = 0.8;
-const length_most = 3.6;
+pub const length_most = 3.6;
 const width_least = 1;
 const width_most = 4;
 /// What is less far down past the edge is no drop, m.
@@ -50,8 +50,9 @@ pub const Slope = struct {
     length: f32,
     sides: [2]f32,
 
-    /// The slope that lies in the open at the surface point `hit`, or null when snow does not slide there, or not over an edge.
-    pub fn at(collision: *const CollisionWorld, hit: CollisionWorld.Hit) ?Slope {
+    /// The slope that lies in the open at the surface point `hit`, or null when snow does not slide there, or not over
+    /// an edge up to `far` metres farther down.
+    pub fn at(collision: *const CollisionWorld, hit: CollisionWorld.Hit, far: f32) ?Slope {
         const flat = std.math.hypot(hit.normal.x, hit.normal.z);
         if (hit.body != null or hit.normal.y <= 0) return null;
         const rise = flat / hit.normal.y;
@@ -59,9 +60,8 @@ pub const Slope = struct {
         if (collision.castAiryRay(hit.point.add(up(0.1)), up(open_height)) != null) return null;
         const way: Vec3 = .{ .x = hit.normal.x / flat, .y = 0, .z = hit.normal.z / flat };
         var slope: Slope = .{ .edge = hit.point, .way = way, .rise = rise, .length = 0, .sides = .{ 0, 0 } };
-        const down = slope.reach(collision, 1, 0, length_most);
-        // It goes on farther than a slab is long, so the edge is another's.
-        if (down >= length_most) return null;
+        const down = slope.reach(collision, 1, 0, far);
+        if (down >= far) return null;
         slope.edge = slope.point(-down, 0);
         const past = slope.edge.add(way.scale(0.3)).add(up(0.3));
         if (collision.castAiryRay(slope.edge.add(up(0.3)), way.scale(0.3)) != null) return null;
@@ -235,7 +235,7 @@ fn addRoof(collision: *CollisionWorld, deep: f32, rise: f32, edge_height: f32) !
 }
 
 fn slopeOver(collision: *const CollisionWorld, x: f32) ?Slope {
-    return Slope.at(collision, collision.castAiryRay(v(x, 20, 0), v(0, -30, 0)).?);
+    return Slope.at(collision, collision.castAiryRay(v(x, 20, 0), v(0, -30, 0)).?, length_most);
 }
 
 test "a slab breaks off a steep roof up to its edge, not off a flat one or one that ends at the ground" {

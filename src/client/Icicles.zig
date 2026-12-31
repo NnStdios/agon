@@ -6,6 +6,7 @@ const std = @import("std");
 const core = @import("core");
 const physics = @import("physics");
 const renderer = @import("renderer");
+const netcode = @import("netcode");
 const sim = @import("sim");
 const Eaves = @import("Eaves.zig");
 const EffectLights = @import("EffectLights.zig");
@@ -14,6 +15,7 @@ const MapView = @import("MapView.zig");
 const ParticleEffects = @import("ParticleEffects.zig");
 const Particles = @import("Particles.zig");
 const audio = @import("audio");
+const SnowGround = @import("SnowGround.zig");
 const icicle_shape = @import("icicle_shape.zig");
 
 const Mat4 = core.math.Mat4;
@@ -32,6 +34,8 @@ const snow_jump = 0.05;
 /// The longest, m, and how much of the way down to the next thing one takes at most.
 const length_max = 0.75;
 const drop_share = 0.3;
+/// How far it goes into what it hangs from, for no gap to show, m.
+const rooted = 0.008;
 /// The share of spots that have one.
 const hung_share = 0.62;
 /// What a break leaves of one.
@@ -40,8 +44,10 @@ const stub = 0.12;
 const built_step = 0.012;
 /// The most meshes built in one frame.
 const builds_most = 6;
-/// Shots break those that they pass nearer than this, m, blasts all up to so many m, and some for as far again.
+/// Shots break those that they pass nearer than this, m, and as much more for each m of the way there, as they spread
+/// and an icicle is thin; blasts all up to so many m, and some for as far again.
 const shot_near = 0.05;
+const shot_spreads = 0.004;
 const blast_near = 3.5;
 const shot_reach = 120;
 /// Shorter pieces break off unseen, m, and what is shorter than `whole_least` is broken off whole.
@@ -49,12 +55,21 @@ const falls_least = 0.025;
 const whole_least = 0.1;
 const falling_max = 96;
 const gravity = 9.81;
+/// What a shot gives to what it breaks off, m/s.
+const shot_push = 0.7;
+/// Slower than this it only knocks against a wall, m/s, keeping so much of its speed away from it.
+const shatters_at = 3.5;
+const knock_bounce = 0.25;
+/// Snow this deep, m, takes what falls into it whole, if it is that much of its length.
+const sinks_share = 0.7;
+const sinks_least = 0.05;
 /// How many of the longest that hang fall by themselves in a thaw, each second, in the whole map.
 const thaw_falls = 0.6;
 /// How far off one that lands is heard and seen, m.
 const lands_near = 45;
 
 const shatter = "/assets/effects/ice_shatter.zon";
+const plunge = "/assets/effects/snow_lump.zon";
 
 const Hung = struct {
     at: Vec3,
@@ -115,6 +130,10 @@ pub const Around = struct {
     eaves: *Eaves,
     collision: *const physics.CollisionWorld,
     view: *const MapView,
+    ground: *const SnowGround,
+    /// Where the holes go that they leave in the snow, which is as deep as `cover` says.
+    prints: *netcode.SeenPrints,
+    cover: *const sim.SnowCover,
     particles: *Particles,
     lights: *EffectLights,
     effects: *ParticleEffects,
@@ -124,14 +143,15 @@ pub const Around = struct {
 
 /// Moves them on by `seconds` under `weather`, with snow `snow_depth` m deep.
 pub fn step(icicles: *Icicles, weather: *const sim.Weather, snow_depth: f32, around: Around, seconds: f32) std.mem.Allocator.Error!void {
-    icicles.fall(around, seconds);
+    try icicles.fall(around, seconds);
     icicles.grow(weather.temperature, snow_depth, seconds);
     if (icicles.growth == 0) return;
     if (!icicles.is_hung) {
         const spots = try around.eaves.get(around.collision) orelse return;
         icicles.is_hung = true;
         around.effects.preload(shatter);
-        try icicles.hang(spots, around.view);
+        around.effects.preload(plunge);
+        try icicles.hang(spots, around.collision, around.view);
     }
     if (weather.temperature > 0) try icicles.thaw(seconds) else for (icicles.clusters.items) |*cluster| {
         if (!cluster.has_broken) continue;
@@ -161,7 +181,7 @@ fn grow(icicles: *Icicles, temperature: f32, snow_depth: f32, seconds: f32) void
     };
 }
 
-fn hang(icicles: *Icicles, spots: []const Eaves.Spot, view: *const MapView) std.mem.Allocator.Error!void {
+fn hang(icicles: *Icicles, spots: []const Eaves.Spot, collision: *const physics.CollisionWorld, view: *const MapView) std.mem.Allocator.Error!void {
     const random = icicles.random.random();
     try icicles.hung.ensureTotalCapacity(icicles.gpa, spots.len);
     var first: usize = 0;
@@ -171,8 +191,11 @@ fn hang(icicles: *Icicles, spots: []const Eaves.Spot, view: *const MapView) std.
         const size = random.float(f32);
         const length = (0.05 + (length_max - 0.05) * std.math.pow(f32, size, 2.2) * (0.25 + 0.75 * gathers));
         const along: Vec3 = .{ .x = -spot.out.z, .y = 0, .z = spot.out.x };
+        const aside = spot.at.add(along.scale((random.float(f32) - 0.5) * 0.8 * Eaves.spacing)).sub(spot.out.scale(random.float(f32) * 0.04));
+        // What it hangs from may be higher or lower there, or not there at all.
+        const root = Eaves.undersideOver(collision, aside.sub(.{ .x = 0, .y = 0.06, .z = 0 })) orelse spot.at;
         icicles.hung.appendAssumeCapacity(.{
-            .at = spot.at.add(along.scale((random.float(f32) - 0.5) * 0.8 * Eaves.spacing)).sub(spot.out.scale(random.float(f32) * 0.04)),
+            .at = root.add(.{ .x = 0, .y = rooted, .z = 0 }),
             .length = if (random.float(f32) < hung_share) @min(length, spot.drop * drop_share) else 0,
             .seed = random.int(u32),
         });
@@ -194,7 +217,7 @@ pub fn shoot(icicles: *Icicles, collision: *const physics.CollisionWorld, from: 
         const length = icicles.lengthOf(one);
         if (length < falls_least) continue;
         const cut = passes(one.at, length, from, direction, reach) orelse continue;
-        try icicles.breakOff(cluster, one, if (length < whole_least) 0 else @max(cut / length, stub), direction.scale(1.2));
+        try icicles.breakOff(cluster, one, if (length < whole_least) 0 else @max(cut / length, stub), direction.scale(shot_push));
     };
 }
 
@@ -224,7 +247,7 @@ fn passes(at: Vec3, length: f32, from: Vec3, direction: Vec3, reach: f32) ?f32 {
     const along = std.math.clamp(ahead - down * direction.y, 0, reach);
     const near = from.add(direction.scale(along));
     const passed = std.math.clamp(at.y - near.y, 0, length);
-    if (near.sub(at.sub(.{ .x = 0, .y = passed, .z = 0 })).length() > shot_near) return null;
+    if (near.sub(at.sub(.{ .x = 0, .y = passed, .z = 0 })).length() > shot_near + shot_spreads * along) return null;
     return passed;
 }
 
@@ -266,7 +289,7 @@ fn thaw(icicles: *Icicles, seconds: f32) std.mem.Allocator.Error!void {
     try icicles.breakOff(cluster, longest orelse return, 0, .zero);
 }
 
-fn fall(icicles: *Icicles, around: Around, seconds: f32) void {
+fn fall(icicles: *Icicles, around: Around, seconds: f32) std.mem.Allocator.Error!void {
     var i: usize = 0;
     while (i < icicles.falling.items.len) {
         const one = &icicles.falling.items[i];
@@ -275,10 +298,12 @@ fn fall(icicles: *Icicles, around: Around, seconds: f32) void {
         // Its tip gets there first.
         const tip = one.at.sub(.{ .x = 0, .y = one.length, .z = 0 });
         if (around.collision.castRay(tip, way)) |hit| {
-            if (hit.point.sub(around.eye).length() < lands_near) {
-                around.effects.playAs(shatter, around.particles, around.lights, hit.point, .{ .amount = 0.4 + 1.2 * one.length });
-                if (around.effects.soundOf(shatter)) |heard| heard.play(around.sound, hit.point, icicles.random.random().float(f32));
+            if (knocked(one.velocity, hit.normal)) |velocity| {
+                one.velocity = velocity;
+                i += 1;
+                continue;
             }
+            try icicles.land(around, one, hit.point);
             _ = icicles.falling.swapRemove(i);
             continue;
         }
@@ -290,6 +315,30 @@ fn fall(icicles: *Icicles, around: Around, seconds: f32) void {
         one.angle += one.spin * seconds;
         i += 1;
     }
+}
+
+/// How something that comes against a wall facing along `normal` at `velocity` goes on; null when it breaks there.
+fn knocked(velocity: Vec3, normal: Vec3) ?Vec3 {
+    // Rays hit a wall from both sides, but it faces one way.
+    const into = -@abs(velocity.dot(normal));
+    if (@abs(normal.y) > 0.5 or -into > shatters_at) return null;
+    const away = if (velocity.dot(normal) > 0) normal.neg() else normal;
+    return velocity.sub(away.scale(into * (1 + knock_bounce)));
+}
+
+/// Has `one` come down at `at`: into the snow there, or in pieces on what is bare.
+fn land(icicles: *Icicles, around: Around, one: *const Falling, at: Vec3) std.mem.Allocator.Error!void {
+    const depth = around.ground.depthNear(at.add(.{ .x = 0, .y = 0.05, .z = 0 }), 0.15);
+    if (depth > 0.02) {
+        const wide = 0.045 + 0.05 * one.length;
+        try around.prints.addOwn(icicles.gpa, around.cover, .{ .position = at, .half_width = wide, .half_length = wide * 1.3, .turn = icicles.random.random().float(f32), .share = 1, .rim = 0.4, .shape = .bowl });
+    }
+    if (at.sub(around.eye).length() > lands_near) return;
+    const sinks = depth > @max(sinks_share * one.length, sinks_least);
+    const effect = if (sinks) plunge else shatter;
+    const heard_at = at.add(.{ .x = 0, .y = depth, .z = 0 });
+    around.effects.playAs(effect, around.particles, around.lights, heard_at, .{ .amount = if (sinks) 0.3 + 0.6 * one.length else 0.4 + 1.2 * one.length });
+    if (around.effects.soundOf(effect)) |heard| heard.play(around.sound, heard_at, icicles.random.random().float(f32));
 }
 
 /// Adds them to `list`, building some meshes anew.
@@ -371,6 +420,17 @@ test "they are there from the start in frost, melt in a thaw, and stay when only
     var later: Icicles = .{ .gpa = testing.allocator };
     for (0..10) |i| later.grow(-5, 0.04 * @as(f32, @floatFromInt(i + 1)), grow_seconds / 40.0);
     try testing.expectApproxEqAbs(0.25, later.growth, 1e-3);
+}
+
+test "one only knocks against the wall behind it, and breaks on the floor or where it comes fast" {
+    const wall: Vec3 = .{ .x = 0, .y = 0, .z = -1 };
+    for ([_]Vec3{ wall, wall.neg() }) |normal| {
+        const after = knocked(.{ .x = 0.1, .y = -2, .z = 0.7 }, normal).?;
+        try testing.expect(after.z < 0 and after.z > -0.7);
+        try testing.expectEqual(-2, after.y);
+    }
+    try testing.expectEqual(null, knocked(.{ .x = 0, .y = -2, .z = 6 }, wall));
+    try testing.expectEqual(null, knocked(.{ .x = 0, .y = -2, .z = 0.7 }, .{ .x = 0, .y = 1, .z = 0 }));
 }
 
 test "a shot cuts one where it passes it, and not behind a wall or beside it" {

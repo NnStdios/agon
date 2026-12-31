@@ -86,8 +86,9 @@ const frost_seen = 0.02;
 const wet_seen = 0.02;
 /// How soon what is drawn has most of a change the server sent, s.
 const follow_seconds = 1.0;
-/// More than this at once, m, is no snowfall, such as joining a server where some has fallen; nobody waits for it.
-const fallen_jump = 0.05;
+/// The farther what is drawn is behind what has fallen, the faster it follows: twice as fast at this many m. So snow
+/// that fills up in a second does so smoothly, and nobody who joins waits for it.
+const behind_far = 0.05;
 /// How much may fall, or the depth change, m, until prints that are full are looked for again.
 const full_step = 0.001;
 /// The same of `sim.SnowCover.frosted`.
@@ -230,7 +231,7 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
     ground.overhang += (cover.overhang - ground.overhang) * share;
     for (&ground.waviness, cover.waviness) |*shown, wavy| shown.* += (wavy - shown.*) * share;
     const more = cover.fallen - ground.params.fallen;
-    ground.params.fallen = if (more < 0 or more > fallen_jump) cover.fallen else ground.params.fallen + more * share;
+    ground.params.fallen = if (more < 0) cover.fallen else ground.params.fallen + more * (1 - @exp(-delta_seconds * (1 + more / behind_far) / follow_seconds));
     const more_frost = cover.frosted - ground.params.frosted;
     ground.params.frosted = if (more_frost < 0 or more_frost > frosted_jump) cover.frosted else ground.params.frosted + more_frost * share;
     ground.params.bare_share = cover.bare_share;

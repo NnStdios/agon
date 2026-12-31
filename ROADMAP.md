@@ -75,6 +75,8 @@ Sections:
 
 **Settings a server requires:** a server can put its own values over players' settings, such as sun shadows or fog on, as a config applied on top of the player's that is taken off again on leaving. Nothing is required by default. A rule for honest clients only, as a changed one can ignore it.
 
+**Presets (wanted by the human on 2026-12-31, not urgent):** sets of values under a name, such as a competitive one (with `render_weather` on, say, so that nobody sees farther than others through haze), that a server's config includes in one line and then changes single values on top of. A preset can include others, a module can bring some, and a server decides for each value whether it is only its own or required of players, too. Nothing of it is on by default.
+
 ---
 
 ## 5. Anti-cheat
