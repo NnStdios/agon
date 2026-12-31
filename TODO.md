@@ -1662,7 +1662,7 @@ How they like to work: one small step at a time that they can look at in the gam
           - Do: the rows that hang down at borders are as many as round an edge; two would do.
         - Do, each a small step to look at: footprints and holes fully in it (a hole right at an edge looks hollow now); then take out the old one.
         - Do: 38 pieces of `de_inferno_snow` and 12 of the playground have no mesh and keep the old snow (`skin-check` counts them as "cannot be"). 30 of those are floors that meet one 2.5 cm higher without snow, as at -10.2 3.2 17.9 and -32 6.8 9: an outline goes on over it (`past_most`). End it where the snow ends. The rest: outlines that cross at narrow slanted floors, such as 33.3 9.8 2.6.
-        - Do: it takes 159 MB for Inferno, with all levels: smaller corners, and none for floors that never get snow.
+        - Do: it takes 170 MB for Inferno, with all levels: smaller corners, and none for floors that never get snow.
         - Do: thin dark lines where the stairs of CT spawn meet the ramp by the house (-52 3.2 -48.7), in the old snow too.
         - Do: 4 seams of the playground have no fit, and 6 sides are open (-12.8 1.5 10.3 and -9 0 72.3). Then an area for the closed mesh there: two crates with a gap, stairs beside a ramp, a floor cut by a wall.
         - Do, with 13.28: measure the mesh on their card, from B site and CT spawn.
@@ -1715,6 +1715,12 @@ How they like to work: one small step at a time that they can look at in the gam
           - Do: outlines of footprints against what is behind them still have the mesh's teeth, and a few pixels at their edges are wrong.
           - Do: give sheets with no edge a closed mesh, too, or keep their squares as what is drawn there: the old way cannot be taken out before that.
           - Answered: the flat layer below costs next to nothing where snow lies on it, as the snow is drawn first and hides it; it is needed at the bottom of holes, for thin snow, and on walls.
+        - Their look of 2026-12-31, 00:10 (pictures 187 to 192): "blobs are gone", footprints "significantly better, much less flickery".
+          - Done, for them to look at: the snow on the pierced low wall at the top of Inferno's ladder was darker than all round it (187). The wall is 10 cm wide, and its light was read 12 cm in from the edge, past its other side, from what is below. Worked out as the mesh is made now, between the two (`LooseGroundSkinLight` in Ousia). Seen from -1.6 7.9 -22.3 90, `K3 U8`, gravity 0.
+          - Done, for them to look at: craters and footprints jumped between two shapes within one step (188, 190, 193, 194). A part of a sheet had the fine mesh of what was pressed in only if it had fine tiles, which come within 5 m, one by one: with the first of them all others got the mesh of untouched snow. Goes by what was pressed in now (`LooseGroundTiles.pressed_parts`), and a size's corners only start to move once it took over from the one below.
+          - Done, for them to look at: flicker in footprints (191, 192). The closed mesh gets coarser twice as far off where anything was pressed in, and the soft and the sharp way to read that go over into each other.
+          - Do: a crater next to an edge is still made of corners 6 cm apart at best, those in the open of 1 to 2 cm: footprints and holes fully in the mesh.
+          - How to see jumps: `tools/ks.sh` of the project's Claude folder moves only what detail goes by, the camera being still, and `kd2.py` counts what changed from picture to picture.
         - `lip_check.zig` works out strips anew instead of reading what is drawn, and sees no gaps between patches of different spacing, between a strip and the top, or where a strip is missing.
     - c. Falling snow fills them without steps in the motion, blasts and steps lay them open; measure 30, 300, and 1000 holes.
     - d. Take out the old way: `SnowBores`, `snow_bores.slang`, `ShotWay`, most of `shot_mark`. `snow-check` fires at the triangles that are drawn.
