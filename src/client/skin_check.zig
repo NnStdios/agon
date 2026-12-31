@@ -56,12 +56,12 @@ pub fn main(init: std.process.Init) !u8 {
         const open = counted.open + if (level == 0) counted.seams_open else 0;
         if (@as(f32, @floatFromInt(open)) > open_most * @as(f32, @floatFromInt(counted.sides))) is_closed = false;
     }
-    var astray: u32 = 0;
-    for (skin.vertices) |*vertex| astray += @intFromBool(isAstray(&sheets.ground, vertex));
-    std.debug.print("{d} corners on the floor of a sheet that ends far from there\n", .{astray});
     const left: SnowReach.Left = .init(.zero);
     var shares = try sheets.shares(gpa, &reach, .zero, &left);
     defer shares.deinit(gpa);
+    var astray: u32 = 0;
+    for (skin.vertices) |*vertex| astray += @intFromBool(isAstray(&sheets.ground, shares.samples, vertex));
+    std.debug.print("{d} corners with snow on the floor of a sheet that ends far from there\n", .{astray});
     const uneven = unevenSeams(&sheets.ground, shares.samples, skin);
     std.debug.print("{d} corners at the border of a sheet where the snow of the next one is higher or lower\n", .{uneven});
     const ended = falseEnds(&sheets.ground, skin);
@@ -149,14 +149,11 @@ fn lying(ground: *const LooseGround, shares: []const u8, number: u32, at: [2]f32
     return sum;
 }
 
-/// Whether a corner has the snow of a floor that is not there: higher or lower, or long ended.
-fn isAstray(ground: *const renderer.LooseGround, vertex: *const Skin.Vertex) bool {
-    const sheet = &ground.sheets[vertex.of.sheet];
-    const corner = ground.cornerOf(sheet);
-    var place: [2]i32 = undefined;
-    for (&place, corner, [_]f32{ vertex.at[0], vertex.at[2] }) |*own, low, at| own.* = @intFromFloat(@round(std.math.clamp((at - low) / ground.spacing, 0, renderer.LooseGround.sheet_quads)));
-    const sample = &ground.samplesOf(vertex.of.sheet)[renderer.LooseGround.sampleIndex(place[0], place[1])];
-    return @abs(sheet.base + sample.height - vertex.at[1]) > 0.15 or sample.insideOf() < -0.2;
+/// Whether a corner has the snow of a floor that is not there: higher or lower, or long ended. None shows past that end where
+/// so little lies that it is under the floor.
+fn isAstray(ground: *const LooseGround, shares: []const u8, vertex: *const Skin.Vertex) bool {
+    const there = lying(ground, shares, vertex.of.sheet, .{ vertex.at[0], vertex.at[2] });
+    return @abs(there.floor - vertex.at[1]) > 0.15 or (there.inside < -0.2 and there.share > uneven_least);
 }
 
 /// How many sheets end or drop in their middle though no outline goes there, so that snow gets thin in the open.
@@ -178,7 +175,7 @@ fn falseEnds(ground: *const LooseGround, skin: *const Skin) u32 {
     return found;
 }
 
-/// Prints how much floor sheets have that have no mesh, by how many of their samples are on it.
+/// Prints which sheets have no mesh, and how much floor they have, by how many of their samples are on it.
 fn printBare(ground: *const LooseGround, skin: *const Skin) void {
     const side = LooseGround.sheet_quads + 1;
     const least = [_]u32{ 1, 4, 16, 64, 256 };
@@ -190,6 +187,8 @@ fn printBare(ground: *const LooseGround, skin: *const Skin) void {
         var inside: u32 = 0;
         for (0..side * side) |n| inside += @intFromBool(samples[LooseGround.sampleIndex(@intCast(n % side), @intCast(n / side))].insideOf() > 0);
         if (inside == 0) none_at_all += 1;
+        const corner = ground.cornerOf(&ground.sheets[i]);
+        std.debug.print("without a mesh: sheet {d} from {d:.2} {d:.2} {d:.2}, {d} samples\n", .{ i, corner[0], ground.sheets[i].base, corner[1], inside });
         for (&counts, least) |*count, from| count.* += @intFromBool(inside >= from);
     }
     std.debug.print("sheets without a mesh by samples on their floor: {d} have none, {d} from {d} on, {d} from {d}, {d} from {d}, {d} from {d}, {d} from {d}\n", .{ none_at_all, counts[0], least[0], counts[1], least[1], counts[2], least[2], counts[3], least[3], counts[4], least[4] });

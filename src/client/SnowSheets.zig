@@ -37,6 +37,10 @@ const floor_up = 0.574;
 const face_up_least = 0.02;
 /// What lies less than this over a floor is on it, m.
 const layer_most = 0.05;
+/// Faces nearer to each other than this at a spot are one there, and those that look up and are nearer than the other
+/// are the top of one solid, m. As `FloorOutlines` has them.
+const same_height = 0.0002;
+const twice_most = 0.002;
 /// Two floors as much higher or lower than their slopes would have it are apart, m.
 const step_least = 0.02;
 /// How deep the snow is at the most that steps down are to look right in, m.
@@ -59,6 +63,10 @@ const step_most = 0.47;
 const thinned_least = 0.02;
 const thinned_slope = 2.5;
 const thinned_most = 0.7;
+/// A floor narrower than this between deep ledges, m, holds less, as more would slide or be blown off, down to this
+/// share of it on the narrowest.
+const narrow_most = 0.5;
+const narrow_share = 0.1;
 /// How much more lies at the foot of a wall or slope, and how far that goes, m.
 const pile_share = 1.0;
 const pile_reach = 1.2;
@@ -175,6 +183,7 @@ pub const Begun = struct {
         finder.findByWalls();
         try finder.findTaking();
         try finder.findEnds();
+        finder.thinNarrow();
         return finder.cut(begun.gpa);
     }
 };
@@ -800,18 +809,42 @@ const Finder = struct {
                 // Snow covers thin things that take none, such as lines painted on a floor.
                 while (above > 0 and column[above - 1].y - hit.y < layer_most) : (above -= 1) {
                     if (column[above - 1].kind == .refusing) hit.is_covered = true;
-                    is_under = is_under or column[above - 1].kind != .sheer;
+                    is_under = is_under or switch (column[above - 1].kind) {
+                        .sheer => false,
+                        // Or it is its own other side, if it has no thickness.
+                        .under => column[above - 1].y - hit.y >= same_height,
+                        else => true,
+                    };
                     if (column[above - 1].kind == .floor) break;
                 } else {
-                    if (is_under and !hit.is_covered) hit.kind = .buried;
-                    if (above == 0 or hit.is_covered) continue;
-                    // Without a face that looks down between, it is inside something, unless snow gets there.
-                    if (!column[above - 1].kind.facesDown() and hit.open == 0) hit.kind = .buried;
+                    if (!hit.is_covered and (is_under or isInside(column[0..above]))) hit.kind = .buried;
                     continue;
                 }
                 hit.kind = .buried;
             }
         }
+    }
+
+    /// Whether a solid that ends over a floor began under it: then, from below, more of `above` faces up than down. They
+    /// are the highest first. As in `FloorOutlines`, or snow would end where that knows of no edge.
+    fn isInside(above: []const Hit) bool {
+        var solid: i32 = 0;
+        var before: ?*const Hit = null;
+        var i = above.len;
+        while (i > 0) : (i -= 1) {
+            const over = &above[i - 1];
+            if (over.kind == .sheer) continue;
+            defer before = over;
+            if (over.kind == .under) {
+                solid += 1;
+                continue;
+            }
+            // Maps have faces twice.
+            if (before) |under| if (under.kind != .under and over.y - under.y < twice_most) continue;
+            solid -= 1;
+            if (solid < 0) return true;
+        }
+        return false;
     }
 
     /// Finds from which ways snow gets to each spot that could be a floor.
@@ -1000,6 +1033,52 @@ const Finder = struct {
         finder.spread(.step, ledge_reach);
         finder.spread(.cliff, ledge_reach);
         finder.spread(.wall, pile_reach);
+    }
+
+    /// Has narrow floors hold less.
+    fn thinNarrow(finder: *Finder) void {
+        for (0..finder.count[1]) |z| for (0..finder.count[0]) |x| {
+            const column = [2]i32{ @intCast(x), @intCast(z) };
+            for (finder.hitsIn(column)) |*hit| {
+                if (hit.kind != .floor or hit.ledges[1] >= narrow_most) continue;
+                const wide = @min(toLine(.{ finder.widthAlong(column, hit, 0), finder.widthAlong(column, hit, 1) }) / narrow_most, 1);
+                hit.holds *= std.math.lerp(narrow_share, 1, wide * wide * (3 - 2 * wide));
+            }
+        };
+    }
+
+    /// How wide the floor of `hit` is along x or z, m, `far_off` for `narrow_most` or more. What ends at a wall or a
+    /// step is held there: a ledge on the other side is as if there was one as far off on both.
+    fn widthAlong(finder: *const Finder, column: [2]i32, hit: *const Hit, axis: usize) f32 {
+        var width: f32 = 0;
+        var held: usize = 0;
+        for ([_]usize{ 2 * axis, 2 * axis + 1 }) |way| {
+            const gone = finder.toCliff(column, hit, way);
+            if (gone.is_cliff) width += gone.away else held += 1;
+        }
+        if (held == 2) return far_off;
+        if (held == 1) width *= 2;
+        return if (width < narrow_most) width else far_off;
+    }
+
+    const Gone = struct { away: f32, is_cliff: bool };
+
+    /// How far off the floor of `hit` ends that `way`, m, and whether at a deep ledge; none is where it goes on for
+    /// `narrow_most`.
+    fn toCliff(finder: *const Finder, column: [2]i32, hit: *const Hit, way: usize) Gone {
+        var at = column;
+        var there = hit;
+        var away: f32 = 0;
+        while (away < narrow_most) : (away += spacing) {
+            const beside = [2]i32{ at[0] + ways[way][0], at[1] + ways[way][1] };
+            if (there.links[way] == none) return .{ .away = away + there.exits[way], .is_cliff = switch (finder.endPast(there, beside, way)) {
+                .solid => false,
+                .drop => |down| ledgeOf(down) == 1,
+            } };
+            there = &finder.hits[there.links[way]];
+            at = beside;
+        }
+        return .{ .away = away, .is_cliff = true };
     }
 
     /// Where the light is of what goes `drop` m down where the floor of `hit` ends that `way`.
@@ -2068,6 +2147,12 @@ const Built = struct {
         try built.add(.{ .x = low[0], .y = y, .z = low[1] }, .{ .x = high[0] - low[0], .y = 0, .z = 0 }, .{ .x = 0, .y = 0, .z = high[1] - low[1] });
     }
 
+    /// A floor 0.1 m thick, for others to be open under it.
+    fn addSlab(built: *Built, y: f32, low: [2]f32, high: [2]f32) !void {
+        try built.addFloor(y, low, high);
+        try built.add(.{ .x = low[0], .y = y - 0.1, .z = low[1] }, .{ .x = 0, .y = 0, .z = high[1] - low[1] }, .{ .x = high[0] - low[0], .y = 0, .z = 0 });
+    }
+
     fn asMap(built: *const Built) format.Map {
         return .{ .vertices = built.vertices.items, .indices = built.indices.items, .surfaces = built.surfaces.items, .materials = &materials };
     }
@@ -2110,7 +2195,7 @@ test "a floor goes on over its sheets, ends at its ledges to the centimeter, and
     try built.addFloor(0, .{ 0, 0 }, .{ 4, 4 });
     // Its end along x is just past a column.
     const end = origin_shift[0] + 38 * spacing + 0.0002;
-    try built.addFloor(2, .{ 1, 1 }, .{ end, 3 });
+    try built.addSlab(2, .{ 1, 1 }, .{ end, 3 });
     var found = try built.find();
     defer found.deinit();
     const middle = sampleAt(&found, .{ .x = 2, .y = 0, .z = 2 }).?;
@@ -2531,7 +2616,7 @@ test "what lands under a drift presses into it, and on a floor with one far over
     defer built.deinit();
     try built.addFloor(0, .{ 0, 0 }, .{ 4, 4 });
     try built.addFloor(0.3, .{ 2, 0 }, .{ 4, 4 });
-    try built.addFloor(2, .{ 0, 2 }, .{ 4, 4 });
+    try built.addSlab(2, .{ 0, 2 }, .{ 4, 4 });
     var found = try built.find();
     defer found.deinit();
     const shares_there = try testing.allocator.alloc(u8, found.ground.samples.len);
@@ -2586,6 +2671,51 @@ test "what comes in at a door fades to all sides, also beside its frame" {
     for (21 * across..now.len - 1) |i| {
         if (i % across == across - 1) continue;
         try testing.expect(@abs(now[i] - now[i + 1]) < 0.08);
+    }
+}
+
+test "the top of a block that another one stands on is no floor, also where snow would get to it through the faces" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addFloor(0, .{ 0, 0 }, .{ 6, 6 });
+    try built.addFloor(1, .{ 1, 1 }, .{ 3, 3 });
+    // The underside of the upper one, right on the lower.
+    try built.add(.{ .x = 1, .y = 1, .z = 1 }, .{ .x = 0, .y = 0, .z = 2 }, .{ .x = 4, .y = 0, .z = 0 });
+    try built.addFloor(2, .{ 1, 1 }, .{ 5, 3 });
+    var found = try built.find();
+    defer found.deinit();
+    try testing.expect(sampleAt(&found, .{ .x = 2, .y = 2, .z = 2 }) != null);
+    try testing.expectEqual(null, sampleAt(&found, .{ .x = 2, .y = 1, .z = 2 }));
+    try testing.expectEqual(null, sampleAt(&found, .{ .x = 2, .y = 0, .z = 2 }));
+    // Under what sticks out of it, too, as far as snow gets in there.
+    try testing.expect(sampleAt(&found, .{ .x = 4, .y = 0, .z = 2 }) != null);
+}
+
+test "narrow floors hold less snow, as much all along them, but none less beside a wall, a low step, or on wide ones" {
+    const holdsAt = struct {
+        fn holdsAt(sheets: *const SnowSheets, x: f32, y: f32, z: f32) f32 {
+            return sheets.floors[sheets.floorAt(.{ .x = x, .y = y, .z = z }).?.floor].holds;
+        }
+    }.holdsAt;
+    var i: u32 = 0;
+    while (i < 9) : (i += 1) {
+        const at = 1 + @as(f32, @floatFromInt(i)) * 0.01;
+        var built: Built = .{};
+        defer built.deinit();
+        try built.addFloor(0, .{ 0, 0 }, .{ 8, 8 });
+        try built.addFloor(2, .{ at, at }, .{ at + 0.2, at + 0.2 });
+        try built.addFloor(2, .{ at + 1, at }, .{ at + 1.2, at + 4 });
+        try built.addFloor(2, .{ at + 2, at }, .{ at + 4, at + 4 });
+        try built.addFloor(0.2, .{ at + 5, at }, .{ at + 5.2, at + 4 });
+        var found = try built.find();
+        defer found.deinit();
+        const post = holdsAt(&found, at + 0.1, 2, at + 0.1);
+        const wall = holdsAt(&found, at + 1.1, 2, at + 2);
+        try testing.expect(post < 0.35 and post >= narrow_share);
+        try testing.expect(wall > post and wall < 0.5);
+        try testing.expectApproxEqAbs(wall, holdsAt(&found, at + 1.1, 2, at + 0.1), 0.1);
+        for ([_]f32{ 0.05, 0.5, 2 }) |in| try testing.expectEqual(1, holdsAt(&found, at + 2 + in, 2, at + 2));
+        try testing.expectEqual(1, holdsAt(&found, at + 5.1, 0.2, at + 2));
     }
 }
 
