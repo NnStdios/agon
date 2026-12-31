@@ -800,6 +800,26 @@ test "clients follow the server's weather, and the operator's stands in for a sc
     try testing.expectEqual(snow, game.clients[0].session.weather);
 }
 
+test "the weather of modules is the same whatever the operator's is while they load" {
+    var cvars = core.CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try modules.ServerScripts.registerCvars(&cvars);
+    try cvars.setFromString("sv_modules", "rain snow");
+    for ([_]?sim.Weather{ null, .{ .temperature = -5 }, .{ .temperature = 20 } }) |override| {
+        var game: TestGame = undefined;
+        try game.init(128, 0, .{});
+        defer game.deinit();
+        game.server.world.weather_override = override;
+        var vfs = core.Vfs.init(testing.allocator);
+        defer vfs.deinit();
+        var scripts: modules.ServerScripts = undefined;
+        try scripts.init(testing.allocator, io, &.{.{ .parent = std.Io.Dir.cwd(), .sub_path = "modules" }}, &vfs, &game.server.world, &cvars, "");
+        defer scripts.deinit();
+        try testing.expectEqualStrings("snow", game.server.world.weather.precipitationName());
+        try testing.expectEqual(-5, game.server.world.weather.temperature);
+    }
+}
+
 test "the operator's starting depth lies from the first tick on" {
     var game: TestGame = undefined;
     try game.init(128, 1, .{});
@@ -896,6 +916,41 @@ test "a script presses the snow and smooths it, and bad numbers raise an error" 
     try testing.expectEqual(1, prints.prints.items[0].half_length);
     try game.runTicks(1);
     try testing.expectEqual(0, prints.prints.items.len);
+}
+
+test "the changing_weather module goes from one sky to others slowly, and a client follows" {
+    var cvars = core.CvarRegistry.init(testing.allocator);
+    defer cvars.deinit();
+    try modules.ServerScripts.registerCvars(&cvars);
+    try cvars.setFromString("sv_modules", "changing_weather");
+
+    const tick_rate = 10;
+    var game: TestGame = undefined;
+    try game.init(tick_rate, 1, .{});
+    defer game.deinit();
+    var vfs = core.Vfs.init(testing.allocator);
+    defer vfs.deinit();
+    var scripts: modules.ServerScripts = undefined;
+    try scripts.init(testing.allocator, io, &.{.{ .parent = std.Io.Dir.cwd(), .sub_path = "modules" }}, &vfs, &game.server.world, &cvars, "");
+    defer scripts.deinit();
+    try game.server.useScripts(&scripts);
+
+    var before = game.server.world.weather;
+    try testing.expectEqualStrings("rain", before.precipitationName());
+    var least: f32 = 1;
+    var most: f32 = 0;
+    for (0..40 * 60) |_| {
+        try game.runTicks(tick_rate);
+        const weather = game.server.world.weather;
+        try testing.expectApproxEqAbs(before.precipitation_amount, weather.precipitation_amount, 0.03);
+        try testing.expectApproxEqAbs(before.clouds, weather.clouds, 0.03);
+        try testing.expect(weather.temperature > 0);
+        least = @min(least, weather.clouds);
+        most = @max(most, weather.clouds);
+        before = weather;
+    }
+    try testing.expect(most - least > 0.1);
+    try testing.expectApproxEqAbs(before.clouds, game.clients[0].session.weather.clouds, 0.05);
 }
 
 test "snow builds up the same for a client that joins late, and thaws for both" {

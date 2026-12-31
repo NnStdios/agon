@@ -44,8 +44,9 @@ const builds_most = 6;
 const shot_near = 0.05;
 const blast_near = 3.5;
 const shot_reach = 120;
-/// Shorter ones break off unseen, m.
-const falls_least = 0.06;
+/// Shorter pieces break off unseen, m, and what is shorter than `whole_least` is broken off whole.
+const falls_least = 0.025;
+const whole_least = 0.1;
 const falling_max = 96;
 const gravity = 9.81;
 /// How many of the longest that hang fall by themselves in a thaw, each second, in the whole map.
@@ -193,7 +194,7 @@ pub fn shoot(icicles: *Icicles, collision: *const physics.CollisionWorld, from: 
         const length = icicles.lengthOf(one);
         if (length < falls_least) continue;
         const cut = passes(one.at, length, from, direction, reach) orelse continue;
-        try icicles.breakOff(cluster, one, @max(cut / length, stub), direction.scale(1.2));
+        try icicles.breakOff(cluster, one, if (length < whole_least) 0 else @max(cut / length, stub), direction.scale(1.2));
     };
 }
 
@@ -211,19 +212,20 @@ pub fn blast(icicles: *Icicles, at: Vec3) std.mem.Allocator.Error!void {
 }
 
 /// How far down an icicle that hangs `length` m from `at` something along unit `direction` passes it, m; null if not
-/// near it, or later than `reach`, m.
+/// near it. It goes `reach` m far, to what the icicle hangs from where it comes from below.
 fn passes(at: Vec3, length: f32, from: Vec3, direction: Vec3, reach: f32) ?f32 {
-    const level = direction.x * direction.x + direction.z * direction.z;
-    if (level < 1e-6) return null;
+    // Where a line comes nearest to a piece of another that is upright: first of the endless ones, then of each to the
+    // end that the other one has.
     const to = at.sub(from);
-    const along = (to.x * direction.x + to.z * direction.z) / level;
-    if (along < 0 or along > reach) return null;
+    const level = 1 - direction.y * direction.y;
+    const ahead = to.dot(direction);
+    const down_most = if (level > 1e-6) (ahead * direction.y - to.y) / level else 0;
+    const down = std.math.clamp(-down_most, 0, length);
+    const along = std.math.clamp(ahead - down * direction.y, 0, reach);
     const near = from.add(direction.scale(along));
-    const x = near.x - at.x;
-    const z = near.z - at.z;
-    if (x * x + z * z > shot_near * shot_near) return null;
-    const down = at.y - near.y;
-    return if (down < -shot_near or down > length) null else @max(down, 0);
+    const passed = std.math.clamp(at.y - near.y, 0, length);
+    if (near.sub(at.sub(.{ .x = 0, .y = passed, .z = 0 })).length() > shot_near) return null;
+    return passed;
 }
 
 fn breakOff(icicles: *Icicles, cluster: *Cluster, one: *Hung, left: f32, velocity: Vec3) std.mem.Allocator.Error!void {
@@ -379,4 +381,10 @@ test "a shot cuts one where it passes it, and not behind a wall or beside it" {
     try testing.expectEqual(null, passes(at, 0.5, .{ .x = 0.2, .y = 2.8, .z = 0 }, ahead, 50));
     try testing.expectEqual(null, passes(at, 0.5, .{ .x = 0.02, .y = 2.4, .z = 0 }, ahead, 50));
     try testing.expectEqual(null, passes(at, 0.5, .{ .x = 0.02, .y = 2.8, .z = 20 }, ahead, 50));
+    // Steeply up at its foot, where what it hangs from ends the way before it is nearest to the line through it.
+    const steep: Vec3 = .normalized(.{ .x = 0, .y = 3, .z = 1 });
+    const foot: Vec3 = .{ .x = 0, .y = 2.96, .z = 9.98 };
+    const below = foot.sub(steep.scale(2));
+    try testing.expectApproxEqAbs(0.02, passes(at, 0.5, below, steep, 2.02).?, 0.03);
+    try testing.expectEqual(null, passes(at, 0.5, below.sub(.{ .x = 0, .y = 0, .z = 0.3 }), steep, 2.02));
 }

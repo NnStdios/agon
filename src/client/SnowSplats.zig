@@ -45,6 +45,9 @@ const off_wall = 0.01;
 const hidden_under = 0.01;
 /// Nearer to the middle of another than this share of its half width, one only makes that thicker.
 const same_within = 0.5;
+/// Of a blast's half width, how near to it nothing that it throws itself sticks, and from where on all does.
+const bare_all = 0.6;
+const bare_none = 1.05;
 /// How much of it a blast has to take for all of it to go.
 const blown_least = 0.35;
 
@@ -168,6 +171,21 @@ pub fn blow(splats: *SnowSplats, print: *const sim.SnowPrint, cover: *const sim.
     splats.version +%= 1;
 }
 
+/// Has nothing that still flies stick right round the blast `print`, whose own snow goes by there too fast to; less
+/// and less is missing farther out.
+pub fn keepBare(splats: *SnowSplats, print: *const sim.SnowPrint) void {
+    var kept: usize = 0;
+    for (splats.all.items) |splat| {
+        const out = splat.at.sub(print.position).length() / @max(print.half_width, 1e-3);
+        const place = std.hash.Wyhash.hash(0, std.mem.asBytes(&[3]u32{ @bitCast(splat.at.x), @bitCast(splat.at.y), @bitCast(splat.at.z) }));
+        const chance = @as(f32, @floatFromInt(place >> 40)) / (1 << 24);
+        if (splat.flies > 0 and out < std.math.lerp(bare_all, bare_none, chance)) continue;
+        splats.all.items[kept] = splat;
+        kept += 1;
+    }
+    splats.all.shrinkRetainingCapacity(kept);
+}
+
 /// What `hit` leaves, `share` of it sticking; null for too little.
 fn splatOf(hit: *const Throw.Hit, share: f32, seed: u64) ?Splat {
     const normal = hit.normal;
@@ -279,6 +297,21 @@ test "a blast takes away those near it, and a new snow all of them" {
     try testing.expect(splats.all.items.len < before);
     splats.step(&freezing, 0.01, 1, 1);
     try testing.expectEqual(0, splats.all.items.len);
+}
+
+test "a blast's own snow does not stick right where it blew up, and does farther off" {
+    var splats: SnowSplats = .{ .gpa = testing.allocator };
+    defer splats.deinit();
+    try thrownAtWall(&splats, &freezing);
+    const before = splats.all.items.len;
+    var blast: sim.SnowPrint = .{ .position = v(1.9, 0, 0), .half_width = 2, .half_length = 2, .share = 1, .depth = 0.3, .shape = .blast };
+    splats.keepBare(&blast);
+    try testing.expect(splats.all.items.len < before);
+    for (splats.all.items) |splat| try testing.expect(splat.at.sub(blast.position).length() >= bare_all * blast.half_width);
+    const farther = splats.all.items.len;
+    blast.position = v(1.9, 40, 0);
+    splats.keepBare(&blast);
+    try testing.expectEqual(farther, splats.all.items.len);
 }
 
 test "one that comes in flat points the way it went, up a wall and along it" {

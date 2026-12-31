@@ -79,7 +79,7 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `sky_set_sun_follow_image` | server | `layer: integer`, `on: boolean` | - | Whether the sun layer takes its direction, light, and size from the sun found in the nearest image layer behind it, turned and tinted with the image. While the image has no sun, the layer is its own. |
 | `sky_set_sun_size` | server | `layer: integer`, `degrees: number` | - | Sets the sun layer's disc, degrees across (the real sun's is about 0.53, the default). |
 | `sky_set_sun_shadows` | server | `layer: integer`, `on: boolean` | - | Whether the sun layer lights and shadows the whole map live (off by default for a sun a script adds). This is the costly part of a sun: every one has shadow maps of its own, and up to 4 of a sky cast at once. It does nothing on a map with a sun baked into its lightmap, which it would light twice. Moving the sun with `sky_set_sun` moves its shadows and leaves this as it is. |
-| `weather_temperature` | server | - | `number` | The temperature of the air, degrees Celsius. |
+| `weather_temperature` | server | - | `number` | The temperature of the air as the map and scripts have it, degrees Celsius; not that of a server operator's cvars while those are in charge. |
 | `weather_set_temperature` | server | `degrees: number` | - | Sets the temperature of the air, -100 to 100 degrees Celsius. Snow lies below 0 and melts above. |
 | `snow_press` | server | `position: vec3`, `width: number`, `length: number`, `direction: vec3`, `depth: number`, `rim: number` | - | Presses a hollow into the snow at a point on the ground ("Snow on the ground" below). |
 | `snow_blast` | server | `position: vec3`, `radius: number`, `depth: number`, `rim: number` | - | Blows the snow away round a point, which may be in the air ("Snow on the ground" below). |
@@ -217,6 +217,8 @@ The file is an ordinary one, read a little differently:
 - Those blending with `.alpha` are lit by the sky and the lamps baked round the view, so white is as bright as white things there. `.additive` ones glow.
 
 The `snow` module is such a file and a script that has it fall in freezing air. To have it snow on a server, add `snow` to `sv_modules`; to have it snow with your own module, list `snow` in its `dependencies`, and change the weather after. Players can turn all of it off with `render_weather`.
+
+The `changing_weather` module lets the weather change by itself: fair, cloudy, light and heavy rain, thunderstorms, and back, or snow and snowstorms on a map where it freezes. What each sky is like, how long it stays, and what can follow it is a table at the top of `modules/changing_weather/scripts/server.lua`. It does nothing while `sv_weather_override` is on.
 
 A client script can show one player another weather, such as in one corner of a map, with `weather_show`. It changes nothing but the picture.
 

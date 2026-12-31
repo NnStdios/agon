@@ -682,7 +682,7 @@ pub const functions = [_]Function{
     },
     .{
         .name = "weather_temperature",
-        .doc = "The temperature of the air, degrees Celsius.",
+        .doc = "The temperature of the air as the map and scripts have it, degrees Celsius; not that of a server operator's cvars while those are in charge.",
         .sides = .server,
         .params = &.{},
         .result = .number,
@@ -1405,7 +1405,7 @@ fn setSky(host: *Host, sky: sim.Sky) Error!?Value {
 fn weatherTemperature(host: *Host, caller: Caller, args: []const Value) Error!?Value {
     _ = caller;
     _ = args;
-    return .{ .number = host.world().currentWeather().temperature };
+    return .{ .number = host.world().weather.temperature };
 }
 
 fn weatherSetTemperature(host: *Host, caller: Caller, args: []const Value) Error!?Value {

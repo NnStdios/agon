@@ -273,6 +273,7 @@ pub fn update(puffs: *SnowPuffs, prints: *netcode.SeenPrints, cover: *const sim.
         const left = prints.leftUnder(print, fresh.told, cover);
         if (kind == .blast) {
             burst(print, left, &air);
+            air.splats.keepBare(print);
             continue;
         }
         const depth = air.ground.depthNear(print.position, 0) * left;
