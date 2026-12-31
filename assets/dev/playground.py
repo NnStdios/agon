@@ -1185,7 +1185,7 @@ def build_snow_field(field):
         "A strong wind picks loose snow up and blows it low over the ground, in gusts. Walls keep it off.\nWalk into the door from either side: it pushes the snow aside. Shoot the ground at a slant, drop a magazine by reloading, and cut with the knife from near and far.",
         (-2.6, 5.5, 0),
         turn=0.35,
-        cvars=("sv_weather_wind_speed", "sv_weather_wind_gustiness", "sv_weather_wind_azimuth_degrees", "sv_weather_clouds", "render_weather"),
+        cvars=("sv_weather_wind_speed", "sv_weather_wind_gustiness", "sv_weather_wind_azimuth_degrees", "sv_weather_clouds", "sv_weather_haze", "render_weather"),
         presets=(
             ("Still", f"{COLD}; sv_weather_wind_speed 0"),
             ("Windy", f"{COLD}; sv_weather_wind_speed 8"),

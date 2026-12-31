@@ -23,6 +23,8 @@ pub const Weather = extern struct {
     precipitation_amount: f32 = 0,
     /// How much of the sky clouds cover, 0 to 1, or `clouds_as_needed`.
     clouds: f32 = clouds_as_needed,
+    /// How thick the haze in the open is, 0 to 1, or `haze_as_needed`.
+    haze: f32 = haze_as_needed,
     /// Names the particle effect clients draw it with, `/effects/<name>.zon`,
     /// padded with zeros; empty for nothing.
     precipitation: [precipitation_name_max]u8 = @splat(0),
@@ -31,6 +33,8 @@ pub const Weather = extern struct {
 
     /// `clouds` that leaves it to what falls: clear until something does.
     pub const clouds_as_needed = -1;
+    /// `haze` that leaves it to what falls: none until something does.
+    pub const haze_as_needed = -1;
     pub const precipitation_name_max = 64;
     /// The hottest and coldest air accepted, degrees Celsius either way.
     pub const temperature_max = 100;
@@ -38,7 +42,7 @@ pub const Weather = extern struct {
     pub const wind_max = 100;
 
     comptime {
-        std.debug.assert(@sizeOf(Weather) == 7 * 4 + precipitation_name_max);
+        std.debug.assert(@sizeOf(Weather) == 8 * 4 + precipitation_name_max);
     }
 
     pub fn precipitationName(weather: *const Weather) []const u8 {
@@ -60,6 +64,14 @@ pub const Weather = extern struct {
         if (weather.clouds >= 0) return weather.clouds;
         const overcast_from = 0.4;
         return if (weather.isFalling()) @min(weather.precipitation_amount / overcast_from, 1) else 0;
+    }
+
+    /// How thick the haze in the open is, 0 to 1.
+    pub fn haziness(weather: *const Weather) f32 {
+        if (weather.haze >= 0) return weather.haze;
+        const in_snow = 0.28;
+        const in_rain = 0.2;
+        return if (weather.isFalling()) weather.precipitation_amount * @as(f32, if (weather.temperature >= 0) in_rain else in_snow) else 0;
     }
 
     /// Whether `name` can name what falls: letters, digits, `_`, and `-`, or
@@ -108,6 +120,7 @@ pub const Weather = extern struct {
             precipitation: []const u8 = "",
             precipitation_amount: f32 = 1,
             clouds: f32 = clouds_as_needed,
+            haze: f32 = haze_as_needed,
         };
         const text = map.string(entity.properties);
         const parsed = std.json.parseFromSlice(Properties, gpa, if (text.len == 0) "{}" else text, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
@@ -123,6 +136,7 @@ pub const Weather = extern struct {
             .precipitation_amount = if (said.precipitation.len == 0) 0 else said.precipitation_amount,
             .precipitation = paddedPrecipitationName(said.precipitation),
             .clouds = said.clouds,
+            .haze = said.haze,
         };
         if (said.wind_speed) |speed| weather.wind = entity.rotation.rotate(.{ .x = 0, .y = 0, .z = 1 }).scale(speed);
         try weather.validate();
@@ -137,6 +151,7 @@ pub const Weather = extern struct {
         try inRange(weather.gustiness, 1);
         try inRange(weather.precipitation_amount, 1);
         if (weather.clouds != clouds_as_needed) try inRange(weather.clouds, 1);
+        if (weather.haze != haze_as_needed) try inRange(weather.haze, 1);
         const name = weather.precipitationName();
         if (!isPrecipitationName(name)) return error.InvalidWeather;
         for (weather.precipitation[name.len..]) |c| if (c != 0) return error.InvalidWeather;
@@ -190,6 +205,7 @@ test "weather no client could follow is refused" {
         .{ .gustiness = std.math.nan(f32) },
         .{ .clouds = std.math.nan(f32) },
         .{ .clouds = -0.5 },
+        .{ .haze = 1.5 },
     }) |weather| try testing.expectError(error.InvalidWeather, weather.validate());
     var hidden: Weather = .{ .precipitation = Weather.paddedPrecipitationName("snow") };
     hidden.precipitation[10] = 'x';

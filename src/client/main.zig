@@ -387,6 +387,7 @@ pub fn main(init: std.process.Init) u8 {
         if (session.ground_fog and cvars.boolean("render_ground_fog")) {
             scene.fog.draw(gfx, draw_list, &scene.view, &scene.map.collision, session, own_player, frame.dt) catch return outOfMemory();
         }
+        if (cvars.boolean("render_weather")) scene.haze.draw(gfx, draw_list, scene.map.data, &scene.map.collision, &session.weather, script_presentation.weather.baked_light, frame.dt) catch return outOfMemory();
         particles.setMax(@intCast(cvars.integer("render_particles_max")));
         debug_effects.update(gfx, &particles, &effect_lights, frame.dt, cvars.boolean("render_debug_effects"), .{
             .count = @intCast(cvars.integer("render_debug_particles")),
@@ -812,6 +813,8 @@ test {
     _ = @import("MirrorWalls.zig");
     _ = @import("MapSky.zig");
     _ = @import("MapFog.zig");
+    _ = @import("HazeCover.zig");
+    _ = @import("WeatherHaze.zig");
     _ = @import("MapModels.zig");
     _ = @import("WorldPanels.zig");
     _ = debug_light;

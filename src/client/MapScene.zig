@@ -8,6 +8,7 @@ const App = @import("app").App;
 const renderer = @import("renderer");
 const FloorOutlineLines = @import("FloorOutlineLines.zig");
 const MapFog = @import("MapFog.zig");
+const WeatherHaze = @import("WeatherHaze.zig");
 const MapModels = @import("MapModels.zig");
 const MapMovers = @import("MapMovers.zig");
 const MapReflections = @import("MapReflections.zig");
@@ -39,6 +40,7 @@ reflections: MapReflections,
 sky: MapSky,
 movers: MapMovers,
 fog: MapFog,
+haze: WeatherHaze,
 models: MapModels,
 settings: MapSettings,
 panels: WorldPanels,
@@ -76,6 +78,8 @@ pub fn init(scene: *MapScene, app: *App, map: sim.Map) !void {
     errdefer scene.movers.deinit(gfx);
     scene.fog = try .init(gpa, data);
     errdefer scene.fog.deinit();
+    scene.haze = .init(gpa);
+    errdefer scene.haze.deinit(gfx);
     scene.models = try .init(gpa, io, vfs, gfx, data);
     errdefer scene.models.deinit(gfx);
     scene.settings = try .apply(gpa, data, &app.cvars);
@@ -112,6 +116,7 @@ pub fn deinit(scene: *MapScene, app: *App) void {
     scene.panels.deinit();
     scene.settings.undo(&app.cvars);
     scene.models.deinit(gfx);
+    scene.haze.deinit(gfx);
     scene.fog.takeAway(gfx);
     scene.fog.deinit();
     scene.movers.deinit(gfx);
