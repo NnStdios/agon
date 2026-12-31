@@ -15,6 +15,8 @@ struct Params
     float depths[16];
     // Per heat class, 0 to 1.
     float frosts[16];
+    // Per heat class, 0 to 1.
+    float wets[16];
     float3 color;
     float bumpiness;
     // The size of image 0.
@@ -452,6 +454,48 @@ void applyFrost(inout Surface s, float3 color, float frost, float upright, float
     s.coat_weight *= 1.0 - covered;
 }
 
+// Water makes what soaks it up darker by this, of its brightness, and lies in puddles about so large, m, over so much of
+// level ground when there is the most.
+static const float soaked_dark = 0.42;
+static const float puddle_size = 2.3;
+static const float puddle_share = 0.5;
+// How much of the open air a spot has to see to get as wet as one in the open: less than so much stays dry.
+static const float2 wet_open = float2(0.04, 0.3);
+// Of what the ground gets, walls get this much where nothing runs down them.
+static const float wall_wet = 0.5;
+
+// Wets what is outdoors: `wet` is how much water there is in the open and `open` how much of the open air it sees, both 0
+// to 1.
+void applyWet(inout Surface s, float3 normal, float wet, float open, float3 at, float dent, float pixel)
+{
+    if (wet <= 0.0 || open <= wet_open.x)
+        return;
+    float level = smoothstep(0.35, 0.8, normal.y);
+    // It runs down walls in streaks, and soaks and dries in patches.
+    // By where it is alone: by the way the wall faces, two that meet at a slight angle would not match.
+    float runs = 0.6 * noise(at * float3(3.1, 0.35, 3.1)) + 0.4 * noise(at.zyx * float3(9.0, 0.8, 9.0));
+    float gets = smoothstep(wet_open.x, wet_open.y, open) * lerp(lerp(wall_wet, 1.0, smoothstep(0.45, 0.75, runs)), 1.0, level);
+    float amount = wet * gets * saturate(1.0 + min(normal.y, 0.0));
+    float2 patches = noisePair(at * 0.8);
+    float gap = 0.45 * patches.x + 0.3 * noise(at.zxy * 3.7) + 0.15 * noise(at.yzx * 19.0) - 0.4 * dent;
+    float soaked = smoothstep(gap - 0.2, gap + 0.2, amount * 1.15) * smoothstep(0.0, 0.1, amount);
+    // Metal and what is smooth take in none; that only gets a film.
+    float porous = (1.0 - s.metalness) * smoothstep(0.25, 0.6, s.roughness);
+    float bright = dot(s.base_color, float3(0.2126, 0.7152, 0.0722));
+    float3 dark = lerp(float3(bright), s.base_color, 1.25) * soaked_dark;
+    s.base_color = lerp(s.base_color, max(dark, 0.0), soaked * porous);
+    s.roughness = lerp(s.roughness, min(s.roughness, 0.3), soaked * 0.85);
+    float flat_ = smoothstep(0.985, 0.998, normal.y);
+    float lows = 0.65 * noise(at / puddle_size) + 0.35 * noise(at.zxy * 1.9) + 0.25 * dent;
+    float rim = 1.0 - puddle_share * amount;
+    float puddle = flat_ * smoothstep(0.4, 0.9, amount) * smoothstep(rim - 0.04 - pixel, rim + 0.04 + pixel, lows);
+    s.normal = normalize(lerp(s.normal, normal, puddle));
+    s.roughness = lerp(s.roughness, 0.03, puddle);
+    s.specular_weight = lerp(s.specular_weight, 1.0, puddle);
+    s.ior = lerp(s.ior, 1.33, puddle);
+    s.metalness *= 1.0 - puddle;
+}
+
 public struct Snow : IOverlay
 {
     public static void apply(SurfaceInput input, inout Surface s)
@@ -477,6 +521,8 @@ public struct Snow : IOverlay
         float lying = depth * left.x + thrown;
         float hides = smoothstep(0.0, thrown_closed, thrown);
         float filled = depth * left.x / closed_depth;
+        if (filled < 1.0)
+            applyWet(s, input.normal, p.wets[reach.heat_class], reach.frost, input.object_position, dent, pixel);
         if (filled < 1.0)
             applyFrost(s, p.frost_color, reach.frost * p.frosts[reach.heat_class] * frosted * (1.0 - hides), saturate(1.0 - 1.5 * abs(input.normal.y)), at, dent);
         if (filled < 0.05 && hides <= 0.0)

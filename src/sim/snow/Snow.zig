@@ -6,6 +6,7 @@
 const std = @import("std");
 const core = @import("core");
 const HeatClasses = @import("HeatClasses.zig");
+const wetness = @import("../wetness.zig");
 const SnowCover = @import("SnowCover.zig").SnowCover;
 const Weather = @import("../Weather.zig").Weather;
 
@@ -51,6 +52,8 @@ pub const Params = struct {
     frost_seconds: f32 = 240,
     /// How much warmer the sun, high up in a clear sky, makes what it shines on, degrees Celsius.
     sun_warmth: f32 = 5,
+    /// How long what rain or melting snow wetted takes to dry in still air at 10 degrees Celsius, s.
+    dry_seconds: f32 = 300,
     /// The share of the ground, in patches, that starts without snow, 0 to 1.
     bare_share: f32 = 0,
     /// Multiplies how far it wraps round the edges of what it lies on, 0 to 3; `sticking` has how the cold changes that.
@@ -75,7 +78,7 @@ pub const Params = struct {
         result.depth_max = within(params.depth_max, 0, SnowCover.depth_limit);
         result.depth_start = within(params.depth_start, 0, result.depth_max);
         result.depth_min = within(params.depth_min, 0, result.depth_max);
-        for ([_]*f32{ &result.fill_seconds, &result.melt_seconds, &result.temperature_follow_seconds, &result.frost_seconds }) |seconds| seconds.* = within(seconds.*, seconds_min, seconds_max);
+        for ([_]*f32{ &result.fill_seconds, &result.melt_seconds, &result.temperature_follow_seconds, &result.frost_seconds, &result.dry_seconds }) |seconds| seconds.* = within(seconds.*, seconds_min, seconds_max);
         result.footprint_depth = within(params.footprint_depth, 0, footprint_depth_max);
         result.footstep_height = within(params.footstep_height, 0, footstep_height_max);
         result.print_fill = within(params.print_fill, 0, print_fill_max);
@@ -133,6 +136,7 @@ const Properties = struct {
     frost: f32 = defaults.frost,
     frost_seconds: f32 = defaults.frost_seconds,
     sun_warmth: f32 = defaults.sun_warmth,
+    dry_seconds: f32 = defaults.dry_seconds,
     bare_share: f32 = defaults.bare_share,
     overhang: f32 = defaults.overhang,
     waviness_min: f32 = defaults.waviness_min,
@@ -159,6 +163,7 @@ const Properties = struct {
             .frost = said.frost,
             .frost_seconds = said.frost_seconds,
             .sun_warmth = said.sun_warmth,
+            .dry_seconds = said.dry_seconds,
             .bare_share = said.bare_share,
             .overhang = said.overhang,
             .waviness_min = said.waviness_min,
@@ -247,7 +252,9 @@ fn frostOn(heat: core.material_format.Heat, temperature: f32, params: Params) f3
 pub fn step(snow: *Snow, params: Params, weather: Weather, sunshine: Vec3, seconds: f32) void {
     const before = snow.cover.deepest();
     const falling = if (weather.isFalling() and weather.temperature < 0) weather.precipitation_amount * params.depth_max / params.fill_seconds * seconds else 0;
+    const depths = snow.cover.depths;
     for (snow.places(), [2]f32{ 0, warmthOf(sunshine, params, weather) }) |place, sun| snow.letPass(place, params, weather.temperature + sun, falling, seconds);
+    snow.wet(params, weather, &depths, falling, seconds);
     // The sun wanders, and what it melted stays gone.
     snow.cover.sun = snow.cover.sun.add(sunshine.sub(snow.cover.sun).scale(1 - @exp(-seconds / params.melt_seconds)));
     if (weather.temperature < 0) snow.cover.frosted += seconds / params.frost_seconds;
@@ -277,6 +284,21 @@ fn letPass(snow: *const Snow, place: Place, params: Params, air: f32, falling: f
         const soon: f32 = if (end > frost.*) frost_seconds else thaw_seconds;
         frost.* += (end - frost.*) * (1 - @exp(-seconds / soon));
         if (end == 0 and frost.* < 0.005) frost.* = 0;
+    }
+}
+
+/// Wets things with the rain of `weather` and with what melted since there were `before`, `falling` having come down on that, and dries them.
+fn wet(snow: *Snow, params: Params, weather: Weather, before: *const [HeatClasses.max]f32, falling: f32, seconds: f32) void {
+    const count = snow.classes.count;
+    for (snow.cover.wets[0..count], before[0..count], snow.cover.depths[0..count], snow.temperatures[0..count]) |*wets, depth, left, temperature| {
+        // On what is cold it lies as snow even if none may get deeper there.
+        const melted = if (temperature > 0) @max(depth + falling - left, 0) else 0;
+        wets.* = wetness.after(wets.*, .{
+            .rain = if (weather.isFalling() and weather.temperature >= 0) weather.precipitation_amount else 0,
+            .melted = melted,
+            .temperature = temperature,
+            .wind = weather.wind.length(),
+        }, params.dry_seconds, seconds);
     }
 }
 
@@ -328,6 +350,25 @@ test "a thaw melts it from metal before stone, down to the lowest depth" {
     pass(&snow, params, mild, 600);
     try testing.expectEqual(params.depth_min, snow.cover.depths[0]);
     try testing.expectEqual(params.depth_min, snow.cover.depths[1]);
+}
+
+test "a thaw wets what the snow lay on, and it dries once that is gone; rain wets it, too" {
+    const params: Params = .{ .depth_start = 0.08, .dry_seconds = 100 };
+    var snow: Snow = .init(classesOf(&.{.{}}), params, .{ .temperature = -5 }, .zero);
+    pass(&snow, params, freezing, 60);
+    try testing.expectEqual(0, snow.cover.wettest());
+    const mild: Weather = .{ .temperature = 10, .wind = .zero };
+    pass(&snow, params, mild, 30);
+    try testing.expectEqual(1, snow.cover.wets[0]);
+    pass(&snow, params, mild, 600);
+    try testing.expectEqual(0, snow.cover.deepest());
+    try testing.expectEqual(0, snow.cover.wettest());
+    var rain = freezing;
+    rain.temperature = 10;
+    pass(&snow, params, rain, 60);
+    try testing.expectEqual(1, snow.cover.wets[0]);
+    try testing.expectEqual(0, snow.cover.wets[1]);
+    try snow.cover.validate();
 }
 
 test "it hangs farther over edges near freezing than in a hard frost" {

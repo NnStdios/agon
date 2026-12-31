@@ -17,6 +17,8 @@ pub const SnowCover = extern struct {
     /// The same where the sun shines all day, no more than in the shade.
     sunned_depths: [HeatClasses.max]f32 = @splat(0),
     sunned_frosts: [HeatClasses.max]f32 = @splat(0),
+    /// Per heat class, how wet what is outdoors is, 0 to 1 (`wetness`).
+    wets: [HeatClasses.max]f32 = @splat(0),
     /// Toward the sun that melted it, at most 1 long.
     sun: Vec3 = .zero,
     /// The share of the ground, in patches, where `bare_depth`, m, less lies
@@ -70,9 +72,15 @@ pub const SnowCover = extern struct {
         return std.mem.max(f32, &cover.frosts);
     }
 
+    /// How wet the class with the most water is, 0 to 1.
+    pub fn wettest(cover: *const SnowCover) f32 {
+        return std.mem.max(f32, &cover.wets);
+    }
+
     /// Whether `other` is so near this that nobody would see it change.
     pub fn looksLike(cover: *const SnowCover, other: *const SnowCover) bool {
         for (cover.frosts ++ cover.sunned_frosts, other.frosts ++ other.sunned_frosts) |a, b| if (@abs(a - b) > frost_step or (a == 0) != (b == 0)) return false;
+        for (cover.wets, other.wets) |a, b| if (@abs(a - b) > wet_step or (a == 0) != (b == 0)) return false;
         if (@abs(cover.frosted - other.frosted) > frosted_step) return false;
         if (!std.meta.eql(cover.look.frost_color, other.look.frost_color)) return false;
         if (cover.deepest() == 0 and other.deepest() == 0) return true;
@@ -90,6 +98,7 @@ pub const SnowCover = extern struct {
     /// m
     const depth_step = 0.0005;
     const frost_step = 0.01;
+    const wet_step = 0.01;
     /// So large as it is smoothed when shown, and grows for as long as it is cold.
     const frosted_step = 0.05;
     /// m/s
@@ -101,6 +110,7 @@ pub const SnowCover = extern struct {
     pub fn validate(cover: *const SnowCover) Error!void {
         for (cover.depths ++ cover.sunned_depths) |depth| try inRange(depth, depth_limit);
         for (cover.frosts ++ cover.sunned_frosts) |frost| try inRange(frost, 1);
+        for (cover.wets) |wet| try inRange(wet, 1);
         for ([_]f32{ cover.sun.x, cover.sun.y, cover.sun.z }) |along| try inRange(@abs(along), 1);
         try inRange(cover.bare_share, 1);
         try inRange(cover.bare_depth, depth_limit);

@@ -121,6 +121,7 @@ test {
     _ = @import("Weather.zig");
     _ = Snow;
     _ = SnowCover;
+    _ = @import("wetness.zig");
     _ = SnowPrints;
     _ = SnowTrail;
     _ = BlastWays;

@@ -110,6 +110,7 @@ What falls while the air is under 0 degrees stays on the ground, and melts above
 | `depth_min` | Float | 0 | It never melts below this depth, m, but on warm surfaces |
 | `depth_max` | Float | 0.2 | It never gets deeper than this, m; 0 for none |
 | `fill_seconds` | Float | 300 | How long the heaviest snowfall takes to reach `depth_max`, s |
+| `dry_seconds` | Float | 300 | How long what is wet takes to dry in still air at 10 degrees Celsius, s |
 | `melt_seconds` | Float | 120 | How long `depth_max` takes to melt at 10 degrees Celsius, s |
 | `temperature_follow_seconds` | Float | 30 | How long surfaces take to get about as warm or cold as the air, s |
 | `color` | Float Array of 3 | 0.86, 0.89, 0.94 | Linear |

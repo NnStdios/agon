@@ -171,6 +171,7 @@ Registered by `game_server.snow_cvars`, on the dedicated server and the client (
 | `sv_snow_depth_min` | 0 | Snow never melts below this depth, m, but on warm surfaces; raising it lays that much at once |
 | `sv_snow_depth_max` | 0.2 | Snow never gets deeper than this, m; 0 for none on the ground |
 | `sv_snow_fill_seconds` | 300 | How long the heaviest snowfall takes to reach `sv_snow_depth_max`, s |
+| `sv_snow_dry_seconds` | 300 | How long what rain or melting snow made wet takes to dry in still air at 10 degrees Celsius, s; warmth and wind make it sooner |
 | `sv_snow_melt_seconds` | 120 | How long `sv_snow_depth_max` takes to melt at 10 degrees Celsius, s |
 | `sv_snow_temperature_follow_seconds` | 30 | How long surfaces take to get about as warm or cold as the air, s; metal takes less, stone more |
 | `sv_snow_footprints` | true | Whether players leave footprints, the same for everyone and kept through rounds; turning it off leaves those there are |

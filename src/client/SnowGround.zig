@@ -37,6 +37,7 @@ const prints_overlay_index = 1;
 const Params = extern struct {
     depths: [sim.HeatClasses.max]f32 = @splat(0),
     frosts: [sim.HeatClasses.max]f32 = @splat(0),
+    wets: [sim.HeatClasses.max]f32 = @splat(0),
     color: [3]f32 = @splat(1),
     bumpiness: f32 = 1,
     texels: [2]f32 = .{ 1, 1 },
@@ -75,6 +76,8 @@ const Data = extern struct {
 const depth_seen = 0.0012;
 /// Less frost than this does not show.
 const frost_seen = 0.02;
+/// Nor less water.
+const wet_seen = 0.02;
 /// How soon what is drawn has most of a change the server sent, s.
 const follow_seconds = 1.0;
 /// More than this at once, m, is no snowfall, such as joining a server where some has fallen; nobody waits for it.
@@ -209,6 +212,12 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
         if (frost == 0 and shown.* < frost_seen) shown.* = 0;
         most_frost = @max(most_frost, shown.*);
     }
+    var most_wet: f32 = 0;
+    for (&ground.params.wets, cover.wets) |*shown, wet| {
+        shown.* += (wet - shown.*) * share;
+        if (wet == 0 and shown.* < wet_seen) shown.* = 0;
+        most_wet = @max(most_wet, shown.*);
+    }
     ground.params.deepest = most_depth;
     ground.overhang += (cover.overhang - ground.overhang) * share;
     for (&ground.waviness, cover.waviness) |*shown, wavy| shown.* += (wavy - shown.*) * share;
@@ -225,7 +234,7 @@ pub fn update(ground: *SnowGround, gfx: *renderer.Renderer, view: *MapView, cove
     ground.params.frost_color = cover.look.frost_color;
     ground.params.grained = @intFromBool(grained);
     ground.params.sticks = SnowReach.sticksAt(cover.wind);
-    if (most_depth > 0 or most_frost > 0 or cover.deepest() > 0) ground.follow(cover);
+    if (most_depth > 0 or most_frost > 0 or most_wet > 0 or cover.deepest() > 0) ground.follow(cover);
     for (view.surfaces, view.map_surfaces) |*surface, index| {
         const is_pressed = ground.pressed.items.len > 0 and ground.pressed.items[index];
         // Snow is thrown to where none falls, too.
@@ -353,7 +362,7 @@ pub const Coat = struct {
 pub fn coatFor(ground: *const SnowGround, class: u8, on: SnowReach.OnThing, amount: f32) Coat {
     if (ground.image == null) return .{};
     const snow = on.snow * amount;
-    if (snow * ground.params.depths[class] <= depth_seen and on.frost * ground.params.frosts[class] <= frost_seen) return .{};
+    if (snow * ground.params.depths[class] <= depth_seen and on.frost * @max(ground.params.frosts[class], ground.params.wets[class]) <= frost_seen) return .{};
     var result: Coat = .{ .values = .{ snow, on.frost, @floatFromInt(class + 1), on.stuck * amount } };
     result.overlays.set(overlay_index);
     return result;
@@ -364,7 +373,8 @@ fn shows(ground: *const SnowGround, index: u32) bool {
     if (ground.deepestOn(index) > depth_seen) return true;
     if (ground.most_frost.len == 0 or ground.image == null) return false;
     const reach = &(ground.reach orelse return false);
-    return ground.most_frost[index] * ground.params.frosts[reach.classes[index]] > frost_seen;
+    const class = reach.classes[index];
+    return ground.most_frost[index] * ground.params.frosts[class] > frost_seen or ground.most_frost[index] * ground.params.wets[class] > wet_seen;
 }
 
 /// How deep it is where the map's surface `index` has most, m; 0 until that is known.
