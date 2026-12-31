@@ -134,7 +134,7 @@ struct Reach
     uint heat_class;
 };
 
-// Must match `steepnessHolds` in src/client/SnowReach.zig.
+// Must match `steepnessHolds` in src/client/SnowReach.zig, and the lower end `snowy_up` in src/sim/snow/ShotWay.zig.
 float steepnessHolds(float up)
 {
     return smoothstep(0.3, 0.74, up);

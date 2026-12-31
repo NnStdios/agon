@@ -12,8 +12,8 @@ const Vec3 = core.math.Vec3;
 /// Plain data; get the stretches with `next`.
 pub const ShotWay = @This();
 
-/// Ground that faces up less than this holds no snow.
-pub const snowy_up = 0.6;
+/// Ground that faces up less than this holds no snow; how much of it does goes down to nothing there.
+pub const snowy_up = 0.3;
 /// The longest a stretch is, m, and how much of it the next one begins before its end where the way goes on: a
 /// hole that a stretch begins in is not seen to, so each is to have room for any that starts before the next.
 const stretch_most = 14;

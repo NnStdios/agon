@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const sim = @import("sim");
 const OutlineCloser = @import("OutlineCloser.zig");
 
 const format = core.map_format;
@@ -13,13 +14,13 @@ const Vec3 = core.math.Vec3;
 pub const FloorOutlines = @This();
 
 /// The least normal's height of a floor; what is steeper sheds its snow. As `SnowSheets` has it.
-const floor_up = 0.574;
+const floor_up = sim.ShotWay.snowy_up;
 /// Faces nearer to upright than this are walls, which have no height at a spot.
 const upright_up = 0.02;
 /// What lies less than this over a floor is on it, m.
 const layer_most = 0.05;
 /// Floors as much higher or lower than each other go on into each other, m.
-const step_least = 0.02;
+const step_least = 0.0205;
 /// How far over a floor walls that stand on it are cut, m, as they may end right at its height.
 const wall_foot = 0.005;
 /// How far beside a line it is asked whether there is floor, m.
@@ -467,15 +468,18 @@ pub const Grid = struct {
     /// are the highest first.
     fn isInside(above: []const Hit) bool {
         var solid: i32 = 0;
+        var begun = -std.math.inf(f64);
         var i = above.len;
         while (i > 0) : (i -= 1) {
             const over = above[i - 1];
             if (over.kind == .under) {
                 solid += 1;
+                begun = over.y;
                 continue;
             }
-            // Maps have faces twice.
-            if (i < above.len and above[i].kind != .under and over.y - above[i].y < twice_most) continue;
+            // Maps have faces twice. Where another solid begins on top of one, though, the next is the top of that.
+            const twice: f64 = if (over.y - begun < twice_most) same_height else twice_most;
+            if (i < above.len and above[i].kind != .under and over.y - above[i].y < twice) continue;
             solid -= 1;
             if (solid < 0) return true;
         }
@@ -930,10 +934,22 @@ test "a floor inside of solids that overlap high over it is buried" {
     try testing.expectApproxEqAbs(8, lengthOf(&outlines, .wall, 0), 0.001);
 }
 
+test "a floor ends at a wall on which a roof begins that is no higher there" {
+    var built: Built = .{};
+    defer built.deinit();
+    try built.addQuad(.{ .{ .x = -2, .y = 0, .z = 2 }, .{ .x = 2, .y = 0, .z = 2 }, .{ .x = 2, .y = 0, .z = -2 }, .{ .x = -2, .y = 0, .z = -2 } });
+    try built.addBox(.{ .x = -1, .y = 0, .z = -1 }, .{ .x = 1, .y = 2, .z = 1 }, 0);
+    try built.addQuad(.{ .{ .x = -1, .y = 2, .z = -1 }, .{ .x = 1, .y = 2, .z = -1 }, .{ .x = 1, .y = 2, .z = 1 }, .{ .x = -1, .y = 2, .z = 1 } });
+    try built.addQuad(.{ .{ .x = -1, .y = 3, .z = 1 }, .{ .x = 1, .y = 3, .z = 1 }, .{ .x = 1, .y = 2, .z = -1 }, .{ .x = -1, .y = 2, .z = -1 } });
+    var outlines = try built.find();
+    defer outlines.deinit();
+    try testing.expectApproxEqAbs(8, lengthOf(&outlines, .wall, 0), 0.001);
+}
+
 test "a rim that slants down first drops as far as what is past it" {
     var built: Built = .{};
     defer built.deinit();
-    try built.addBox(.{ .x = -1, .y = 2.9, .z = 0 }, .{ .x = 0, .y = 3, .z = 1 }, 0.04);
+    try built.addBox(.{ .x = -1, .y = 2.9, .z = 0 }, .{ .x = 0, .y = 3, .z = 1 }, 0.02);
     try built.addBox(.{ .x = -3, .y = -1, .z = -3 }, .{ .x = 3, .y = 0, .z = 3 }, 0);
     var outlines = try built.find();
     defer outlines.deinit();

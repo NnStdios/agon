@@ -28,7 +28,7 @@ const swirling_by_walls = 0.3;
 /// How steep a surface may be for snow to hold on it, as its normal's height:
 /// all does up to 42 degrees, less and less of it sticks to what is steeper, and past 73 all slides off.
 const holds_all = 0.74;
-const holds_none = 0.3;
+const holds_none = sim.ShotWay.snowy_up;
 /// Less than this share of the snow in the open is none: a few stray flakes deep inside.
 const stray_share = 0.05;
 /// The share of the sides that must be open to a spot for all the frost there can be.

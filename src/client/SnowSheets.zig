@@ -32,7 +32,7 @@ const origin_shift = [2]f32{ 0.0131, 0.0293 };
 const sheet_quads = LooseGround.sheet_quads;
 const sheet_side = LooseGround.sheet_side;
 /// The least normal's height of a floor; what is steeper sheds its snow.
-const floor_up = 0.574;
+const floor_up = sim.ShotWay.snowy_up;
 /// Faces nearer to upright than this are walls, which no column hits.
 const face_up_least = 0.02;
 /// What lies less than this over a floor is on it, m.
@@ -41,8 +41,9 @@ const layer_most = 0.05;
 /// are the top of one solid, m. As `FloorOutlines` has them.
 const same_height = 0.0002;
 const twice_most = 0.002;
-/// Two floors as much higher or lower than their slopes would have it are apart, m.
-const step_least = 0.02;
+/// Two floors as much higher or lower than their slopes would have it are apart, m: more than the 2 cm that maps lay one
+/// thing over another by, or rounding decides. As `FloorOutlines` has it.
+const step_least = 0.0205;
 /// How deep the snow is at the most that steps down are to look right in, m.
 const depth_most = 0.5;
 /// How far from a ledge or a wall anything changes, m, for the deepest snow there can be.
@@ -829,6 +830,7 @@ const Finder = struct {
     /// are the highest first. As in `FloorOutlines`, or snow would end where that knows of no edge.
     fn isInside(above: []const Hit) bool {
         var solid: i32 = 0;
+        var begun = -std.math.inf(f32);
         var before: ?*const Hit = null;
         var i = above.len;
         while (i > 0) : (i -= 1) {
@@ -837,10 +839,12 @@ const Finder = struct {
             defer before = over;
             if (over.kind == .under) {
                 solid += 1;
+                begun = over.y;
                 continue;
             }
-            // Maps have faces twice.
-            if (before) |under| if (under.kind != .under and over.y - under.y < twice_most) continue;
+            // Maps have faces twice. Where another solid begins on top of one, though, the next is the top of that.
+            const twice: f32 = if (over.y - begun < twice_most) same_height else twice_most;
+            if (before) |under| if (under.kind != .under and over.y - under.y < twice) continue;
             solid -= 1;
             if (solid < 0) return true;
         }
