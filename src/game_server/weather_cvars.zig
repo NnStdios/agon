@@ -20,6 +20,7 @@ const Slider = struct { name: []const u8, description: []const u8, default: f64,
 pub const sliders = [_]Slider{
     .{ .name = "sv_weather_temperature", .description = "Temperature of the air, degrees Celsius; snow lies below 0 and melts above", .default = -5, .min = -40, .max = 40 },
     .{ .name = "sv_weather_precipitation_amount", .description = "How much falls: 0 is nothing, 1 as much as the effect has", .default = 1, .min = 0, .max = 1 },
+    .{ .name = "sv_weather_clouds", .description = "How much of the sky clouds cover, 0 to 1, dimming the sun; -1 is as much as what falls needs, and a clear sky without", .default = sim.Weather.clouds_as_needed, .min = sim.Weather.clouds_as_needed, .max = 1 },
     .{ .name = "sv_weather_wind_speed", .description = "Wind speed, m/s", .default = 1, .min = 0, .max = 30 },
     .{ .name = "sv_weather_wind_gustiness", .description = "How much the wind comes in gusts: 0 is always the same, 1 from still to more than twice as hard", .default = 0.5, .min = 0, .max = 1 },
     .{ .name = "sv_weather_wind_azimuth_degrees", .description = "Compass direction the wind blows to: 0 is toward +Z, 90 toward +X", .default = 70, .min = 0, .max = 360 },
@@ -54,12 +55,14 @@ pub fn read(cvars: *const CvarRegistry) error{UnknownName}!?sim.Weather {
         log.warn(.server, "{s}: \"{s}\" cannot name an effect file; nothing falls", .{ precipitation_name, name });
         name = "";
     }
+    const clouds = try float(cvars, "sv_weather_clouds");
     return .{
         .temperature = try float(cvars, "sv_weather_temperature"),
         .wind = sim.Weather.windToward(try float(cvars, "sv_weather_wind_azimuth_degrees"), try float(cvars, "sv_weather_wind_speed")),
         .gustiness = try float(cvars, "sv_weather_wind_gustiness"),
         .precipitation_amount = try float(cvars, "sv_weather_precipitation_amount"),
         .precipitation = sim.Weather.paddedPrecipitationName(name),
+        .clouds = if (clouds < 0) sim.Weather.clouds_as_needed else clouds,
     };
 }
 

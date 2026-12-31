@@ -275,6 +275,7 @@ const sky = [_]Item{
     .{ .cvar = "sv_weather_temperature" },
     .{ .cvar = "sv_weather_precipitation" },
     .{ .cvar = "sv_weather_precipitation_amount" },
+    .{ .cvar = "sv_weather_clouds" },
     .{ .cvar = "sv_weather_wind_speed" },
     .{ .cvar = "sv_weather_wind_gustiness" },
     .{ .cvar = "sv_weather_wind_azimuth_degrees" },

@@ -86,6 +86,7 @@ Lua modules are Lua 5.5. Scripts get Lua's base, `string`, `table`, and `math` l
 | `snow_smooth` | server | - | - | Takes every footprint and hollow out of the snow. |
 | `weather_set_wind` | server | `velocity: vec3` | - | Sets the wind by where it blows to, at most 100 m/s along each axis. |
 | `weather_set_gustiness` | server | `gustiness: number` | - | Sets how much the wind comes in gusts, 0 to 1: at 0 it is always the same, at 1 it goes from still to more than twice as hard. 0.5 by default. |
+| `weather_set_clouds` | server | `cover: number` | - | Sets how much of the sky clouds cover, 0 to 1, dimming the sun. Without it, or at -1, there are as many as what falls needs |
 | `weather_set_precipitation` | server | `name: string`, `amount: number` | - | Has something fall everywhere: `name` is a particle effect file of a loaded module, `/effects/<name>.zon`, and `amount`, 0 to 1, how much of it there is. An empty name is nothing. |
 | `event_subscribe` | both | `event: string`, `handler: callback` | - | Calls the handler every time the named event happens, from the next one on. A name with a `.` is a module event and may be raised by a module loaded later; any other name must be in the table below, and an unknown one, or one of the other side, is an error. |
 | `event_raise` | both | `event: string`, then up to 8 `any` | `any` or nil | Runs the handlers of the module event `<this module's id>.<name>` now, before it returns. See "Module events". Any other name is an error. |
@@ -198,6 +199,7 @@ agon.weather_set_precipitation("snow", 0.5)
 agon.weather_set_temperature(-5)
 agon.weather_set_wind({ x = 0.8, y = 0, z = 0.3 })
 agon.weather_set_gustiness(0.5)
+agon.weather_set_clouds(0.3)
 ```
 
 A server operator's `sv_weather_` cvars are used in its place while `sv_weather_override` is on.

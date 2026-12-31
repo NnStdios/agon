@@ -65,6 +65,7 @@ An Empty, anywhere, with these custom properties. The wind blows where it faces,
 | `wind_gustiness` | Float | 0.5 | How much it comes in gusts, 0 to 1: 0 is always the same |
 | `precipitation` | String | none | What falls: a particle effect file of a module, such as `snow`, which the map must bring along with `map_modules` |
 | `precipitation_amount` | Float | 1 | How much, 0 to 1 |
+| `clouds` | Float | -1 | How much of the sky clouds cover, 0 to 1; -1 is as much as what falls needs |
 
 Without one it is a mild day with nothing falling. Server scripts and the `sv_weather_` cvars change it (`doc/HOST_API.md`, "Weather").
 

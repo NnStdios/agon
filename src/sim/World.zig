@@ -204,6 +204,16 @@ pub fn currentWeather(world: *const World) Weather {
     return world.weather_override orelse world.weather;
 }
 
+fn sunshine(world: *const World) Vec3 {
+    const weather = world.currentWeather();
+    return sunshineUnder(&world.sky, &weather);
+}
+
+/// The sun's light that melts and dries what it shines on: none where clouds cover the whole sky.
+fn sunshineUnder(sky: *const Sky, weather: *const Weather) Vec3 {
+    return sky.sunshine().scale(1 - weather.cloudCover());
+}
+
 fn initPlayers(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!World {
     std.debug.assert(config.tick_rate_hz > 0);
     std.debug.assert(config.max_players > 0 and config.max_players <= max_player_limit);
@@ -219,7 +229,7 @@ fn initPlayers(gpa: std.mem.Allocator, config: Config) std.mem.Allocator.Error!W
         .movement = config.movement,
         .sky = config.sky,
         .weather = config.weather,
-        .snow = .init(config.heat_classes, config.snow, config.weather, config.sky.sunshine()),
+        .snow = .init(config.heat_classes, config.snow, config.weather, sunshineUnder(&config.sky, &config.weather)),
         .snow_params = config.snow,
         .spawns = config.spawns,
         .map_entities = config.map_entities,
@@ -459,11 +469,11 @@ fn letSnow(world: *World) void {
     if (world.tick_count % interval != 0) return;
     const params = world.currentSnowParams();
     if (!world.snow_started) {
-        world.snow = .init(world.snow.classes, params, world.currentWeather(), world.sky.sunshine());
+        world.snow = .init(world.snow.classes, params, world.currentWeather(), world.sunshine());
         world.snow_started = true;
         return;
     }
-    world.snow.step(params, world.currentWeather(), world.sky.sunshine(), @as(f32, @floatFromInt(interval)) * world.tickSeconds());
+    world.snow.step(params, world.currentWeather(), world.sunshine(), @as(f32, @floatFromInt(interval)) * world.tickSeconds());
     if (world.snow.cover.deepest() > 0) return;
     if (world.snow.cover.frostiest() > 0) world.snow_prints.melt() else world.snow_prints.clear();
 }

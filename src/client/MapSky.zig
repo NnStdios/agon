@@ -8,6 +8,7 @@ const core = @import("core");
 const renderer = @import("renderer");
 const sim = @import("sim");
 const MapReflections = @import("MapReflections.zig");
+const SkyClouds = @import("SkyClouds.zig");
 const SkyImages = @import("SkyImages.zig");
 
 const format = core.map_format;
@@ -20,9 +21,12 @@ pub const MapSky = @This();
 /// Whether the map has a sky at all; without one nothing is drawn behind it.
 has_sky: bool,
 images: SkyImages,
+clouds: SkyClouds = .{},
 /// The sky last handed to the renderer.
 shown: ?renderer.Sky = null,
 map_sun: MapSun,
+/// Whether the map's lightmap holds the light of its sky.
+is_baked: bool = false,
 /// Whether the last frame had suns' shadows; see `renderer.Renderer.drawsSunShadows`.
 had_shadows: bool = false,
 warned_baked_sun: bool = false,
@@ -58,8 +62,9 @@ pub const MapSun = enum {
 /// must be thread-safe and `vfs` readable from worker threads. `sky` must not
 /// move until `deinit`, as those threads point into it.
 pub fn init(sky: *MapSky, gpa: std.mem.Allocator, io: std.Io, vfs: *core.Vfs, gfx: *renderer.Renderer, map: format.Map, at_start: sim.Sky) void {
-    sky.* = .{ .has_sky = map.skies.len > 0, .images = .init(gpa, io, vfs), .map_sun = .of(map) };
-    sky.show(gfx, null, at_start);
+    sky.* = .{ .has_sky = map.skies.len > 0, .images = .init(gpa, io, vfs), .map_sun = .of(map), .is_baked = map.skies.len > 0 and map.skies[0].light != .live };
+    sky.show(gfx, null, at_start, &.{}, 0);
+    sky.clouds = .{};
 }
 
 /// Draws no sky from the next frame, and frees the images.
@@ -70,16 +75,20 @@ pub fn deinit(sky: *MapSky, gfx: *renderer.Renderer) void {
 
 /// Shows `wanted` when it differs from what is shown, and has `reflections`
 /// capture it, as they do when suns' shadows come or go. While an image it names is loading, the sky shown before
-/// stays. Call once a frame.
-pub fn show(sky: *MapSky, gfx: *renderer.Renderer, reflections: ?*MapReflections, wanted: sim.Sky) void {
+/// stays. The clouds `weather` brings come in front of it. Call once a frame, `dt` seconds after the last.
+pub fn show(sky: *MapSky, gfx: *renderer.Renderer, reflections: ?*MapReflections, wanted: sim.Sky, weather: *const sim.Weather, dt: f32) void {
     if (!sky.has_sky) return gfx.setSky(null);
     const has_shadows = gfx.drawsSunShadows();
     if (has_shadows != sky.had_shadows) if (reflections) |r| r.relight();
     sky.had_shadows = has_shadows;
     const loaded = sky.images.poll(gfx);
-    const drawn = rendererSky(wanted, &sky.images, sky.map_sun) orelse return;
-    const changed = if (sky.shown) |shown| !std.meta.eql(shown, drawn) else true;
+    var drawn = rendererSky(wanted, &sky.images, sky.map_sun) orelse return;
+    drawn.is_baked = sky.is_baked;
+    sky.clouds.step(weather, dt);
+    if (sky.clouds.layer()) |clouds| addInFront(&drawn, clouds);
+    const changed = if (sky.shown) |shown| !shown.onlyDrifts(drawn) else true;
     // An image no longer wanted may finish loading after the sky went back, so it is dropped then too.
+    if (!changed) gfx.setSky(drawn);
     if (!changed and !loaded) return;
     if (changed) {
         sky.shown = drawn;
@@ -95,6 +104,13 @@ pub fn show(sky: *MapSky, gfx: *renderer.Renderer, reflections: ?*MapReflections
         count += 1;
     }
     sky.images.keepOnly(gfx, keys[0..count]);
+}
+
+/// Leaves `layer` out of a sky that has no room for it.
+fn addInFront(sky: *renderer.Sky, layer: renderer.Sky.Layer) void {
+    if (sky.layer_count == renderer.Sky.layers_max) return;
+    sky.layers[sky.layer_count] = layer;
+    sky.layer_count += 1;
 }
 
 fn warnOfBakedSun(sky: *MapSky, wanted: sim.Sky) void {
@@ -129,6 +145,7 @@ pub fn rendererSky(sky: sim.Sky, images: anytype, map_sun: MapSun) ?renderer.Sky
             .sun => sun: {
                 var sun = if (layer.sun.follow_image != 0) image_sun orelse rendererSun(layer.sun) else rendererSun(layer.sun);
                 sun.use = map_sun.useOf(layer.sun);
+                sun.baked = map_sun == .baked;
                 break :sun .{ .sun = sun };
             },
             .none => continue,

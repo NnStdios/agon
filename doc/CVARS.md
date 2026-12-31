@@ -156,6 +156,7 @@ Registered by `game_server.weather_cvars`, on the dedicated server and the clien
 | `sv_weather_temperature` | -5 | Temperature of the air, -40 to 40 degrees Celsius. Snow lies below 0 and melts above |
 | `sv_weather_precipitation` | snow | What falls: the name of a particle effect file of a loaded module, `/effects/<name>.zon`; empty for nothing. `snow` and `rain` need the modules of those names in `sv_modules` |
 | `sv_weather_precipitation_amount` | 1 | How much falls, 0 to 1 of what the effect file has |
+| `sv_weather_clouds` | -1 | How much of the sky clouds cover, 0 to 1. They hide and dim the sun, also one baked into the map, and drift with the wind. -1 is as much as what falls needs, and a clear sky without |
 | `sv_weather_wind_speed` | 1 | Wind speed, 0 to 30 m/s |
 | `sv_weather_wind_gustiness` | 0.5 | How much the wind comes in gusts, 0 to 1: 0 is always the same, 1 from still to more than twice as hard |
 | `sv_weather_wind_azimuth_degrees` | 70 | Compass direction the wind blows to, 0 to 360 degrees: 0 is toward +Z, 90 toward +X |

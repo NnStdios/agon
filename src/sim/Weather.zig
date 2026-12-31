@@ -21,12 +21,16 @@ pub const Weather = extern struct {
     gustiness: f32 = 0.5,
     /// How much falls: 0 is nothing, 1 as much as its effect file has.
     precipitation_amount: f32 = 0,
+    /// How much of the sky clouds cover, 0 to 1, or `clouds_as_needed`.
+    clouds: f32 = clouds_as_needed,
     /// Names the particle effect clients draw it with, `/effects/<name>.zon`,
     /// padded with zeros; empty for nothing.
     precipitation: [precipitation_name_max]u8 = @splat(0),
 
     pub const Error = error{InvalidWeather};
 
+    /// `clouds` that leaves it to what falls: clear until something does.
+    pub const clouds_as_needed = -1;
     pub const precipitation_name_max = 64;
     /// The hottest and coldest air accepted, degrees Celsius either way.
     pub const temperature_max = 100;
@@ -34,7 +38,7 @@ pub const Weather = extern struct {
     pub const wind_max = 100;
 
     comptime {
-        std.debug.assert(@sizeOf(Weather) == 6 * 4 + precipitation_name_max);
+        std.debug.assert(@sizeOf(Weather) == 7 * 4 + precipitation_name_max);
     }
 
     pub fn precipitationName(weather: *const Weather) []const u8 {
@@ -49,6 +53,13 @@ pub const Weather = extern struct {
     /// How hard it rains, 0 to 1: what falls and is not frozen.
     pub fn rain(weather: *const Weather) f32 {
         return if (weather.isFalling() and weather.temperature >= 0) weather.precipitation_amount else 0;
+    }
+
+    /// How much of the sky clouds cover, 0 to 1.
+    pub fn cloudCover(weather: *const Weather) f32 {
+        if (weather.clouds >= 0) return weather.clouds;
+        const overcast_from = 0.4;
+        return if (weather.isFalling()) @min(weather.precipitation_amount / overcast_from, 1) else 0;
     }
 
     /// Whether `name` can name what falls: letters, digits, `_`, and `-`, or
@@ -96,6 +107,7 @@ pub const Weather = extern struct {
             wind_gustiness: f32 = (Weather{}).gustiness,
             precipitation: []const u8 = "",
             precipitation_amount: f32 = 1,
+            clouds: f32 = clouds_as_needed,
         };
         const text = map.string(entity.properties);
         const parsed = std.json.parseFromSlice(Properties, gpa, if (text.len == 0) "{}" else text, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
@@ -110,6 +122,7 @@ pub const Weather = extern struct {
             .gustiness = said.wind_gustiness,
             .precipitation_amount = if (said.precipitation.len == 0) 0 else said.precipitation_amount,
             .precipitation = paddedPrecipitationName(said.precipitation),
+            .clouds = said.clouds,
         };
         if (said.wind_speed) |speed| weather.wind = entity.rotation.rotate(.{ .x = 0, .y = 0, .z = 1 }).scale(speed);
         try weather.validate();
@@ -123,6 +136,7 @@ pub const Weather = extern struct {
         for ([_]f32{ weather.wind.x, weather.wind.y, weather.wind.z }) |speed| try inRange(@abs(speed), wind_max);
         try inRange(weather.gustiness, 1);
         try inRange(weather.precipitation_amount, 1);
+        if (weather.clouds != clouds_as_needed) try inRange(weather.clouds, 1);
         const name = weather.precipitationName();
         if (!isPrecipitationName(name)) return error.InvalidWeather;
         for (weather.precipitation[name.len..]) |c| if (c != 0) return error.InvalidWeather;
@@ -174,10 +188,21 @@ test "weather no client could follow is refused" {
         .{ .wind = .{ .x = 0, .y = std.math.inf(f32), .z = 0 } },
         .{ .precipitation_amount = 1.5 },
         .{ .gustiness = std.math.nan(f32) },
+        .{ .clouds = std.math.nan(f32) },
+        .{ .clouds = -0.5 },
     }) |weather| try testing.expectError(error.InvalidWeather, weather.validate());
     var hidden: Weather = .{ .precipitation = Weather.paddedPrecipitationName("snow") };
     hidden.precipitation[10] = 'x';
     try testing.expectError(error.InvalidWeather, hidden.validate());
     hidden.precipitation = @splat('/');
     try testing.expectError(error.InvalidWeather, hidden.validate());
+}
+
+test "clouds come with what falls unless they are set" {
+    var weather: Weather = .{ .precipitation = Weather.paddedPrecipitationName("snow") };
+    try testing.expectEqual(0, weather.cloudCover());
+    weather.precipitation_amount = 1;
+    try testing.expectEqual(1, weather.cloudCover());
+    weather.clouds = 0.25;
+    try testing.expectEqual(0.25, weather.cloudCover());
 }

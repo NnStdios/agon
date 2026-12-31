@@ -352,7 +352,7 @@ pub fn main(init: std.process.Init) u8 {
                 .grained = cvars.boolean("render_snow_surface_grain"),
             }, frame.dt) catch return outOfMemory();
         }
-        if (session.sky) |sky| scene.sky.show(gfx, &scene.reflections, sky);
+        if (session.sky) |sky| scene.sky.show(gfx, &scene.reflections, sky, &session.weather, @floatCast(frame.dt * time_multiplier));
         const reflection_settings: MapReflections.Settings = .{
             .enabled = cvars.boolean("render_reflection_probes"),
             .bounces = @intCast(cvars.integer("render_reflection_probe_bounces")),
