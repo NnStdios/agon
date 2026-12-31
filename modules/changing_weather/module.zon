@@ -1,0 +1,11 @@
+.{
+    .manifest_version = 1,
+    .id = "changing_weather",
+    .version = "0.1.0",
+    .engine_api_version = 1,
+    .entry = "scripts/server.lua",
+    .dependencies = .{
+        .{ .id = "rain", .version = "0.1.0" },
+        .{ .id = "snow", .version = "0.1.0" },
+    },
+}
