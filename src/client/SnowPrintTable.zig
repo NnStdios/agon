@@ -80,7 +80,7 @@ pub const SnowPrintTable = extern struct {
                 },
                 .spread = if (shown.spread) |spread| spread.place + 1 else 0,
                 .spread_cell = if (shown.spread) |spread| spread.cell_size else 1,
-                .over = if (print.shape == .knock) .{ @sqrt(1 - print.riseOfKnock() * print.riseOfKnock()), print.riseOfKnock() } else print.over,
+                .over = if (print.shape == .knock) .{ @sqrt(1 - print.riseOfKnock() * print.riseOfKnock()), print.riseOfKnock() } else print.undersides(),
                 .order = told,
             };
         }

@@ -79,13 +79,13 @@ pub fn update(drift: *SnowDrift, weather: *const sim.Weather, gusts: core.Gusts,
         const blows = gusts.at(wind, .{ .x = at[0], .y = eye.y, .z = at[1] });
         const gust = drift.gustAt(at) * strengthOf(blows.length()) / amount;
         if (random.float(f32) > gust) continue;
-        const under = collision.castRay(.{ .x = at[0], .y = eye.y + look_up, .z = at[1] }, .{ .x = 0, .y = -look_up - look_down, .z = 0 }) orelse continue;
+        const under = collision.castAiryRay(.{ .x = at[0], .y = eye.y + look_up, .z = at[1] }, .{ .x = 0, .y = -look_up - look_down, .z = 0 }) orelse continue;
         const depth = ground.depthNear(under.point, 0);
         if (depth < share_least * deepest) continue;
         const over = under.point.add(.{ .x = 0, .y = depth, .z = 0 });
-        if (collision.castRay(over.add(.{ .x = 0, .y = open_over, .z = 0 }), blows.normalized().scale(-open_least)) != null) continue;
+        if (collision.castAiryRay(over.add(.{ .x = 0, .y = open_over, .z = 0 }), blows.normalized().scale(-open_least)) != null) continue;
         const goes = blows.scale(slowed * free_seconds);
-        if (collision.castRay(over.add(.{ .x = 0, .y = open_over, .z = 0 }), goes)) |wall| if (random.float(f32) * goes.length() > wall.point.sub(over).length()) continue;
+        if (collision.castAiryRay(over.add(.{ .x = 0, .y = open_over, .z = 0 }), goes)) |wall| if (random.float(f32) * goes.length() > wall.point.sub(over).length()) continue;
         const from = over.add(.{ .x = 0, .y = start_over, .z = 0 });
         effects.playAs(path, particles, lights, from, .{ .velocity = blows.scale(slowed) });
         if (out > billow_least and random.float(f32) < billow_share * gust * gust) effects.playAs(billow_path, particles, lights, from.add(.{ .x = 0, .y = start_over, .z = 0 }), .{ .velocity = blows.scale(slowed) });

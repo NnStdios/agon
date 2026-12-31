@@ -78,7 +78,8 @@ pub fn update(weather: *Weather, particles: *Particles, effects: *ParticleEffect
     weather.gusts.advance(wind, seconds);
     // All that is in the air has the gust that is where the view is: with another at each place, what blows out of its box
     // on one side and comes in on the other would gather.
-    particles.setWeather(.{ .emitters = emitters, .center = eye, .wind = weather.gusts.at(wind, eye), .baked_light = weather.baked_light });
+    particles.setWeather(.{ .emitters = emitters, .center = eye, .wind = weather.gusts.at(wind, eye) });
+    particles.setLight(weather.baked_light);
 }
 
 fn emittersNow(weather: *Weather, effects: *ParticleEffects, server: sim.Weather) []const Particles.Emitter {

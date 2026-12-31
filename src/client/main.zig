@@ -403,7 +403,8 @@ pub fn main(init: std.process.Init) u8 {
             .particles = &particles,
             .lights = &effect_lights,
             .effects = &particle_effects,
-        }, eye);
+            .sound = sound,
+        }, eye, @floatCast(frame.dt * time_multiplier));
         server_effects.update(session, sound, &scene.map.collision, &scene.snow, &particles, &effect_lights, &particle_effects, frame.dt);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, sight.hand, sight.hand_forward, sight.muzzle);
         scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();

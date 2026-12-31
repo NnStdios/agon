@@ -19,6 +19,7 @@ const SnowPrints = @import("snow/SnowPrints.zig");
 const SnowTrail = @import("snow/SnowTrail.zig");
 const MoverPlough = @import("snow/MoverPlough.zig");
 const BlastWays = @import("snow/BlastWays.zig");
+const Slides = @import("snow/Slides.zig");
 const thrown_clods = @import("snow/thrown_clods.zig");
 const Footsteps = @import("snow/Footsteps.zig");
 const HeatClasses = @import("snow/HeatClasses.zig");
@@ -132,6 +133,7 @@ throwing_count: usize = 0,
 /// Clods in the air; more are left out.
 flying: [flying_max]FlyingClod = undefined,
 flying_count: usize = 0,
+slides: Slides = .{},
 /// How it behaves; the map's.
 snow_params: Snow.Params,
 /// What the server operator has in place of `snow_params`, or null.
@@ -457,6 +459,7 @@ pub fn tick(world: *World, inputs: []const ?InputCommand, collision: *const Coll
         bodies.step(&world.ecs, if (world.movers) |*movers| movers else null, world.tick_count, world.tickSeconds(), world.movement.gravity);
         for (bodies.live.items) |*live| world.leaveTrail(&live.trail, world.ecs.get(live.entity, .body).?, collision); // `step` keeps only those that have one
     }
+    world.slideSnow(collision);
     world.throwClods(collision);
     world.landClods();
     world.letSnow();
@@ -712,6 +715,7 @@ fn pressOrGrow(world: *World, print: SnowPrint, grown: ?SnowPrints.Place) SnowPr
         world.throwing[world.throwing_count] = .{ .blast = made, .left = SnowPrint.average(left) };
         world.throwing_count += 1;
     }
+    if (made.depth > 0 and grown == null) world.slides.shake(&made);
     if (grown) |place| if (world.snow_prints.grow(place, made)) |same| return same;
     return world.snow_prints.add(world.gpa, made);
 }
@@ -732,6 +736,45 @@ fn throwClods(world: *World, collision: *const CollisionWorld) void {
             world.flying_count += 1;
         }
     }
+}
+
+/// Lets snow come down from slopes, for all players to see.
+fn slideSnow(world: *World, collision: *const CollisionWorld) void {
+    const cover = &world.snow.cover;
+    if (cover.deepest() == 0) {
+        world.slides = .{};
+        return;
+    }
+    const around: Slides.Around = .{
+        .collision = collision,
+        .cover = cover,
+        .prints = &world.snow_prints,
+        .temperature = world.currentWeather().temperature,
+        .player = world.somePlayer(),
+        .seconds = world.currentSnowParams().slide_seconds,
+    };
+    world.slides.start(&around, world.tickSeconds());
+    var buffer: [Slides.changes_max]Slides.Change = undefined;
+    for (world.slides.step(&around, world.tickSeconds(), &buffer)) |change| switch (change) {
+        .bared => |more| world.slides.placed(more.sliding, world.pressOrGrow(more.print, more.grown) catch null),
+        .fell => |lump| {
+            if (world.flying_count == flying_max) continue;
+            world.flying[world.flying_count] = .{ .print = lump.print, .lands_on = world.tick_count +% @as(u32, @intFromFloat(lump.seconds / world.tickSeconds())) };
+            world.flying_count += 1;
+        },
+    };
+    world.slides.sweep();
+}
+
+/// Where one of the living players is, another one each tick; null without any.
+fn somePlayer(world: *World) ?Vec3 {
+    for (0..world.players.len) |i| {
+        const id = (world.tick_count + i) % world.players.len;
+        if (world.players[id] == null) continue;
+        const state = world.playerState(@intCast(id)).?; // the slot is taken
+        if (!state.dead) return state.position;
+    }
+    return null;
 }
 
 fn landClods(world: *World) void {

@@ -68,6 +68,11 @@ pub fn playAs(particles: *Particles, effect: []const Emitter, origin: Vec3, how:
     }
 }
 
+/// What baked light there is where the view is; see `renderer.Renderer.setParticleLight`.
+pub fn setLight(particles: *Particles, baked: ?[3]f32) void {
+    particles.gfx.setParticleLight(baked);
+}
+
 /// Has `weather` be in the air; see `renderer.Renderer.setWeather`. Call every frame before `update`.
 pub fn setWeather(particles: *Particles, weather: renderer.Weather) void {
     particles.gfx.setWeather(weather) catch |err| core.log.warn(.client, "showing the weather: {t}", .{err});

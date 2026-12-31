@@ -1,8 +1,9 @@
 //! Snow in the air over each new print, by what made it and how hard: running steps, legs
-//! wading through deep snow, landings, bullets, blades, and blasts. All of it goes through `Air.giveOff`,
+//! wading through deep snow, landings, bullets, blades, blasts, and slabs that slide off roofs. All of it goes through `Air.giveOff`,
 //! as powder that is only seen and clumps that stick to what they hit. Only for looks.
 
 const std = @import("std");
+const audio = @import("audio");
 const core = @import("core");
 const netcode = @import("netcode");
 const physics = @import("physics");
@@ -27,6 +28,8 @@ const Kind = enum {
     landing,
     hit,
     blast,
+    slab,
+    lump,
 
     fn path(kind: Kind) []const u8 {
         return switch (kind) {
@@ -35,13 +38,15 @@ const Kind = enum {
             .landing => "/assets/effects/snow_landing.zon",
             .hit => "/assets/effects/snow_hit.zon",
             .blast => "/assets/effects/snow_blast.zon",
+            .slab => "/assets/effects/snow_slab.zon",
+            .lump => "/assets/effects/snow_lump.zon",
         };
     }
 
     /// What of it flies as clumps where it throws up all it can.
     fn clumps(kind: Kind) Clumps {
         return switch (kind) {
-            .step => .{ .volume = 0, .count = 0 },
+            .step, .slab, .lump => .{ .volume = 0, .count = 0 },
             .wade => .{ .volume = 0.0004, .count = 2, .faster = 2, .spread = 1.2 },
             .landing => .{ .volume = 0.0008, .count = 4, .lift = 2, .spread = 2.5 },
             .hit => .{ .volume = 0.0002, .count = 3, .faster = 2, .lift = 1, .spread = 2.5 },
@@ -70,6 +75,12 @@ pub const Air = struct {
     particles: *Particles,
     lights: *EffectLights,
     effects: *ParticleEffects,
+    sound: *audio.Audio,
+
+    /// Plays what `kind` sounds like at `from`.
+    fn hear(air: *const Air, kind: Kind, from: Vec3, random: f32) void {
+        if (air.effects.soundOf(kind.path())) |sound| sound.play(air.sound, from, random);
+    }
 
     /// Has snow fly up at `from`, as much and as fast as `how` says: the one way for whatever does. The wind there is added here.
     fn giveOff(air: *const Air, kind: Kind, from: Vec3, how: Particles.Play) void {
@@ -139,13 +150,103 @@ const exit_speed = 3.5;
 /// None is seen from farther, m.
 const distance_max = 80;
 
+/// Of slabs, what goes over the edge now.
+falls: [falls_max]Fall = undefined,
+fall_count: usize = 0,
+/// Until the next lump, and the next slab, is heard, s.
+lump_quiet: f32 = 0,
+slab_quiet: f32 = 0,
+random: std.Random.DefaultPrng = .init(5),
 preloaded: bool = false,
 
-/// Has each of the new prints of `prints` throw up its snow into `air`, and then forgets them. `eye` is where they are seen from.
-pub fn update(puffs: *SnowPuffs, prints: *netcode.SeenPrints, cover: *const sim.SnowCover, air: Air, eye: Vec3) void {
+const falls_max = 32;
+/// How often a strip's worth of snow falls, s, and how far out from the edge it starts, m.
+const fall_step = 0.035;
+const fall_out = 0.12;
+/// Smaller lumps make no puff of their own.
+const lump_least = 0.13;
+const lump_quiet_seconds = 0.09;
+const slab_quiet_seconds = 0.6;
+
+/// A strip of a slab that slides over its edge.
+const Fall = struct {
+    edge: Vec3,
+    way: Vec3,
+    half_width: f32,
+    rise: f32,
+    /// How long it has been sliding, and does in all, s, and since when none fell.
+    age: f32,
+    lasts: f32,
+    since: f32 = fall_step,
+    amount: f32,
+
+    /// Of the strip that the first `print` of it tells of.
+    fn of(print: *const sim.SnowPrint, depth: f32) Fall {
+        const heading = print.turn * std.math.tau;
+        const way: Vec3 = .{ .x = @sin(heading), .y = 0, .z = @cos(heading) };
+        const to_edge = print.half_length + print.over[0];
+        const rise = @max(-print.riseOfSlab(), 0.05);
+        const pull = sim.slabs.Strip.pullOn(rise);
+        return .{
+            .edge = print.position.add(way.scale(to_edge)).add(.{ .x = 0, .y = print.over[1], .z = 0 }),
+            .way = way,
+            .half_width = print.half_width,
+            .rise = rise,
+            .age = @sqrt(4 * print.half_length / pull),
+            .lasts = @sqrt(2 * (to_edge + print.half_length) / pull),
+            .amount = std.math.clamp(depth / depth_all, amount_least, 1.5),
+        };
+    }
+
+    fn speed(fall: *const Fall) f32 {
+        return sim.slabs.Strip.pullOn(fall.rise) * fall.age;
+    }
+};
+
+/// Lets what slides go on pouring over its edge for `dt` seconds.
+fn pour(puffs: *SnowPuffs, air: *const Air, dt: f32) void {
+    puffs.lump_quiet -= dt;
+    puffs.slab_quiet -= dt;
+    const random = puffs.random.random();
+    var i: usize = 0;
+    while (i < puffs.fall_count) {
+        const fall = &puffs.falls[i];
+        fall.age += dt;
+        fall.since += dt;
+        if (fall.age > fall.lasts) {
+            puffs.fall_count -= 1;
+            puffs.falls[i] = puffs.falls[puffs.fall_count];
+            continue;
+        }
+        i += 1;
+        if (fall.since < fall_step) continue;
+        fall.since = @mod(fall.since, fall_step);
+        const aside = fall.half_width * (2 * random.float(f32) - 1);
+        const from = fall.edge.add(fall.way.scale(fall_out)).add(.{ .x = fall.way.z * aside, .y = 0.08, .z = -fall.way.x * aside });
+        const speed = fall.speed();
+        // Little at first, as it is slow.
+        const amount = fall.amount * std.math.clamp(speed / 2, 0.25, 1.3);
+        air.giveOff(.slab, from, .{ .amount = amount, .velocity = fall.way.scale(speed).add(.{ .x = 0, .y = -speed * fall.rise, .z = 0 }) });
+    }
+}
+
+fn startFall(puffs: *SnowPuffs, print: *const sim.SnowPrint, depth: f32, air: *const Air) void {
+    if (puffs.fall_count == falls_max) return;
+    const fall: Fall = .of(print, depth);
+    puffs.falls[puffs.fall_count] = fall;
+    puffs.fall_count += 1;
+    if (puffs.slab_quiet > 0) return;
+    puffs.slab_quiet = slab_quiet_seconds;
+    air.hear(.slab, fall.edge, puffs.random.random().float(f32));
+}
+
+/// Has each of the new prints of `prints` throw up its snow into `air`, and then forgets them, and what slides go on
+/// for `dt` seconds. `eye` is where they are seen from.
+pub fn update(puffs: *SnowPuffs, prints: *netcode.SeenPrints, cover: *const sim.SnowCover, air: Air, eye: Vec3, dt: f32) void {
     defer prints.fresh_count = 0;
     if (!puffs.preloaded) for (std.enums.values(Kind)) |kind| air.effects.preload(kind.path());
     puffs.preloaded = true;
+    puffs.pour(&air, dt);
     for (prints.fresh[0..prints.fresh_count]) |*fresh| {
         const print = &fresh.print;
         const kind = kindOf(print) orelse continue;
@@ -155,6 +256,18 @@ pub fn update(puffs: *SnowPuffs, prints: *netcode.SeenPrints, cover: *const sim.
         if (print.isWay()) {
             const snow = air.ground.asDrawn() orelse continue;
             splash(print, &SnowBores.throughs(print, fresh.told, prints, cover, &snow), &air);
+            continue;
+        }
+        if (kind == .slab) {
+            puffs.startFall(print, cover.deepest(), &air);
+            continue;
+        }
+        if (kind == .lump) {
+            const from = print.position.add(.{ .x = 0, .y = print.half_width, .z = 0 });
+            air.giveOff(.lump, from, .{ .amount = std.math.clamp(print.half_width / 0.3, 0.3, 1) });
+            if (puffs.lump_quiet > 0) continue;
+            puffs.lump_quiet = lump_quiet_seconds;
+            air.hear(.lump, from, puffs.random.random().float(f32));
             continue;
         }
         const left = prints.leftUnder(print, fresh.told, cover);
@@ -242,6 +355,7 @@ fn thrownBy(kind: Kind, print: *const sim.SnowPrint, depth: f32) ?Thrown {
         },
         // Asks for all the snow round it, see `blownBy`.
         .blast => unreachable,
+        .slab, .lump => unreachable, // `update` has its own way for them
         .hit => {
             if (depth < depth_least) return null;
             const all: f32 = if (print.shape == .bowl or print.shape == .block) dropped_amount else 1;
@@ -271,6 +385,8 @@ fn splash(print: *const sim.SnowPrint, passes: *const SnowBores.Passes, air: *co
 fn kindOf(print: *const sim.SnowPrint) ?Kind {
     return switch (print.shape) {
         .blast => .blast,
+        .slab => .slab,
+        .lump => if (print.half_width >= lump_least) .lump else null,
         .sole => if (print.share >= landing_least) .landing else if (print.share >= step_least) .step else null,
         .bore, .tunnel => .hit,
         .groove => if (print.share >= blade_least) .hit else .wade,

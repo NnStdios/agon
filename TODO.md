@@ -1525,7 +1525,8 @@ How they like to work: one small step at a time that they can look at in the gam
     - Do: measure it: 18000 streaks, and the rings.
   - Done, for them to look at (2026-12-31): clouds, which come with what falls or by `sv_weather_clouds` (-1 is by what falls), draw in over 20 s, drift with the wind, and dim the sun (`renderer.Sky.Clouds`, `src/client/SkyClouds.zig`). Snow melts slower and things dry slower under them. Converted Counter-Strike maps have sun and sky in one lightmap, so they have to be packed again (`zig build map`) for clouds to reach them.
     - Do: lamps outdoors dim with the baked sun, as the lightmap holds both in one. The map file knows its lamps: bake their light apart.
-    - Do: shadows of single clouds that pass over the ground; haze far off in rain and snow; lightning (13.18).
+    - Do: shadows of single clouds that pass over the ground; lightning (13.18).
+    - Do: haze far off in rain and snow. Drawn as plain distance fog it would hang bright in tunnels. Idea: one more term in `groundFogsAlong` (`ground_fogs.slang` in Ousia), weighted by a small 3D texture of how much of the sky each spot sees, made from the light probes when a map loads.
     - Do: the light a snowy ground throws back at the clouds makes real overcast days brighter; here it is a fixed gain (`light_gain` in `SkyClouds.zig`), as there is no exposure that adapts.
     - Do: measure it: six noises of four reads for each pixel of sky.
   - Do: how hard snow is, by place: packed by steps, wind, and time, loose where it just fell. Shot holes (13.25), the sound of steps (13.17), and how much snow slows (13.19) read it.
@@ -1780,6 +1781,9 @@ How they like to work: one small step at a time that they can look at in the gam
   - Do, each a small step to look at:
     - a. Too much snow on a steep roof, a ledge, or a branch comes down: once what lies there is deeper than its slope holds, a slab breaks off, slides, falls as clumps with powder round them, and is added to the snow below. Where and when it breaks is the server's to say, so all see the same, late joiners too. No popping: it slides off, and the bare patch fills again as more falls.
     - b. It also breaks off when shot, when warmed, or when a blast shakes it, in a wider area than the blast digs.
+    - Done of a and b, for them to look at (2026-12-31): `src/sim/snow/Slides.zig` and `slabs.zig` break slabs off roofs between 17 and 48 degrees that end over a drop, near players every `sv_snow_slide_seconds` on average, and by blasts and shots; the playground's barn behind the snow field shows it. What falls also sounds (made up, nobody has listened yet).
+    - Left of a and b: the sheet itself does not move, only its bare patch grows and what goes over the edge falls; ledges and branches; slabs that warmth loosens only come sooner near 0 C; slabs hit and bury nobody; none lands on another roof below at a slant over 53 degrees.
+    - Two sloping floors 15 cm apart, one under the other, leave a square of a cleared patch that does not fill again (seen on the playground's barn when its gable was solid; the snow on both seems to share its samples). No map from them has shown it.
     - c. Surfers scrape a track along the ramp, through frost too, as deep and wide as they are fast, all by `World.pressSnow`.
   - Done when: a roof on `de_inferno_snow` sheds its snow by itself and by a grenade, the ramp on the playground shows where one surfed, and the human likes it; the snow panel on the playground says so.
 

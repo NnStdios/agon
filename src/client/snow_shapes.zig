@@ -10,14 +10,15 @@ const Texels = [Shape.side * Shape.side]Shape.Texel;
 
 /// How many blasts there are, no two alike.
 const blasts = 6;
-/// The same of lumps.
+/// The same of slabs that slid off roofs, and of lumps.
+const slabs = 3;
 const lumps = 3;
 /// The same of what shots chip off walls.
 const chips = 4;
 /// The same of what thrown snow leaves on walls, whole clumps and what is only dust.
 const clumps = 3;
 const dusts = 3;
-const Index = enum(u32) { bowl, sole, groove, block, first_lump, first_blast = 4 + lumps, first_chip = 4 + lumps + blasts, first_clump = 4 + lumps + blasts + chips, first_dust = 4 + lumps + blasts + chips + clumps };
+const Index = enum(u32) { bowl, sole, groove, block, first_slab, first_lump = 4 + slabs, first_blast = 4 + slabs + lumps, first_chip = 4 + slabs + lumps + blasts, first_clump = 4 + slabs + lumps + blasts + chips, first_dust = 4 + slabs + lumps + blasts + chips + clumps };
 /// Must match `shapes` in shaders/overlays/snow.slang.
 const count = @backingInt(Index.first_dust) + dusts;
 /// Those after them are only on walls, where nothing is pressed into the surface of snow.
@@ -60,11 +61,20 @@ pub fn indexOf(print: *const sim.SnowPrint) u32 {
         .sole => @backingInt(Index.sole),
         .groove, .bore, .tunnel => @backingInt(Index.groove),
         .block => @backingInt(Index.block),
+        .slab => slabAt(print),
         .lump => @backingInt(Index.first_lump) + variantAt(print.position.x, print.position.z, lumps),
         .blast => @backingInt(Index.first_blast) + variantAt(print.position.x, print.position.z, blasts),
         .knock => @backingInt(Index.first_chip) + variantAt(print.position.x + print.position.y, print.position.z, chips),
         .bowl, _ => @backingInt(Index.bowl),
     };
+}
+
+/// By where it goes over the edge, as its middle moves while it slides.
+fn slabAt(print: *const sim.SnowPrint) u32 {
+    const heading = print.turn * std.math.tau;
+    const to_edge = print.half_length + print.over[0];
+    const cells = 20;
+    return @backingInt(Index.first_slab) + variantAt(@round((print.position.x + @sin(heading) * to_edge) * cells), @round((print.position.z + @cos(heading) * to_edge) * cells), slabs);
 }
 
 /// The one of snow thrown against a wall at `x`, `y`, and `z`, all in pieces or not.
@@ -82,6 +92,7 @@ fn texelOf(which: u32, at: [2]f32) Shape.Texel {
         @backingInt(Index.sole) => sole(at),
         @backingInt(Index.groove) => groove(at),
         @backingInt(Index.block) => block(at),
+        @backingInt(Index.first_slab)...@backingInt(Index.first_lump) - 1 => slab(at, @floatFromInt(which)),
         @backingInt(Index.first_lump)...@backingInt(Index.first_blast) - 1 => lump(at, @floatFromInt(which)),
         @backingInt(Index.first_blast)...@backingInt(Index.first_chip) - 1 => blast(at, @floatFromInt(which)),
         @backingInt(Index.first_chip)...@backingInt(Index.first_clump) - 1 => chip(at, @floatFromInt(which)),
@@ -129,6 +140,14 @@ fn block(at: [2]f32) Profile {
     const corner = 6;
     const out = std.math.pow(f32, std.math.pow(f32, @abs(at[0]), corner) + std.math.pow(f32, @abs(at[1]), corner), 1.0 / @as(f32, corner));
     return .{ 1 - smoothstep(0.84, 1.0, out), smoothstep(0.94, 1.08, out) * (1 - smoothstep(1.08, 1.45, out)) };
+}
+
+/// Broken off along no straight line at its back end, and straight at its front end, which goes over an edge.
+fn slab(at: [2]f32, seed: f32) Profile {
+    const broken = 0.3 * noise(at[0] * 1.6 + 13 * seed, 700) + 0.09 * noise(at[0] * 6 + 7 * seed, 740);
+    const side = 1 - 0.1 * noise(at[1] * 4 + 11 * seed, if (at[0] < 0) 780 else 800);
+    const inside = (1 - smoothstep(side - 0.12, side, @abs(at[0]))) * (1 - smoothstep(0.95, 1.0, at[1]));
+    return .{ inside * smoothstep(broken - 1.02, broken - 0.94, at[1]), 0 };
 }
 
 /// A broken piece, steep at its sides and uneven on top.

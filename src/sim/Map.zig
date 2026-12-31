@@ -132,11 +132,8 @@ fn fromNamedData(gpa: std.mem.Allocator, name: []const u8, data: format.Map) err
     map.sky = try skyOf(gpa, data);
     map.weather = try .fromMap(gpa, data);
     map.snow = try .fromMap(gpa, data);
-    // One mesh: `CollisionWorld.castBox` checks each mesh shape in turn, with no bounds tree across them.
-    map.collision.addMesh(data.collision_vertices, data.collision_triangles) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.InvalidMesh => return error.BadMap,
-    };
+    // Few meshes: `CollisionWorld.castBox` checks each mesh shape in turn, with no bounds tree across them.
+    try addSolids(gpa, &map.collision, data);
     if (data.player_collision_triangles.len != 0) {
         map.collision.addBoxesOnlyMesh(data.player_collision_vertices, data.player_collision_triangles) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
@@ -224,6 +221,28 @@ fn skyOf(gpa: std.mem.Allocator, data: format.Map) error{OutOfMemory}!Sky {
         sky.layer_count += 1;
     }
     return sky;
+}
+
+/// Adds what stands still in `map` to `collision`: apart from the rest what lets sound pass, its sky, invisible walls, and fences.
+fn addSolids(gpa: std.mem.Allocator, collision: *physics.CollisionWorld, map: format.Map) error{ OutOfMemory, BadMap }!void {
+    var solid: std.ArrayList([3]u32) = try .initCapacity(gpa, map.collision_triangles.len);
+    defer solid.deinit(gpa);
+    var airy: std.ArrayList([3]u32) = .empty;
+    defer airy.deinit(gpa);
+    for (map.collision_triangles, 0..) |triangle, i| {
+        const material = if (map.collision_materials.len == 0) format.none else map.collision_materials[i];
+        const is_airy = material != format.none and map.materials[material].substance.sound.blocks_sound == 0;
+        if (is_airy) try airy.append(gpa, triangle) else solid.appendAssumeCapacity(triangle);
+    }
+    if (solid.items.len != 0 or airy.items.len == 0) collision.addMesh(map.collision_vertices, solid.items) catch |err| return meshError(err);
+    if (airy.items.len != 0) collision.addAiryMesh(map.collision_vertices, airy.items) catch |err| return meshError(err);
+}
+
+fn meshError(err: physics.CollisionWorld.AddMeshError) error{ OutOfMemory, BadMap } {
+    return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.InvalidMesh => error.BadMap,
+    };
 }
 
 /// What a `Movers` needs of this map; valid while the map is.

@@ -132,7 +132,7 @@ const Bare = struct {
             print.depth = depth;
             const seen = snow.sheets.asSeen(snow.shares, &print, true) orelse continue;
             const off = hit.point.sub(seen.position);
-            if (std.math.hypot(off.x, off.z) < seen.half_width / 2 and @abs(off.y) < paint_apart and std.mem.eql(f32, &seen.over, &.{ 0, 0 })) return;
+            if (std.math.hypot(off.x, off.z) < seen.half_width / 2 and @abs(off.y) < paint_apart and std.mem.eql(f32, &seen.undersides(), &.{ 0, 0 })) return;
         }
         (if (is_thin) &bare.covered_thin else &bare.covered).* += 1;
         if (bare.covered + bare.covered_thin > 12) return;

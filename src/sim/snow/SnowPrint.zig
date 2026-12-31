@@ -29,7 +29,7 @@ pub const SnowPrint = extern struct {
     rim: f32 = 0,
     shape: Shape = .bowl,
     /// How far over `position` its underside is at its back and at its front end, m: snow lower
-    /// than that stays. Both 0 follows the ground. Not for a blast, and other for a `knock`.
+    /// than that stays. Both 0 follows the ground. Not for a blast, and other for a `knock` and a `slab`.
     over: [2]f32 = .{ 0, 0 },
 
     pub const Shape = enum(u32) {
@@ -51,6 +51,9 @@ pub const SnowPrint = extern struct {
         /// What a shot knocks or scrapes off a wall or the like, frost, too. Its length lies along the wall: `turn` is
         /// which way that goes seen from above, and `over` how high its back and its front end are.
         knock,
+        /// Where snow slid off a slope, from its back end to its front: a `block` that grows as more slides. `over` is how
+        /// far on from its front end the edge is that the snow falls over, and how high that is over `position`, m.
+        slab,
         /// The way of something round that went on under snow, as `bore` has it: open where it came from.
         tunnel,
         _,
@@ -77,7 +80,7 @@ pub const SnowPrint = extern struct {
         for ([_]f32{ print.turn, print.share, print.rim }) |value| try inRange(value, 1);
         for (print.over) |over| try inRange(@abs(over), over_max);
         switch (print.shape) {
-            .bowl, .sole, .groove, .blast, .block, .lump, .knock => {},
+            .bowl, .sole, .groove, .blast, .block, .lump, .knock, .slab => {},
             .bore, .tunnel => if (!(@min(print.over[0], print.over[1]) >= 0)) return error.InvalidPrint,
             _ => return error.InvalidPrint,
         }
@@ -86,6 +89,19 @@ pub const SnowPrint = extern struct {
     /// How far up a wall the length of a `knock` points, as the sine.
     pub fn riseOfKnock(print: *const SnowPrint) f32 {
         return std.math.clamp(print.over[1] / print.half_length, -1, 1);
+    }
+
+    /// How much the floor under a `slab` rises along its length, m for each m: below 0, as that points down.
+    pub fn riseOfSlab(print: *const SnowPrint) f32 {
+        return print.over[1] / @max(print.half_length + print.over[0], 1e-3);
+    }
+
+    /// `over`, but where that says something else about its shape: 0 then.
+    pub fn undersides(print: *const SnowPrint) [2]f32 {
+        return switch (print.shape) {
+            .slab, .knock, .blast => .{ 0, 0 },
+            else => print.over,
+        };
     }
 
     /// Whether it is a way through the snow (`shot_mark.wayOf`), and not pressed in from above.

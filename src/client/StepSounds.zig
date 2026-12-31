@@ -92,7 +92,7 @@ fn follow(sounds: *StepSounds, id: usize, state: *const sim.PlayerState, is_own:
 fn under(feet: Vec3, session: *const netcode.ServerSession, ground: *const SnowGround, collision: *const physics.CollisionWorld) Kind {
     if (ground.depthNear(feet.add(.{ .x = 0, .y = 0.3, .z = 0 }), 0.6) > snow_heard) return .snow;
     if (session.snow.wettest() < wet_heard) return .hard;
-    const is_open = collision.castRay(feet.add(.{ .x = 0, .y = 0.1, .z = 0 }), .{ .x = 0, .y = sky_far, .z = 0 }) == null;
+    const is_open = collision.castAiryRay(feet.add(.{ .x = 0, .y = 0.1, .z = 0 }), .{ .x = 0, .y = sky_far, .z = 0 }) == null;
     return if (is_open) .wet else .hard;
 }
 

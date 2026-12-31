@@ -1237,6 +1237,30 @@ def build_snow_field(field):
         ),
     )
 
+    # A barn whose roof is steep enough for snow to slide off, over a drop on both sides.
+    left, right, front, back, eave, ridge, over, slab = -20.4, -14.6, 17, 27, 3.6, 6, 0.5, 0.2
+    middle = (left + right) / 2
+    field.box("Barn", (left, front, 0), (right, back, eave), paint.wood)
+    for y in (front, back - 0.2):
+        field.prism("BarnGable", [(left, eave), (right, eave), (middle, ridge - slab)], (y, y + 0.2), paint.wood)
+    sides = [(left - over, eave - slab), (middle, ridge - slab), (middle, ridge), (left - over, eave)]
+    field.prism("BarnRoof", sides, (front - over, back + over), paint.edge)
+    field.prism("BarnRoof", [(2 * middle - x, z) for x, z in reversed(sides)], (front - over, back + over), paint.edge)
+    field.panel(
+        "Snow off roofs",
+        "On a roof this steep, deep snow does not hold: a slab breaks off, slides over the edge, and comes down in lumps.\nThrow a grenade at the roof, shoot it, or wait below.",
+        (-10.4, 17.5, 0),
+        turn=0.35,
+        cvars=("sv_snow_slide_seconds", "sv_snow_depth_max", "sv_weather_temperature"),
+        presets=(
+            ("45 cm", f"{COLD}; sv_snow_depth_max 0.45; sv_snow_depth_min 0.45"),
+            ("20 cm", f"{COLD}; sv_snow_depth_max 0.2; sv_snow_depth_min 0.2"),
+            ("Often", "sv_snow_slide_seconds 2"),
+            ("Only when shaken", "sv_snow_slide_seconds 0"),
+            ("Grenades without end", "sv_infinite_ammo 2"),
+        ),
+    )
+
     # Bins to throw into, their middles as far from the line as they say.
     left, line, half, rim = 16.5, 6, 0.8, 0.06
     field.box("ThrowLine", (left - 1.2, line - 0.05, 0), (left + 1.2, line + 0.05, 0.012), paint.sign, no_collision=True)

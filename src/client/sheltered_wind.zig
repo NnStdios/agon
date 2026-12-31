@@ -28,11 +28,11 @@ pub fn at(collision: *const physics.CollisionWorld, place: Vec3, wind: Vec3) Vec
     for (0..shelter_ways) |i| {
         const turn = (@as(f32, @floatFromInt(i)) / @as(f32, shelter_ways - 1) - 0.5) * shelter_turn * std.math.tau;
         const way: Vec3 = .{ .x = against.x * @cos(turn) + against.z * @sin(turn), .y = 0, .z = against.z * @cos(turn) - against.x * @sin(turn) };
-        const share = if (collision.castRay(from, way)) |wall| wall.point.sub(from).length() / shelter_reach else 1;
+        const share = if (collision.castAiryRay(from, way)) |wall| wall.point.sub(from).length() / shelter_reach else 1;
         // Right behind a wall there is hardly any.
         open += share * share;
     }
-    const over = collision.castRay(from, .{ .x = 0, .y = roof_reach, .z = 0 });
+    const over = collision.castAiryRay(from, .{ .x = 0, .y = roof_reach, .z = 0 });
     return wind.scale(wind_slowed * open / @as(f32, shelter_ways) * @as(f32, if (over == null) 1 else roofed));
 }
 

@@ -1,4 +1,4 @@
-# Builds the placeholder sounds of steps and blasts from noise and a few low
+# Builds the placeholder sounds of steps, blasts, and falling snow from noise and a few low
 # tones, so nothing here comes from a recording. Needs numpy and the flac tool.
 # Run with
 #   python3 assets/dev/action_sounds.py
@@ -79,9 +79,27 @@ def blast(random):
     return np.tanh(1.4 * (crack + body + roar)) + falls
 
 
+def snow_slide(random):
+    length = 1.7
+    times = seconds_of(length)
+    # Ever faster, until all is over the edge.
+    swells = np.minimum((times / 1.15) ** 1.6, 1) * np.where(times < 1.15, 1, np.exp(-(times - 1.15) / 0.14))
+    hiss = noise(random, length, band(300, 2600)) * swells
+    rumble = noise(random, length, band(45, 220)) * swells
+    return 0.7 * hiss + 0.8 * rumble + 0.35 * burst(random, length, 200, 1800, 0.0, 0.004, 0.05)
+
+
+def snow_thump(random):
+    length = 0.5
+    body = 1.1 * thump(length, 0.002, 62, 0.06) + 0.6 * burst(random, length, 80, 600, 0.0, 0.006, 0.06)
+    return body + 0.35 * grains(random, length, 160, 0.0, 0.32, 500, 4000)
+
+
 if __name__ == "__main__":
     random = np.random.default_rng(2)
     for name, make, loud in (("step_hard", hard_step, 0.1), ("step_snow", snow_step, 0.1), ("step_wet", wet_step, 0.1)):
         for i in range(4):
             save(f"{name}_{i + 1}", finished(make(random)), loud)
     save("blast", finished(blast(random)), 0.24)
+    save("snow_slide", finished(snow_slide(random)), 0.12)
+    save("snow_thump", finished(snow_thump(random)), 0.12)

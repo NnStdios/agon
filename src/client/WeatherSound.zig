@@ -55,7 +55,7 @@ next_way: usize = 0,
 /// Call once a frame.
 pub fn update(sounds: *WeatherSound, sound: *audio.Audio, collision: *const physics.CollisionWorld, weather: *const sim.Weather, wind: Vec3, eye: Vec3, volume: f32, seconds: f32) void {
     for (0..ways_each_frame) |_| {
-        sounds.sees_sky[sounds.next_way] = collision.castRay(eye, wayAt(sounds.next_way).scale(sky_far)) == null;
+        sounds.sees_sky[sounds.next_way] = collision.castAiryRay(eye, wayAt(sounds.next_way).scale(sky_far)) == null;
         sounds.next_way = (sounds.next_way + 1) % way_count;
     }
     const wanted = levelsFor(weather.rain(), wind.length(), sounds.openness());

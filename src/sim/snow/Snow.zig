@@ -54,6 +54,9 @@ pub const Params = struct {
     sun_warmth: f32 = 5,
     /// How long what rain or melting snow wetted takes to dry in still air at 10 degrees Celsius, s.
     dry_seconds: f32 = 300,
+    /// How long it takes on average, s, until too much snow on a steep roof near a player comes down by itself; 0 for
+    /// only when something shakes it.
+    slide_seconds: f32 = 12,
     /// The share of the ground, in patches, that starts without snow, 0 to 1.
     bare_share: f32 = 0,
     /// Multiplies how far it wraps round the edges of what it lies on, 0 to 3; `sticking` has how the cold changes that.
@@ -84,6 +87,7 @@ pub const Params = struct {
         result.print_fill = within(params.print_fill, 0, print_fill_max);
         result.frost = within(params.frost, 0, frost_max);
         result.sun_warmth = within(params.sun_warmth, 0, sun_warmth_max);
+        result.slide_seconds = within(params.slide_seconds, 0, seconds_max);
         result.bare_share = within(params.bare_share, 0, 1);
         result.overhang = within(params.overhang, 0, overhang_max);
         result.waviness_max = within(params.waviness_max, 0, SnowCover.waviness_limit);
@@ -137,6 +141,7 @@ const Properties = struct {
     frost_seconds: f32 = defaults.frost_seconds,
     sun_warmth: f32 = defaults.sun_warmth,
     dry_seconds: f32 = defaults.dry_seconds,
+    slide_seconds: f32 = defaults.slide_seconds,
     bare_share: f32 = defaults.bare_share,
     overhang: f32 = defaults.overhang,
     waviness_min: f32 = defaults.waviness_min,
@@ -164,6 +169,7 @@ const Properties = struct {
             .frost_seconds = said.frost_seconds,
             .sun_warmth = said.sun_warmth,
             .dry_seconds = said.dry_seconds,
+            .slide_seconds = said.slide_seconds,
             .bare_share = said.bare_share,
             .overhang = said.overhang,
             .waviness_min = said.waviness_min,
