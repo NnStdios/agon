@@ -48,9 +48,9 @@ const same_within = 0.5;
 /// Of a blast's half width, how near to it nothing that it throws itself sticks, and from where on all does.
 const bare_all = 0.6;
 const bare_none = 1.05;
-/// How long one takes to spread out once it hits, s, and how much longer for each m that it is half as wide as.
-const spreads_least = 0.16;
-const spreads_by_size = 1.6;
+/// How long the smallest and the largest take to spread out once they hit, s.
+const spreads_least = 0.1;
+const spreads_most = 0.3;
 /// How much of it a blast has to take for all of it to go.
 const blown_least = 0.35;
 
@@ -93,6 +93,10 @@ clock: f32 = 0,
 version: u32 = 0,
 epoch: u8 = 0,
 
+fn spreadsFor(half_width: f32) f32 {
+    return std.math.lerp(spreads_least, spreads_most, std.math.clamp((half_width - half_least) / (half_most - half_least), 0, 1));
+}
+
 pub fn deinit(splats: *SnowSplats) void {
     splats.all.deinit(splats.gpa);
 }
@@ -113,7 +117,7 @@ pub fn step(splats: *SnowSplats, weather: *const sim.Weather, seconds: f32, told
                 splat.told = told;
             }
             if (splat.spread < 1) {
-                splat.spread = @min(splat.spread + seconds / (spreads_least + spreads_by_size * splat.half_length), 1);
+                splat.spread = @min(splat.spread + seconds / spreadsFor(splat.half_width), 1);
                 splats.version +%= 1;
                 // Now it lies over those, and nobody sees them go.
                 if (splat.spread == 1) for (splats.all.items) |*other| if (other != splat and other.flies == 0 and other.landed < splat.landed and splat.hides(other)) {
