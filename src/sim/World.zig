@@ -21,6 +21,7 @@ const MoverPlough = @import("snow/MoverPlough.zig");
 const BlastWays = @import("snow/BlastWays.zig");
 const Slides = @import("snow/Slides.zig");
 const slabs = @import("snow/slabs.zig");
+const surf = @import("snow/surf.zig");
 const thrown_clods = @import("snow/thrown_clods.zig");
 const Footsteps = @import("snow/Footsteps.zig");
 const HeatClasses = @import("snow/HeatClasses.zig");
@@ -31,6 +32,7 @@ const EntityBox = @import("EntityBox.zig");
 const MapEntities = @import("MapEntities.zig");
 const Movers = @import("Movers.zig");
 const crouch = @import("movement/crouch.zig");
+const ground_checks = @import("movement/ground.zig");
 const riding = @import("movement/riding.zig");
 const use_target = @import("use.zig");
 const core = @import("core");
@@ -106,6 +108,8 @@ pub const Player = struct {
     footsteps: Footsteps = .{},
     /// What each foot drags through the snow, right first.
     foot_trails: [2]SnowTrail = @splat(.{}),
+    /// What they scrape off a ramp they surf along.
+    surf_trail: SnowTrail = .{},
 };
 
 gpa: std.mem.Allocator,
@@ -816,6 +820,7 @@ fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState, collision
     if (state.dead) {
         player.footsteps = .{};
         player.foot_trails = @splat(.{});
+        player.surf_trail = .{};
         return;
     }
     const params = world.currentSnowParams();
@@ -831,8 +836,10 @@ fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState, collision
     // What moves keeps no snow, so it takes no prints.
     if (depth == 0 or state.ground_mover != 0 or !params.footprints) {
         player.foot_trails = @splat(.{});
+        player.surf_trail = .{};
         return;
     }
+    world.scrapeRamp(&player.surf_trail, state, params.footprint_depth, collision);
     for (prints.slice()) |foot| {
         var print = foot;
         print.share = @min(foot.share * params.footprint_depth, 1);
@@ -841,6 +848,18 @@ fn leavePrints(world: *World, id: PlayerId, state: *const PlayerState, collision
     for (&player.footsteps.swings, &player.foot_trails) |*swing, *trail| {
         if (swing.*) |*foot| world.dragFoot(trail, foot, params.footprint_depth, collision) else trail.* = .{};
     }
+}
+
+/// Has a player who surfs take the snow of the ramp along, `deeper` times as deep as by their speed.
+fn scrapeRamp(world: *World, trail: *SnowTrail, state: *const PlayerState, deeper: f32, collision: *const CollisionWorld) void {
+    const half_width = world.movement.player_width / 2;
+    const surfed = if (state.on_ground) null else surf.thingOn(collision, state.position, state.velocity, half_width, ground_checks.walkableNormalY(&world.movement));
+    var thing = surfed orelse {
+        trail.* = .{};
+        return;
+    };
+    thing.share = @min(thing.share * deeper, 1);
+    world.markSnow(trail, &thing, collision);
 }
 
 /// Where the next foot of a player in `state` comes down; null where they do not go on ahead of them, as at a ledge or a wall.

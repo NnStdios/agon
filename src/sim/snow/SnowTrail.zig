@@ -46,6 +46,8 @@ pub const Thing = struct {
     shape: ?SnowPrint.Shape = null,
     /// Whether it is as wide at the front as in its middle, as part of a wide edge is: nothing is left standing beside its end.
     flat: bool = false,
+    /// Whether it scrapes along the ground however steep that is, such as a ramp: as deep in the snow all over, not level.
+    follows: bool = false,
     detail: Detail = .{},
 };
 
@@ -211,12 +213,12 @@ fn track(thing: *const Thing, from: Vec3, ground: f32) SnowPrint {
     const across = @abs(@sin(heading - thing.heading));
     const width = std.math.lerp(thing.width, @max(thing.length, thing.width), across);
     return .{
-        .position = .{ .x = middle.x, .y = ground, .z = middle.z },
+        .position = .{ .x = middle.x, .y = if (thing.follows) middle.y else ground, .z = middle.z },
         .half_width = half(width),
         .half_length = half(level + if (thing.flat) @min(width, flat_over) else width),
         .turn = turnOf(heading),
         .share = thing.share,
-        .over = .{ overAt(from.y, ground), overAt(thing.foot.y, ground) },
+        .over = if (thing.follows) .{ 0, 0 } else .{ overAt(from.y, ground), overAt(thing.foot.y, ground) },
         .rim = track_rim,
         .shape = if (thing.flat) .block else .groove,
     };

@@ -130,6 +130,7 @@ test {
     _ = @import("wetness.zig");
     _ = SnowPrints;
     _ = SnowTrail;
+    _ = @import("snow/surf.zig");
     _ = SnowImpact;
     _ = BlastWays;
     _ = slabs;
