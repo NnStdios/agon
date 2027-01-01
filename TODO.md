@@ -1355,7 +1355,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
 3. 13.18, rain, puddles, icicles, storms, lightning.
 4. 13.17, sounds of wind, snow, rain, and steps (also `ROADMAP.md`, section 16).
 5. 13.14, 13.15, and 13.19: snow in reflections, flakes seen from afar, deep snow that slows.
-6. 13.28, performance. Moved up (the human, 2027-01-01, about 22:00): it comes as soon as "the simple stuff" of the snow is done, so after 13.26 c and before 2 to 5.
+6. 13.28, performance. Moved up (the human, 2027-01-01, about 22:00): it comes as soon as "the simple stuff" of the snow is done, so after 13.26 c and before 2 to 5. **Next up (2027-01-01, late):** 13.26 c is built; the human takes a stronger model for this one. It starts with measuring and a short plan.
 
 13.27 has the small things left, for between steps. 13.24, hands in a headset, is their playground: whenever they feel like it. After the weather comes the game itself (phase 9).
 
@@ -1864,9 +1864,15 @@ How they like to work: one small step at a time that they can look at in the gam
       - A chain left the slab beside the one that fell and took the one after that: it looked anywhere within 7 m. It takes the next to either side now, and one near it only where neither side has any. Snow less than 1 m wide that would stay beside a slab comes along with it.
       - Snow that legs throw at walls still seemed to be there at once: its curve showed nearly all of it in half of the time. Each such splat takes its own time now, `render_snow_splat_gentle_seconds_min` 0.1 to `_max` 0.5, and starts slowly.
       - After many grenades, splats came and went with each step one took: footprints and holes filled the list that the shader reads (2048), and splats got what was left. They have their own now, looked up by height too (`SnowPrintTable.stuck`), there may be 2048 instead of 768, and the oldest and those that others lie over thin out instead of going at once.
+    - Their look (2027-01-01, about 22:15, pictures 230 to 233), for them to look at again:
+      - A chain stopped, and only ever went one way: each slab brought one other along. Each side has its own odds now, but for the one it came from; it goes round corners, the nearest first, and not over the ridge or the street; and it waits where too many slide at once, where it ended before (`Slides.bringAlong`, `bring`). So with the same chance more comes down than before: 0.25 a side.
+      - A bare roof turned white, with blotches, as they walked away: the shader gets the nearest 2048 of up to 8192 prints, and the lumps of a few slabs pushed out the roof's own, so snow was painted there again. It gets those that look the largest now (`SnowPrintTable.farnessOf`), and lumps under an eave no longer push the roof out of its bucket.
+      - Feet sink in fast at first and end softly (cubic), still in `render_snow_print_seconds` 0.15.
     - Left of a and b: the sheet itself does not move, only its bare patch grows and what goes over the edge falls; ledges and branches; slabs that warmth loosens only come sooner near 0 C; slabs hit and bury nobody; none lands on another roof below at a slant over 53 degrees.
     - Two sloping floors 15 cm apart, one under the other, leave a square of a cleared patch that does not fill again (seen on the playground's barn when its gable was solid; the snow on both seems to share its samples). No map from them has shown it.
     - c. Surfers scrape a track along the ramp, through frost too, as deep and wide as they are fast, all by `World.pressSnow`.
+      - Done, for them to look at (2027-01-01): `src/sim/snow/surf.zig`, `World.scrapeRamp`; the playground's surf ridge shows it. On a ramp with more snow than it takes, a dent where one lands on it, too.
+      - Do: where there is only frost and no snow, nothing is scraped yet, as only blasts and shots take off frost alone (`World.pressOrGrow`). Spray and a scraping sound while one surfs, with 13.17. Say so on the playground's panel for moving when that map is made anew.
   - Done when: a roof on `de_inferno_snow` sheds its snow by itself and by a grenade, the ramp on the playground shows where one surfed, and the human likes it; the snow panel on the playground says so.
 
 - [ ] **13.27 Small things left from the human's walks**
@@ -1896,7 +1902,7 @@ How they like to work: one small step at a time that they can look at in the gam
   - The closed mesh (13.29) runs "way weaker", at about 100 frames a second, but with "no bad drops" (the human, 2026-12-30). They want it good first, and then to "hyper focus on optimizations".
   - They want to get to this as soon as "the simple stuff" of the snow is done, "because it's quite bad now" (2027-01-01, about 22:00), so before the rest of 13.14 to 13.21.
   - Do: `SnowGround.Data` is about 900 KB and copied for each frame and eye while there are prints or splats: send only what changed.
-  - To think about (the human, 2027-01-01: "why not use the same thing that paints snow onto walls?"): snow on walls near the eye kept in images that splats are painted into once, instead of a list of splats that each pixel goes through. No limit to how many, and as fast with many over each other; costs memory for each wall near.
+  - To think about (the human, 2027-01-01: "why not use the same thing that paints snow onto walls?"): snow on walls near the eye kept in images that splats are painted into once, instead of a list of splats that each pixel goes through. No limit to how many, and as fast with many over each other; costs memory for each wall near. Asked again the same evening ("just like the frost etc. that just walks everywhere"), "not urgent", to be looked at here. The same images could take footprints and bare roofs on floors without a mesh, and then the list of 2048 prints goes, which has dropped things twice now (splats, bare roofs).
   - Do: find out whether it gets slower the longer one plays, as they felt on 2026-12-27.
   - Do: what was added since and never measured: pixels full of shot holes (13.25), the check for walls that haze makes, snow on more walls, and the server's search for snow along each shot.
   - Do: go through `doc/research/performance.md` and 12.34 to 12.37 for the rest of the frame.
