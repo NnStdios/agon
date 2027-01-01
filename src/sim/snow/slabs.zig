@@ -39,6 +39,8 @@ const gravity = 9.8;
 pub const past_share = 0.26;
 /// How far strips go over each other, for nothing to stay between them, m.
 const overlap = 0.36;
+/// How much shorter than the slab a strip may be, of its length, where it is the most torn.
+const shorter = 0.45;
 
 /// A floor that snow slides off, over its edge.
 pub const Slope = struct {
@@ -131,6 +133,8 @@ pub const Strip = struct {
     length: f32,
     /// How long until it does, s; below 0 since then.
     waits: f32,
+    /// How torn it leaves what is round it, 0 to 1.
+    raggedness: f32 = 0,
     /// How far it slid at the last `advance`, m.
     slid: f32 = 0,
 
@@ -163,6 +167,7 @@ pub const Strip = struct {
             .half_length = (strip.length - left) / 2,
             .turn = @mod(std.math.atan2(way.x, way.z) / std.math.tau, 1),
             .share = 1,
+            .rim = strip.raggedness,
             .shape = .slab,
             .over = .{ left, -back * strip.slope.rise },
         };
@@ -196,12 +201,29 @@ pub const Strip = struct {
 };
 
 /// The most strips a slab has.
-pub const strips_max = 6;
+pub const strips_max = 8;
+/// What comes along from beside a slab, later: how wide that is, m, how long, of the slab, and how much later than what is beside it, s.
+const side_least = 0.25;
+const side_most = 0.55;
+const side_short = 0.3;
+const side_long = 0.75;
+const side_later = 0.2;
+const side_latest = 0.7;
+/// Without it at least this much of the slab has to be left, m, and so often what is torn off there stays.
+const side_keeps = 1.2;
+const side_stays = 0.25;
 
-/// The strips the slab on `slope` breaks into.
-pub fn split(slope: Slope, random: std.Random, out: *[strips_max]Strip) []Strip {
-    const width = slope.sides[0] + slope.sides[1];
-    const count: usize = @intFromFloat(std.math.clamp(@round(width / 0.7), 2, strips_max));
+/// The strips the slab on `slope` breaks into, and what comes along from beside it, the more the more `raggedness` it has, 0 to 1.
+pub fn split(slope: Slope, raggedness: f32, random: std.Random, out: *[strips_max]Strip) []Strip {
+    var sides = slope.sides;
+    var beside: [2]f32 = .{ 0, 0 };
+    for (&sides, &beside) |*side, *wide| {
+        wide.* = std.math.lerp(side_least, side_most, random.float(f32));
+        if (random.float(f32) >= raggedness or sides[0] + sides[1] - wide.* < side_keeps or side.* <= wide.*) wide.* = 0;
+        side.* -= wide.*;
+    }
+    const width = sides[0] + sides[1];
+    const count: usize = @intFromFloat(std.math.clamp(@round(width / 0.7), 2, strips_max - 2));
     const each = width / @as(f32, @floatFromInt(count));
     // It starts somewhere, and goes on to both sides from there.
     const first = random.float(f32) * width;
@@ -209,13 +231,27 @@ pub fn split(slope: Slope, random: std.Random, out: *[strips_max]Strip) []Strip 
         const middle = (@as(f32, @floatFromInt(i)) + 0.5) * each;
         strip.* = .{
             .slope = slope,
-            .aside = middle - slope.sides[0],
+            .raggedness = raggedness,
+            .aside = middle - sides[0],
             .half_width = (each + overlap) / 2,
-            .length = slope.length * std.math.lerp(0.72, 1.0, random.float(f32)),
+            .length = slope.length * (1 - shorter * raggedness * random.float(f32)),
             .waits = 0.05 + @abs(middle - first) * 0.12 + random.float(f32) * 0.08,
         };
     }
-    return out[0..count];
+    var all = count;
+    for (beside, [_]f32{ -1, 1 }, [_]usize{ 0, count - 1 }, sides) |wide, sign, next, side| {
+        if (wide == 0 or random.float(f32) < side_stays) continue;
+        out[all] = .{
+            .slope = slope,
+            .raggedness = raggedness,
+            .aside = sign * (side + wide / 2),
+            .half_width = (wide + overlap) / 2,
+            .length = out[next].length * std.math.lerp(side_short, side_long, random.float(f32)),
+            .waits = out[next].waits + std.math.lerp(side_later, side_latest, random.float(f32)),
+        };
+        all += 1;
+    }
+    return out[0..all];
 }
 
 fn up(height: f32) Vec3 {
@@ -279,7 +315,7 @@ test "a strip slides ever faster from its top to the edge, and its snow lands in
     try addRoof(&collision, 4, 0.6, 3);
     var random_state: std.Random.DefaultPrng = .init(3);
     var buffer: [strips_max]Strip = undefined;
-    const strips = split(slopeOver(&collision, -1).?, random_state.random(), &buffer);
+    const strips = split(slopeOver(&collision, -1).?, 0.6, random_state.random(), &buffer);
     try testing.expect(strips.len >= 4);
     const strip = &strips[1];
     var before: f32 = 0;
@@ -303,4 +339,25 @@ test "a strip slides ever faster from its top to the edge, and its snow lands in
     }
     try testing.expect(steps > 10 and steps < 60);
     try testing.expectApproxEqAbs(-past_share * strip.length, strip.print().over[0], 1e-4);
+}
+
+test "a clean slab goes all of its length at once, and only a torn one takes more along from beside it" {
+    var collision: CollisionWorld = .init(testing.allocator);
+    defer collision.deinit();
+    try addRoof(&collision, 4, 0.6, 3);
+    const slope = slopeOver(&collision, -1).?;
+    var random_state: std.Random.DefaultPrng = .init(7);
+    var came: [2]usize = @splat(0);
+    for (0..50) |_| for (&came, [_]f32{ 0, 1 }) |*count, raggedness| {
+        var buffer: [strips_max]Strip = undefined;
+        const strips = split(slope, raggedness, random_state.random(), &buffer);
+        for (strips) |*strip| {
+            if (raggedness == 0) try testing.expectEqual(slope.length, strip.length);
+            if (strip.length < 0.5 * slope.length) count.* += 1;
+            try testing.expectEqual(raggedness, strip.print().rim);
+            // None goes past where the floor does.
+            try testing.expect(@abs(strip.aside) + strip.half_width <= width_most / 2.0 + overlap / 2.0 + 1e-3);
+        }
+    };
+    try testing.expect(came[0] == 0 and came[1] > 10);
 }

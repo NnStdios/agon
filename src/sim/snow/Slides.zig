@@ -83,6 +83,8 @@ pub const Around = struct {
     player: ?Vec3,
     /// How long it takes on average until a slab comes down by itself, s; 0 for never.
     seconds: f32,
+    /// How torn a slab leaves what is round it, 0 to 1, at least and at most.
+    raggedness: [2]f32 = .{ 0, 0 },
 };
 
 /// What a strip did in a step: more of it is bare, or a lump of it is to land.
@@ -147,7 +149,7 @@ fn look(slides: *Slides, around: *const Around, from: Vec3, out: f32, above: f32
     const middle = slope.point(slope.length / 2, (slope.sides[1] - slope.sides[0]) / 2);
     if (slides.isSliding(middle) or cameDown(around, middle, slope.holds() * holds)) return false;
     var buffer: [slabs.strips_max]slabs.Strip = undefined;
-    const strips = slabs.split(slope, random, &buffer);
+    const strips = slabs.split(slope, std.math.lerp(around.raggedness[0], around.raggedness[1], random.float(f32)), random, &buffer);
     if (slides.strip_count + strips.len > strips_max) return false;
     for (strips) |strip| {
         slides.strips[slides.strip_count] = .{ .strip = strip };

@@ -184,7 +184,7 @@ fn pressIn(sheets: *const SnowSheets, shares: []const u8, shown: *const SnowBlas
         .turn = print.turn * std.math.tau,
         .share = print.share,
         .depth = print.depth,
-        .rim = print.rim,
+        .rim = if (print.shape == .slab) 0 else print.rim,
         .packs = 0.6,
         .over = print.undersides(),
         .climbs = if (print.shape == .slab) print.riseOfSlab() else 0,
@@ -192,6 +192,8 @@ fn pressIn(sheets: *const SnowSheets, shares: []const u8, shown: *const SnowBlas
         .shape = snow_shapes.indexOf(&print),
         .ball = print.shape == .blast,
         .spread = shown.spread,
+        .ragged = snow_shapes.raggedOf(&print),
+        .leaves = snow_shapes.leavesOf(&print),
     };
 }
 

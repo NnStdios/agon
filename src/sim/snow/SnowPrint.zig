@@ -25,7 +25,7 @@ pub const SnowPrint = extern struct {
     turn: f32 = 0,
     /// How much of the snow there it takes away, 0 to 1 of its depth; 0 for a `bore` that another goes on from.
     share: f32,
-    /// How much of what it takes piles up round it, 0 to 1.
+    /// How much of what it takes piles up round it, 0 to 1. Of a `slab`, round which nothing does, how torn it leaves that.
     rim: f32 = 0,
     shape: Shape = .bowl,
     /// How far over `position` its underside is at its back and at its front end, m: snow lower

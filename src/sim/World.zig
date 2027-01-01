@@ -765,6 +765,7 @@ fn slideSnow(world: *World, collision: *const CollisionWorld) void {
         .temperature = world.currentWeather().temperature,
         .player = world.somePlayer(),
         .seconds = world.currentSnowParams().slide_seconds,
+        .raggedness = .{ world.currentSnowParams().slide_raggedness_min, world.currentSnowParams().slide_raggedness_max },
     };
     world.slides.start(&around, world.tickSeconds());
     var buffer: [Slides.changes_max]Slides.Change = undefined;

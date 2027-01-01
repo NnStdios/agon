@@ -69,6 +69,34 @@ pub fn indexOf(print: *const sim.SnowPrint) u32 {
     };
 }
 
+/// How far the outline of `print` is torn, m, and how much it leaves behind, as `renderer.LooseGround.Press` has them.
+pub fn raggedOf(print: *const sim.SnowPrint) f32 {
+    return switch (print.shape) {
+        .slab => @min(slab_ragged * print.rim, slab_ragged_wide * print.half_width),
+        .lump => lump_ragged * print.half_width,
+        .bowl => bowl_ragged * @max(print.half_width - bowl_round, 0),
+        // The same while it grows.
+        .blast => blast_ragged,
+        else => 0,
+    };
+}
+
+pub fn leavesOf(print: *const sim.SnowPrint) f32 {
+    return if (print.shape == .slab) slab_leaves * print.rim else 0;
+}
+
+/// Of the most torn: that, m, but not more than so much of half its width, and what it leaves behind.
+const slab_ragged = 0.28;
+const slab_ragged_wide = 0.45;
+/// Of half its width.
+const lump_ragged = 0.45;
+const bowl_ragged = 0.35;
+/// Holes of bullets and the like up to this, m, stay round.
+const bowl_round = 0.05;
+/// m
+const blast_ragged = 0.13;
+const slab_leaves = 0.45;
+
 /// By where it goes over the edge, as its middle moves while it slides.
 fn slabAt(print: *const sim.SnowPrint) u32 {
     const heading = print.turn * std.math.tau;
@@ -142,11 +170,11 @@ fn block(at: [2]f32) Profile {
     return .{ 1 - smoothstep(0.84, 1.0, out), smoothstep(0.94, 1.08, out) * (1 - smoothstep(1.08, 1.45, out)) };
 }
 
-/// Broken off along no straight line at its back end, and the snow that slides away from there ends as unevenly at the front
-/// end. That goes on past the edge it falls over, by `slabs.past_share`, so that nothing is left there.
+/// Nearly straight at its sides and its back end, as how torn those are is up to each (`raggedOf`). The snow that slides away
+/// ends unevenly at the front end. That goes on past the edge it falls over, by `slabs.past_share`, so that nothing is left there.
 fn slab(at: [2]f32, seed: f32) Profile {
-    const broken = 0.3 * noise(at[0] * 1.6 + 13 * seed, 700) + 0.09 * noise(at[0] * 6 + 7 * seed, 740);
-    const side = 1 - 0.24 * noise(at[1] * 2.3 + 11 * seed, if (at[0] < 0) 780 else 800) - 0.06 * noise(at[1] * 9 + 5 * seed, if (at[0] < 0) 820 else 840);
+    const broken = 0.05 * noise(at[0] * 1.6 + 13 * seed, 700) + 0.02 * noise(at[0] * 6 + 7 * seed, 740);
+    const side = 1 - 0.05 * noise(at[1] * 2.3 + 11 * seed, if (at[0] < 0) 780 else 800) - 0.02 * noise(at[1] * 9 + 5 * seed, if (at[0] < 0) 820 else 840);
     const front = 1 - 0.2 * noise(at[0] * 1.9 + 19 * seed, 860) - 0.06 * noise(at[0] * 7 + 3 * seed, 880) - 0.1 * at[0] * at[0];
     const inside = (1 - smoothstep(side - 0.12, side, @abs(at[0]))) * (1 - smoothstep(front - 0.05, front, at[1]));
     return .{ inside * smoothstep(broken - 1.02, broken - 0.94, at[1]), 0 };

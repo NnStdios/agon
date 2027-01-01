@@ -277,7 +277,7 @@ pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const ne
     shown.fallen = ground.params.fallen;
     shown.depths = ground.params.depths;
     shown.frosted = ground.params.frosted;
-    const counts = data.prints.fill(prints, blasts, splats.all.items, ground.foundSheets(), ground.shares, &shown, has_surface, eye);
+    const counts = data.prints.fill(prints, blasts, splats, ground.foundSheets(), ground.shares, &shown, has_surface, eye);
     ground.params.print_counts = counts[0..2].*;
     ground.params.small_balls = counts[2];
     // Only with those the shader is given, as it reads them unasked.
