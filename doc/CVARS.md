@@ -260,7 +260,7 @@ Only in a build with `-Dvr`. Those the engine adds, such as `vr_resolution_scale
 | `vr_jump_speed_min` | 0.8 | How fast your head has to rise for a real jump to be one in the game, m/s (0.3 to 3); less takes smaller hops, and in the end standing up fast |
 | `vr_throw_speed_multiplier` | 3 | How much faster what you throw flies than your hand moved in a full swing, 6 m/s (0.5 to 10). Things fall at `sv_gravity`, twice as fast as real ones, and nobody swings a controller as hard as they would throw. A hand slower than 0.4 m/s puts down, at its own speed |
 | `vr_throw_speed_exponent` | 1 | How evenly swings throw (0.3 to 2): 1 multiplies them all alike; more has light ones throw less far and those harder than a full swing farther, less the other way round. At 1.5 half a swing throws 29% less hard than at 1 |
-| `vr_throw_smoothing_seconds` | 0.04 | How much of the end of a swing says which way a throw goes, s (to 0.2); 0 goes exactly the way the hand moves as it opens, more evens out a shaky end. How hard it flies is the swing's best moment of the last 0.12 s either way, unless the hand all but stopped |
+| `vr_throw_smoothing_seconds` | 0.04 | How much of a swing says which way a throw goes, s (to 0.2), up to where the hand was last about as fast as at its best; 0 is only that moment, more evens out a shaky hand. How hard it flies is the swing's best moment of the last 0.16 s either way, unless the hand moved slowly and all but stopped |
 | `vr_status_place` | 1 | Where health and rounds are shown: 0 on the UI, 1 beside the wrist of the hand with the weapon, 2 beside that of the free hand, where a watch such as WayVR's may be |
 | `vr_aim_mark` | on | Mark what the weapon points at |
 

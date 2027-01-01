@@ -233,7 +233,7 @@ pub fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
     });
     _ = try cvars.register(.{
         .name = "vr_throw_smoothing_seconds",
-        .description = "How much of the end of a swing says which way a throw goes; 0 goes exactly the way your hand moves as it opens, more evens out a shaky end. How hard it flies is the swing's best moment either way",
+        .description = "How much of a swing says which way a throw goes, up to where your hand was last about as fast as at its best; 0 is only that moment, more evens out a shaky hand. How hard it flies is the swing's best moment either way",
         .default = .{ .floating = 0.04 },
         .min = 0,
         .max = 0.2,
@@ -394,7 +394,10 @@ fn openFist(game: *Vr, head: Pose, mirrored: bool) void {
     game.belt.holding = null;
     defer game.primed = false;
     if (!game.primed and game.swing.speed() < put_back_speed_max and game.belt.reachesPlace(head, game.grip_seen, slot, mirrored)) return;
-    game.let_go = .{ .primed = game.primed, .velocity = game.swing.thrown(number(&game.shown.?.app.cvars, "vr_throw_smoothing_seconds")) };
+    const velocity = game.swing.thrown(number(&game.shown.?.app.cvars, "vr_throw_smoothing_seconds"));
+    game.let_go = .{ .primed = game.primed, .velocity = velocity };
+    const at_last = game.swing.moments[game.swing.count -| 1].velocity;
+    if (game.swing.count > 0) core.log.info(.vr, "let go at {d:.1} m/s, going {d:.1} {d:.1} {d:.1}; the hand did {d:.1} {d:.1} {d:.1} as it opened, {d:.2} m from the head", .{ velocity.length(), velocity.x, velocity.y, velocity.z, at_last.x, at_last.y, at_last.z, game.grip_seen.sub(head.position).length() });
     game.throwing = .{ .slot = slot, .is_shot = game.thrown_kinds[slot] };
 }
 

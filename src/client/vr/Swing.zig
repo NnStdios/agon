@@ -1,5 +1,5 @@
 //! How a hand moves, for what it lets go of: fingers open late in a throw,
-//! when the hand already slows down, so its best moment right before counts.
+//! when the hand already slows down and turns aside, so how it moved at its best right before counts.
 
 const std = @import("std");
 const core = @import("core");
@@ -10,13 +10,18 @@ const Vec3 = core.math.Vec3;
 pub const Swing = @This();
 
 /// How long before the fingers open the hand's best moment may be, s.
-const looked_back_seconds = 0.12;
+const looked_back_seconds = 0.16;
 /// Enough for that at 240 frames a second.
 const kept = 32;
 /// Speeds next to each other that are taken together, as one alone may be a slip of the tracking.
 const together = 3;
-/// How many times slower than at its best a hand may be as it opens and still throw as hard as that.
+/// Slower than this share of its best, a hand is past its throw: where it goes from then on is not where the throw does.
+const past_throw = 0.75;
+/// How many times slower than at its best a hand that moved slowly may be as it opens and still let go as hard as that.
 const slowed_most = 4;
+/// m/s; slower than the first at its best it puts down, and from the second on it threw, also if it stopped since.
+const puts_down = 1;
+const throws = 2.5;
 /// m/s; slower it does not move.
 const still = 0.01;
 
@@ -36,24 +41,35 @@ pub fn add(swing: *Swing, velocity: Vec3, seconds: f32) void {
     swing.count += 1;
 }
 
-/// How fast and which way what it lets go of now flies, m/s: the way the hand goes as the fingers open, the
-/// mean of the last `smoothing` seconds, the latest of which count most, and as fast as it was at its best.
+/// How fast and which way what it lets go of now flies, m/s: as fast as the hand was at its best, and the way it went when
+/// it was last about as fast, the mean of the `smoothing` seconds up to there, the latest of which count most.
 pub fn thrown(swing: *const Swing, smoothing: f32) Vec3 {
-    const way = swing.latest(smoothing);
-    const now = way.length();
-    if (now < still) return .zero;
-    return way.scale(@min(swing.fastest(), now * slowed_most) / now);
+    const best = swing.fastest();
+    const way = swing.wayUpTo(swing.endOfThrow(best), smoothing);
+    const length = way.length();
+    if (length < still) return .zero;
+    const share = std.math.clamp((best - puts_down) / (throws - puts_down), 0, 1);
+    const slowed = @min(best, swing.speed() * slowed_most);
+    return way.scale(std.math.lerp(slowed, best, share) / length);
 }
 
-fn latest(swing: *const Swing, smoothing: f32) Vec3 {
-    if (swing.count == 0) return .zero;
+/// How many of `moments` there were when the hand last was about as fast as `best`.
+fn endOfThrow(swing: *const Swing, best: f32) usize {
+    var end = swing.count;
+    while (end > 1 and swing.moments[end - 1].velocity.length() < past_throw * best) end -= 1;
+    return end;
+}
+
+/// Of the first `end` moments.
+fn wayUpTo(swing: *const Swing, end: usize, smoothing: f32) Vec3 {
+    if (end == 0) return .zero;
     var sum: Vec3 = .zero;
     var weights: f32 = 0;
     var ago: f32 = 0;
-    var i = swing.count;
+    var i = end;
     while (i > 0) : (i -= 1) {
         const moment = swing.moments[i - 1];
-        const weight = if (i == swing.count) 1 else 1 - ago / @max(smoothing, 1e-4);
+        const weight = if (i == end) 1 else 1 - ago / @max(smoothing, 1e-4);
         if (weight <= 0) break;
         sum = sum.add(moment.velocity.scale(weight));
         weights += weight;
@@ -116,7 +132,7 @@ test "a throw is as fast as the hand was right before the fingers opened, and go
     var swing: Swing = .{};
     for (0..40) |_| swing.add(.{ .x = 0, .y = 0, .z = 1 }, frame_seconds);
     for (0..5) |_| swing.add(.{ .x = 0, .y = 0, .z = 9 }, frame_seconds);
-    for (0..2) |_| swing.add(.{ .x = 3, .y = 0, .z = 4 }, frame_seconds);
+    for (0..2) |_| swing.add(.{ .x = 4.8, .y = 0, .z = 6.4 }, frame_seconds);
     const sharp = swing.thrown(0);
     try testing.expectApproxEqAbs(9, sharp.length(), 1e-4);
     try testing.expectApproxEqAbs(9 * 0.6, sharp.x, 1e-4);
@@ -126,13 +142,24 @@ test "a throw is as fast as the hand was right before the fingers opened, and go
     try testing.expect(smooth.x > 1 and smooth.x < 4);
 }
 
-test "a hand that came to rest only drops, one that all but did throws weakly, and a slip of the tracking a third as hard" {
+test "a throw from the body goes where the hand did at its best, though the arm is out, slow, and turns aside as the fingers open" {
+    for ([_]f32{ 0, 0.04, 0.2 }) |smoothing| {
+        var swing: Swing = .{};
+        for ([_]f32{ 1, 2, 3, 4, 4, 4, 3.5 }) |fast| swing.add(.{ .x = 0, .y = 0, .z = fast }, frame_seconds);
+        for ([_]f32{ 1.5, 1, 0.5, 0.2 }) |ahead| swing.add(.{ .x = 1, .y = -0.5, .z = ahead }, frame_seconds);
+        const way = swing.thrown(smoothing);
+        try testing.expectApproxEqAbs(4, way.z, 1e-3);
+        try testing.expectApproxEqAbs(0, way.x, 1e-3);
+    }
+}
+
+test "a hand that came to rest only drops, a slow one that all but did puts down, and a slip of the tracking throws a third as hard" {
     var swing: Swing = .{};
     try testing.expectEqual(0, swing.thrown(0).length());
-    for (0..5) |_| swing.add(.{ .x = 8, .y = 0, .z = 0 }, frame_seconds);
-    swing.add(.{ .x = 0, .y = 0.2, .z = 0 }, frame_seconds);
-    try testing.expectApproxEqAbs(0.2 * slowed_most, swing.thrown(0).y, 1e-4);
-    for (0..12) |_| swing.add(.zero, frame_seconds);
+    for (0..5) |_| swing.add(.{ .x = 0.9, .y = 0, .z = 0 }, frame_seconds);
+    for (0..3) |_| swing.add(.{ .x = 0.1, .y = 0, .z = 0 }, frame_seconds);
+    try testing.expectApproxEqAbs(0.1 * slowed_most, swing.thrown(0).x, 1e-4);
+    for (0..16) |_| swing.add(.zero, frame_seconds);
     try testing.expectEqual(0, swing.thrown(0).length());
     swing.add(.{ .x = 30, .y = 0, .z = 0 }, frame_seconds);
     try testing.expectApproxEqAbs(10, swing.thrown(0).x, 1e-3);
