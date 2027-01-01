@@ -39,7 +39,7 @@ const above_player = 25;
 /// How many places are looked at for it in a tick.
 const looks = 4;
 /// A blast is felt this many times as far as it digs, and a shot as far, m.
-const blast_felt = 3.5;
+const blast_felt = 4.5;
 const shot_felt = 0.5;
 const blast_looks = 24;
 /// A blast up on a roof has the snow at its edge come down, if that is not farther off, m.
@@ -47,6 +47,11 @@ const blast_far = 14;
 /// Of what snow holds by itself, what it takes to come down when shaken.
 const shaken_holds = 0.4;
 const shot_holds = 0.7;
+/// Right where it is shaken this many times that, and where it is only just felt as many times.
+const near_holds = 0.5;
+const end_holds = 2;
+/// And there as few of those places that could come down do.
+const end_chance = 0.3;
 /// Near freezing it comes down sooner.
 const warm_holds = 0.6;
 const warm_from = -2;
@@ -106,7 +111,11 @@ pub fn start(slides: *Slides, around: *const Around, dt: f32) void {
         var set_off: usize = 0;
         for (0..shaken.looks) |_| {
             if (set_off == slabs_each) break;
-            set_off += @intFromBool(slides.look(around, shaken.at, shaken.reach, shaken.reach + 1, shaken.holds, shaken.far, random));
+            // As many looks at each distance, so more for each place the nearer that is.
+            const share = random.float(f32);
+            if (random.float(f32) > std.math.lerp(1, end_chance, share)) continue;
+            const holds = @min(shaken.holds * std.math.lerp(near_holds, end_holds, share), 1);
+            set_off += @intFromBool(slides.look(around, shaken.at, shaken.reach * share, shaken.reach + 1, holds, shaken.far, random));
         }
     }
     const player = around.player orelse return;
@@ -114,15 +123,14 @@ pub fn start(slides: *Slides, around: *const Around, dt: f32) void {
     slides.rests -= dt;
     if (slides.rests > 0) return;
     const warm: f32 = if (around.temperature > warm_from) warm_holds else 1;
-    for (0..looks) |_| if (slides.look(around, player, near_player, above_player, warm, slabs.length_most, random)) {
+    for (0..looks) |_| if (slides.look(around, player, near_player * @sqrt(random.float(f32)), above_player, warm, slabs.length_most, random)) {
         slides.rests = around.seconds * (0.5 + random.float(f32));
         return;
     };
 }
 
-/// Sets off the slab at one place within `reach` of `from`, if there is one that `holds` less than there lies.
-fn look(slides: *Slides, around: *const Around, from: Vec3, reach: f32, above: f32, holds: f32, far: f32, random: std.Random) bool {
-    const out = reach * @sqrt(random.float(f32));
+/// Sets off the slab at one place `out` m beside `from`, if there is one that `holds` less than there lies.
+fn look(slides: *Slides, around: *const Around, from: Vec3, out: f32, above: f32, holds: f32, far: f32, random: std.Random) bool {
     const angle = random.float(f32) * std.math.tau;
     const over = from.add(.{ .x = out * @sin(angle), .y = above, .z = out * @cos(angle) });
     const hit = around.collision.castAiryRay(over, .{ .x = 0, .y = -2 * above, .z = 0 }) orelse return false;
@@ -256,4 +264,33 @@ test "a blast far up a long roof has the snow at its edge come down, and a shot 
         try testing.expectEqual(comes_down, slides.strip_count > 0);
         for (slides.strips[0..slides.strip_count]) |*sliding| try testing.expectApproxEqAbs(0, sliding.strip.slope.edge.x, 0.05);
     }
+}
+
+test "a blast has the snow of a near roof come down far more often than that of one where it is only just felt" {
+    const v = struct {
+        fn v(x: f32, y: f32, z: f32) Vec3 {
+            return .{ .x = x, .y = y, .z = z };
+        }
+    }.v;
+    var collision: CollisionWorld = .init(testing.allocator);
+    defer collision.deinit();
+    try collision.addMesh(&.{ v(-40, 0, -40), v(40, 0, -40), v(40, 0, 40), v(-40, 0, 40) }, &.{ .{ 0, 2, 1 }, .{ 0, 3, 2 } });
+    try collision.addMesh(&.{ v(-3, 6, -2), v(0, 4, -2), v(0, 4, 2), v(-3, 6, 2) }, &.{ .{ 0, 2, 1 }, .{ 0, 3, 2 } });
+    try collision.addMesh(&.{ v(9, 6, -2), v(6, 4, -2), v(6, 4, 2), v(9, 6, 2) }, &.{ .{ 0, 1, 2 }, .{ 0, 2, 3 } });
+    var prints: SnowPrints = .{};
+    defer prints.deinit(testing.allocator);
+    const cover: SnowCover = .{ .depths = @splat(0.4) };
+    var near: u32 = 0;
+    var far: u32 = 0;
+    for (0..200) |i| {
+        var slides: Slides = .{ .turns = @intCast(i) };
+        slides.shake(&.{ .position = v(0.5, 4, 0), .half_width = 1.5, .half_length = 1.5, .share = 1, .shape = .blast });
+        slides.start(&.{ .collision = &collision, .cover = &cover, .prints = &prints, .temperature = -5, .player = null, .seconds = 0 }, 0.01);
+        var came: [2]bool = @splat(false);
+        for (slides.strips[0..slides.strip_count]) |*sliding| came[@intFromBool(sliding.strip.slope.edge.x > 3)] = true;
+        near += @intFromBool(came[0]);
+        far += @intFromBool(came[1]);
+    }
+    try testing.expect(near > 150);
+    try testing.expect(far > 0 and 2 * far < near);
 }
