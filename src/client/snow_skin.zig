@@ -4,12 +4,13 @@ const std = @import("std");
 const core = @import("core");
 const renderer = @import("renderer");
 const FloorOutlines = @import("FloorOutlines.zig");
+const SnowSheets = @import("SnowSheets.zig");
 
 const Maker = renderer.LooseGroundSkinMaker;
 
-/// Only reads `map` and `ground`, during the call, which takes a second or so. Any thread, and uses more of its own, so `gpa` must be
+/// Only reads `map` and `sheets`, during the call, which takes a second or so. Any thread, and uses more of its own, so `gpa` must be
 /// thread-safe. `is_stopped` ends it early.
-pub fn make(gpa: std.mem.Allocator, map: core.map_format.Map, ground: *const renderer.LooseGround, is_stopped: *const std.atomic.Value(bool)) (std.mem.Allocator.Error || error{Stopped})!Maker.Made {
+pub fn make(gpa: std.mem.Allocator, map: core.map_format.Map, sheets: *const SnowSheets, is_stopped: *const std.atomic.Value(bool)) (std.mem.Allocator.Error || error{Stopped})!Maker.Made {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const grid: FloorOutlines.Grid = try .init(arena.allocator(), map);
@@ -26,15 +27,27 @@ pub fn make(gpa: std.mem.Allocator, map: core.map_format.Map, ground: *const ren
             .gap => .gap,
         },
     };
-    return Maker.make(gpa, ground, .{ .points = outlines.points, .edges = edges }, .{ .context = &grid, .heightAt = heightAt, .isSolid = isSolid }, is_stopped);
+    const floors: Floors = .{ .grid = &grid, .sheets = sheets };
+    return Maker.make(gpa, &sheets.ground, .{ .points = outlines.points, .edges = edges }, .{ .context = &floors, .heightAt = heightAt, .isSolid = isSolid, .heapAt = heapAt }, is_stopped);
 }
 
+const Floors = struct {
+    grid: *const FloorOutlines.Grid,
+    sheets: *const SnowSheets,
+
+    fn of(context: *const anyopaque) *const Floors {
+        return @ptrCast(@alignCast(context));
+    }
+};
+
 fn heightAt(context: *const anyopaque, at: [2]f32, near: f32, apart: f32) ?f32 {
-    const grid: *const FloorOutlines.Grid = @ptrCast(@alignCast(context));
-    return @floatCast(grid.floorNear(.{ at[0], at[1] }, near, apart) orelse return null);
+    return @floatCast(Floors.of(context).grid.floorNear(.{ at[0], at[1] }, near, apart) orelse return null);
 }
 
 fn isSolid(context: *const anyopaque, at: [2]f32, height: f32) bool {
-    const grid: *const FloorOutlines.Grid = @ptrCast(@alignCast(context));
-    return grid.look(.{ at[0], at[1] }, height) == .solid;
+    return Floors.of(context).grid.look(.{ at[0], at[1] }, height) == .solid;
+}
+
+fn heapAt(context: *const anyopaque, sheet: u32, at: [2]f32) ?Maker.Heap {
+    return Floors.of(context).sheets.heapAt(sheet, at);
 }

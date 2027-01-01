@@ -9,6 +9,7 @@ const core = @import("core");
 const sim = @import("sim");
 const renderer = @import("renderer");
 const SheetPair = @import("SheetPair.zig");
+const SnowMound = @import("SnowMound.zig");
 const SnowReach = @import("SnowReach.zig");
 const SnowSides = @import("SnowSides.zig");
 const SnowShelter = @import("SnowShelter.zig");
@@ -73,6 +74,13 @@ const round_rounds = 3;
 const round_least = 0.2;
 /// Snow so deep, m, covers the ridges of such a one where they go between the columns.
 const ridge_depth = 0.25;
+/// Floors up to so long and wide, m, that end at deep ledges all round and rise by more than the second from there, m per m,
+/// have a heap on them (`SnowMound`). It holds as much as the third for each m that it is wide, of what lies in the open.
+const mound_most = 1.0;
+const mound_rises_least = 0.15;
+const mound_share = 0.7;
+/// For finding out whether there is one.
+const mound_depth = 0.1;
 /// How much more lies at the foot of a wall or slope, and how far that goes, m.
 const pile_share = 1.0;
 const pile_reach = 1.2;
@@ -114,6 +122,8 @@ ground: LooseGround,
 /// By sample, the floor it is on or next to.
 sources: []u32,
 floors: []Floor,
+/// The small tops that are not level.
+mounds: []SnowMound,
 
 /// One column's spot of a floor.
 const Floor = struct {
@@ -137,6 +147,8 @@ const Floor = struct {
     rounds: f32,
     /// How far ridges may stick out between here and the floors beside it, m.
     ridge: f32,
+    /// Which of `mounds` it is of, or `none`; `rounds` is then from that.
+    mound: u32 = none,
 
     /// The share of the snow in the open that lands there and has not melted, by itself.
     fn landing(floor: *const Floor, ways_in: *const SnowShelter.Shares, reach: *const SnowReach, left: *const SnowReach.Left) f32 {
@@ -199,6 +211,7 @@ pub const Begun = struct {
         finder.findByWalls();
         try finder.findTaking();
         try finder.findEnds();
+        try finder.findMounds();
         finder.thinNarrow();
         try finder.roundNarrow();
         return finder.cut(begun.gpa);
@@ -211,6 +224,7 @@ pub fn deinit(sheets: *SnowSheets) void {
     sheets.gpa.free(sheets.ground.outlines);
     sheets.gpa.free(sheets.sources);
     sheets.gpa.free(sheets.floors);
+    sheets.gpa.free(sheets.mounds);
 }
 
 /// How much of the snow in the open each spot and each sample gets. Free with `deinit`.
@@ -253,6 +267,33 @@ pub fn shares(sheets: *const SnowSheets, gpa: std.mem.Allocator, reach: *const S
         byte.* = if (source == none) 0 else @intFromFloat(@round(now[source] / LooseGround.share_most * 255));
     }
     return .{ .floors = now, .samples = samples };
+}
+
+/// How what lies at `at`, x and z, on the sheet `sheet` is heaped up, where that is too small for its samples to say so.
+pub fn heapAt(sheets: *const SnowSheets, sheet: u32, at: [2]f32) ?renderer.LooseGroundSkinMaker.Heap {
+    const ground = &sheets.ground;
+    const corner = ground.cornerOf(&ground.sheets[sheet]);
+    var low: [2]i32 = undefined;
+    var past: [2]f32 = undefined;
+    for (&low, &past, at, corner) |*first, *share, place, from| {
+        const own = std.math.clamp((place - from) / spacing, 0, sheet_quads);
+        first.* = @min(@as(i32, @intFromFloat(own)), sheet_quads - 1);
+        share.* = own - @as(f32, @floatFromInt(first.*));
+    }
+    var mound: u32 = none;
+    var more: f32 = 0;
+    for ([4][2]u1{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |to| {
+        const source = sheets.sources[sheet * LooseGround.samples_per_sheet + LooseGround.sampleIndex(low[0] + to[0], low[1] + to[1])];
+        if (source == none) continue;
+        const floor = &sheets.floors[source];
+        if (floor.mound != none) mound = floor.mound;
+        var weight: f32 = 1;
+        for (past, to) |share, is_next| weight *= if (is_next == 1) share else 1 - share;
+        more += weight * floor.rounds / round_depth;
+    }
+    if (mound == none) return null;
+    const spot = sheets.mounds[mound].spotAt(at);
+    return .{ .height = spot.height, .slope = spot.slope, .depth = sheets.mounds[mound].depth, .told = more };
 }
 
 /// Has the texels of `shaded` under these floors take what `found` has there, so
@@ -499,10 +540,11 @@ fn dropIslands(sheets: *const SnowSheets, gpa: std.mem.Allocator, now: []f32) st
     }
 }
 
-/// Moves some of the snow of each floor to the one below it on a slope, `next` being of any content.
+/// Moves some of the snow of each floor to the one below it on a slope, `next` being of any content. A heap stays: it is
+/// what is left once that is over.
 fn creep(sheets: *const SnowSheets, now: []f32, next: []f32) void {
     @memcpy(next, now);
-    for (now, sheets.floors, 0..) |share, *floor, i| for (floor.slope, 0..) |rise, axis| {
+    for (now, sheets.floors, 0..) |share, *floor, i| if (floor.mound == none) for (floor.slope, 0..) |rise, axis| {
         const way = 2 * axis + @intFromBool(rise < 0);
         const going = share * @min(@abs(rise) * creep_share, 0.45);
         if (going == 0) continue;
@@ -611,8 +653,13 @@ const Hit = struct {
     holds: f32 = 0,
     rounds: f32 = 0,
     ridge: f32 = 0,
+    mound: u32 = none,
     /// Whether any can lie there, also by evening out from beside.
     takes: bool = false,
+
+    fn isNarrow(hit: *const Hit) bool {
+        return hit.kind == .floor and hit.ledges[1] < narrow_most;
+    }
 
     fn nearestLedge(hit: *const Hit) f32 {
         return @min(hit.ledges[0], hit.ledges[1]);
@@ -674,6 +721,7 @@ const Finder = struct {
     hits: []Hit = &.{},
     slivers: std.AutoHashMapUnmanaged(SliverKey, std.ArrayList(Sliver)) = .empty,
     sides: SnowSides = .{ .squares = .empty },
+    mounds: std.ArrayList(SnowMound) = .empty,
 
     /// Looks down every column.
     fn look(finder: *Finder) std.mem.Allocator.Error!void {
@@ -1057,12 +1105,146 @@ const Finder = struct {
         finder.spread(.wall, pile_reach);
     }
 
+    /// Finds the small tops that end at deep ledges all round and are not level, and has a heap lie on each.
+    fn findMounds(finder: *Finder) std.mem.Allocator.Error!void {
+        const arena = finder.arena;
+        var tops: std.ArrayList(Top) = .empty;
+        const seen = try arena.alloc(bool, finder.hits.len);
+        @memset(seen, false);
+        for (0..finder.count[1]) |z| for (0..finder.count[0]) |x| {
+            const column = [2]i32{ @intCast(x), @intCast(z) };
+            for (finder.hitsIn(column)) |*hit| {
+                if (!hit.isNarrow() or seen[finder.numberOf(hit)]) continue;
+                if (try finder.topFrom(column, hit, seen)) |top| try tops.append(arena, top);
+            }
+        };
+        try finder.takeCorners(tops.items);
+        for (tops.items) |*top| {
+            const sorted = try arena.alloc(Vec3, top.points.items.len);
+            const mound = SnowMound.over(top.points.items, mound_depth, sorted) orelse continue;
+            if (mound.peak < mound_rises_least * mound.width() / 2 or !top.fits(&mound)) continue;
+            var own = mound;
+            const holds = @min(mound_share * mound.width(), 1);
+            own.depth = holds * depth_most;
+            for (top.spots.items) |*spot| {
+                const hit = &finder.hits[spot.number];
+                hit.holds = holds;
+                hit.rounds = (own.spotAt(finder.placeOf(spot.column)).height - hit.y) / own.depth * round_depth;
+                hit.mound = @intCast(finder.mounds.items.len);
+            }
+            try finder.mounds.append(arena, own);
+        }
+    }
+
+    /// A small floor that ends at deep ledges all round.
+    const Top = struct {
+        spots: std.ArrayList(Spot) = .empty,
+        /// Where the corners of its faces are, world m.
+        points: std.ArrayList(Vec3) = .empty,
+        low: Vec3,
+        high: Vec3,
+
+        const Spot = struct { number: u32, column: [2]i32 };
+        /// So far off the nearest column a corner may be, m.
+        const corner_reach = 2 * spacing;
+
+        /// Whether `mound` is as large as the spots are, or it is of something else.
+        fn fits(top: *const Top, mound: *const SnowMound) bool {
+            const share = mound.area() / (@as(f32, @floatFromInt(top.spots.items.len)) * spacing * spacing);
+            return share > 0.6 and share < 1.7;
+        }
+
+        fn has(top: *const Top, face: *const Face) bool {
+            const up = 3 * spacing;
+            for (face.corners) |corner| {
+                if (corner.x < top.low.x - corner_reach or corner.y < top.low.y - up or corner.z < top.low.z - corner_reach) return false;
+                if (corner.x > top.high.x + corner_reach or corner.y > top.high.y + up or corner.z > top.high.z + corner_reach) return false;
+            }
+            return true;
+        }
+    };
+
+    /// The floor that goes on from `hit`, if it is such a one. Marks all of its hits in `seen`.
+    fn topFrom(finder: *const Finder, column: [2]i32, hit: *const Hit, seen: []bool) std.mem.Allocator.Error!?Top {
+        const arena = finder.arena;
+        const place = finder.placeOf(column);
+        const at: Vec3 = .{ .x = place[0], .y = hit.y, .z = place[1] };
+        var top: Top = .{ .low = at, .high = at };
+        try top.spots.append(arena, .{ .number = finder.numberOf(hit), .column = column });
+        seen[finder.numberOf(hit)] = true;
+        var is_one = true;
+        var next: usize = 0;
+        while (next < top.spots.items.len) : (next += 1) {
+            const spot = top.spots.items[next];
+            const from = &finder.hits[spot.number];
+            const there = finder.placeOf(spot.column);
+            top.low = .{ .x = @min(top.low.x, there[0]), .y = @min(top.low.y, from.y), .z = @min(top.low.z, there[1]) };
+            top.high = .{ .x = @max(top.high.x, there[0]), .y = @max(top.high.y, from.y), .z = @max(top.high.z, there[1]) };
+            for (from.links, ways, 0..) |next_to, to, way| {
+                const beside = [2]i32{ spot.column[0] + to[0], spot.column[1] + to[1] };
+                if (next_to == none) {
+                    is_one = is_one and switch (finder.endPast(from, beside, way)) {
+                        .solid => false,
+                        .drop => |down| ledgeOf(down) == 1,
+                    };
+                } else if (!finder.hits[next_to].isNarrow()) {
+                    is_one = false;
+                } else if (!seen[next_to]) {
+                    seen[next_to] = true;
+                    try top.spots.append(arena, .{ .number = next_to, .column = beside });
+                }
+            }
+        }
+        const is_small = @max(top.high.x - top.low.x, top.high.z - top.low.z) < mound_most;
+        return if (is_one and is_small and top.spots.items.len >= columns_least) top else null;
+    }
+
+    /// Gives each of `tops` the corners of its faces.
+    fn takeCorners(finder: *Finder, tops: []Top) std.mem.Allocator.Error!void {
+        const TakeCorners = struct {
+            finder: *const Finder,
+            tops: []Top,
+            /// By square `mound_most` wide, those near it.
+            near: std.AutoHashMapUnmanaged([2]i32, std.ArrayList(u32)) = .empty,
+
+            fn squareOf(at: [2]f32) [2]i32 {
+                return .{ @intFromFloat(@floor(at[0] / mound_most)), @intFromFloat(@floor(at[1] / mound_most)) };
+            }
+
+            fn take(_: *const @This(), _: *const Face, _: usize, _: [2]f32) void {}
+
+            fn finish(taking: *const @This(), face: *const Face) std.mem.Allocator.Error!void {
+                if (face.kind != .floor) return;
+                const near = taking.near.get(squareOf(face.low)) orelse return;
+                for (near.items) |number| {
+                    const top = &taking.tops[number];
+                    if (top.has(face)) try top.points.appendSlice(taking.finder.arena, &face.corners);
+                }
+            }
+        };
+        if (tops.len == 0) return;
+        var taking: TakeCorners = .{ .finder = finder, .tops = tops };
+        for (tops, 0..) |*top, number| {
+            const from = TakeCorners.squareOf(.{ top.low.x - Top.corner_reach, top.low.z - Top.corner_reach });
+            const to = TakeCorners.squareOf(.{ top.high.x + Top.corner_reach, top.high.z + Top.corner_reach });
+            var z = from[1];
+            while (z <= to[1]) : (z += 1) {
+                var x = from[0];
+                while (x <= to[0]) : (x += 1) {
+                    const entry = try taking.near.getOrPutValue(finder.arena, .{ x, z }, .empty);
+                    try entry.value_ptr.append(finder.arena, @intCast(number));
+                }
+            }
+        }
+        try finder.overFaces(&taking);
+    }
+
     /// Has narrow floors hold less.
     fn thinNarrow(finder: *Finder) void {
         for (0..finder.count[1]) |z| for (0..finder.count[0]) |x| {
             const column = [2]i32{ @intCast(x), @intCast(z) };
             for (finder.hitsIn(column)) |*hit| {
-                if (hit.kind != .floor or hit.ledges[1] >= narrow_most) continue;
+                if (!hit.isNarrow() or hit.mound != none) continue;
                 const wide = @min(toLine(.{ finder.widthAlong(column, hit, 0), finder.widthAlong(column, hit, 1) }) / narrow_most, 1);
                 hit.holds *= std.math.lerp(narrow_share, 1, wide * wide * (3 - 2 * wide));
             }
@@ -1083,7 +1265,7 @@ const Finder = struct {
             @memcpy(now, next);
         };
         for (finder.hits, now) |*hit, height| {
-            if (hit.kind != .floor or hit.ledges[1] >= narrow_most) continue;
+            if (!hit.isNarrow() or hit.mound != none) continue;
             hit.rounds = height - hit.y;
             hit.ridge = finder.ridgeBeside(hit);
         }
@@ -1476,7 +1658,7 @@ const Finder = struct {
                 number.* = @intCast(floors.items.len);
                 const hit = &finder.hits[source.*];
                 const near = @max(1 - hit.wall / pile_reach, 0);
-                try floors.append(gpa, .{ .links = hit.links, .surface = hit.surface, .slope = hit.slope, .pile = near * near, .is_covered = hit.is_covered, .is_by_wall = hit.is_by_wall, .open = hit.open, .set = hit.set, .holds = hit.holds, .rounds = hit.rounds, .ridge = hit.ridge });
+                try floors.append(gpa, .{ .links = hit.links, .surface = hit.surface, .slope = hit.slope, .pile = near * near, .is_covered = hit.is_covered, .is_by_wall = hit.is_by_wall, .open = hit.open, .set = hit.set, .holds = hit.holds, .rounds = hit.rounds, .ridge = hit.ridge, .mound = hit.mound });
             }
             source.* = number.*;
         }
@@ -1485,6 +1667,8 @@ const Finder = struct {
         };
         const kept_floors = try floors.toOwnedSlice(gpa);
         errdefer gpa.free(kept_floors);
+        const mounds = try gpa.dupe(SnowMound, finder.mounds.items);
+        errdefer gpa.free(mounds);
         const kept_sheets = try gpa.dupe(Sheet, sheets);
         errdefer gpa.free(kept_sheets);
         const outlines = try gpa.alloc(LooseGround.Outline, sheets.len);
@@ -1499,6 +1683,7 @@ const Finder = struct {
             .ground = ground,
             .sources = sources,
             .floors = kept_floors,
+            .mounds = mounds,
         };
     }
 
@@ -2590,7 +2775,7 @@ fn rowsOf(across: u32, rows: u32, slope: f32) !SnowSheets {
         const at: u32 = @intCast(i);
         floor.* = .{ .links = .{ if (x > 0) at - 1 else none, if (x + 1 < across) at + 1 else none, if (z > 0) at - across else none, if (z + 1 < rows) at + across else none }, .surface = 0, .slope = .{ slope, 0 }, .pile = 0, .is_covered = false, .is_by_wall = false, .open = 0, .set = 0, .holds = 1, .rounds = 0, .ridge = 0 };
     }
-    return .{ .gpa = testing.allocator, .ground = undefined, .sources = &.{}, .floors = floors };
+    return .{ .gpa = testing.allocator, .ground = undefined, .sources = &.{}, .floors = floors, .mounds = &.{} };
 }
 
 fn freeRows(sheets: *const SnowSheets) void {
@@ -2705,27 +2890,42 @@ test "narrow floors hold less snow, as much all along them, but none less beside
     }
 }
 
-test "snow on a small roof is round, also where its ridges go across the columns" {
+test "snow on a small roof is one smooth heap, wherever its ridges are" {
     var built: Built = .{};
     defer built.deinit();
     try built.addFloor(0, .{ 0, 0 }, .{ 6, 6 });
-    // Four sides that rise 45 degrees to a tip.
+    // Four sides that rise 45 degrees to a tip, turned against the grid.
     const tip: Vec3 = .{ .x = 3.03, .y = 2.3, .z = 3.05 };
-    const corners = [4]Vec3{ .{ .x = 2.73, .y = 2, .z = 2.75 }, .{ .x = 2.73, .y = 2, .z = 3.35 }, .{ .x = 3.33, .y = 2, .z = 3.35 }, .{ .x = 3.33, .y = 2, .z = 2.75 } };
+    var corners: [4]Vec3 = undefined;
+    for (&corners, 0..) |*corner, i| {
+        const angle = 0.3 + std.math.pi / 2.0 * @as(f32, @floatFromInt(i));
+        corner.* = .{ .x = tip.x + 0.42 * @sin(angle), .y = 2, .z = tip.z + 0.42 * @cos(angle) };
+    }
     for (corners, 0..) |corner, i| try built.addTriangle(.{ corner, corners[(i + 1) % 4], tip });
     var found = try built.find();
     defer found.deinit();
+    try testing.expectEqual(1, found.mounds.len);
+    try testing.expectApproxEqAbs(0.42 * 0.42 * 2, found.mounds[0].area(), 1e-3);
     const at = found.floorAt(tip).?;
     const middle = found.floors[at.floor];
-    try testing.expect(middle.rounds < -0.05 and middle.rounds > -0.2);
-    // The slope from there to beside it is less steep once deep snow lies there.
-    for (middle.links) |link| if (link != none) {
-        try testing.expect(found.floors[link].rounds > middle.rounds);
-    };
-    // Enough for a ridge where sides of 45 degrees meet halfway between two columns.
-    try testing.expect(middle.ridge >= spacing / 2 - 1e-4);
-    try testing.expectEqual(0, found.floors[found.floorAt(.{ .x = 1, .y = 0, .z = 1 }).?.floor].rounds);
-    try testing.expectEqual(0, found.floors[found.floorAt(.{ .x = 1, .y = 0, .z = 1 }).?.floor].ridge);
+    try testing.expectEqual(0, middle.mound);
+    for (found.floors) |floor| if (floor.mound == 0) try testing.expectEqual(middle.holds, floor.holds);
+    // Along a ridge and beside it as high as the heap, which the samples there tell the most of.
+    const sheet = for (found.ground.sheets, 0..) |*one, i| {
+        const corner = found.ground.cornerOf(one);
+        if (one.base > 1 and tip.x >= corner[0] and tip.x < corner[0] + found.ground.sheetSize() and tip.z >= corner[1] and tip.z < corner[1] + found.ground.sheetSize()) break i;
+    } else unreachable;
+    const heap = found.heapAt(@intCast(sheet), .{ tip.x, tip.z }).?;
+    try testing.expectApproxEqAbs(tip.y + heap.told * heap.depth, heap.height, 0.06);
+    const open = found.floors[found.floorAt(.{ .x = 1, .y = 0, .z = 1 }).?.floor];
+    try testing.expectEqual(none, open.mound);
+    try testing.expectEqual(0, open.rounds);
+    // As steep as it is, all that it holds stays.
+    var reach = try built.findReach();
+    defer reach.deinit();
+    var lying = try found.shares(testing.allocator, &reach, .zero, &.init(.zero));
+    defer lying.deinit(testing.allocator);
+    try testing.expect(lying.floors[at.floor] > 0.8 * middle.holds * (1 + middle.rounds / round_depth));
 }
 
 test "snow on a crate is a heap that ends at its rim, and what goes through it from the side comes from outside" {

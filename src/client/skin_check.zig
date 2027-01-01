@@ -35,15 +35,18 @@ pub fn main(init: std.process.Init) !u8 {
     var sheets: SnowSheets = try .init(gpa, map, &reach);
     defer sheets.deinit();
     const started = std.Io.Clock.now(.awake, init.io);
-    var made = try snow_skin.make(gpa, map, &sheets.ground, &.init(false));
+    var made = try snow_skin.make(gpa, map, &sheets, &.init(false));
     defer made.deinit();
     const taken = started.durationTo(std.Io.Clock.now(.awake, init.io));
     const skin = &made.skin;
     try skin.validate(sheets.ground.sheets.len);
     const size = skin.vertices.len * @sizeOf(Skin.Vertex) + skin.indices.len * 2 + skin.rings.len * @sizeOf(Skin.Ring) + skin.runs.len * @sizeOf(Skin.Run);
     std.debug.print("{d} pieces for {d} of {d} sheets, {d} more that cannot be, {d} outlines open; {d} vertices, {d} triangles, {d} rings, {d} MB, in {d} ms\n", .{ skin.pieces.len, skin.by_sheet.len - std.mem.count(u32, skin.by_sheet, &.{Skin.none}), sheets.ground.sheets.len, made.failed_pieces, made.open_outlines, skin.vertices.len, skin.indices.len / 3, skin.rings.len, size >> 20, @divTrunc(taken.nanoseconds, std.time.ns_per_ms) });
+    const left: SnowReach.Left = .init(.zero);
+    var shares = try sheets.shares(gpa, &reach, .zero, &left);
+    defer shares.deinit(gpa);
     var i: usize = 2;
-    while (i + 3 <= args.len) : (i += 3) explain(&sheets.ground, skin, .{ try std.fmt.parseFloat(f32, args[i]), try std.fmt.parseFloat(f32, args[i + 1]), try std.fmt.parseFloat(f32, args[i + 2]) });
+    while (i + 3 <= args.len) : (i += 3) explain(&sheets, shares.samples, skin, .{ try std.fmt.parseFloat(f32, args[i]), try std.fmt.parseFloat(f32, args[i + 1]), try std.fmt.parseFloat(f32, args[i + 2]) });
     var is_closed = true;
     for (0..Skin.level_count) |level| {
         var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -56,9 +59,6 @@ pub fn main(init: std.process.Init) !u8 {
         const open = counted.open + if (level == 0) counted.seams_open else 0;
         if (@as(f32, @floatFromInt(open)) > open_most * @as(f32, @floatFromInt(counted.sides))) is_closed = false;
     }
-    const left: SnowReach.Left = .init(.zero);
-    var shares = try sheets.shares(gpa, &reach, .zero, &left);
-    defer shares.deinit(gpa);
     var astray: u32 = 0;
     for (skin.vertices) |*vertex| astray += @intFromBool(isAstray(&sheets.ground, shares.samples, vertex));
     std.debug.print("{d} corners with snow on the floor of a sheet that ends far from there\n", .{astray});
@@ -74,7 +74,8 @@ pub fn main(init: std.process.Init) !u8 {
 }
 
 /// Prints the sheets with a floor within `explained` m of a place, and what their pieces go over there.
-fn explain(ground: *const LooseGround, skin: *const Skin, at: [3]f32) void {
+fn explain(sheets: *const SnowSheets, shares: []const u8, skin: *const Skin, at: [3]f32) void {
+    const ground = &sheets.ground;
     std.debug.print("near {d:.2} {d:.2} {d:.2}:\n", .{ at[0], at[1], at[2] });
     for (ground.sheets, 0..) |*sheet, number| {
         const corner = ground.cornerOf(sheet);
@@ -90,6 +91,18 @@ fn explain(ground: *const LooseGround, skin: *const Skin, at: [3]f32) void {
             const box = skin.pieces[skin.by_sheet[number]].box;
             std.debug.print(", piece {d} from {d:.3} {d:.3} {d:.3} to {d:.3} {d:.3} {d:.3}", .{ skin.by_sheet[number], box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z });
         }
+        std.debug.print("\n", .{});
+        for (skin.vertices) |*vertex| {
+            const off = [3]f32{ vertex.at[0] - at[0], vertex.at[1] - at[1], vertex.at[2] - at[2] };
+            if (vertex.of.sheet != number or vertex.heap == Skin.Vertex.Heap.as_told or @max(@abs(off[0]), @abs(off[1]), @abs(off[2])) > explained) continue;
+            std.debug.print("    {d:.3} {d:.3} {d:.3}, {d:.2} times the share {d:.2} of the samples\n", .{ vertex.at[0], vertex.at[1], vertex.at[2], @as(f32, @floatFromInt(vertex.heap.share)) * Skin.Vertex.Heap.share_most / std.math.maxInt(u12), lying(ground, shares, vertex.of.sheet, .{ vertex.at[0], vertex.at[2] }).share });
+        }
+    }
+    for (sheets.mounds) |*mound| {
+        const spot = mound.spotAt(.{ at[0], at[2] });
+        if (@abs(mound.corners[0].x - at[0]) > 1 or @abs(mound.corners[0].z - at[2]) > 1) continue;
+        std.debug.print("  a heap {d:.3} m wide and {d:.3} m high, {d:.3} m deep, {d:.3} high there, of corners", .{ mound.width(), mound.peak, mound.depth, spot.height });
+        for (mound.corners[0..mound.count]) |corner| std.debug.print(" ({d:.3} {d:.3} {d:.3})", .{ corner.x, corner.y, corner.z });
         std.debug.print("\n", .{});
     }
 }

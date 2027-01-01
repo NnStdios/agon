@@ -101,11 +101,12 @@ pub fn update(view: *MapView, gfx: *renderer.Renderer) void {
     }
 }
 
-/// The sky images of `wanted` once both have loaded.
+/// The sky images of `wanted` once all have loaded.
 fn skyLightmap(view: *const MapView, wanted: LightmapPaths.Images) ?World.SkyLightmap {
     const color = view.materials.leadingTexture(wanted.sky_color orelse return null) orelse return null;
     const direction = view.materials.leadingTexture(wanted.sky_direction orelse return null) orelse return null;
-    return .{ .color = color, .direction = direction };
+    const lamps = view.materials.leadingTexture(wanted.lamps orelse return null) orelse return null;
+    return .{ .color = color, .direction = direction, .lamps = lamps };
 }
 
 /// Whether every lightmap and texture has loaded, or failed to.
@@ -171,6 +172,7 @@ const LightmapPaths = struct {
         light: ?u32 = null,
         sky_color: ?u32 = null,
         sky_direction: ?u32 = null,
+        lamps: ?u32 = null,
     };
 
     fn deinit(lightmap_paths: *LightmapPaths, gpa: std.mem.Allocator) void {
@@ -202,6 +204,7 @@ fn lightmapPaths(gpa: std.mem.Allocator, map: format.Map) error{OutOfMemory}!Lig
         .light = try result.indexOf(gpa, map.string(lightmap.texture)),
         .sky_color = try result.indexOf(gpa, map.string(lightmap.sky_color)),
         .sky_direction = try result.indexOf(gpa, map.string(lightmap.sky_direction)),
+        .lamps = try result.indexOf(gpa, map.string(lightmap.lamps)),
     };
     return result;
 }
@@ -307,20 +310,21 @@ test "dynamic map lights keep their cone, and get a fade distance when they have
 }
 
 test "surfaces share lightmap files, and an empty lightmap names none" {
-    const strings = "a/light.ktx2a/sky_color.ktx2a/sky_direction.ktx2";
+    const strings = "a/light.ktx2a/sky_color.ktx2a/sky_direction.ktx2a/lamps.ktx2";
     const light: format.Str = .{ .offset = 0, .len = 12 };
     const sky_color: format.Str = .{ .offset = 12, .len = 16 };
     const sky_direction: format.Str = .{ .offset = 28, .len = 20 };
+    const lamps: format.Str = .{ .offset = 48, .len = 12 };
     const map: format.Map = .{
         .strings = strings,
-        .lightmaps = &.{ .{ .texture = light }, .{ .texture = .empty }, .{ .texture = light, .sky_color = sky_color, .sky_direction = sky_direction } },
+        .lightmaps = &.{ .{ .texture = light }, .{ .texture = .empty }, .{ .texture = light, .sky_color = sky_color, .sky_direction = sky_direction, .lamps = lamps } },
     };
     var paths = try lightmapPaths(testing.allocator, map);
     defer paths.deinit(testing.allocator);
-    try testing.expectEqual(3, paths.paths.items.len);
+    try testing.expectEqual(4, paths.paths.items.len);
     try testing.expectEqualStrings("/maps/a/light.ktx2", paths.paths.items[0]);
     try testing.expectEqualStrings("/maps/a/sky_direction.ktx2", paths.paths.items[2]);
     try testing.expectEqual(LightmapPaths.Images{ .light = 0 }, paths.lightmaps[0]);
     try testing.expectEqual(LightmapPaths.Images{}, paths.lightmaps[1]);
-    try testing.expectEqual(LightmapPaths.Images{ .light = 0, .sky_color = 1, .sky_direction = 2 }, paths.lightmaps[2]);
+    try testing.expectEqual(LightmapPaths.Images{ .light = 0, .sky_color = 1, .sky_direction = 2, .lamps = 3 }, paths.lightmaps[2]);
 }

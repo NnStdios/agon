@@ -445,7 +445,7 @@ fn work(ground: *SnowGround) void {
 fn makeSkin(ground: *SnowGround) void {
     const sheets = &(ground.sheets orelse return);
     const start = std.Io.Timestamp.now(ground.io, .awake);
-    ground.skin = snow_skin.make(ground.gpa, ground.map, &sheets.ground, &ground.is_stopped) catch |err| switch (err) {
+    ground.skin = snow_skin.make(ground.gpa, ground.map, sheets, &ground.is_stopped) catch |err| switch (err) {
         error.Stopped => return,
         error.OutOfMemory => return log.warn(.client, "the snow has no closed surface: {t}", .{err}),
     };
