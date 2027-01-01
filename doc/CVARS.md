@@ -177,13 +177,13 @@ Registered by `game_server.snow_cvars`, on the dedicated server and the client (
 | `sv_snow_dry_seconds` | 300 | How long what rain or melting snow made wet takes to dry in still air at 10 degrees Celsius, s; warmth and wind make it sooner |
 | `sv_snow_slide_seconds` | 12 | How long it takes on average until too much snow on a steep roof near a player comes down by itself, 0 to 3600 s, where twice as much lies as holds; up to 4 times sooner where it is more, up to twice as long where it is less; 0 is only when a blast or a shot shakes it |
 | `sv_snow_slide_shot_chance` | 0.05 | How likely each shot at, beside, or right under the snow on a steep roof shakes some of it loose, 0 to 1, where twice as much lies as holds by itself. The more lies there, the steeper the roof, and the nearer the air is to melting, the likelier: where a roof holds 0.2 m, 0.05 is 0.04 at 0.3 m, 0.05 at 0.4, and 0.06 at 0.5. 1 is every shot, 0 none |
-| `sv_snow_slide_chain_chance` | 0.25 | How likely each slab of snow that comes down, whatever set it off, brings along the one right beside it, 0 to 1, or one near it where none is left there; that one may bring along the next |
+| `sv_snow_slide_chain_chance` | 0.25 | How likely each slab of snow that comes down, whatever set it off, brings along the next to its left, and on its own as likely the next to its right, 0 to 1, or one farther that way where none is left there; each of those may bring along the next, but not back to where it came from |
 | `sv_snow_slide_chain_seconds_max` | 2 | How much later than the one before it that one comes down at most, 0 to 60 s; some come at once, and more sooner than later |
 | `sv_snow_slide_raggedness_min`, `_max` | 0.3, 0.8 | How torn the snow is where a slab broke off, 0 to 1; each slab is somewhere between the two. 0 is a clean cut that leaves nothing behind, 1 takes chunks along from all sides and leaves others lying. Both 0 makes all of them clean, both 1 all of them torn |
 | `sv_snow_melt_seconds` | 120 | How long `sv_snow_depth_max` takes to melt at 10 degrees Celsius, s |
 | `sv_snow_temperature_follow_seconds` | 30 | How long surfaces take to get about as warm or cold as the air, s; metal takes less, stone more |
-| `sv_snow_footprints` | true | Whether players leave footprints, the same for everyone and kept through rounds; turning it off leaves those there are |
-| `sv_snow_footprint_depth` | 1 | Multiplies how deep footprints are, at most 2; running and landing press deeper than walking and crouching |
+| `sv_snow_footprints` | true | Whether players leave footprints, and tracks on ramps they surf along, the same for everyone and kept through rounds; turning it off leaves those there are |
+| `sv_snow_footprint_depth` | 1 | Multiplies how deep footprints and surfers' tracks are, at most 2; running and landing press deeper than walking and crouching |
 | `sv_snow_footstep_height` | 0.4 | How high players lift their feet at most, m: their legs drag through deeper snow all the way from step to step, through less a part of it; 0 for never |
 | `sv_snow_print_fill` | 1 | Multiplies how fast falling snow fills in footprints, craters, and shot holes, at most 10; 0 keeps them until the snow melts |
 | `sv_snow_frost` | 1 | Multiplies how much frost the cold brings on what is outdoors, at most 2; 0 for none. Grass is white at -5 degrees Celsius, stone at -20 |
@@ -227,7 +227,7 @@ read the same ones, so they apply both ways.
 | `render_lightning_brightness` | 1 | How bright lightning lights up the sky and all under it, 0 to 1; 0 for none, for whom flashes are bad |
 | `render_snow` | on | Draw the snow on the ground. It costs about 0.2 ms a frame at 2560x1440 on an RTX 3060 while there is some, and floors with prints on them about 0.1 ms more, 0.2 with 2000 prints in view |
 | `render_icicles` | on | Hang icicles at the edges of roofs while it freezes and snow lies. Your shots and all blasts break them, snow that slides off a roof takes them along, and in a thaw they drip and fall |
-| `render_snow_print_seconds` | 0.15 | How long a foot takes to sink into the snow, and a lump of snow to rise where it landed, s; tracks and what falls into it take a third of that. 0 is at once |
+| `render_snow_print_seconds` | 0.15 | How long a foot takes to sink into the snow, fast at first, and a lump of snow to rise where it landed, s; tracks and what falls into it take a third of that. 0 is at once |
 | `render_snow_splat_seconds` | 0.3 | How long the largest splats of snow that a blast threw at a wall take to spread out from where they hit, s; the smallest take a little over half of that. 0 is at once |
 | `render_snow_splat_ease` | 3 | How much faster those start to than they end: 1 is even, 2 quadratic, 3 cubic, and so on |
 | `render_snow_splat_gentle_seconds_min`, `render_snow_splat_gentle_seconds_max` | 0.1, 0.5 | The same for what legs and shots throw at a wall, s: each splat takes its own time between these, and starts as slowly as it ends |

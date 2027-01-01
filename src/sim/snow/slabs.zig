@@ -104,6 +104,11 @@ pub const Slope = struct {
         return slope.edge.add(slope.way.scale(-back)).add(right.scale(aside)).add(up(back * slope.rise));
     }
 
+    /// The middle of the slab.
+    pub fn middle(slope: *const Slope) Vec3 {
+        return slope.point(slope.length / 2, (slope.sides[1] - slope.sides[0]) / 2);
+    }
+
     /// How deep snow has to be to come down here by itself, m.
     pub fn holds(slope: *const Slope) f32 {
         const steep = std.math.clamp((slope.rise - rise_least) / (rise_steep - rise_least), 0, 1);
@@ -120,6 +125,12 @@ pub const Slope = struct {
         if (slope.way.dot(other_way) < same_way) return null;
         const to = other_edge.sub(slope.edge);
         if (@abs(to.y) > same_edge or @abs(to.dot(slope.way)) > same_edge) return null;
+        return slope.rightOf(other_edge);
+    }
+
+    /// How far to the right of the middle of its edge `place` is, seen down the slope, m.
+    pub fn rightOf(slope: *const Slope, place: Vec3) f32 {
+        const to = place.sub(slope.edge);
         return to.x * slope.way.z - to.z * slope.way.x;
     }
 
@@ -134,8 +145,8 @@ pub const Slope = struct {
             }
             // To the centimetre, or what is left at the edge would show.
             for (0..5) |_| {
-                const middle = (near + far) / 2;
-                if (slope.goesOn(collision, -sign * middle, aside)) near = middle else far = middle;
+                const half = (near + far) / 2;
+                if (slope.goesOn(collision, -sign * half, aside)) near = half else far = half;
             }
             return near;
         }
