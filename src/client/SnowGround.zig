@@ -280,12 +280,11 @@ pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const ne
     const counts = data.prints.fill(prints, blasts, splats, ground.foundSheets(), ground.shares, &shown, has_surface, eye);
     ground.params.print_counts = counts[0..2].*;
     ground.params.small_balls = counts[2];
-    // Only with those the shader is given, as it reads them unasked.
-    ground.params.has_splats = @intFromBool(counts[2] > 0 and splats.all.items.len > 0);
+    ground.params.has_splats = @intFromBool(counts[3] > 0);
     const count = ground.params.print_counts[0] + ground.params.print_counts[1];
     ground.pressed.clearRetainingCapacity();
     ground.pressed.appendNTimes(ground.gpa, false, ground.map.surfaces.len) catch return;
-    for (view.surfaces, view.map_surfaces) |*surface, index| ground.pressed.items[index] = data.prints.anyIn(count, surface.bounds.min, surface.bounds.max);
+    for (view.surfaces, view.map_surfaces) |*surface, index| ground.pressed.items[index] = data.prints.anyIn(count, counts[3], surface.bounds.min, surface.bounds.max);
     ground.prints_version = prints.version;
     ground.prints_blasts = blasts.version;
     ground.prints_splats = splats.version;
@@ -299,7 +298,7 @@ pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const ne
 /// What the overlay reads this frame, with what is in the way of `blasts`; valid until the next `update`.
 pub fn overlay(ground: *const SnowGround, blasts: *const SnowBlasts) Overlay {
     var result: Overlay = .{ .params = std.mem.asBytes(&ground.params) };
-    if (ground.data) |data| if (std.mem.max(u32, &ground.params.print_counts) > 0) {
+    if (ground.data) |data| if (std.mem.max(u32, &ground.params.print_counts) > 0 or ground.params.has_splats > 0) {
         data.params = ground.params;
         result.params = std.mem.asBytes(data);
     };

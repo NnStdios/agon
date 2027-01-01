@@ -23,6 +23,8 @@ clumps: u32,
 bunched: f32 = 0,
 /// How much of it there is to each side, so how much flies that way, from +Z on toward +X.
 around: [sides]f32 = @splat(1),
+/// Flung by a leg or a shot, and not by a blast: what of it sticks spreads out slowly.
+gentle: bool = false,
 /// The same one gives the same flights.
 seed: u64,
 

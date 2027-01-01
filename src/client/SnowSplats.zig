@@ -14,8 +14,11 @@ const Vec3 = core.math.Vec3;
 /// Free with `deinit`. Main thread only.
 pub const SnowSplats = @This();
 
-/// The most there are; the oldest go first.
-pub const count_max = 768;
+/// The most there are, and from how many on the oldest go.
+pub const count_max = 2048;
+const count_kept = count_max - 2 * Throw.clumps_max;
+/// How long those take to go that others take the place of, s in still air.
+const leaves_seconds = 1.5;
 /// How long one stays in still air well below 0, s, the thinnest and the thickest.
 const lasts_least = 150;
 const lasts_most = 420;
@@ -76,10 +79,24 @@ pub const Splat = struct {
     flies: f32,
     /// How far on its way to being spread out it is since, 0 to 1.
     spread: f32 = 0,
+    /// As `Throw.gentle`, and how slow it is then among all of those, 0 to 1.
+    gentle: bool = false,
+    slowness: f32 = 0,
+    /// Another took its place, and it goes sooner.
+    leaves: bool = false,
 
     /// Whether `other` is under it where it lies, or would be.
     fn hides(splat: *const Splat, other: *const Splat) bool {
         return other.half_width <= splat.half_width and other.at.sub(splat.at).length() < same_within * splat.half_width;
+    }
+
+    /// Has it thin out from what is left of it now until it is gone, by `leaves_seconds` after `clock`.
+    fn leave(splat: *Splat, clock: f32) void {
+        splat.leaves = true;
+        const gone = (clock - splat.landed) / splat.lasts;
+        if (gone >= 1) return;
+        splat.lasts = leaves_seconds / (1 - gone);
+        splat.landed = clock - gone * splat.lasts;
     }
 };
 
@@ -95,20 +112,24 @@ spreading: Spreading = .{},
 
 /// How they spread out from where they hit.
 pub const Spreading = struct {
-    /// How long the largest take, s; 0 is at once.
+    /// How long the largest that a blast threw take, s; 0 is at once.
     seconds: f32 = 0.3,
-    /// 1 goes on evenly; the more, the faster it starts and the slower it ends: 3 is cubic.
+    /// 1 goes on evenly; the more, the faster those start and the slower they end: 3 is cubic.
     ease: f32 = 3,
+    /// How long gentle ones take at least and at most, each another time, s.
+    gentle_seconds: [2]f32 = .{ 0.1, 0.5 },
 
-    /// How far one `half_width` m wide to each side gets in `seconds`, of all of its way.
-    fn in(spreading: *const Spreading, half_width: f32, seconds: f32) f32 {
-        const size = std.math.clamp((half_width - half_least) / (half_most - half_least), 0, 1);
-        return seconds / @max(spreading.seconds * std.math.lerp(spreads_least, 1, size), 1e-4);
+    /// How far `splat` gets in `seconds`, of all of its way.
+    fn in(spreading: *const Spreading, splat: *const Splat, seconds: f32) f32 {
+        const size = std.math.clamp((splat.half_width - half_least) / (half_most - half_least), 0, 1);
+        const all = if (splat.gentle) std.math.lerp(spreading.gentle_seconds[0], @max(spreading.gentle_seconds[0], spreading.gentle_seconds[1]), splat.slowness) else spreading.seconds * std.math.lerp(spreads_least, 1, size);
+        return seconds / @max(all, 1e-4);
     }
 
-    /// How much is seen of one that is `spread` on its way.
-    pub fn shown(spreading: *const Spreading, spread: f32) f32 {
-        return 1 - std.math.pow(f32, 1 - spread, spreading.ease);
+    /// How much is seen of `splat`. Gentle ones start as slowly as they end, or next to all of it would be there at once.
+    pub fn shown(spreading: *const Spreading, splat: *const Splat) f32 {
+        const spread = splat.spread;
+        return if (splat.gentle) spread * spread * (3 - 2 * spread) else 1 - std.math.pow(f32, 1 - spread, spreading.ease);
     }
 };
 
@@ -122,6 +143,10 @@ pub fn step(splats: *SnowSplats, weather: *const sim.Weather, seconds: f32, told
     if (splats.epoch != epoch) splats.clear();
     splats.epoch = epoch;
     splats.clock += seconds * wearOf(weather);
+    for (splats.all.items[0..splats.all.items.len -| count_kept]) |*old| if (!old.leaves and old.flies == 0) {
+        old.leave(splats.clock);
+        splats.version +%= 1;
+    };
     var kept: usize = 0;
     for (splats.all.items) |*splat| {
         const was_flying = splat.flies > 0;
@@ -132,11 +157,11 @@ pub fn step(splats: *SnowSplats, weather: *const sim.Weather, seconds: f32, told
                 splat.told = told;
             }
             if (splat.spread < 1) {
-                splat.spread = @min(splat.spread + splats.spreading.in(splat.half_width, seconds), 1);
+                splat.spread = @min(splat.spread + splats.spreading.in(splat, seconds), 1);
                 splats.version +%= 1;
-                // Now it lies over those, and nobody sees them go.
-                if (splat.spread == 1) for (splats.all.items) |*other| if (other != splat and other.flies == 0 and other.landed < splat.landed and splat.hides(other)) {
-                    other.lasts = 0;
+                // They may stick out from under it, so they go slowly.
+                if (splat.spread == 1) for (splats.all.items) |*other| if (other != splat and other.flies == 0 and !other.leaves and other.landed < splat.landed and splat.hides(other)) {
+                    other.leave(splats.clock);
                 };
             }
             if (splats.clock - splat.landed > splat.lasts) {
@@ -170,7 +195,8 @@ pub fn take(splats: *SnowSplats, throw: *const Throw, collision: *const physics.
         // What moves takes it along, which these cannot.
         if (hit.body != null) continue;
         if (ground) |snow| if (hit.normal.y > 0 and snow.depthNear(hit.at, 0) > hidden_under) continue;
-        const splat = splatOf(&hit, share, throw.seed +% i) orelse continue;
+        var splat = splatOf(&hit, share, throw.seed +% i) orelse continue;
+        splat.gentle = throw.gentle;
         // No spot of a wall can have more than a few over each other, or they would cost too much to draw.
         const under = for (splats.all.items) |*other| {
             if (other.flies > 0 and other.hides(&splat)) break other;
@@ -240,6 +266,7 @@ fn splatOf(hit: *const Throw.Hit, share: f32, seed: u64) ?Splat {
         .is_dust = is_dust,
         .lasts = std.math.lerp(lasts_least, lasts_most, thickness / thick_most),
         .flies = @max(hit.seconds, 1e-3),
+        .slowness = @as(f32, @floatFromInt(random >> 8 & 0xffff)) / (1 << 16),
     };
 }
 
@@ -283,7 +310,7 @@ test "what is thrown at a wall lands there after its flight, thins out, and is g
         }
         const first = splats.all.items[0];
         splats.step(&weather, first.flies + 0.05, 7, 0);
-        try testing.expect(splats.spreading.shown(splats.all.items[0].spread) > splats.all.items[0].spread);
+        try testing.expect(splats.spreading.shown(&splats.all.items[0]) > splats.all.items[0].spread);
         try testing.expect(splats.all.items[0].spread > 0 and splats.all.items[0].spread < 1);
         splats.step(&weather, 1, 7, 0);
         try testing.expect(splats.version > 0);
@@ -310,6 +337,49 @@ test "however many hit one spot, few lie there" {
         };
         try testing.expect(over <= 8);
     }
+}
+
+test "what legs throw takes its own time to spread out, and never more than it may" {
+    var splats: SnowSplats = .{ .gpa = testing.allocator };
+    defer splats.deinit();
+    try thrownAtWall(&splats, &freezing);
+    for (splats.all.items) |*splat| {
+        splat.gentle = true;
+        splat.flies = 0;
+    }
+    splats.step(&freezing, 0.09, 1, 0);
+    for (splats.all.items) |*splat| try testing.expect(splat.spread > 0.15 and splat.spread < 1);
+    splats.step(&freezing, 0.16, 1, 0);
+    var done: usize = 0;
+    for (splats.all.items) |*splat| done += @intFromBool(splat.spread == 1);
+    try testing.expect(done > 0 and done < splats.all.items.len);
+    splats.step(&freezing, 0.26, 1, 0);
+    for (splats.all.items) |*splat| try testing.expectEqual(1, splat.spread);
+}
+
+test "where there are too many the oldest thin out, and none goes at once" {
+    var splats: SnowSplats = .{ .gpa = testing.allocator };
+    defer splats.deinit();
+    for (0..count_kept + 100) |i| try splats.all.append(testing.allocator, .{
+        .at = v(@floatFromInt(i), 0, 0),
+        .level = .{ 1, 0 },
+        .along = .{ 1, 0 },
+        .half_width = 0.1,
+        .half_length = 0.1,
+        .thickness = 0.01,
+        .is_dust = false,
+        .lasts = 400,
+        .flies = 0,
+        .spread = 1,
+        .landed = -100,
+    });
+    splats.step(&freezing, 0.01, 1, 0);
+    try testing.expectEqual(count_kept + 100, splats.all.items.len);
+    const first = &splats.all.items[0];
+    try testing.expect(first.leaves and !splats.all.items[100].leaves);
+    try testing.expectApproxEqAbs(0.25, (splats.clock - first.landed) / first.lasts, 0.01);
+    for (0..200) |_| splats.step(&freezing, 0.01, 1, 0);
+    try testing.expectEqual(count_kept, splats.all.items.len);
 }
 
 test "a blast takes away those near it, and a new snow all of them" {

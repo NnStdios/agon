@@ -92,6 +92,8 @@ static const uint small_buckets = 4096;
 static const uint large_buckets = 512;
 static const float small_cell = 0.25;
 static const float large_cell = 2.0;
+static const uint stuck_buckets = 4096;
+static const float stuck_cell = 0.5;
 static const float rim_reach = 1.5;
 // Must match `count` in src/client/snow_shapes.zig, and `Shape.side` in LooseGround.zig of Ousia.
 static const float shapes = 26.0;
@@ -124,6 +126,9 @@ struct Prints
     Print list[2048];
     Bucket small[small_buckets];
     Bucket large[large_buckets];
+    // Of `splats`, those of `ball` 3, by place and height.
+    Bucket stuck[stuck_buckets];
+    Print splats[2048];
 };
 
 struct Data
@@ -233,6 +238,14 @@ uint bucketOf(float3 position, float cell)
 {
     int2 at = int2(floor(position.xz / cell));
     uint mixed = (uint(at.x) * 0x9e3779b1u) ^ (uint(at.y) * 0x85ebca77u);
+    return mixed ^ (mixed >> 15);
+}
+
+// As `bucketOf`, of what was thrown at walls.
+uint stuckBucketOf(float3 position)
+{
+    int3 at = int3(floor(position / stuck_cell));
+    uint mixed = (uint(at.x) * 0x9e3779b1u) ^ (uint(at.y) * 0xc2b2ae35u) ^ (uint(at.z) * 0x85ebca77u);
     return mixed ^ (mixed >> 15);
 }
 
@@ -393,7 +406,8 @@ float thrownAt(SurfaceInput input, Params p)
     if (!snow_prints_on || p.has_splats == 0 || input.values.z > 0.0)
         return 0.0;
     Prints* prints = &pointToParams<Data>(input).prints;
-    Bucket* bucket = &prints.small[bucketOf(input.position, small_cell) & (small_buckets - 1)];
+    Bucket* bucket = &prints.stuck[stuckBucketOf(input.position) & (stuck_buckets - 1)];
+    Bucket* knocks = &prints.small[bucketOf(input.position, small_cell) & (small_buckets - 1)];
     float thick = 0.0;
     float joined = 0.0;
     float largest = 0.0;
@@ -403,9 +417,7 @@ float thrownAt(SurfaceInput input, Params p)
         uint index = (bucket.prints[i >> 1] >> ((i & 1) * 16)) & 0xffff;
         if (index == 0xffff)
             break;
-        Print print = prints.list[index];
-        if (print.ball != 3)
-            continue;
+        Print print = prints.splats[index];
         float3 from = input.position - print.position;
         if (dot(from, input.normal) > thrown_behind)
             continue;
@@ -421,7 +433,7 @@ float thrownAt(SurfaceInput input, Params p)
             continue;
         float left = spreadTo(print, at, wobble);
         if (left > 0.0)
-            left *= leftOfThrown(input, bucket, prints, print.order);
+            left *= leftOfThrown(input, knocks, prints, print.order);
         thick += there * left;
         joined += near * left;
         largest = max(largest, near * left);

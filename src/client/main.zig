@@ -335,7 +335,7 @@ pub fn main(init: std.process.Init) u8 {
         const no_snow: sim.SnowCover = .{};
         scene.snow_blasts.sinking.seconds = @floatCast(cvars.get("render_snow_print_seconds").?.value.floating);
         scene.snow_blasts.update(gfx, &scene.map.collision, &session.snow_prints, frame.dt) catch return outOfMemory();
-        scene.snow_splats.spreading = .{ .seconds = @floatCast(cvars.get("render_snow_splat_seconds").?.value.floating), .ease = @floatCast(cvars.get("render_snow_splat_ease").?.value.floating) };
+        scene.snow_splats.spreading = .{ .seconds = @floatCast(cvars.get("render_snow_splat_seconds").?.value.floating), .ease = @floatCast(cvars.get("render_snow_splat_ease").?.value.floating), .gentle_seconds = .{ @floatCast(cvars.get("render_snow_splat_gentle_seconds_min").?.value.floating), @floatCast(cvars.get("render_snow_splat_gentle_seconds_max").?.value.floating) } };
         scene.snow_splats.step(&session.weather, frame.dt, session.snow_prints.told_count, session.snow_prints.epoch);
         scene.snow.updatePrints(&scene.view, &session.snow_prints, &scene.snow_blasts, &scene.snow_splats, &session.snow, cvars.boolean("render_snow_surface"), eye);
         scene.snow.update(gfx, &scene.view, if (cvars.boolean("render_snow")) &session.snow else &no_snow, session.weather.rain(), cvars.boolean("render_snow_surface_grain"), frame.dt);
@@ -707,21 +707,37 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .name = "render_snow_print_seconds",
         .description = "How long a foot takes to sink into the snow, and a lump of snow to rise where it landed, s; tracks and what falls into it take a third of that. 0 is at once",
         .flags = .initOne(.client),
-        .default = .{ .floating = 0.18 },
+        .default = .{ .floating = 0.15 },
         .min = 0,
         .max = 2,
     });
     _ = try cvars.register(.{
         .name = "render_snow_splat_seconds",
-        .description = "How long the largest splats of thrown snow take to spread out on a wall, s; the smallest take a little over half of it",
+        .description = "How long the largest splats of snow that a blast threw take to spread out on a wall, s; the smallest take a little over half of it",
         .flags = .initOne(.client),
         .min = 0,
         .max = 2,
         .default = .{ .floating = 0.3 },
     });
     _ = try cvars.register(.{
+        .name = "render_snow_splat_gentle_seconds_min",
+        .description = "How long splats of snow that legs or shots threw take to spread out on a wall, s, at least; each takes another time",
+        .flags = .initOne(.client),
+        .min = 0,
+        .max = 2,
+        .default = .{ .floating = 0.1 },
+    });
+    _ = try cvars.register(.{
+        .name = "render_snow_splat_gentle_seconds_max",
+        .description = "How long splats of snow that legs or shots threw take to spread out on a wall, s, at most",
+        .flags = .initOne(.client),
+        .min = 0,
+        .max = 2,
+        .default = .{ .floating = 0.5 },
+    });
+    _ = try cvars.register(.{
         .name = "render_snow_splat_ease",
-        .description = "How much faster splats of thrown snow start to spread out than they end: 1 is even, 2 quadratic, 3 cubic",
+        .description = "How much faster splats of snow that a blast threw start to spread out than they end: 1 is even, 2 quadratic, 3 cubic",
         .flags = .initOne(.client),
         .min = 1,
         .max = 8,

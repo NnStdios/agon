@@ -50,7 +50,7 @@ const Kind = enum {
             .wade => .{ .volume = 0.0004, .count = 2, .faster = 2, .spread = 1.2 },
             .landing => .{ .volume = 0.0008, .count = 4, .lift = 2, .spread = 2.5 },
             .hit => .{ .volume = 0.0002, .count = 3, .faster = 2, .lift = 1, .spread = 2.5 },
-            .blast => .{ .volume = 0.3, .count = Throw.clumps_max, .lift = 7, .spread = 15, .bunched = 0.65 },
+            .blast => .{ .volume = 0.3, .count = Throw.clumps_max, .lift = 7, .spread = 15, .bunched = 0.65, .gentle = false },
         };
     }
 };
@@ -63,8 +63,9 @@ const Clumps = struct {
     faster: f32 = 1,
     lift: f32 = 0,
     spread: f32 = 0,
-    /// As `Throw.bunched`.
+    /// As `Throw` has them.
     bunched: f32 = 0,
+    gentle: bool = true,
 };
 
 /// The world as it is round what throws snow up, and all that shows it.
@@ -104,6 +105,7 @@ pub const Air = struct {
             .volume = clumps.volume * how.amount,
             .clumps = clumps.count,
             .bunched = clumps.bunched,
+            .gentle = clumps.gentle,
             .around = around,
             .seed = std.hash.Wyhash.hash(0, std.mem.asBytes(&place)),
         }, air.collision, air.ground, air.weather);

@@ -17,14 +17,20 @@ pub const SnowPrintTable = extern struct {
     list: [count_max]Print,
     small: [small_buckets]Bucket,
     large: [large_buckets]Bucket,
+    /// Of `splats`, by place and height, as walls have many above each other.
+    stuck: [stuck_buckets]Bucket,
+    /// What was thrown at walls, apart from the others, which would leave it more or less room with each step one takes.
+    splats: [SnowSplats.count_max]Print,
 
     /// The most that are drawn; the nearest.
     pub const count_max = 2048;
     const small_buckets = 4096;
     const large_buckets = 512;
+    const stuck_buckets = 4096;
     /// The squares of the ground that small and large ones are looked up by, m.
     const small_cell = 0.25;
     const large_cell = 2.0;
+    const stuck_cell = 0.5;
     /// Half of anything longer than this, m, is large.
     const large_half = 0.3;
     /// How far out the rim of a print goes, of its size.
@@ -101,7 +107,7 @@ pub const SnowPrintTable = extern struct {
                 .fallen = splat.landed,
                 .frosted = splat.lasts,
                 .depth = splat.thickness,
-                .share = spreading.shown(splat.spread),
+                .share = spreading.shown(splat),
                 .rim = 0,
                 .shape = snow_shapes.splatAt(splat.at.x, splat.at.y, splat.at.z, splat.is_dust),
                 .ball = 3,
@@ -121,14 +127,15 @@ pub const SnowPrintTable = extern struct {
     /// Fills it with those of `seen` near `eye` that `cover` has not filled in, nor frost has come back to, nor a
     /// later blast took away, blasts as `blasts` has them and shots by how deep it is on `sheets`, by
     /// `shares`, and by whether their holes are cut through that, and `splats`; returns how many small and how many
-    /// large ones there are, and how many of the small ones get to walls.
-    pub fn fill(table: *SnowPrintTable, seen: *const netcode.SeenPrints, blasts: *const SnowBlasts, splats: *const SnowSplats, sheets: ?*const SnowSheets, shares: []const u8, cover: *const sim.SnowCover, is_cut: bool, eye: Vec3) [3]u32 {
+    /// large ones there are, how many of the small ones get to walls, and how many of `splats` there are.
+    pub fn fill(table: *SnowPrintTable, seen: *const netcode.SeenPrints, blasts: *const SnowBlasts, splats: *const SnowSplats, sheets: ?*const SnowSheets, shares: []const u8, cover: *const sim.SnowCover, is_cut: bool, eye: Vec3) [4]u32 {
         const slots = seen.slots.items;
         @memset(std.mem.asBytes(&table.small), 0xff);
         @memset(std.mem.asBytes(&table.large), 0xff);
+        @memset(std.mem.asBytes(&table.stuck), 0xff);
         const deepest = cover.deepest();
         const reach = reachFor(slots, eye);
-        var counts: [3]u32 = @splat(0);
+        var counts: [4]u32 = @splat(0);
         var count: u16 = 0;
         var ages: [count_max]u32 = undefined;
         var wiping: [wiping_max]Wiping = undefined;
@@ -160,14 +167,10 @@ pub const SnowPrintTable = extern struct {
             count += 1;
         };
         for (splats.all.items) |*splat| {
-            if (count == count_max) break;
-            if (splat.flies > 0 or splat.at.sub(eye).length() > reach) continue;
-            table.list[count] = .ofSplat(splat, &splats.spreading);
-            ages[count] = splat.told;
-            enter(&table.small, small_cell, &.{ .position = splat.at, .half_width = splat.half_width, .half_length = splat.half_length, .share = 1 }, count, &ages);
-            counts[0] += 1;
-            counts[2] += 1;
-            count += 1;
+            if (splat.flies > 0) continue;
+            table.splats[counts[3]] = .ofSplat(splat, &splats.spreading);
+            table.enterSplat(splat, @intCast(counts[3]));
+            counts[3] += 1;
         }
         return counts;
     }
@@ -187,9 +190,14 @@ pub const SnowPrintTable = extern struct {
         return false;
     }
 
-    /// Whether any of the first `count` is in the box from `min` to `max`, rims too.
-    pub fn anyIn(table: *const SnowPrintTable, count: u32, min: Vec3, max: Vec3) bool {
-        for (table.list[0..count]) |*print| {
+    /// Whether any of the first `count`, or of the first `stuck` that were thrown, is in the box from `min` to `max`,
+    /// rims too.
+    pub fn anyIn(table: *const SnowPrintTable, count: u32, stuck: u32, min: Vec3, max: Vec3) bool {
+        return anyOf(table.list[0..count], min, max) or anyOf(table.splats[0..stuck], min, max);
+    }
+
+    fn anyOf(prints: []const Print, min: Vec3, max: Vec3) bool {
+        for (prints) |*print| {
             const out = @max(print.half_width, print.half_length) * rim_reach;
             const at = print.position;
             if (at[0] + out < min.x or at[0] - out > max.x or at[2] + out < min.z or at[2] - out > max.z) continue;
@@ -239,6 +247,45 @@ pub const SnowPrintTable = extern struct {
         }
     }
 
+    /// Has all buckets that `splat` gets to hold `index`, in place of the oldest where one is full.
+    fn enterSplat(table: *SnowPrintTable, splat: *const SnowSplats.Splat, index: u16) void {
+        const out = std.math.hypot(splat.half_width, splat.half_length) * rim_reach;
+        const at = [3]f32{ splat.at.x, splat.at.y, splat.at.z };
+        var least: [3]i32 = undefined;
+        var most: [3]i32 = undefined;
+        for (at, &least, &most) |middle, *low, *high| {
+            low.* = cellOf(middle - out, stuck_cell);
+            high.* = cellOf(middle + out, stuck_cell);
+        }
+        var x = least[0];
+        while (x <= most[0]) : (x += 1) {
+            var y = least[1];
+            while (y <= most[1]) : (y += 1) {
+                var z = least[2];
+                while (z <= most[2]) : (z += 1) {
+                    var apart: f32 = 0;
+                    for (at, [_]i32{ x, y, z }) |middle, cell| {
+                        const low = @as(f32, @floatFromInt(cell)) * stuck_cell;
+                        const off = middle - std.math.clamp(middle, low, low + stuck_cell);
+                        apart += off * off;
+                    }
+                    if (apart > out * out) continue;
+                    const bucket = &table.stuck[stuckBucketOf(x, y, z) & (stuck_buckets - 1)];
+                    // They come from the oldest to the newest.
+                    for (bucket) |*entry| {
+                        if (entry.* == index) break;
+                        if (entry.* != none) continue;
+                        entry.* = index;
+                        break;
+                    } else {
+                        @memmove(bucket[0 .. bucket.len - 1], bucket[1..]);
+                        bucket[bucket.len - 1] = index;
+                    }
+                }
+            }
+        }
+    }
+
     fn cellOf(at: f32, cell: f32) i32 {
         return @intFromFloat(@floor(at / cell));
     }
@@ -246,6 +293,12 @@ pub const SnowPrintTable = extern struct {
     /// Must match `bucketOf` in shaders/overlays/snow.slang.
     fn bucketOf(x: i32, z: i32) u32 {
         const mixed = @as(u32, @bitCast(x)) *% 0x9e3779b1 ^ @as(u32, @bitCast(z)) *% 0x85ebca77;
+        return mixed ^ (mixed >> 15);
+    }
+
+    /// Must match `stuckBucketOf` in shaders/overlays/snow.slang.
+    fn stuckBucketOf(x: i32, y: i32, z: i32) u32 {
+        const mixed = @as(u32, @bitCast(x)) *% 0x9e3779b1 ^ @as(u32, @bitCast(y)) *% 0xc2b2ae35 ^ @as(u32, @bitCast(z)) *% 0x85ebca77;
         return mixed ^ (mixed >> 15);
     }
 
@@ -257,7 +310,7 @@ pub const SnowPrintTable = extern struct {
 const testing = std.testing;
 const no_blasts: SnowBlasts = .init(testing.allocator);
 
-fn filled(table: *SnowPrintTable, slots: []const ?sim.SnowPrint, cover: *const sim.SnowCover) ![3]u32 {
+fn filled(table: *SnowPrintTable, slots: []const ?sim.SnowPrint, cover: *const sim.SnowCover) ![4]u32 {
     var seen: netcode.SeenPrints = .{};
     defer seen.deinit(testing.allocator);
     try seen.slots.appendSlice(testing.allocator, slots);
@@ -275,7 +328,7 @@ test "every spot of a print finds it, and filled in or far ones are left out" {
     old.fallen = 0;
     var cover: sim.SnowCover = .{ .fallen = 1 };
     cover.depths[0] = 0.1;
-    try testing.expectEqual([3]u32{ 1, 0, 0 }, try filled(table, &.{ far, null, old, foot }, &cover));
+    try testing.expectEqual([4]u32{ 1, 0, 0, 0 }, try filled(table, &.{ far, null, old, foot }, &cover));
     for ([_]f32{ -0.15, 0, 0.15 }) |across| {
         for ([_]f32{ -0.15, 0, 0.15 }) |along| {
             const x = SnowPrintTable.cellOf(foot.position.x + across, SnowPrintTable.small_cell);
@@ -286,17 +339,50 @@ test "every spot of a print finds it, and filled in or far ones are left out" {
     }
 }
 
+test "what was thrown at walls is all there however many prints there are, and every spot of it finds it" {
+    const table = try testing.allocator.create(SnowPrintTable);
+    defer testing.allocator.destroy(table);
+    var splats: SnowSplats = .{ .gpa = testing.allocator };
+    defer splats.deinit();
+    for (0..40) |i| try splats.all.append(testing.allocator, .{
+        .at = .{ .x = 3, .y = 0.3 * @as(f32, @floatFromInt(i)), .z = -60 },
+        .level = .{ 0, 1 },
+        .along = .{ 1, 0 },
+        .half_width = 0.2,
+        .half_length = 0.25,
+        .thickness = 0.01,
+        .is_dust = false,
+        .lasts = 100,
+        .flies = 0,
+    });
+    var seen: netcode.SeenPrints = .{};
+    defer seen.deinit(testing.allocator);
+    for (0..3000) |i| {
+        try seen.slots.append(testing.allocator, .{ .position = .{ .x = @as(f32, @floatFromInt(i % 50)) * 0.1, .y = 0, .z = @as(f32, @floatFromInt(i / 50)) * 0.1 }, .half_width = 0.05, .half_length = 0.15, .share = 0.5 });
+        try seen.told.append(testing.allocator, @intCast(i + 1));
+    }
+    var cover: sim.SnowCover = .{};
+    cover.depths[0] = 0.1;
+    const counts = table.fill(&seen, &no_blasts, &splats, null, &.{}, &cover, false, .zero);
+    try testing.expectEqual(splats.all.items.len, counts[3]);
+    for (splats.all.items, 0..) |*splat, i| for ([_]f32{ -0.28, 0, 0.28 }) |up| for ([_]f32{ -0.28, 0, 0.28 }) |along| {
+        const cell = SnowPrintTable.stuck_cell;
+        const bucket = &table.stuck[SnowPrintTable.stuckBucketOf(SnowPrintTable.cellOf(splat.at.x, cell), SnowPrintTable.cellOf(splat.at.y + up, cell), SnowPrintTable.cellOf(splat.at.z + along, cell)) & (SnowPrintTable.stuck_buckets - 1)];
+        try testing.expect(std.mem.indexOfScalar(u16, bucket, @intCast(i)) != null);
+    };
+}
+
 test "a print in thin snow does not open up in what falls later" {
     const table = try testing.allocator.create(SnowPrintTable);
     defer testing.allocator.destroy(table);
     const landing: sim.SnowPrint = .{ .position = .zero, .depth = 0.05, .half_width = 0.05, .half_length = 0.15, .share = 1 };
     var cover: sim.SnowCover = .{ .fallen = 0.02 };
     cover.depths[0] = 0.07;
-    try testing.expectEqual([3]u32{ 1, 0, 0 }, try filled(table, &.{landing}, &cover));
+    try testing.expectEqual([4]u32{ 1, 0, 0, 0 }, try filled(table, &.{landing}, &cover));
     try testing.expectApproxEqAbs(0.05, landing.shareIn(&cover) * 0.07, 1e-6);
     cover.fallen = 0.06;
     cover.depths[0] = 0.11;
-    try testing.expectEqual([3]u32{ 0, 0, 0 }, try filled(table, &.{landing}, &cover));
+    try testing.expectEqual([4]u32{ 0, 0, 0, 0 }, try filled(table, &.{landing}, &cover));
 }
 
 test "where too many are in one place the newest are drawn" {
