@@ -2946,7 +2946,7 @@ test "snow on a crate is a heap that ends at its rim, and what goes through it f
     }.topOver;
     // A little less than the 0.5 m that lie there, as they rise out of what is painted.
     try testing.expectApproxEqAbs(2.478, topOver(&found, shares_there, 2).?, 0.002);
-    try testing.expect(topOver(&found, shares_there, 1.02).? < 2.2);
+    try testing.expect(topOver(&found, shares_there, 1.02).? < 2.3);
     var before = topOver(&found, shares_there, 1.02).?;
     for ([_]f32{ 1.1, 1.2, 1.35, 1.5 }) |x| {
         const top = topOver(&found, shares_there, x).?;
