@@ -129,6 +129,7 @@ const video = [_]Item{
     .{ .cvar = "render_lightning_brightness" },
     .{ .cvar = "render_snow" },
     .{ .cvar = "render_icicles" },
+    .{ .cvar = "render_snow_print_seconds" },
     .{ .cvar = "render_snow_splat_seconds" },
     .{ .cvar = "render_snow_splat_ease" },
     .{ .cvar = "render_snow_surface" },

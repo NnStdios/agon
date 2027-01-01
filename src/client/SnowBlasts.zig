@@ -3,7 +3,7 @@
 //! kept in an image that both the snow's surface and painted snow read. Its hole
 //! grows as far as that has come. What walls and floors keep from spreading
 //! goes farther on the open sides. What slides off roofs is asked for here, too,
-//! as both grow.
+//! as do feet and lumps (`SnowSinking`), as all of them grow.
 
 const std = @import("std");
 const core = @import("core");
@@ -12,6 +12,7 @@ const renderer = @import("renderer");
 const sim = @import("sim");
 const netcode = @import("netcode");
 const SnowPrintTable = @import("SnowPrintTable.zig").SnowPrintTable;
+const SnowSinking = @import("SnowSinking.zig");
 const SnowSlabs = @import("SnowSlabs.zig");
 
 const Image = renderer.LooseGround.SpreadImage;
@@ -67,6 +68,7 @@ gpa: std.mem.Allocator,
 /// By the server's slots; null for all that is no blast.
 blasts: std.ArrayList(?Blast) = .empty,
 slabs: SnowSlabs,
+sinking: SnowSinking,
 /// Which of `blasts` is in each place of the image.
 places: [Image.places]?u32 = @splat(null),
 next_place: u32 = 0,
@@ -80,11 +82,12 @@ seen_version: ?u32 = null,
 version: u32 = 0,
 
 pub fn init(gpa: std.mem.Allocator) SnowBlasts {
-    return .{ .gpa = gpa, .slabs = .{ .gpa = gpa } };
+    return .{ .gpa = gpa, .slabs = .{ .gpa = gpa }, .sinking = .{ .gpa = gpa } };
 }
 
 pub fn deinit(blasts: *SnowBlasts, gfx: *renderer.Renderer) void {
     blasts.slabs.deinit();
+    blasts.sinking.deinit();
     blasts.blasts.deinit(blasts.gpa);
     if (blasts.spread) |spread| {
         spread.deinit();
@@ -98,6 +101,7 @@ pub fn update(blasts: *SnowBlasts, gfx: *renderer.Renderer, world: *const physic
     if (blasts.seen_version != prints.version) try blasts.take(prints);
     blasts.open(seconds);
     if (try blasts.slabs.update(prints, seconds)) blasts.version +%= 1;
+    if (try blasts.sinking.update(prints, seconds)) blasts.version +%= 1;
     const slot = blasts.current orelse blasts.firstUnknown() orelse return;
     const blast = &blasts.blasts.items[slot].?;
     const spread = blasts.spread orelse new: {
@@ -144,7 +148,10 @@ pub fn shown(blasts: *const SnowBlasts, slot: usize, print: *const sim.SnowPrint
         const slab = blasts.slabs.shown(slot, print) orelse return null;
         return .{ .print = slab.print, .grows = slab.moves };
     }
-    if (print.shape != .blast) return .{ .print = print.* };
+    if (print.shape != .blast) {
+        const sunk = blasts.sinking.shown(slot, print) orelse return null;
+        return .{ .print = sunk.print, .grows = sunk.moves };
+    }
     if (slot >= blasts.blasts.items.len) return null;
     const blast = &(blasts.blasts.items[slot] orelse return null);
     if (!std.meta.eql(blast.print, print.*)) return null;

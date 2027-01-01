@@ -333,6 +333,7 @@ pub fn main(init: std.process.Init) u8 {
         if (debug_light.carried(cvars, sight.light, sight.light_forward)) |light| draw_list.addLight(light) catch return outOfMemory();
         scene.view.update(gfx);
         const no_snow: sim.SnowCover = .{};
+        scene.snow_blasts.sinking.seconds = @floatCast(cvars.get("render_snow_print_seconds").?.value.floating);
         scene.snow_blasts.update(gfx, &scene.map.collision, &session.snow_prints, frame.dt) catch return outOfMemory();
         scene.snow_splats.spreading = .{ .seconds = @floatCast(cvars.get("render_snow_splat_seconds").?.value.floating), .ease = @floatCast(cvars.get("render_snow_splat_ease").?.value.floating) };
         scene.snow_splats.step(&session.weather, frame.dt, session.snow_prints.told_count, session.snow_prints.epoch);
@@ -703,8 +704,16 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .default = .{ .boolean = true },
     });
     _ = try cvars.register(.{
+        .name = "render_snow_print_seconds",
+        .description = "How long a foot takes to sink into the snow, and a lump of snow to rise where it landed, s; tracks and what falls into it take a third of that. 0 is at once",
+        .flags = .initOne(.client),
+        .default = .{ .floating = 0.18 },
+        .min = 0,
+        .max = 2,
+    });
+    _ = try cvars.register(.{
         .name = "render_snow_splat_seconds",
-        .description = "How long the largest splats of thrown snow take to spread out on a wall, s; the smallest take a third of it",
+        .description = "How long the largest splats of thrown snow take to spread out on a wall, s; the smallest take a little over half of it",
         .flags = .initOne(.client),
         .min = 0,
         .max = 2,

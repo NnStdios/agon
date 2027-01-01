@@ -49,7 +49,7 @@ const same_within = 0.5;
 const bare_all = 0.6;
 const bare_none = 1.05;
 /// How long the smallest take to spread out, of what the largest do.
-const spreads_least = 1.0 / 3.0;
+const spreads_least = 0.6;
 /// How much of it a blast has to take for all of it to go.
 const blown_least = 0.35;
 
