@@ -13,8 +13,9 @@ const CollisionWorld = physics.CollisionWorld;
 
 /// Of how steep a floor it slides, as its rise over its run. What is steeper hardly holds any.
 const rise_least = 0.3;
-const rise_most = 1.1;
-/// How deep it has to be there to come down by itself, m.
+const rise_most = 2.5;
+/// How deep it has to be there to come down by itself, m, as steep as that and from `rise_steep` on.
+const rise_steep = 1.1;
 const holds_least_steep = 0.34;
 const holds_steepest = 0.12;
 /// How long and wide a slab is, along the ground, m.
@@ -81,7 +82,7 @@ pub const Slope = struct {
 
     /// How deep snow has to be to come down here by itself, m.
     pub fn holds(slope: *const Slope) f32 {
-        const steep = std.math.clamp((slope.rise - rise_least) / (rise_most - rise_least), 0, 1);
+        const steep = std.math.clamp((slope.rise - rise_least) / (rise_steep - rise_least), 0, 1);
         return std.math.lerp(holds_least_steep, holds_steepest, steep);
     }
 
@@ -255,6 +256,12 @@ test "a slab breaks off a steep roof up to its edge, not off a flat one or one t
     defer short.deinit();
     try addRoof(&short, length_most - 0.15, 0.6, 3);
     try testing.expectApproxEqAbs(length_most - 0.15, slopeOver(&short, -1).?.length, 0.03);
+
+    // As steep as the roofs along banana.
+    var steep: CollisionWorld = .init(testing.allocator);
+    defer steep.deinit();
+    try addRoof(&steep, 4, 1.12, 3);
+    try testing.expect(slopeOver(&steep, -1).?.length > 3);
 
     var flat: CollisionWorld = .init(testing.allocator);
     defer flat.deinit();
