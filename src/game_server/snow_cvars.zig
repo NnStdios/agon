@@ -51,6 +51,18 @@ pub const sliders = [_]Slider{
     .{ .name = "sv_snow_frost_color_blue", .description = "Blue of the frost, linear", .default = defaults.look.frost_color[2], .min = 0, .max = 1 },
 };
 
+/// `number`, which was an `f32`, as it was written in the code: 0.05, and not 0.05000000074505806.
+fn asWritten(number: f64) f64 {
+    var buffer: [64]u8 = undefined;
+    const text = std.fmt.bufPrint(&buffer, "{d}", .{@as(f32, @floatCast(number))}) catch return number;
+    return std.fmt.parseFloat(f64, text) catch number;
+}
+
+test asWritten {
+    try std.testing.expectEqual(0.05, asWritten(@as(f32, 0.05)));
+    try std.testing.expectEqual(3600, asWritten(3600));
+}
+
 /// Registers every `sv_snow_` cvar.
 pub fn register(cvars: *CvarRegistry) CvarRegistry.Error!void {
     _ = try cvars.register(.{
@@ -66,7 +78,7 @@ pub fn register(cvars: *CvarRegistry) CvarRegistry.Error!void {
         .default = .{ .boolean = defaults.footprints },
     });
     for (sliders) |slider| {
-        _ = try cvars.register(.{ .name = slider.name, .description = slider.description, .flags = server_only, .default = .{ .floating = slider.default }, .min = slider.min, .max = slider.max });
+        _ = try cvars.register(.{ .name = slider.name, .description = slider.description, .flags = server_only, .default = .{ .floating = asWritten(slider.default) }, .min = slider.min, .max = slider.max });
     }
 }
 
