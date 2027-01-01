@@ -62,16 +62,18 @@ const end_chance = 0.3;
 /// Near freezing it comes down sooner.
 pub const warm_holds = 0.6;
 const warm_from = -2;
-/// What comes along with another is at most so far from the middle of that, m, and is looked for at so many places a
-/// tick, for so long, s.
+/// What comes along with another is looked for right beside that for so long, s, and then, as long again, at so many
+/// places a tick up to so far from its middle, m.
+const follow_seconds = 0.15;
 const follow_reach = 7;
 const follow_looks = 8;
-const follow_seconds = 0.3;
 /// The next that comes down by itself does so sooner or later by how much pulled on the last, at most by these.
 const rests_least = 0.25;
 const rests_most = 2;
 /// How far a slab goes into what another beside it left bare, m, for nothing to stay between them.
 const joins = 0.1;
+/// How wide what is left between two bare places has to be to come down, m.
+const left_least = 0.4;
 /// The most slabs one blast sets off, and one shot.
 const blast_slabs = 3;
 const shot_slabs = 1;
@@ -88,8 +90,8 @@ const Sliding = struct {
 /// `slabs.oddsUnder`, of which `roll`, 0 to 1, decides; null for each place on its own.
 const Shaken = struct { at: Vec3, reach: f32, holds: f32, looks: u32, slabs: u32, far: f32, chance: f32 = 1, roll: ?f32 = null };
 
-/// What comes along near `at` once `after` seconds are over.
-const Following = struct { at: Vec3, after: f32 };
+/// What the slab on `slope` brings along once `after` seconds are over.
+const Following = struct { slope: slabs.Slope, after: f32 };
 
 /// Where snow is, and what may set it off, for `step`.
 pub const Around = struct {
@@ -173,17 +175,13 @@ pub fn start(slides: *Slides, around: *const Around, dt: f32) void {
     };
 }
 
-/// Has those come down whose time has come, near the one that brought them along.
+/// Has those come down whose time has come, beside the one that brought them along.
 fn bringAlong(slides: *Slides, around: *const Around, dt: f32, random: std.Random) void {
     var i: usize = 0;
     while (i < slides.following_count) {
-        const one = &slides.following[i];
-        one.after -= dt;
-        const at = one.at;
-        const is_over = if (one.after > 0) false else one.after < -follow_seconds or for (0..follow_looks) |_| {
-            if (slides.look(around, .{ .from = at, .out = follow_reach * random.float(f32), .above = follow_reach + 1, .holds = shot_holds }, random) != null) break true;
-        } else false;
-        if (!is_over) {
+        slides.following[i].after -= dt;
+        const one = slides.following[i];
+        if (one.after > 0 or (one.after > -2 * follow_seconds and !slides.bring(around, &one, random))) {
             i += 1;
             continue;
         }
@@ -193,9 +191,28 @@ fn bringAlong(slides: *Slides, around: *const Around, dt: f32, random: std.Rando
     }
 }
 
+/// Sets off one slab that `one` brings along: the next to either side, and only where neither has any left one near it.
+fn bring(slides: *Slides, around: *const Around, one: *const Following, random: std.Random) bool {
+    const slope = &one.slope;
+    if (one.after > -follow_seconds) {
+        const first: usize = @intFromBool(random.boolean());
+        for ([_]usize{ first, 1 - first }) |side| {
+            const out = slope.sides[side] + std.math.lerp(left_least, slabs.width_most, random.float(f32)) / 2;
+            const from = slope.point(slope.length / 2, if (side == 0) -out else out);
+            if (slides.look(around, .{ .from = from, .above = 1, .holds = shot_holds }, random) != null) return true;
+        }
+        return false;
+    }
+    const from = slope.point(slope.length / 2, (slope.sides[1] - slope.sides[0]) / 2);
+    for (0..follow_looks) |_| {
+        if (slides.look(around, .{ .from = from, .out = follow_reach * random.float(f32), .above = follow_reach + 1, .holds = shot_holds }, random) != null) return true;
+    }
+    return false;
+}
+
 /// A place `out` m beside `from`, looked for from `above` m over that, where a slab comes down if more than `holds` of
 /// what its slope holds lies there, and `roll` is under what `slabs.oddsUnder` has for `chance`.
-const Look = struct { from: Vec3, out: f32, above: f32, holds: f32 = 1, far: f32 = slabs.length_most, chance: f32 = 1, roll: f32 = 0 };
+const Look = struct { from: Vec3, out: f32 = 0, above: f32, holds: f32 = 1, far: f32 = slabs.length_most, chance: f32 = 1, roll: f32 = 0 };
 
 /// Sets off the slab at `place`, if there is one, and gives how much pulled on it, of what held it.
 fn look(slides: *Slides, around: *const Around, place: Look, random: std.Random) ?f32 {
@@ -216,35 +233,40 @@ fn look(slides: *Slides, around: *const Around, place: Look, random: std.Random)
     if (random.float(f32) < around.chain_chance and slides.following_count < following_max) {
         const wait = random.float(f32);
         // Sooner more often than later.
-        slides.following[slides.following_count] = .{ .at = slope.point(slope.length / 2, (slope.sides[1] - slope.sides[0]) / 2), .after = around.chain_seconds * wait * wait };
+        slides.following[slides.following_count] = .{ .slope = slope, .after = around.chain_seconds * wait * wait };
         slides.following_count += 1;
     }
     return load;
 }
 
-/// Has `slope` end where snow beside it came down, or does now, and less than `holds` metres fell since; false where too
-/// little is left of it.
+/// Has `slope` end where snow beside it came down, or does now, and less than `holds` metres fell since, and take along
+/// what would be too narrow to come down later; false where too little is left of it.
 fn keepToSnow(slides: *const Slides, around: *const Around, slope: *slabs.Slope, holds: f32) bool {
+    var ends: [2]f32 = @splat(std.math.floatMax(f32));
     for (slides.strips[0..slides.strip_count]) |*sliding| {
         const strip = &sliding.strip;
-        if (!endAt(slope, strip.slope.point(0, strip.aside), strip.slope.way, strip.half_width)) return false;
+        if (!endAt(slope, &ends, strip.slope.point(0, strip.aside), strip.slope.way, strip.half_width)) return false;
     }
     for (around.prints.prints.items) |*print| {
         if (print.shape != .slab or around.cover.fallen - print.fallen >= holds) continue;
         const heading = print.turn * std.math.tau;
         const way: Vec3 = .{ .x = @sin(heading), .y = 0, .z = @cos(heading) };
         const edge = print.position.add(way.scale(print.half_length + print.over[0])).add(.{ .x = 0, .y = print.over[1], .z = 0 });
-        if (!endAt(slope, edge, way, print.half_width)) return false;
+        if (!endAt(slope, &ends, edge, way, print.half_width)) return false;
     }
-    return slope.sides[0] + slope.sides[1] >= slabs.width_least;
+    for (&slope.sides, slope.room, ends) |*side, room, end| {
+        if (end < side.* or (end < side.* + slabs.width_least and end <= room + joins)) side.* = end;
+    }
+    return slope.sides[0] + slope.sides[1] >= left_least;
 }
 
-/// Has `slope` end beside what is bare up from `edge`, `half_width` to both sides; false where its middle is.
-fn endAt(slope: *slabs.Slope, edge: Vec3, way: Vec3, half_width: f32) bool {
+/// Brings in `ends`, how far to each side of the middle of `slope` its snow goes, to what is bare up from `edge`,
+/// `half_width` to both sides; false where that middle is bare.
+fn endAt(slope: *const slabs.Slope, ends: *[2]f32, edge: Vec3, way: Vec3, half_width: f32) bool {
     const aside = slope.asideOf(edge, way) orelse return true;
     if (@abs(aside) <= half_width) return false;
-    const side = &slope.sides[@intFromBool(aside > 0)];
-    side.* = @min(side.*, @abs(aside) - half_width + joins);
+    const end = &ends[@intFromBool(aside > 0)];
+    end.* = @min(end.*, @abs(aside) - half_width + joins);
     return true;
 }
 
@@ -426,6 +448,7 @@ test "a slab brings others along as often as the chance says, beside it, some at
         var brought: u32 = 0;
         var twice: u32 = 0;
         var at_once: u32 = 0;
+        var beside: u32 = 0;
         for (0..runs) |i| {
             var slides: Slides = .{ .turns = @as(u64, i) << 32 };
             slides.shakeByShot(v(-1, 4.7, 0), 1, 0);
@@ -436,15 +459,21 @@ test "a slab brings others along as often as the chance says, beside it, some at
                 if (slides.strip_count == before) continue;
                 came += 1;
                 if (came == 2 and tick < 15) at_once += 1;
+                // The next one leaves nothing between them.
+                var nearest: f32 = std.math.floatMax(f32);
                 // None goes over where another is but for its edge.
                 for (slides.strips[0..before]) |*old| for (slides.strips[before..slides.strip_count]) |*new| {
                     const apart = @abs(old.strip.slope.point(0, old.strip.aside).z - new.strip.slope.point(0, new.strip.aside).z);
-                    try testing.expect(apart > old.strip.half_width + new.strip.half_width - 0.36);
+                    const between = apart - old.strip.half_width - new.strip.half_width;
+                    try testing.expect(between > -0.36);
+                    nearest = @min(nearest, between);
                 };
+                if (came == 2) beside += @intFromBool(nearest < 0);
             }
             brought += @intFromBool(came > 1);
             twice += @intFromBool(came > 2);
         }
+        try testing.expectEqual(brought, beside);
         try testing.expectApproxEqAbs(chance, @as(f32, @floatFromInt(brought)) / runs, 0.07);
         if (chance > 0) try testing.expect(twice > 0 and twice < brought and at_once > 0 and at_once < brought);
     }

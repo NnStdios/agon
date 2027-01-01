@@ -22,7 +22,8 @@ const holds_steepest = 0.12;
 const length_least = 0.8;
 pub const length_most = 3.6;
 pub const width_least = 1;
-const width_most = 4;
+pub const width_most = 4;
+const room_most = width_most / 2.0 + @as(f32, width_least);
 /// What is less far down past the edge is no drop, m.
 const drop_least = 1.2;
 /// How far down it is looked for, m.
@@ -68,6 +69,8 @@ pub const Slope = struct {
     /// How far the slab goes up from the edge, and to each side of the middle, along the ground, m.
     length: f32,
     sides: [2]f32,
+    /// How far the roof itself goes on to each side, m, up to where nothing too narrow to come down could be left.
+    room: [2]f32 = .{ 0, 0 },
 
     /// The slope that lies in the open at the surface point `hit`, or null when snow does not slide there, or not over
     /// an edge up to `far` metres farther down.
@@ -87,7 +90,10 @@ pub const Slope = struct {
         if (collision.castAiryRay(past, up(-drop_least - 0.3)) != null) return null;
         slope.length = slope.reach(collision, -1, 0, length_most);
         if (slope.length < length_least) return null;
-        for (&slope.sides, [_]f32{ -1, 1 }) |*side, sign| side.* = slope.sideReach(collision, sign);
+        for (&slope.sides, &slope.room, [_]f32{ -1, 1 }) |*side, *room, sign| {
+            room.* = slope.sideReach(collision, sign);
+            side.* = if (room.* < room_most) room.* else width_most / 2.0;
+        }
         if (slope.sides[0] + slope.sides[1] < width_least) return null;
         return slope;
     }
@@ -136,13 +142,13 @@ pub const Slope = struct {
         return most;
     }
 
-    /// How far to a side the slab goes with nothing in its way, near its edge and near its top.
+    /// How far to a side the roof goes on with nothing in its way, near its edge and near its top.
     fn sideReach(slope: *const Slope, collision: *const CollisionWorld, sign: f32) f32 {
         var aside: f32 = step;
-        while (aside < width_most / 2.0) : (aside += step) for ([_]f32{ 0.1, slope.length / 2, slope.length - 0.1 }) |back| {
+        while (aside < room_most) : (aside += step) for ([_]f32{ 0.1, slope.length / 2, slope.length - 0.1 }) |back| {
             if (!slope.goesOn(collision, back, sign * aside)) return aside - step;
         };
-        return width_most / 2.0;
+        return room_most;
     }
 
     fn goesOn(slope: *const Slope, collision: *const CollisionWorld, back: f32, aside: f32) bool {

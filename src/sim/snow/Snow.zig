@@ -66,7 +66,7 @@ pub const Params = struct {
     slide_raggedness_max: f32 = 0.8,
     /// How likely each slab that comes down brings along another one near it, 0 to 1, and how much later at most, s.
     slide_chain_chance: f32 = 0.25,
-    slide_chain_seconds_max: f32 = 1.5,
+    slide_chain_seconds_max: f32 = 2,
     /// The share of the ground, in patches, that starts without snow, 0 to 1.
     bare_share: f32 = 0,
     /// Multiplies how far it wraps round the edges of what it lies on, 0 to 3; `sticking` has how the cold changes that.
