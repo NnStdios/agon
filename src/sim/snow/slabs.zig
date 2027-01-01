@@ -31,6 +31,8 @@ const drop_most = 40;
 /// How far apart the floor is looked for along a slope, and how much it may be off the way it goes, m.
 const step = 0.2;
 const uneven_most = 0.08;
+/// So far up from its edge it is looked where that ends to the sides, m.
+const edge_near = 0.1;
 /// Above this there is no roof over what lies out in the open, m.
 const open_height = 60;
 /// How much of what pulls it down is left to snow that rubs over tiles.
@@ -109,6 +111,11 @@ pub const Slope = struct {
         return slope.point(slope.length / 2, (slope.sides[1] - slope.sides[0]) / 2);
     }
 
+    /// How far up from its edge the roof goes on, m, up to `most`.
+    pub fn topOf(slope: *const Slope, collision: *const CollisionWorld, most: f32) f32 {
+        return slope.reach(collision, -1, 0, most);
+    }
+
     /// How deep snow has to be to come down here by itself, m.
     pub fn holds(slope: *const Slope) f32 {
         const steep = std.math.clamp((slope.rise - rise_least) / (rise_steep - rise_least), 0, 1);
@@ -153,12 +160,10 @@ pub const Slope = struct {
         return most;
     }
 
-    /// How far to a side the roof goes on with nothing in its way, near its edge and near its top.
+    /// How far to a side its edge goes on.
     fn sideReach(slope: *const Slope, collision: *const CollisionWorld, sign: f32) f32 {
         var aside: f32 = step;
-        while (aside < room_most) : (aside += step) for ([_]f32{ 0.1, slope.length / 2, slope.length - 0.1 }) |back| {
-            if (!slope.goesOn(collision, back, sign * aside)) return aside - step;
-        };
+        while (aside < room_most) : (aside += step) if (!slope.goesOn(collision, edge_near, sign * aside)) return aside - step;
         return room_most;
     }
 
@@ -227,6 +232,7 @@ pub const Strip = struct {
         // Down the slope it goes as steeply as that, on past it as fast as it was.
         const below = collision.castAiryRay(from, up(-drop_most)) orelse return null;
         const falls = from.y - below.point.y;
+        if (falls < drop_least) return null;
         const sinks = speed * strip.slope.rise;
         const seconds = (@sqrt(sinks * sinks + 2 * gravity * falls) - sinks) / gravity;
         const out = strip.slope.way.scale(@max(speed, 0.4) * seconds * std.math.lerp(0.5, 1.15, random.float(f32)));
@@ -246,8 +252,16 @@ pub const Strip = struct {
     }
 };
 
-/// The most strips a slab has.
-pub const strips_max = 8;
+/// The most strips a slab has, and how many of them may be out of each valley beside it.
+pub const strips_max = split_max + 2 * valley_most;
+const split_max = 8;
+const valley_most = 4;
+/// Half as wide as those are, and as long as this at least, m, and how much later than the one before each of them comes, s.
+const valley_half_width = 0.45;
+const valley_least = 0.3;
+const valley_later = 0.1;
+/// However short a strip of a corner is, m.
+const strip_least = 0.1;
 /// What comes along from beside a slab, later: how wide that is, m, how long, of the slab, and how much later than what is beside it, s.
 const side_least = 0.25;
 const side_most = 0.55;
@@ -269,7 +283,7 @@ pub fn split(slope: Slope, raggedness: f32, random: std.Random, out: *[strips_ma
         side.* -= wide.*;
     }
     const width = sides[0] + sides[1];
-    const count: usize = @intFromFloat(std.math.clamp(@round(width / 0.7), 2, strips_max - 2));
+    const count: usize = @intFromFloat(std.math.clamp(@round(width / 0.7), 2, split_max - 2));
     const each = width / @as(f32, @floatFromInt(count));
     // It starts somewhere, and goes on to both sides from there.
     const first = random.float(f32) * width;
@@ -296,6 +310,42 @@ pub fn split(slope: Slope, raggedness: f32, random: std.Random, out: *[strips_ma
             .waits = out[next].waits + std.math.lerp(side_later, side_latest, random.float(f32)),
         };
         all += 1;
+    }
+    return out[0..all];
+}
+
+/// Has the first `count` of `out`, from `split`, go up as far as the roof does over each, as to its corners that is not as
+/// far, and adds what lies over where its edge ends at another roof: the snow in the valley between the two.
+pub fn fit(collision: *const CollisionWorld, slope: *const Slope, count: usize, out: *[strips_max]Strip) []Strip {
+    for (out[0..count]) |*strip| {
+        const length = slope.reach(collision, -1, strip.aside, length_most);
+        strip.length = @max(length * strip.length / slope.length, strip_least);
+    }
+    var all = count;
+    for (slope.sides, slope.room, [_]f32{ -1, 1 }) |side, room, sign| {
+        if (side < room or room >= room_most) continue;
+        const beside = for (out[0..count]) |*strip| {
+            if (@abs(strip.aside - sign * side) <= 2 * strip.half_width) break strip.*;
+        } else continue;
+        for (0..valley_most) |i| {
+            const aside = sign * (room + valley_half_width * @as(f32, @floatFromInt(2 * i + 1)));
+            var from: f32 = 0;
+            while (from < slope.length and !slope.goesOn(collision, from, aside)) from += step;
+            if (from == 0 or from >= slope.length) break;
+            var valley = slope.*;
+            valley.edge = slope.point(from, aside);
+            valley.length = valley.reach(collision, -1, 0, length_most - from);
+            if (valley.length < valley_least) break;
+            out[all] = .{
+                .slope = valley,
+                .raggedness = beside.raggedness,
+                .aside = 0,
+                .half_width = valley_half_width + overlap / 2.0,
+                .length = valley.length,
+                .waits = beside.waits + valley_later * @as(f32, @floatFromInt(i + 1)),
+            };
+            all += 1;
+        }
     }
     return out[0..all];
 }

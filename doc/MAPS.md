@@ -116,7 +116,7 @@ What falls while the air is under 0 degrees stays on the ground, and melts above
 | `dry_seconds` | Float | 300 | How long what is wet takes to dry in still air at 10 degrees Celsius, s |
 | `slide_seconds` | Float | 12 | How long it takes on average until too much snow on a steep roof near a player comes down by itself, s; 0 is only when something shakes it |
 | `slide_shot_chance` | Float | 0.05 | How likely each shot at or right under the snow on a steep roof shakes some of it loose, 0 to 1, where twice as much lies as holds by itself; the more the likelier |
-| `slide_chain_chance`, `slide_chain_seconds_max` | Float | 0.25, 2 | How likely each slab that comes down brings along the next to its left, and as likely the next to its right, 0 to 1, and how much later at most, s |
+| `slide_chain_chance`, `slide_chain_seconds_max` | Float | 0.25, 2 | How likely each slab that comes down brings along the next to its left, as likely the next to its right, and as likely one behind the top of the roof, 0 to 1, and how much later at most, s |
 | `slide_raggedness_min`, `slide_raggedness_max` | Float | 0.3, 0.8 | How torn the snow is where a slab broke off, for the cleanest and for the most torn, 0 to 1 |
 | `melt_seconds` | Float | 120 | How long `depth_max` takes to melt at 10 degrees Celsius, s |
 | `temperature_follow_seconds` | Float | 30 | How long surfaces take to get about as warm or cold as the air, s |

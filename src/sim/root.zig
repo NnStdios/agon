@@ -22,6 +22,7 @@ pub const HeatClasses = @import("snow/HeatClasses.zig");
 pub const SnowPrint = @import("snow/SnowPrint.zig").SnowPrint;
 /// When a player's feet come down, and how hard.
 pub const Footsteps = @import("snow/Footsteps.zig");
+pub const Slides = @import("snow/Slides.zig");
 pub const slabs = @import("snow/slabs.zig");
 pub const BlastWays = @import("snow/BlastWays.zig");
 /// What shots and slashes leave in snow.
@@ -134,7 +135,7 @@ test {
     _ = SnowImpact;
     _ = BlastWays;
     _ = slabs;
-    _ = @import("snow/Slides.zig");
+    _ = Slides;
     _ = @import("snow/thrown_clods.zig");
     _ = MoverPlough;
     _ = Footsteps;

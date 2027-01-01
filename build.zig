@@ -151,6 +151,7 @@ pub fn build(b: *std.Build) void {
     addMapCheck(b, target, optimize, engine, &layer_mods, content, test_step, "snow", "Fire at the snow of a built map: -- <map.oumap> [depth, m]");
     addMapCheck(b, target, optimize, engine, &layer_mods, content, test_step, "outline", "Look whether the outlines of a built map's floors are whole: -- <map.oumap>");
     addMapCheck(b, target, optimize, engine, &layer_mods, content, test_step, "skin", "Look whether the snow of a built map is closed: -- <map.oumap>");
+    addMapCheck(b, target, optimize, engine, &layer_mods, content, test_step, "slide", "Look whether chains of snow that slides off the roofs of a built map go on: -- <map.oumap>");
 }
 
 /// `zig build map -Dmap=<file.glb>`: converts and installs one map that is
