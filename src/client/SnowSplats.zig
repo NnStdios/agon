@@ -48,9 +48,8 @@ const same_within = 0.5;
 /// Of a blast's half width, how near to it nothing that it throws itself sticks, and from where on all does.
 const bare_all = 0.6;
 const bare_none = 1.05;
-/// How long the smallest and the largest take to spread out once they hit, s.
-const spreads_least = 0.1;
-const spreads_most = 0.3;
+/// How long the smallest take to spread out, of what the largest do.
+const spreads_least = 1.0 / 3.0;
 /// How much of it a blast has to take for all of it to go.
 const blown_least = 0.35;
 
@@ -75,7 +74,7 @@ pub const Splat = struct {
     told: u32 = 0,
     /// How long it still flies, s; nothing is seen of it until then.
     flies: f32,
-    /// How much of it has spread out since, 0 to 1.
+    /// How far on its way to being spread out it is since, 0 to 1.
     spread: f32 = 0,
 
     /// Whether `other` is under it where it lies, or would be.
@@ -92,10 +91,26 @@ clock: f32 = 0,
 /// Another number means that others are to be drawn.
 version: u32 = 0,
 epoch: u8 = 0,
+spreading: Spreading = .{},
 
-fn spreadsFor(half_width: f32) f32 {
-    return std.math.lerp(spreads_least, spreads_most, std.math.clamp((half_width - half_least) / (half_most - half_least), 0, 1));
-}
+/// How they spread out from where they hit.
+pub const Spreading = struct {
+    /// How long the largest take, s; 0 is at once.
+    seconds: f32 = 0.3,
+    /// 1 goes on evenly; the more, the faster it starts and the slower it ends: 3 is cubic.
+    ease: f32 = 3,
+
+    /// How far one `half_width` m wide to each side gets in `seconds`, of all of its way.
+    fn in(spreading: *const Spreading, half_width: f32, seconds: f32) f32 {
+        const size = std.math.clamp((half_width - half_least) / (half_most - half_least), 0, 1);
+        return seconds / @max(spreading.seconds * std.math.lerp(spreads_least, 1, size), 1e-4);
+    }
+
+    /// How much is seen of one that is `spread` on its way.
+    pub fn shown(spreading: *const Spreading, spread: f32) f32 {
+        return 1 - std.math.pow(f32, 1 - spread, spreading.ease);
+    }
+};
 
 pub fn deinit(splats: *SnowSplats) void {
     splats.all.deinit(splats.gpa);
@@ -117,7 +132,7 @@ pub fn step(splats: *SnowSplats, weather: *const sim.Weather, seconds: f32, told
                 splat.told = told;
             }
             if (splat.spread < 1) {
-                splat.spread = @min(splat.spread + seconds / spreadsFor(splat.half_width), 1);
+                splat.spread = @min(splat.spread + splats.spreading.in(splat.half_width, seconds), 1);
                 splats.version +%= 1;
                 // Now it lies over those, and nobody sees them go.
                 if (splat.spread == 1) for (splats.all.items) |*other| if (other != splat and other.flies == 0 and other.landed < splat.landed and splat.hides(other)) {
@@ -268,6 +283,7 @@ test "what is thrown at a wall lands there after its flight, thins out, and is g
         }
         const first = splats.all.items[0];
         splats.step(&weather, first.flies + 0.05, 7, 0);
+        try testing.expect(splats.spreading.shown(splats.all.items[0].spread) > splats.all.items[0].spread);
         try testing.expect(splats.all.items[0].spread > 0 and splats.all.items[0].spread < 1);
         splats.step(&weather, 1, 7, 0);
         try testing.expect(splats.version > 0);

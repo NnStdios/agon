@@ -5,6 +5,7 @@
 
 import ousia_spread;
 import ousia_surface;
+import ousia_torn;
 import overlay_names;
 import snow_look;
 
@@ -76,6 +77,9 @@ struct Print
     float2 over;
     // Of two on a wall, the later has the greater.
     uint order;
+    // How far its outline is torn, m, and how much it leaves behind where that is the most.
+    float ragged;
+    float leaves;
 };
 
 struct Bucket
@@ -104,8 +108,14 @@ static const float thrown_bright = 0.016;
 static const float thrown_dark = 0.66;
 // Farther behind a surface than this, m, it is on the other side of a wall, or round an edge.
 static const float thrown_behind = 0.03;
-// How large it is right as it hits, of what it will be.
-static const float thrown_first = 0.3;
+// It spreads out from where it hit: how soft the edge of that is, and how uneven, of its size, in cells of so many for each m.
+static const float thrown_soft = 0.45;
+static const float thrown_uneven = 0.5;
+static const float thrown_uneven_cells = 23.0;
+// Where several lie close to each other they grow together: how far out one reaches for that, of its size, and how thick
+// that gets, of what both have there.
+static const float joins_within = 1.3;
+static const float joins_thick = 1.5;
 // How much darker a hole as deep as half its width is.
 static const float narrow_shade = 0.5;
 
@@ -301,6 +311,8 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         if (print.ball == 3)
             continue;
         float3 from = input.position - print.position;
+        if (print.ragged > 0.0)
+            from.xz += tornAside(input.position, print.ragged);
         float2 at;
         // What is too low for a ball, m.
         float under = 0.0;
@@ -324,6 +336,8 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         float share = print.share * min(1.0, print.depth / max(p.deepest, 1e-4));
         float fresh = max(p.fallen - print.fallen, 0.0) * reaches;
         float goes = share * depth;
+        if (print.leaves > 0.0)
+            goes *= 1.0 - print.leaves * tornLeft(input.position);
         if (print.ball != 2 && any(print.over != 0.0))
             goes = min(goes, depth - (lerp(print.over.x, print.over.y, saturate(at.y * 0.5 + 0.5)) - from.y));
         float hole = max(goes - fresh, 0.0);
@@ -362,6 +376,17 @@ float leftOfThrown(SurfaceInput input, Bucket* bucket, Prints* prints, uint orde
     return left;
 }
 
+// How much of `print`, snow that was thrown, is there yet at `at`, its half width and length being 1: it spreads out from
+// where it hit, on the way it came, until `print.share` is 1. `wobble`, -0.5 to 0.5, makes that uneven.
+float spreadTo(Print print, float2 at, float wobble)
+{
+    // One that is long came in flat, and hit at its back.
+    float back = min(0.5 * (print.half_length / print.half_width - 1.0), 0.8);
+    float out_ = length(at + float2(0.0, back)) + thrown_uneven * wobble;
+    float farthest = 1.1 * rim_reach + back + thrown_soft;
+    return saturate((print.share * farthest - out_) / thrown_soft);
+}
+
 // How thick what was thrown here lies, m (src/client/SnowSplats.zig).
 float thrownAt(SurfaceInput input, Params p)
 {
@@ -370,6 +395,9 @@ float thrownAt(SurfaceInput input, Params p)
     Prints* prints = &pointToParams<Data>(input).prints;
     Bucket* bucket = &prints.small[bucketOf(input.position, small_cell) & (small_buckets - 1)];
     float thick = 0.0;
+    float joined = 0.0;
+    float largest = 0.0;
+    float wobble = noise(mul(turn, input.position) * thrown_uneven_cells) - 0.5;
     for (uint i = 0; i < 32; i++)
     {
         uint index = (bucket.prints[i >> 1] >> ((i & 1) * 16)) & 0xffff;
@@ -381,15 +409,25 @@ float thrownAt(SurfaceInput input, Params p)
         float3 from = input.position - print.position;
         if (dot(from, input.normal) > thrown_behind)
             continue;
-        float2 at = onWall(print, from, input.normal) / lerp(thrown_first, 1.0, print.share);
+        float2 at = onWall(print, from, input.normal);
         if (any(abs(at) >= rim_reach))
             continue;
         // It goes from its thin edges in, not all over at once.
         float gone = saturate((p.splat_clock - print.fallen) / print.frosted);
-        float there = print.depth * max(profileOf(input, print.shape, at).x - gone - (1.0 - print.share), 0.0);
-        if (there > 0.0)
-            thick += there * leftOfThrown(input, bucket, prints, print.order);
+        float there = print.depth * max(profileOf(input, print.shape, at).x - gone, 0.0);
+        float away = saturate(1.0 - dot(at, at) / (joins_within * joins_within));
+        float near = print.depth * max(away - gone, 0.0);
+        if (there + near <= 0.0)
+            continue;
+        float left = spreadTo(print, at, wobble);
+        if (left > 0.0)
+            left *= leftOfThrown(input, bucket, prints, print.order);
+        thick += there * left;
+        joined += near * left;
+        largest = max(largest, near * left);
     }
+    // One alone stays as it is.
+    thick += joins_thick * (joined - largest) * smoothstep(-0.25, 0.15, wobble);
     if (thick <= 0.0)
         return 0.0;
     // The image of its shape is too coarse for its finest grains.

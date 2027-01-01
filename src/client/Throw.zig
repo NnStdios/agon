@@ -19,11 +19,19 @@ spread: f32,
 /// How much flies as clumps, m^3.
 volume: f32,
 clumps: u32,
+/// How much of it flies in bunches, 0 to 1: what broke off in one piece comes apart on its way, and hits close together.
+bunched: f32 = 0,
+/// How much of it there is to each side, so how much flies that way, from +Z on toward +X.
+around: [sides]f32 = @splat(1),
 /// The same one gives the same flights.
 seed: u64,
 
 /// The most that `clumps` may be.
-pub const clumps_max = 128;
+pub const clumps_max = 192;
+pub const sides = 8;
+/// How many are in a bunch, and how far apart the farthest of them fly, of `spread`; most stay close to its middle.
+const bunch = 10;
+const bunch_spread = 0.25;
 
 /// m/s^2
 const gravity = 9.8;
@@ -53,10 +61,15 @@ pub const Hit = struct {
 pub fn hit(throw: *const Throw, collision: *const physics.CollisionWorld, index: u32) ?Hit {
     var state: std.Random.DefaultPrng = .init(throw.seed +% @as(u64, index) *% 0x9e3779b97f4a7c15);
     const random = state.random();
-    var velocity = throw.velocity.add(within(random).scale(throw.spread));
+    var off = within(random);
+    if (@as(f32, @floatFromInt(index)) < throw.bunched * @as(f32, @floatFromInt(throw.clumps))) {
+        off = throw.bunchOff(index / bunch).add(off.scale(bunch_spread * off.lengthSq()));
+    }
+    var velocity = throw.velocity.add(off.scale(throw.spread));
     // Few are large.
     const share = random.float(f32);
-    const volume = throw.volume / @as(f32, @floatFromInt(throw.clumps)) * (0.25 + 3 * share * share * share);
+    const volume = throw.volume / @as(f32, @floatFromInt(throw.clumps)) * (0.25 + 3 * share * share * share) * throw.toSide(velocity);
+    if (volume <= 0) return null;
     var at = throw.from;
     var seconds: f32 = 0;
     var distance: f32 = 0;
@@ -78,12 +91,38 @@ pub fn hit(throw: *const Throw, collision: *const physics.CollisionWorld, index:
     return null;
 }
 
+/// Where bunch number `index` flies, as `within`, but each to another side than those before it: a few at random often leave
+/// out a whole side.
+fn bunchOff(throw: *const Throw, index: u32) Vec3 {
+    var all: std.Random.DefaultPrng = .init(throw.seed);
+    var own: std.Random.DefaultPrng = .init(std.hash.int(throw.seed +% index));
+    const along = @as(f32, @floatFromInt(index));
+    // The two steps that fill a square the most evenly.
+    const turn = @mod(all.random().float(f32) + along * 0.7548777, 1);
+    const up = @mod(all.random().float(f32) + along * 0.5698403, 1);
+    return inBall(turn, up, own.random().float(f32));
+}
+
+/// How much there is of it for what flies along `way`.
+fn toSide(throw: *const Throw, way: Vec3) f32 {
+    const place = @mod(std.math.atan2(way.x, way.z) / std.math.tau, 1) * sides;
+    const first: usize = @min(@as(usize, @intFromFloat(place)), sides - 1);
+    return std.math.lerp(throw.around[first], throw.around[(first + 1) % sides], place - @as(f32, @floatFromInt(first)));
+}
+
 /// Somewhere in the ball round the origin of radius 1, everywhere as likely.
 fn within(random: std.Random) Vec3 {
-    const up = 2 * random.float(f32) - 1;
-    const heading = random.float(f32) * std.math.tau;
+    const up = random.float(f32);
+    const turn = random.float(f32);
+    return inBall(turn, up, random.float(f32));
+}
+
+/// The same by three numbers from 0 to 1: how far round, how far up, and how much of the ball is nearer to its middle.
+fn inBall(turn: f32, height: f32, share: f32) Vec3 {
+    const up = 2 * height - 1;
+    const heading = turn * std.math.tau;
     const level = @sqrt(1 - up * up);
-    const out = std.math.cbrt(random.float(f32));
+    const out = std.math.cbrt(share);
     return .{ .x = out * level * @sin(heading), .y = out * up, .z = out * level * @cos(heading) };
 }
 
@@ -123,4 +162,36 @@ test "what is thrown at a wall gets there, and what is thrown away from it does 
     for (0..8) |i| try testing.expectApproxEqAbs(2, throw.hit(&collision, @intCast(i)).?.at.x, 1e-3);
     throw.velocity = v(-8, 0, 0);
     for (0..8) |i| try testing.expectEqual(null, throw.hit(&collision, @intCast(i)));
+}
+
+test "bunches hit close together, and nothing flies to where there is nothing" {
+    var collision: physics.CollisionWorld = .init(testing.allocator);
+    defer collision.deinit();
+    for ([_]f32{ -2, 2 }) |x| try collision.addMesh(&.{ v(x, -50, -50), v(x, 50, -50), v(x, 50, 50), v(x, -50, 50) }, &.{ .{ 0, 2, 1 }, .{ 0, 3, 2 }, .{ 0, 1, 2 }, .{ 0, 2, 3 } });
+    var throw: Throw = .{ .from = .zero, .velocity = .zero, .spread = 12, .volume = 0.05, .clumps = clumps_max, .bunched = 1, .seed = 5 };
+    var near: u32 = 0;
+    var far: u32 = 0;
+    for (1..clumps_max) |i| {
+        if (i % bunch == 0) continue;
+        const one = throw.hit(&collision, @intCast(i - 1)) orelse continue;
+        const other = throw.hit(&collision, @intCast(i)) orelse continue;
+        if (one.at.sub(other.at).length() < 0.6 * one.at.length()) near += 1 else far += 1;
+    }
+    try testing.expect(near > 3 * far);
+    // All there is lies to its +X.
+    throw.around = .{ 0, 1, 1, 1, 0, 0, 0, 0 };
+    for (0..clumps_max) |i| if (throw.hit(&collision, @intCast(i))) |found| try testing.expect(found.at.x > 0);
+}
+
+test "a wall on any side of a blast gets some of its bunches" {
+    for (0..40) |seed| {
+        const throw: Throw = .{ .from = .zero, .velocity = .zero, .spread = 12, .volume = 0.05, .clumps = clumps_max, .bunched = 0.65, .seed = seed };
+        var count: [4]u32 = @splat(0);
+        for (0..12) |i| {
+            const off = throw.bunchOff(@intCast(i));
+            try testing.expect(off.length() <= 1.0001);
+            count[@intFromFloat(@min(@mod(std.math.atan2(off.x, off.z) / std.math.tau, 1) * 4, 3))] += 1;
+        }
+        for (count) |some| try testing.expect(some >= 2);
+    }
 }
