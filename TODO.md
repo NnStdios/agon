@@ -1355,7 +1355,7 @@ Aim: as powerful as Niagara, as easy as Unity's, and very fast. Particles live o
 3. 13.18, rain, puddles, icicles, storms, lightning.
 4. 13.17, sounds of wind, snow, rain, and steps (also `ROADMAP.md`, section 16).
 5. 13.14, 13.15, and 13.19: snow in reflections, flakes seen from afar, deep snow that slows.
-6. 13.28, performance, only once all of that is in: they want to look at everything first and then make it as fast as can be.
+6. 13.28, performance. Moved up (the human, 2027-01-01, about 22:00): it comes as soon as "the simple stuff" of the snow is done, so after 13.26 c and before 2 to 5.
 
 13.27 has the small things left, for between steps. 13.24, hands in a headset, is their playground: whenever they feel like it. After the weather comes the game itself (phase 9).
 
