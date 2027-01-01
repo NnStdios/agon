@@ -744,12 +744,13 @@ fn pressOrGrow(world: *World, print: SnowPrint, grown: ?SnowPrints.Place) SnowPr
 fn throwClods(world: *World, collision: *const CollisionWorld) void {
     defer world.throwing_count = 0;
     for (world.throwing[0..world.throwing_count], 0..) |*thrown, i| {
-        const clods: usize = @intFromFloat(@round(thrown.left * thrown_clods.count));
+        const felt = thrown_clods.underBlast(collision, &thrown.blast) orelse continue;
+        const clods: usize = @intFromFloat(@round(thrown.left * felt.force * thrown_clods.count));
         const seed = std.hash.int(@as(u64, world.tick_count) << 8 | i);
-        const ways: BlastWays = .of(collision, thrown.blast.position, thrown.blast.half_width);
+        const ways: BlastWays = .of(collision, felt.blast.position, felt.blast.half_width);
         for (0..clods) |index| {
             if (world.flying_count == flying_max) return;
-            const landed = thrown_clods.land(collision, &thrown.blast, &ways, index, seed) orelse continue;
+            const landed = thrown_clods.land(collision, &felt.blast, &ways, index, seed) orelse continue;
             world.flying[world.flying_count] = .{
                 .print = landed.print,
                 .lands_on = world.tick_count +% @as(u32, @intFromFloat(landed.seconds / world.tickSeconds())),

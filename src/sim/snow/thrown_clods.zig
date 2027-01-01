@@ -51,6 +51,8 @@ const streak_share = 0.6;
 const streak_spread = 0.22;
 /// What is steeper, as how much of its normal points up, holds none.
 const up_least = 0.6;
+/// With less of its force than this, a blast throws none.
+const force_least = 0.05;
 /// m/s^2.
 const gravity = 9.8;
 
@@ -60,6 +62,21 @@ pub const Landed = struct {
     /// How long it flew, s.
     seconds: f32,
 };
+
+/// `blast`, which may be in the air, as the snow under it feels it: on that, and with the less force the higher it was, 0 to
+/// 1, which also throws less far. Null where it gets to none. Call before `BlastWays.of`, which needs that place.
+pub fn underBlast(collision: *const physics.CollisionWorld, blast: *const SnowPrint) ?struct { blast: SnowPrint, force: f32 } {
+    const from = blast.position.add(.{ .x = 0, .y = start_over, .z = 0 });
+    const hit = collision.castRay(from, .{ .x = 0, .y = -start_over - blast.half_width - blast.depth, .z = 0 }) orelse return null;
+    const off = @max(blast.position.y - hit.point.y - blast.depth, 0);
+    const force = blast.forceAt(off);
+    if (force < force_least) return null;
+    var under = blast.*;
+    if (off > 0) under.position.y -= off;
+    under.half_width *= @sqrt(force);
+    under.half_length *= @sqrt(force);
+    return .{ .blast = under, .force = force };
+}
 
 /// What clod number `index` of `blast` leaves, whose `depth` is that of the snow, or null where it comes
 /// down on nothing that holds any. `ways` are those round it. The same `seed` gives the same.
@@ -174,4 +191,21 @@ test "clods come down all round a blast, the large ones near it, but not behind 
     }
     try testing.expect(landed >= count / 3 and landed < count);
     try testing.expect(lumps > 3 and lumps < landed);
+}
+
+test "the higher a blast is over the snow, the less it throws and the less far, and high up nothing" {
+    var collision: physics.CollisionWorld = .init(testing.allocator);
+    defer collision.deinit();
+    try collision.addMesh(&.{ v(-50, 0, -50), v(50, 0, -50), v(50, 0, 50), v(-50, 0, 50) }, &.{ .{ 0, 2, 1 }, .{ 0, 3, 2 } });
+    var blast: SnowPrint = .{ .position = .zero, .half_width = 2, .half_length = 2, .share = 1, .shape = .blast, .depth = 0.4 };
+    var before: f32 = 1.1;
+    for ([_]f32{ 0, 0.9, 1.4, 1.9 }) |height| {
+        blast.position.y = height;
+        const felt = underBlast(&collision, &blast).?;
+        try testing.expect(felt.force < before and felt.blast.position.y <= 0.4 + 1e-5);
+        before = felt.force;
+    }
+    try testing.expect(before < 0.35);
+    blast.position.y = 2.4;
+    try testing.expectEqual(null, underBlast(&collision, &blast));
 }

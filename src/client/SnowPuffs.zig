@@ -100,8 +100,8 @@ pub const Air = struct {
         const place = [3]u32{ @bitCast(from.x), @bitCast(from.y), @bitCast(from.z) };
         air.splats.take(&.{
             .from = from,
-            .velocity = how.velocity.scale(clumps.faster).add(.{ .x = 0, .y = clumps.lift, .z = 0 }),
-            .spread = clumps.spread,
+            .velocity = how.velocity.scale(clumps.faster).add(.{ .x = 0, .y = clumps.lift * how.speed, .z = 0 }),
+            .spread = clumps.spread * how.speed,
             .volume = clumps.volume * how.amount,
             .clumps = clumps.count,
             .bunched = clumps.bunched,
@@ -146,6 +146,11 @@ const blast_all = 0.16;
 const blast_amount_least = 0.35;
 /// How far it is felt, in how far it digs: there it only blows powder up, the less the farther.
 const blast_felt = 2.0;
+/// How much of its snow and its speed are left where it no longer digs, as high up.
+const blast_powder = 0.12;
+const blast_powder_speed = 0.3;
+/// With less of its force than this nothing of it flies as clumps, which would stick to walls.
+const blast_clumps_least = 0.05;
 /// How much still flies to where none lies, of what flies to where the most does.
 const around_least = 0.35;
 /// How far off the middle its snow is looked for, in how far it digs, and in how many ways each.
@@ -322,14 +327,15 @@ fn burst(print: *const sim.SnowPrint, left: f32, air: *const Air) void {
     var found: [sim.BlastWays.mouths_max]sim.BlastWays.Mouth = undefined;
     const mouths = ways.mouths(air.collision, &found);
     for (mouths) |mouth| {
-        const velocity = mouth.way.scale(gap_speed).add(.{ .x = 0, .y = gap_lift, .z = 0 });
-        air.giveOff(.blast, mouth.at.add(mouth.way.scale(gap_out)), .{ .amount = blown.amount * gap_amount, .velocity = velocity });
+        const velocity = mouth.way.scale(gap_speed).add(.{ .x = 0, .y = gap_lift, .z = 0 }).scale(blown.speed);
+        const all: [Throw.sides]f32 = @splat(std.mem.max(f32, &blown.around));
+        air.giveOffFrom(.blast, mouth.at.add(mouth.way.scale(gap_out)), .{ .amount = blown.amount * gap_amount, .velocity = velocity, .speed = blown.speed }, all);
     }
-    if (mouths.len == 0) air.giveOffFrom(.blast, blown.from, .{ .amount = blown.amount }, blown.around);
+    if (mouths.len == 0) air.giveOffFrom(.blast, blown.from, .{ .amount = blown.amount, .speed = blown.speed }, blown.around);
 }
 
-/// `around` is how much of it lies to each side, 1 where the most does.
-const Blown = struct { from: Vec3, amount: f32, around: [Throw.sides]f32 };
+/// `around` is how much of it lies to each side, 1 where the most does, or 0 all round where none flies as clumps, and `speed` how fast it flies, of the most it can.
+const Blown = struct { from: Vec3, amount: f32, speed: f32, around: [Throw.sides]f32 };
 
 /// What the blast `print` throws up of all the snow round it that it can get to, of which `left` was still
 /// there; null for nothing. `ground` is a `*const SnowGround`, but for tests.
@@ -338,6 +344,7 @@ fn blownBy(print: *const sim.SnowPrint, ground: anytype, collision: *const physi
     const reach = print.half_width * blast_felt;
     var sum: f32 = 0;
     var weights: f32 = 0;
+    var forced: f32 = 0;
     var nearest: f32 = std.math.floatMax(f32);
     var from: Vec3 = middle;
     var around: [Throw.sides]f32 = @splat(0);
@@ -355,6 +362,7 @@ fn blownBy(print: *const sim.SnowPrint, ground: anytype, collision: *const physi
         const felt = std.math.clamp((reach - away) / (reach - print.half_width), 0, 1);
         if (felt == 0 or collision.castRay(middle, at.sub(middle)) != null) continue;
         sum += weight * felt * top.depth;
+        forced += weight * felt * top.depth * print.forceAt(@max(middle.y - at.y, 0));
         if (i > 0) around[side] += weight * felt * top.depth;
         if (away >= nearest or top.depth < depth_least / 2.0) continue;
         nearest = away;
@@ -362,9 +370,16 @@ fn blownBy(print: *const sim.SnowPrint, ground: anytype, collision: *const physi
     }
     const depth = sum / weights * left;
     if (depth < blast_least) return null;
+    const force = forced / sum;
     const most = std.mem.max(f32, &around);
     for (&around) |*side| side.* = if (most > 0) std.math.lerp(around_least, 1, side.* / most) else 1;
-    return .{ .from = from, .around = around, .amount = std.math.lerp(blast_amount_least, 1.0, shareBetween(depth, blast_least, blast_all)) };
+    if (force < blast_clumps_least) around = @splat(0);
+    return .{
+        .from = from,
+        .around = around,
+        .amount = std.math.lerp(blast_amount_least, 1.0, shareBetween(depth, blast_least, blast_all)) * std.math.lerp(blast_powder, 1, force),
+        .speed = std.math.lerp(blast_powder_speed, 1, @sqrt(force)),
+    };
 }
 
 const Thrown = struct {
@@ -472,7 +487,11 @@ test "a blast throws snow that lies beside it or under it, but none from behind 
     try testing.expectEqual(1, blownBy(&blast, &ground, &world, 1).?.amount);
     blast.position.y = 2.6;
     const over = blownBy(&blast, &ground, &world, 1).?;
-    try testing.expect(over.amount < 1 and over.from.y < 0.5);
+    try testing.expect(over.amount < 0.2 and over.speed < 0.4 and over.from.y < 0.5);
+    try testing.expectEqual(0, std.mem.max(f32, &over.around));
+    blast.position.y = 1.2;
+    const lower = blownBy(&blast, &ground, &world, 1).?;
+    try testing.expect(lower.amount > over.amount and lower.amount < 1 and lower.speed < 1 and std.mem.max(f32, &lower.around) == 1);
     blast.position.y = 5;
     try testing.expectEqual(null, blownBy(&blast, &ground, &world, 1));
 

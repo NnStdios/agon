@@ -268,6 +268,13 @@ float leftOfBall(SurfaceInput input, Print print, float3 from, float3 normal)
     return spreadLeft(at, readImageAt(input, 2, at.below).a, readImageAt(input, 2, at.above).a, length(from) / print.spread_cell);
 }
 
+// How much of the force of `print`, a ball, is left at snow `depth` deep, `from` its middle, m. Must match `SnowPrint.forceAt`.
+float ballForce(Print print, float3 from, float depth)
+{
+    float off = from.y < 0.0 ? max(-from.y - depth, 0.0) : from.y;
+    return print.half_width < 1e-3 ? 0.0 : pow(saturate(1.0 - off * off / (print.half_width * print.half_width)), 2.5);
+}
+
 // Where `from`, m from a ball's middle, is on a surface facing `normal`, its half width
 // being 1 there: less wide the farther off the surface, or the snow `depth` deep on it,
 // is. Far out where it does not reach.
@@ -327,8 +334,9 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         if (print.ragged > 0.0)
             from.xz += tornAside(input.position, print.ragged);
         float2 at;
-        // What is too low for a ball, m.
+        // What is too low for a ball, m, and how much of its force gets there.
         float under = 0.0;
+        float force = 1.0;
         if (print.ball == 2)
             at = onWall(print, from, input.normal);
         else if (print.ball != 0)
@@ -336,7 +344,10 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
             print.half_width *= leftOfBall(input, print, from, input.normal);
             at = onBall(print, from, input.normal, level, depth);
             if (level)
+            {
+                force = ballForce(print, from, depth);
                 under = max(-from.y - sqrt(max(print.half_width * print.half_width - dot(from.xz, from.xz), 0.0)), 0.0);
+            }
         }
         // The same place of the floors above and below is not pressed.
         else if (!level || abs(from.y) > max(1.8 * max(print.half_width, print.half_length), 0.5))
@@ -348,7 +359,7 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         // Snow that comes later makes it no deeper.
         float share = print.share * min(1.0, print.depth / max(p.deepest, 1e-4));
         float fresh = max(p.fallen - print.fallen, 0.0) * reaches;
-        float goes = share * depth;
+        float goes = share * depth * force;
         if (print.leaves > 0.0)
             goes *= 1.0 - print.leaves * tornLeft(input.position);
         if (print.ball != 2 && any(print.over != 0.0))
@@ -358,7 +369,7 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         float gone = min(hole * profile.x, max(depth - under, 0.0));
         // Feet take frost only as long as they are seen in the snow.
         float cold = print.ball != 0 ? 1.0 : saturate(hole / max(share * depth, 1e-5));
-        bared = max(bared, print.share * profile.x * cold * saturate(1.0 - (p.frosted - print.frosted)) * step(under, depth));
+        bared = max(bared, print.share * profile.x * cold * force * saturate(1.0 - (p.frosted - print.frosted)) * step(under, depth));
         if (print.ball != 0)
             blown = max(blown, gone);
         float there = print.ball != 0 ? around : max(around - blown, 0.0);

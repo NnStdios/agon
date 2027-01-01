@@ -40,7 +40,7 @@ pub const SnowPrint = extern struct {
         /// As deep all along its length, round at its ends.
         groove,
         /// Blown out all round, up and down as far as to its sides, no two ways
-        /// from its middle alike, and strewn round it. Takes frost off all it gets to.
+        /// from its middle alike, and strewn round it. One in the air digs less the higher it is (`forceAt`). Takes frost off all it gets to.
         blast,
         /// Flat at the bottom, with corners, as boxes and all that is longer than wide leave.
         block,
@@ -125,13 +125,22 @@ pub const SnowPrint = extern struct {
         return if (now > print.depth) print.share * print.depth / now else print.share;
     }
 
+    /// How much of its force a blast has left `off` metres straight over the snow, 0 to 1: that goes down far faster than how wide it
+    /// is there. Must match what `shaders/overlays/snow.slang` and the engine's `loose_ground_sim.slang` have for balls.
+    pub fn forceAt(print: *const SnowPrint, off: f32) f32 {
+        const share = @min(@abs(off) / @min(print.half_width, print.half_length), 1);
+        return std.math.pow(f32, 1 - share * share, 2.5);
+    }
+
     /// How much of the snow at `at`, on the ground, this has blown away that is not back yet under `cover`, 0 to 1; only of a blast.
     pub fn blownFrom(print: *const SnowPrint, at: Vec3, cover: *const SnowCover) f32 {
         if (print.shape != .blast) return 0;
-        const out = at.sub(print.position).length() / @min(print.half_width, print.half_length);
+        const from = at.sub(print.position);
+        const out = from.length() / @min(print.half_width, print.half_length);
+        const off = if (from.y < 0) @max(-from.y - cover.deepest(), 0) else from.y;
         const cleared = 1 - std.math.clamp((out - blown_all) / (blown_none - blown_all), 0, 1);
         const back = std.math.clamp((cover.fallen - print.fallen) / @max(cover.deepest(), 1e-4), 0, 1);
-        return print.shareIn(cover) * cleared * (1 - back);
+        return print.shareIn(cover) * cleared * (1 - back) * print.forceAt(off);
     }
 
     /// Where in a print `takeBlown` looks, x and z in its lesser half size.
