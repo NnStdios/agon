@@ -22,7 +22,7 @@ pub const SnowPrintTable = extern struct {
     /// What was thrown at walls, apart from the others, which would leave it more or less room with each step one takes.
     splats: [SnowSplats.count_max]Print,
 
-    /// The most that are drawn; the nearest.
+    /// The most that are drawn; those that look the largest from the eye.
     pub const count_max = 2048;
     const small_buckets = 4096;
     const large_buckets = 512;
@@ -37,6 +37,9 @@ pub const SnowPrintTable = extern struct {
     pub const rim_reach = 1.5;
     /// No print is seen from farther, m.
     const distance_max = 80;
+    /// As wide as this at least all count as, m, for feet and holes near the eye not to go before every lump, and at most.
+    const counts_least = 0.1;
+    const counts_most = 1.0;
 
     /// The prints whose places share a number, so also some from elsewhere.
     const Bucket = [32]u16;
@@ -134,7 +137,7 @@ pub const SnowPrintTable = extern struct {
         @memset(std.mem.asBytes(&table.large), 0xff);
         @memset(std.mem.asBytes(&table.stuck), 0xff);
         const deepest = cover.deepest();
-        const reach = reachFor(slots, eye);
+        const farthest = farthestFor(slots, eye);
         var counts: [4]u32 = @splat(0);
         var count: u16 = 0;
         var ages: [count_max]u32 = undefined;
@@ -148,7 +151,7 @@ pub const SnowPrintTable = extern struct {
             if (made.isWay()) shown.print = (sheets orelse continue).asSeen(shares, made, is_cut) orelse continue;
             const print = &shown.print;
             if (count == count_max) break;
-            if (print.position.sub(eye).length() > reach) continue;
+            if (farnessOf(print, eye) >= farthest) continue;
             const is_white = !print.isBall() or cover.frosted - print.frosted >= 1 or cover.frostiest() == 0;
             if (is_white and cover.fallen - print.fallen >= print.shareIn(cover) * deepest) continue;
             if (is_blast) {
@@ -158,8 +161,8 @@ pub const SnowPrintTable = extern struct {
                 }
             } else if (isWiped(wiping[0..wiping_count], print, seen.told.items[i], cover)) continue;
             table.list[count] = .of(&shown, seen.told.items[i]);
-            // Blasts stay, whatever comes after them.
-            ages[count] = if (is_blast) std.math.maxInt(u32) else seen.told.items[i];
+            // Blasts and bare roofs stay, whatever comes after them: what fell off lies under the edge of its roof.
+            ages[count] = if (is_blast or print.shape == .slab) std.math.maxInt(u32) else seen.told.items[i];
             const large = @max(print.half_width, print.half_length) > large_half;
             if (large) enter(&table.large, large_cell, print, count, &ages) else enter(&table.small, small_cell, print, count, &ages);
             counts[@intFromBool(large)] += 1;
@@ -207,20 +210,29 @@ pub const SnowPrintTable = extern struct {
         return false;
     }
 
-    /// How far from `eye` it goes to have at most `count_max`, m.
-    fn reachFor(slots: []const ?sim.SnowPrint, eye: Vec3) f32 {
-        var by_meter: [distance_max]u32 = @splat(0);
+    /// How small `print` looks from `eye`: how many times as far away as it is large, or infinite where it is too far to be seen.
+    fn farnessOf(print: *const sim.SnowPrint, eye: Vec3) f32 {
+        const distance = print.position.sub(eye).length();
+        if (distance > distance_max) return std.math.inf(f32);
+        // A roof in strips is missed as a whole.
+        const size = if (print.shape == .slab) print.half_length else print.half_width;
+        return distance / std.math.clamp(size, counts_least, counts_most);
+    }
+
+    /// Which `farnessOf` is too much to have at most `count_max`.
+    fn farthestFor(slots: []const ?sim.SnowPrint, eye: Vec3) f32 {
+        var by_step: [@intFromFloat(@round(@as(f32, distance_max) / counts_least) + 1)]u32 = @splat(0);
         for (slots) |*slot| {
             const print = if (slot.*) |*print| print else continue;
-            const distance = print.position.sub(eye).length();
-            if (distance < distance_max) by_meter[@intFromFloat(distance)] += 1;
+            const farness = farnessOf(print, eye);
+            if (farness < by_step.len) by_step[@intFromFloat(farness)] += 1;
         }
         var total: u32 = 0;
-        for (by_meter, 0..) |more, meter| {
+        for (by_step, 0..) |more, step| {
             total += more;
-            if (total > count_max) return @floatFromInt(meter);
+            if (total > count_max) return @floatFromInt(step);
         }
-        return distance_max;
+        return by_step.len;
     }
 
     /// Has all buckets `print` gets to hold `index`, in place of the oldest by `ages` where one is full.
@@ -408,6 +420,25 @@ test "with too many it takes the nearest" {
     const counts = try filled(table, slots, &cover);
     try testing.expect(counts[0] <= SnowPrintTable.count_max and counts[0] > SnowPrintTable.count_max - 200);
     for (table.list[0..counts[0]]) |print| try testing.expect(print.position[0] < 21);
+}
+
+test "a bare roof is drawn from afar however many lumps lie round the eye and under its edge" {
+    const table = try testing.allocator.create(SnowPrintTable);
+    defer testing.allocator.destroy(table);
+    const slots = try testing.allocator.alloc(?sim.SnowPrint, 6000);
+    defer testing.allocator.free(slots);
+    for (slots, 0..) |*slot, i| slot.* = .{ .position = .{ .x = @as(f32, @floatFromInt(i % 400)) * 0.1, .y = 0, .z = 0 }, .half_width = 0.2, .half_length = 0.35, .share = 0.5, .shape = .lump };
+    const roof: sim.SnowPrint = .{ .position = .{ .x = 40, .y = 5, .z = 0 }, .half_width = 0.6, .half_length = 1.8, .share = 1, .shape = .slab };
+    slots[0] = roof;
+    var cover: sim.SnowCover = .{};
+    cover.depths[0] = 0.4;
+    const counts = try filled(table, slots, &cover);
+    try testing.expect(counts[0] + counts[1] <= SnowPrintTable.count_max and counts[1] > SnowPrintTable.count_max / 2);
+    const index = for (table.list[0 .. counts[0] + counts[1]], 0..) |*print, i| {
+        if (print.position[1] == roof.position.y) break i;
+    } else return error.TestUnexpectedResult;
+    const bucket = &table.large[SnowPrintTable.bucketOf(20, 0) & (SnowPrintTable.large_buckets - 1)];
+    try testing.expect(std.mem.indexOfScalar(u16, bucket, @intCast(index)) != null);
 }
 
 test "a blast takes away what was there before it, but not what came after or lies farther out" {
