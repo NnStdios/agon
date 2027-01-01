@@ -413,7 +413,7 @@ pub fn main(init: std.process.Init) u8 {
         }, eye, @floatCast(frame.dt * time_multiplier));
         server_effects.update(session, sound, &scene.map.collision, &scene.snow, &particles, &effect_lights, &particle_effects, frame.dt);
         shot_effects.update(session, sound, &particles, &effect_lights, &particle_effects, sight.hand, sight.hand_forward, sight.muzzle);
-        breakIcicles(&scene, &shot_effects, &server_effects) catch return outOfMemory();
+        breakIcicles(&scene, &shot_effects, &server_effects, &snow_puffs) catch return outOfMemory();
         scene.particle_collisions.update(gfx, session, step.alpha) catch return outOfMemory();
         script_presentation.weather.update(&particles, &particle_effects, &scene.particle_collisions, &scene.view, session.weather, eye, cvars.boolean("render_weather"), frame.dt);
         if (cvars.boolean("render_icicles")) {
@@ -547,10 +547,14 @@ fn modelLight(map_view: *const MapView, position: core.math.Vec3) ?LightProbes.L
 /// Height above a model's feet where its light is sampled, m: about a player's chest.
 const model_light_height = 1.0;
 
-/// Breaks the icicles that the shot in the last update of `shots` passed, and those near the blasts in that of `shown`.
-fn breakIcicles(scene: *MapScene, shots: *const ShotEffects, shown: *const ServerEffects) std.mem.Allocator.Error!void {
+/// Breaks the icicles that the shot in the last update of `shots` passed, those near the blasts in that of `shown`, and
+/// those where snow slides off a roof.
+fn breakIcicles(scene: *MapScene, shots: *const ShotEffects, shown: *const ServerEffects, puffs: *const SnowPuffs) std.mem.Allocator.Error!void {
     if (shots.fired) |shot| try scene.icicles.shoot(&scene.map.collision, shot.from, shot.direction);
     for (shown.blasts[0..shown.blast_count]) |at| try scene.icicles.blast(at);
+    for (puffs.sliding()) |*fall| {
+        try scene.icicles.takeAlong(&.{ .edge = fall.edge, .half_width = fall.half_width, .way = fall.way, .slid = fall.slid(), .speed = fall.speed() });
+    }
 }
 
 /// The server's time that is shown, since its first tick; 0 before anything is.

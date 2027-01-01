@@ -1,5 +1,6 @@
 //! Icicles at the eaves (`Eaves`): they grow while it freezes and snow lies,
-//! drip and fall off as it thaws, and break where shots and blasts get to them.
+//! drip and fall off as it thaws, and break where shots and blasts get to them,
+//! and where snow slides over the edge they hang at.
 //! Only for looks; each client has its own.
 
 const std = @import("std");
@@ -16,6 +17,7 @@ const ParticleEffects = @import("ParticleEffects.zig");
 const Particles = @import("Particles.zig");
 const audio = @import("audio");
 const SnowGround = @import("SnowGround.zig");
+const IceShards = @import("IceShards.zig");
 const icicle_shape = @import("icicle_shape.zig");
 
 const Mat4 = core.math.Mat4;
@@ -68,7 +70,28 @@ const thaw_falls = 0.6;
 /// How far off one that lands is heard and seen, m.
 const lands_near = 45;
 
+/// From how far off its pieces and the splinters of a break are seen, m; shorter ones, m, leave splinters only.
+const pieces_near = 30;
+const pieces_least = 0.06;
+/// The share of its speed that the pieces of one that lands keep along the floor, and hop up with.
+const land_keeps = 0.4;
+const land_hop = 0.3;
+/// What slides over the edge takes those along that hang no farther from it than this, m, level and below it, once so
+/// much has gone over it, m: each its own time, and some stay.
+const slide_out = 0.3;
+const slide_below = 0.8;
+const slide_least = 0.1;
+const slide_more = 0.7;
+const slide_stays = 0.1;
+/// How much of its speed they get.
+const slide_push = 0.5;
+/// A shot smashes as much of one as this, m, and this share of those that a blast gets to are in pieces at once.
+const smashed = 0.24;
+const smashed_push = 1.6;
+const blasted = 0.45;
+
 const shatter = "/assets/effects/ice_shatter.zon";
+const splinters = "/assets/effects/ice_chip.zon";
 const plunge = "/assets/effects/snow_lump.zon";
 
 const Hung = struct {
@@ -95,6 +118,16 @@ const Cluster = struct {
     regrown: f32 = 0,
 };
 
+const Chipped = struct {
+    at: Vec3,
+    velocity: Vec3,
+    /// How much came off, m, and how long an icicle the pieces that fly off there make up.
+    length: f32,
+    shattered: f32,
+    seed: u32,
+};
+const chipped_max = 24;
+
 const Falling = struct { at: Vec3, velocity: Vec3, axis: Vec3, spin: f32, angle: f32 = 0, length: f32, seed: u32 };
 
 gpa: std.mem.Allocator,
@@ -107,6 +140,10 @@ growth: f32 = 0,
 snow_depth: f32 = 0,
 next_cluster: usize = 0,
 falling: std.ArrayList(Falling) = .empty,
+shards: IceShards = .{},
+/// Where some broke since the last step, for their splinters.
+chipped: [chipped_max]Chipped = undefined,
+chipped_count: usize = 0,
 /// Shapes for those that fall, 1 m long.
 loose: [icicle_shape.kinds]?renderer.Mesh = @splat(null),
 random: std.Random.DefaultPrng = .init(0x1c1c),
@@ -143,6 +180,8 @@ pub const Around = struct {
 
 /// Moves them on by `seconds` under `weather`, with snow `snow_depth` m deep.
 pub fn step(icicles: *Icicles, weather: *const sim.Weather, snow_depth: f32, around: Around, seconds: f32) std.mem.Allocator.Error!void {
+    icicles.chipOff(around);
+    icicles.shards.step(around.collision, seconds);
     try icicles.fall(around, seconds);
     icicles.grow(weather.temperature, snow_depth, seconds);
     if (icicles.growth == 0) return;
@@ -150,6 +189,7 @@ pub fn step(icicles: *Icicles, weather: *const sim.Weather, snow_depth: f32, aro
         const spots = try around.eaves.get(around.collision) orelse return;
         icicles.is_hung = true;
         around.effects.preload(shatter);
+        around.effects.preload(splinters);
         around.effects.preload(plunge);
         try icicles.hang(spots, around.collision, around.view);
     }
@@ -217,6 +257,7 @@ pub fn shoot(icicles: *Icicles, collision: *const physics.CollisionWorld, from: 
         const length = icicles.lengthOf(one);
         if (length < falls_least) continue;
         const cut = passes(one.at, length, from, direction, reach) orelse continue;
+        icicles.knockOut(.{ .at = one.at.sub(.{ .x = 0, .y = cut, .z = 0 }), .velocity = direction.scale(smashed_push), .length = length - cut, .shattered = @min(smashed, length), .seed = one.seed +% 1 });
         try icicles.breakOff(cluster, one, if (length < whole_least) 0 else @max(cut / length, stub), direction.scale(shot_push));
     };
 }
@@ -230,8 +271,50 @@ pub fn blast(icicles: *Icicles, at: Vec3) std.mem.Allocator.Error!void {
         const distance = away.length();
         if (distance > 2 * blast_near or icicles.lengthOf(one) < falls_least) continue;
         if (random.float(f32) < distance / blast_near - 1) continue;
-        try icicles.breakOff(cluster, one, stub, away.scale(3 / @max(distance * distance, 1)));
+        const velocity = away.scale(3 / @max(distance * distance, 1));
+        if (random.float(f32) < blasted and icicles.chipped_count < chipped_max) {
+            const length = icicles.lengthOf(one) * (1 - stub);
+            icicles.knockOut(.{ .at = one.at, .velocity = velocity, .length = length, .shattered = length, .seed = one.seed });
+            lose(cluster, one, stub);
+        } else try icicles.breakOff(cluster, one, stub, velocity);
     };
+}
+
+/// Snow that goes over the edge of a roof now.
+pub const Slide = struct {
+    /// The middle of its edge, and half as wide as it is, m.
+    edge: Vec3,
+    half_width: f32,
+    /// Level, over the edge, unit length.
+    way: Vec3,
+    /// How far it has come, m, and how fast it is, m/s.
+    slid: f32,
+    speed: f32,
+
+    /// Whether it has taken along by now what hangs at `at` with `seed`.
+    fn takes(slide: *const Slide, at: Vec3, seed: u32) bool {
+        const to = at.sub(slide.edge);
+        const aside = to.x * slide.way.z - to.z * slide.way.x;
+        if (@abs(aside) > slide.half_width or @abs(to.dot(slide.way)) > slide_out) return false;
+        if (to.y > 0.1 or to.y < -slide_below) return false;
+        // The low digits of the seed are its shape.
+        const late = @as(f32, @floatFromInt(seed >> 16)) / std.math.maxInt(u16);
+        return late < 1 - slide_stays and slide.slid > slide_least + slide_more * late;
+    }
+};
+
+/// Has `slide` take those along that hang where it goes over the edge. Call each frame while it does.
+pub fn takeAlong(icicles: *Icicles, slide: *const Slide) std.mem.Allocator.Error!void {
+    if (icicles.growth == 0 or slide.slid < slide_least) return;
+    const velocity = slide.way.scale(slide.speed * slide_push);
+    for (icicles.clusters.items) |*cluster| {
+        const all = icicles.hung.items[cluster.first..][0..cluster.count];
+        if (all[0].at.sub(slide.edge).length() > slide.half_width + 2 * Eaves.cell_size) continue;
+        for (all) |*one| {
+            if (icicles.lengthOf(one) < falls_least or !slide.takes(one.at, one.seed)) continue;
+            try icicles.breakOff(cluster, one, 0, velocity);
+        }
+    }
 }
 
 /// How far down an icicle that hangs `length` m from `at` something along unit `direction` passes it, m; null if not
@@ -266,13 +349,34 @@ fn breakOff(icicles: *Icicles, cluster: *Cluster, one: *Hung, left: f32, velocit
             .seed = one.seed,
         });
     }
+    lose(cluster, one, left);
+}
+
+fn lose(cluster: *Cluster, one: *Hung, left: f32) void {
     one.whole *= left;
     cluster.is_stale = true;
     cluster.has_broken = true;
 }
 
+fn knockOut(icicles: *Icicles, chipped: Chipped) void {
+    if (icicles.chipped_count == chipped_max) return;
+    icicles.chipped[icicles.chipped_count] = chipped;
+    icicles.chipped_count += 1;
+}
+
 fn lengthOf(icicles: *const Icicles, one: *const Hung) f32 {
     return one.length * one.whole * icicles.growth;
+}
+
+/// Splinters and pieces where some broke.
+fn chipOff(icicles: *Icicles, around: Around) void {
+    const random = icicles.random.random();
+    for (icicles.chipped[0..icicles.chipped_count]) |broken| {
+        if (broken.at.sub(around.eye).length() > pieces_near) continue;
+        if (broken.shattered >= pieces_least) icicles.shards.shatter(broken.at, .identity, broken.velocity, broken.shattered, broken.seed, random);
+        around.effects.playAs(splinters, around.particles, around.lights, broken.at, .{ .amount = 0.5 + broken.length });
+    }
+    icicles.chipped_count = 0;
 }
 
 /// Some let go now and then.
@@ -338,6 +442,10 @@ fn land(icicles: *Icicles, around: Around, one: *const Falling, at: Vec3) std.me
     const effect = if (sinks) plunge else shatter;
     const heard_at = at.add(.{ .x = 0, .y = depth, .z = 0 });
     around.effects.playAs(effect, around.particles, around.lights, heard_at, .{ .amount = if (sinks) 0.3 + 0.6 * one.length else 0.4 + 1.2 * one.length });
+    if (!sinks and one.length >= pieces_least and at.sub(around.eye).length() < pieces_near) {
+        const onward: Vec3 = .{ .x = land_keeps * one.velocity.x, .y = -land_hop * one.velocity.y, .z = land_keeps * one.velocity.z };
+        icicles.shards.shatter(one.at, .fromAxisAngle(one.axis, one.angle), onward, one.length, one.seed, icicles.random.random());
+    }
     if (around.effects.soundOf(effect)) |heard| heard.play(around.sound, heard_at, icicles.random.random().float(f32));
 }
 
@@ -360,17 +468,30 @@ pub fn draw(icicles: *Icicles, gfx: *renderer.Renderer, list: *renderer.DrawList
         try list.drawMesh(LightProbes.Light.onto(cluster.light, .{ .mesh = mesh, .parts = &cluster.parts }));
     }
     for (icicles.falling.items) |one| {
-        const kind = one.seed % icicle_shape.kinds;
-        const mesh = icicles.loose[kind] orelse made: {
-            var shape: icicle_shape.Built = .{ .gpa = icicles.gpa };
-            defer shape.deinit();
-            try shape.add(.zero, 1, kind);
-            icicles.loose[kind] = try gfx.createMesh(.{ .vertices = shape.vertices.items, .indices = shape.indices.items, .name = "icicle" });
-            break :made icicles.loose[kind].?;
-        };
+        const mesh = try icicles.looseMesh(gfx, one.seed);
         const turned = Mat4.fromScale(.{ .x = one.length, .y = one.length, .z = one.length }).mul(.fromQuat(.fromAxisAngle(one.axis, one.angle)));
-        try list.drawMesh(LightProbes.Light.onto(icicles.lightNear(one.at), .{ .mesh = mesh, .transform = turned.mul(.fromTranslation(one.at)), .parts = &loose_parts }));
+        try list.drawMesh(LightProbes.Light.onto(icicles.lightNear(one.at), .{ .mesh = mesh, .transform = turned.mul(.fromTranslation(one.at)), .parts = loose_parts[0..1] }));
     }
+    for (icicles.shards.all[0..icicles.shards.count]) |*shard| {
+        const mesh = try icicles.looseMesh(gfx, shard.seed);
+        const size = shard.length * shard.size();
+        const middled = Mat4.fromTranslation(IceShards.middleOf(shard.piece).neg()).mul(.fromScale(.{ .x = size, .y = size, .z = size }));
+        const turned = middled.mul(.fromQuat(shard.turned)).mul(.fromTranslation(shard.at));
+        try list.drawMesh(LightProbes.Light.onto(icicles.lightNear(shard.at), .{ .mesh = mesh, .transform = turned, .parts = loose_parts[1 + shard.piece ..][0..1] }));
+    }
+}
+
+/// The shape that `seed` gives, 1 m long: whole, and then its pieces, as `loose_parts` has them.
+fn looseMesh(icicles: *Icicles, gfx: *renderer.Renderer, seed: u32) (std.mem.Allocator.Error || renderer.Renderer.MeshError)!renderer.Mesh {
+    const kind = seed % icicle_shape.kinds;
+    if (icicles.loose[kind]) |made| return made;
+    var shape: icicle_shape.Built = .{ .gpa = icicles.gpa };
+    defer shape.deinit();
+    try shape.add(.zero, 1, kind);
+    for (0..icicle_shape.cuts.len - 1) |piece| try shape.addPiece(piece, kind);
+    const mesh = try gfx.createMesh(.{ .vertices = shape.vertices.items, .indices = shape.indices.items, .name = "icicle" });
+    icicles.loose[kind] = mesh;
+    return mesh;
 }
 
 /// The light of the nearest cell, as what falls is in sight for a moment only.
@@ -405,7 +526,16 @@ const ice: renderer.DrawList.Material = .{
     .base_color = .{ .value = .{ 0.66, 0.78, 0.86 } },
     .specular_roughness = .of(0.12),
 };
-const loose_parts = [_]renderer.DrawList.Part{.{ .first_index = 0, .index_count = icicle_shape.index_count_most, .material = &ice }};
+const loose_parts = parts: {
+    var parts: [icicle_shape.cuts.len]renderer.DrawList.Part = undefined;
+    parts[0] = .{ .first_index = 0, .index_count = icicle_shape.index_count_most, .material = &ice };
+    for (parts[1..], 0..) |*part, piece| part.* = .{
+        .first_index = icicle_shape.index_count_most + piece * icicle_shape.piece_index_count,
+        .index_count = icicle_shape.piece_index_count,
+        .material = &ice,
+    };
+    break :parts parts;
+};
 
 const testing = std.testing;
 
@@ -447,4 +577,49 @@ test "a shot cuts one where it passes it, and not behind a wall or beside it" {
     const below = foot.sub(steep.scale(2));
     try testing.expectApproxEqAbs(0.02, passes(at, 0.5, below, steep, 2.02).?, 0.03);
     try testing.expectEqual(null, passes(at, 0.5, below.sub(.{ .x = 0, .y = 0, .z = 0.3 }), steep, 2.02));
+}
+
+test "a blast has all near it fall or shatter, leaves stubs, and spares those far off" {
+    var icicles: Icicles = .{ .gpa = testing.allocator, .growth = 1 };
+    defer {
+        icicles.hung.deinit(testing.allocator);
+        icicles.clusters.deinit(testing.allocator);
+        icicles.falling.deinit(testing.allocator);
+    }
+    for (0..20) |i| try icicles.hung.append(testing.allocator, .{ .at = .{ .x = 0.1 * @as(f32, @floatFromInt(i)), .y = 3, .z = 0 }, .length = 0.4, .seed = @intCast(i) });
+    try icicles.hung.append(testing.allocator, .{ .at = .{ .x = 30, .y = 3, .z = 0 }, .length = 0.4, .seed = 1 });
+    try icicles.clusters.append(testing.allocator, .{ .first = 0, .count = 21, .light = null });
+    try icicles.blast(.{ .x = 1, .y = 1, .z = 0 });
+    try testing.expect(icicles.chipped_count > 2 and icicles.falling.items.len > 2);
+    try testing.expectEqual(20, icicles.chipped_count + icicles.falling.items.len);
+    for (icicles.hung.items[0..20]) |*one| try testing.expectApproxEqAbs(stub, one.whole, 1e-5);
+    try testing.expectEqual(1, icicles.hung.items[20].whole);
+}
+
+test "snow that goes over an edge takes along what hangs there, more the farther it came" {
+    var icicles: Icicles = .{ .gpa = testing.allocator, .growth = 1 };
+    defer {
+        icicles.hung.deinit(testing.allocator);
+        icicles.clusters.deinit(testing.allocator);
+        icicles.falling.deinit(testing.allocator);
+    }
+    var random: std.Random.DefaultPrng = .init(8);
+    // A metre of them under the strip, and then a metre beside it.
+    for (0..40) |i| try icicles.hung.append(testing.allocator, .{ .at = .{ .x = -0.5 + 0.05 * @as(f32, @floatFromInt(i)), .y = 4.9, .z = 2.95 }, .length = 0.3, .seed = random.random().int(u32) });
+    try icicles.clusters.append(testing.allocator, .{ .first = 0, .count = 40, .light = null });
+    var slide: Slide = .{ .edge = .{ .x = 0, .y = 5, .z = 3 }, .half_width = 0.5, .way = .{ .x = 0, .y = 0, .z = 1 }, .slid = 0.05, .speed = 1 };
+    try icicles.takeAlong(&slide);
+    try testing.expectEqual(0, icicles.falling.items.len);
+    slide.slid = 0.45;
+    try icicles.takeAlong(&slide);
+    const some = icicles.falling.items.len;
+    try testing.expect(some > 3 and some < 17);
+    slide.slid = 2;
+    try icicles.takeAlong(&slide);
+    try testing.expect(icicles.falling.items.len > some and icicles.falling.items.len <= 21);
+    for (icicles.falling.items) |one| try testing.expect(one.at.x < 0.51 and one.velocity.z > 0);
+    // Under another roof, far below the edge.
+    slide.edge.y = 7;
+    icicles.hung.items[0].whole = 1;
+    try testing.expect(!slide.takes(icicles.hung.items[0].at, 0));
 }

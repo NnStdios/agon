@@ -169,10 +169,11 @@ const lump_quiet_seconds = 0.09;
 const slab_quiet_seconds = 0.6;
 
 /// A strip of a slab that slides over its edge.
-const Fall = struct {
+pub const Fall = struct {
     edge: Vec3,
     way: Vec3,
     half_width: f32,
+    /// How steep the roof is, m down for each m.
     rise: f32,
     /// How long it has been sliding, and does in all, s, and since when none fell.
     age: f32,
@@ -198,10 +199,20 @@ const Fall = struct {
         };
     }
 
-    fn speed(fall: *const Fall) f32 {
+    /// How fast it is now, m/s, and how far it has come, m.
+    pub fn speed(fall: *const Fall) f32 {
         return sim.slabs.Strip.pullOn(fall.rise) * fall.age;
     }
+
+    pub fn slid(fall: *const Fall) f32 {
+        return fall.speed() * fall.age / 2;
+    }
 };
+
+/// What goes over the edge of a roof now. Valid until the next `update`.
+pub fn sliding(puffs: *const SnowPuffs) []const Fall {
+    return puffs.falls[0..puffs.fall_count];
+}
 
 /// Lets what slides go on pouring over its edge for `dt` seconds.
 fn pour(puffs: *SnowPuffs, air: *const Air, dt: f32) void {

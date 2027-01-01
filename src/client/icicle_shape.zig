@@ -23,6 +23,15 @@ pub const index_count_most = sides_most * (6 * (rings_most - 1) + 3);
 const radius_least = 0.006;
 const radius_share = 0.034;
 
+/// Where one that shatters comes apart, as shares of its length from the top: the ends of its pieces.
+pub const cuts = [_]f32{ 0, 0.16, 0.35, 0.55, 0.77, 1 };
+/// How much higher or lower than that a broken end is round its rim, and how many rings a piece has.
+const jagged = 0.022;
+const piece_rings = 3;
+/// How many indices each piece has.
+pub const piece_index_count = piece_sides * (6 * piece_rings + 2 * 3);
+const piece_sides = 6;
+
 /// Free with `deinit`.
 pub const Built = struct {
     gpa: std.mem.Allocator,
@@ -43,10 +52,7 @@ pub const Built = struct {
         const radius = radius_least + radius_share * length;
         for (0..rings) |ring| {
             const down = @as(f32, @floatFromInt(ring)) / @as(f32, @floatFromInt(rings));
-            // A foot that spreads on what it hangs from, then ever thinner.
-            const foot = 0.3 * @exp(-down * 9);
-            const ripple = 0.1 * @sin(down * (17 + kind) + kind);
-            const wide = radius * (std.math.pow(f32, 1 - down, 0.85) + foot) * (1 + ripple * (1 - down));
+            const wide = radius * wideAt(down, kind);
             const bend = bendAt(down, kind).scale(length);
             for (0..sides) |side| {
                 const angle = (@as(f32, @floatFromInt(side)) + 0.37 * kind) * 2 * std.math.pi / @as(f32, @floatFromInt(sides));
@@ -72,7 +78,66 @@ pub const Built = struct {
             }
         };
     }
+
+    /// Adds the piece between `cuts[piece]` and the next of one that is 1 m long and hangs from the origin, with broken ends.
+    pub fn addPiece(built: *Built, piece: usize, seed: u32) std.mem.Allocator.Error!void {
+        const first: u32 = @intCast(built.vertices.items.len);
+        const kind: f32 = @floatFromInt(seed % kinds);
+        const radius = radius_least + radius_share;
+        const from, const to = .{ cuts[piece], cuts[piece + 1] };
+        for (0..piece_rings + 1) |ring| {
+            const along = @as(f32, @floatFromInt(ring)) / piece_rings;
+            for (0..piece_sides) |side| {
+                const angle = (@as(f32, @floatFromInt(side)) + 0.37 * kind) * 2 * std.math.pi / piece_sides;
+                // What one piece has more at its end, the next has less at its own.
+                const cut = if (ring == 0) from else to;
+                const is_end = (ring == 0 or ring == piece_rings) and cut > 0 and cut < 1;
+                const uneven = if (is_end) jagged * @sin(2 * angle + 9 * cut + kind) + 0.6 * jagged * @sin(3 * angle + 5 * kind) else 0;
+                const down = from + (to - from) * along + uneven;
+                const wide = radius * wideAt(@min(down, 1), kind);
+                const bend = bendAt(down, kind);
+                const out: Vec3 = .{ .x = @cos(angle), .y = 0, .z = @sin(angle) };
+                try built.vertices.append(built.gpa, .{
+                    .position = .{ .x = bend.x + out.x * wide, .y = -down, .z = bend.z + out.z * wide },
+                    .color = @splat(255),
+                    .normal = Vec3.normalized(.{ .x = out.x, .y = -radius, .z = out.z }),
+                });
+            }
+        }
+        for (0..piece_rings) |ring| for (0..piece_sides) |side| {
+            const a = first + @as(u32, @intCast(ring * piece_sides + side));
+            const b = first + @as(u32, @intCast(ring * piece_sides + (side + 1) % piece_sides));
+            try built.indices.appendSlice(built.gpa, &.{ a, b, a + piece_sides, b, b + piece_sides, a + piece_sides });
+        };
+        try built.close(first, 1);
+        try built.close(first + piece_rings * piece_sides, -1);
+    }
+
+    /// Closes the end whose rim starts at vertex `rim`; it faces up with `up` 1 and down with -1.
+    fn close(built: *Built, rim: u32, up: f32) std.mem.Allocator.Error!void {
+        var middle: Vec3 = .zero;
+        const first: u32 = @intCast(built.vertices.items.len);
+        for (0..piece_sides) |side| {
+            var vertex = built.vertices.items[rim + side];
+            middle = middle.add(vertex.position.scale(1.0 / @as(f32, piece_sides)));
+            vertex.normal = .{ .x = 0, .y = up, .z = 0 };
+            try built.vertices.append(built.gpa, vertex);
+        }
+        try built.vertices.append(built.gpa, .{ .position = middle, .color = @splat(255), .normal = .{ .x = 0, .y = up, .z = 0 } });
+        for (0..piece_sides) |side| {
+            const a = first + @as(u32, @intCast(side));
+            const b = first + @as(u32, @intCast((side + 1) % piece_sides));
+            try built.indices.appendSlice(built.gpa, if (up > 0) &.{ b, a, first + piece_sides } else &.{ a, b, first + piece_sides });
+        }
+    }
 };
+
+/// Its radius at the share `down` of its length, 1 near the top: a foot that spreads on what it hangs from, then ever thinner.
+fn wideAt(down: f32, kind: f32) f32 {
+    const foot = 0.3 * @exp(-down * 9);
+    const ripple = 0.1 * @sin(down * (17 + kind) + kind);
+    return (std.math.pow(f32, 1 - down, 0.85) + foot) * (1 + ripple * (1 - down));
+}
 
 /// How far to the side it is where it came the share `down` of its way, of its length.
 fn bendAt(down: f32, kind: f32) Vec3 {
@@ -99,4 +164,36 @@ test "every face winds outward, as the renderer culls, and the tip is as far dow
     var lowest: f32 = 5;
     for (built.vertices.items) |vertex| lowest = @min(lowest, vertex.position.y);
     try std.testing.expectApproxEqAbs(4.5, lowest, 1e-5);
+}
+
+test "the pieces of one are closed, face outward, and are as long as it in all" {
+    for (0..kinds) |kind| {
+        var length: f32 = 0;
+        for (0..cuts.len - 1) |piece| {
+            var built: Built = .{ .gpa = std.testing.allocator };
+            defer built.deinit();
+            try built.addPiece(piece, @intCast(kind));
+            try std.testing.expectEqual(piece_index_count, built.indices.items.len);
+            // Six times what it holds, which is the same from wherever one measures only if it is closed.
+            var held: [2]f32 = .{ 0, 0 };
+            var i: usize = 0;
+            while (i < built.indices.items.len) : (i += 3) {
+                var corners: [3]Vec3 = undefined;
+                var normal: Vec3 = .zero;
+                for (&corners, built.indices.items[i..][0..3]) |*corner, index| {
+                    corner.* = built.vertices.items[index].position;
+                    normal = normal.add(built.vertices.items[index].normal);
+                }
+                const facing = corners[1].sub(corners[0]).cross(corners[2].sub(corners[0]));
+                try std.testing.expect(facing.length() < 1e-9 or facing.dot(normal) > 0);
+                for (&held, [_]Vec3{ .{ .x = 0, .y = 0, .z = 0 }, .{ .x = 1, .y = 2, .z = 3 } }) |*sum, from| {
+                    sum.* += corners[0].sub(from).dot(corners[1].sub(from).cross(corners[2].sub(from)));
+                }
+            }
+            try std.testing.expect(held[0] > 0);
+            try std.testing.expectApproxEqRel(held[0], held[1], 0.02);
+            length += cuts[piece + 1] - cuts[piece];
+        }
+        try std.testing.expectApproxEqAbs(1, length, 1e-6);
+    }
 }
