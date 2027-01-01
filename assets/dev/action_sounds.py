@@ -97,15 +97,15 @@ def snow_thump(random):
 
 def ice_shatter(random):
     length = 0.7
-    times = seconds_of(length)
-    made = 0.5 * burst(random, length, 1500, 9000, 0.001, 0.0005, 0.012)
-    # Pieces that ring for a moment, first where it breaks and then as they skip on.
-    for n in range(16):
-        at = 0.002 if n < 5 else 0.03 + 0.4 * random.random() ** 1.5
-        since = np.maximum(times - at, 0)
-        loud = (0.5 if n < 5 else 0.32 * (1 - at)) * random.random()
-        ring = np.sin(2 * np.pi * (2200 + 6200 * random.random()) * since) * np.exp(-since / (0.006 + 0.03 * random.random()))
-        made += loud * np.where(times < at, 0, ring)
+    # Ice is brittle and damps at once: cracks of noise, none of which rings as metal or glass does.
+    made = burst(random, length, 900, 7000, 0.001, 0.0004, 0.009) + 0.35 * burst(random, length, 300, 900, 0.001, 0.001, 0.014)
+    # Pieces that crack, first where it breaks and then as they skip on.
+    for n in range(26):
+        at = 0.002 + 0.012 * random.random() if n < 7 else 0.03 + 0.38 * random.random() ** 1.6
+        loud = (0.6 if n < 7 else 0.4 * (1 - at)) * (0.3 + 0.7 * random.random())
+        middle = 1300 * 4 ** random.random()
+        made += loud * burst(random, length, 0.6 * middle, 1.7 * middle, at, 0.0003, 0.0015 + 0.0045 * random.random())
+    made += 0.16 * grains(random, length, 90, 0.01, 0.4, 1500, 8000)
     return made
 
 
