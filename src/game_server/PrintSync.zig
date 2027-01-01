@@ -1,7 +1,7 @@
 //! Which prints in the snow one client has been sent. It gets each only once
 //! its place can be seen, as prints tell where players are: new ones at once,
 //! and the others, all of them for one that has just joined, a few at a time.
-//! Blasts, which all can hear, are sent wherever they are.
+//! Blasts and snow that slides off roofs, which all can hear, are sent wherever they are.
 
 const std = @import("std");
 const sim = @import("sim");
@@ -61,7 +61,8 @@ pub fn take(sync: *PrintSync, gpa: std.mem.Allocator, prints: *const SnowPrints,
     if (sync.offered != prints.newest) {
         for (prints.serials.items, 0..) |serial, slot| {
             if (serial <= sync.offered or sync.sent.items[slot] == serial) continue;
-            _ = sync.offer(prints, slot, view, &batch, was_begun and !prints.grown.items[slot]);
+            // More of one it was never sent is new to it, too: what it throws up now has to be seen.
+            _ = sync.offer(prints, slot, view, &batch, was_begun and prints.begun.items[slot] > sync.sent.items[slot]);
         }
         // With no room left the rest is offered again, still as new; but not to one that has just joined.
         if (batch.count < Batch.count_max or !was_begun) sync.offered = prints.newest;
@@ -93,8 +94,10 @@ pub fn take(sync: *PrintSync, gpa: std.mem.Allocator, prints: *const SnowPrints,
 /// False for one that is out of sight, or has no room.
 fn offer(sync: *PrintSync, prints: *const SnowPrints, slot: usize, view: anytype, batch: *Batch, fresh: bool) bool {
     // One left out for lack of room is found again by looking through all.
-    if (batch.count == Batch.count_max or !(prints.prints.items[slot].shape == .blast or view.sees(&prints.prints.items[slot]))) return false;
-    batch.items[batch.count] = .{ .slot = @intCast(slot), .print = prints.prints.items[slot], .fresh = fresh };
+    if (batch.count == Batch.count_max) return false;
+    const print = &prints.prints.items[slot];
+    if (print.shape != .blast and print.shape != .slab and !view.sees(print)) return false;
+    batch.items[batch.count] = .{ .slot = @intCast(slot), .print = print.*, .fresh = fresh };
     batch.count += 1;
     sync.sent.items[slot] = prints.serials.items[slot];
     return true;
@@ -146,6 +149,26 @@ test "a blast is sent at once, seen or not" {
     _ = prints.add(testing.allocator, blast);
     const batch = (try sync.take(testing.allocator, &prints, 1, HalfView{ .x_max = 5 })).?;
     try testing.expect(batch.count == 1 and batch.items[0].fresh);
+}
+
+test "a slab on a roof out of sight is new from its start, and a track is when it comes into sight while it is made" {
+    var prints: SnowPrints = .{};
+    defer prints.deinit(testing.allocator);
+    var sync: PrintSync = .{};
+    defer sync.deinit(testing.allocator);
+    try testing.expectEqual(null, try sync.take(testing.allocator, &prints, 0, HalfView{ .x_max = 5 }));
+    for ([_]sim.SnowPrint.Shape{ .slab, .groove }, [_]bool{ true, false }, 0..) |shape, is_heard, i| {
+        var print = printAt(9);
+        print.position.z = @floatFromInt(4 * i);
+        print.shape = shape;
+        const place = prints.add(testing.allocator, print).?;
+        const first = try sync.take(testing.allocator, &prints, 1, HalfView{ .x_max = 5 });
+        try testing.expectEqual(is_heard, first != null and first.?.items[0].fresh);
+        print.position.x = 4;
+        _ = prints.grow(place, print).?;
+        const more = (try sync.take(testing.allocator, &prints, 2, HalfView{ .x_max = 5 })).?;
+        try testing.expect(more.count == 1 and more.items[0].fresh != is_heard);
+    }
 }
 
 test "more new ones at once than there is room for are all new when they arrive" {

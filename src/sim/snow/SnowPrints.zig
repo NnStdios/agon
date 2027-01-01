@@ -23,8 +23,8 @@ pub const Place = struct { slot: Slot, serial: u32 };
 prints: std.ArrayList(SnowPrint) = .empty,
 /// By slot, which print it is of all ever made, from 1 on. Another number means another print.
 serials: std.ArrayList(u32) = .empty,
-/// By slot, whether it only is more of the one that was there.
-grown: std.ArrayList(bool) = .empty,
+/// By slot, the serial of the first of it: another one than its own for what only is more of the one that was there.
+begun: std.ArrayList(u32) = .empty,
 newest: u32 = 0,
 /// Changes when all are taken away at once.
 epoch: u8 = 0,
@@ -32,7 +32,7 @@ epoch: u8 = 0,
 pub fn deinit(all: *SnowPrints, gpa: std.mem.Allocator) void {
     all.prints.deinit(gpa);
     all.serials.deinit(gpa);
-    all.grown.deinit(gpa);
+    all.begun.deinit(gpa);
 }
 
 /// Adds `print`, which must be valid. Null for one out of memory for, which
@@ -41,10 +41,10 @@ pub fn add(all: *SnowPrints, gpa: std.mem.Allocator, print: SnowPrint) ?Place {
     const slot = all.slotFor(&print) orelse new: {
         all.prints.ensureUnusedCapacity(gpa, 1) catch return null;
         all.serials.ensureUnusedCapacity(gpa, 1) catch return null;
-        all.grown.ensureUnusedCapacity(gpa, 1) catch return null;
+        all.begun.ensureUnusedCapacity(gpa, 1) catch return null;
         all.prints.appendAssumeCapacity(undefined);
         all.serials.appendAssumeCapacity(undefined);
-        all.grown.appendAssumeCapacity(undefined);
+        all.begun.appendAssumeCapacity(undefined);
         break :new all.prints.items.len - 1;
     };
     all.set(slot, print, false);
@@ -62,7 +62,7 @@ fn set(all: *SnowPrints, slot: usize, print: SnowPrint, grown: bool) void {
     all.newest += 1;
     all.prints.items[slot] = print;
     all.serials.items[slot] = all.newest;
-    all.grown.items[slot] = grown;
+    if (!grown) all.begun.items[slot] = all.newest;
 }
 
 /// Takes all away.
@@ -70,7 +70,7 @@ pub fn clear(all: *SnowPrints) void {
     if (all.prints.items.len == 0) return;
     all.prints.clearRetainingCapacity();
     all.serials.clearRetainingCapacity();
-    all.grown.clearRetainingCapacity();
+    all.begun.clearRetainingCapacity();
     all.epoch +%= 1;
 }
 
@@ -85,13 +85,13 @@ pub fn melt(all: *SnowPrints) void {
         all.prints.items[kept] = print.*;
         all.prints.items[kept].depth = 0;
         all.serials.items[kept] = serial;
-        all.grown.items[kept] = false;
+        all.begun.items[kept] = serial;
         kept += 1;
     }
     if (!changed) return;
     all.prints.shrinkRetainingCapacity(kept);
     all.serials.shrinkRetainingCapacity(kept);
-    all.grown.shrinkRetainingCapacity(kept);
+    all.begun.shrinkRetainingCapacity(kept);
     all.epoch +%= 1;
 }
 
@@ -278,7 +278,7 @@ test "a print grows in its own slot, unless another took it" {
     const second = all.grow(first, footAt(0.2, 0)).?;
     try testing.expectEqual(first.slot, second.slot);
     try testing.expectEqual(0.2, all.prints.items[0].position.x);
-    try testing.expectEqualSlices(bool, &.{ true, false }, all.grown.items);
+    try testing.expect(all.begun.items[0] < all.serials.items[0] and all.begun.items[1] == all.serials.items[1]);
     try testing.expectEqual(null, all.grow(first, footAt(0.3, 0)));
     all.clear();
     try testing.expectEqual(null, all.grow(second, footAt(0.3, 0)));

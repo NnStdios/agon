@@ -170,10 +170,16 @@ slab_quiet: f32 = 0,
 random: std.Random.DefaultPrng = .init(5),
 preloaded: bool = false,
 
-const falls_max = 32;
+const falls_max = 96;
 /// How often a strip's worth of snow falls, s, and how far out from the edge it starts, m.
 const fall_step = 0.035;
 const fall_out = 0.12;
+/// Of what `snow_slab` has, less than this is saved up until it is that much, as next to none of it would be seen; and
+/// how much the thinnest snow throws.
+const fall_least = 0.5;
+const fall_amount_least = 0.5;
+/// However long a frame was.
+const fall_most = 6;
 /// Smaller lumps make no puff of their own.
 const lump_least = 0.13;
 const lump_quiet_seconds = 0.09;
@@ -186,10 +192,11 @@ pub const Fall = struct {
     half_width: f32,
     /// How steep the roof is, m down for each m.
     rise: f32,
-    /// How long it has been sliding, and does in all, s, and since when none fell.
+    /// How long it has been sliding, and does in all, s, since when none fell, and how much has gone over the edge since.
     age: f32,
     lasts: f32,
     since: f32 = fall_step,
+    saved: f32 = fall_least,
     amount: f32,
 
     /// Of the strip that the first `print` of it tells of.
@@ -206,7 +213,7 @@ pub const Fall = struct {
             .rise = rise,
             .age = @sqrt(4 * print.half_length / pull),
             .lasts = @sqrt(2 * (to_edge + print.half_length) / pull),
-            .amount = std.math.clamp(depth / depth_all, amount_least, 1.5),
+            .amount = std.math.clamp(depth / depth_all, fall_amount_least, 1.5),
         };
     }
 
@@ -241,13 +248,15 @@ fn pour(puffs: *SnowPuffs, air: *const Air, dt: f32) void {
             continue;
         }
         i += 1;
-        if (fall.since < fall_step) continue;
-        fall.since = @mod(fall.since, fall_step);
-        const aside = fall.half_width * (2 * random.float(f32) - 1);
-        const from = fall.edge.add(fall.way.scale(fall_out)).add(.{ .x = fall.way.z * aside, .y = 0.08, .z = -fall.way.x * aside });
         const speed = fall.speed();
         // Little at first, as it is slow.
-        const amount = fall.amount * std.math.clamp(speed / 2, 0.25, 1.3);
+        fall.saved += fall.amount * std.math.clamp(speed / 2, 0.25, 1.3) * dt / fall_step;
+        if (fall.since < fall_step or fall.saved < fall_least) continue;
+        const amount = @min(fall.saved, fall_most);
+        fall.saved = 0;
+        fall.since = 0;
+        const aside = fall.half_width * (2 * random.float(f32) - 1);
+        const from = fall.edge.add(fall.way.scale(fall_out)).add(.{ .x = fall.way.z * aside, .y = 0.08, .z = -fall.way.x * aside });
         air.giveOff(.slab, from, .{ .amount = amount, .velocity = fall.way.scale(speed).add(.{ .x = 0, .y = -speed * fall.rise, .z = 0 }) });
     }
 }
