@@ -48,6 +48,9 @@ const same_within = 0.5;
 /// Of a blast's half width, how near to it nothing that it throws itself sticks, and from where on all does.
 const bare_all = 0.6;
 const bare_none = 1.05;
+/// How long one takes to spread out once it hits, s, and how much longer for each m that it is half as wide as.
+const spreads_least = 0.16;
+const spreads_by_size = 1.6;
 /// How much of it a blast has to take for all of it to go.
 const blown_least = 0.35;
 
@@ -72,6 +75,8 @@ pub const Splat = struct {
     told: u32 = 0,
     /// How long it still flies, s; nothing is seen of it until then.
     flies: f32,
+    /// How much of it has spread out since, 0 to 1.
+    spread: f32 = 0,
 
     /// Whether `other` is under it where it lies, or would be.
     fn hides(splat: *const Splat, other: *const Splat) bool {
@@ -106,9 +111,12 @@ pub fn step(splats: *SnowSplats, weather: *const sim.Weather, seconds: f32, told
             if (was_flying) {
                 splat.landed = splats.clock;
                 splat.told = told;
+            }
+            if (splat.spread < 1) {
+                splat.spread = @min(splat.spread + seconds / (spreads_least + spreads_by_size * splat.half_length), 1);
                 splats.version +%= 1;
-                // It lies over those, and nobody sees them go.
-                for (splats.all.items) |*other| if (other != splat and other.flies == 0 and other.landed < splat.landed and splat.hides(other)) {
+                // Now it lies over those, and nobody sees them go.
+                if (splat.spread == 1) for (splats.all.items) |*other| if (other != splat and other.flies == 0 and other.landed < splat.landed and splat.hides(other)) {
                     other.lasts = 0;
                 };
             }
@@ -254,9 +262,12 @@ test "what is thrown at a wall lands there after its flight, thins out, and is g
             try testing.expect(splat.thickness <= thick_most and splat.half_width <= half_most and splat.half_length >= splat.half_width);
             try testing.expectApproxEqAbs(1, std.math.hypot(splat.along[0], splat.along[1]), 1e-3);
         }
+        const first = splats.all.items[0];
+        splats.step(&weather, first.flies + 0.05, 7, 0);
+        try testing.expect(splats.all.items[0].spread > 0 and splats.all.items[0].spread < 1);
         splats.step(&weather, 1, 7, 0);
         try testing.expect(splats.version > 0);
-        for (splats.all.items) |*splat| try testing.expect(splat.flies == 0 and splat.told == 7);
+        for (splats.all.items) |*splat| try testing.expect(splat.flies == 0 and splat.told == 7 and splat.spread == 1);
         seconds.* = 1;
         while (splats.all.items.len > 0) : (seconds.* += 1) splats.step(&weather, 1, 7, 0);
     }

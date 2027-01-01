@@ -85,7 +85,8 @@ pub const SnowPrintTable = extern struct {
             };
         }
 
-        /// `fallen` is when it landed and `frosted` how long it stays, by `SnowSplats.clock`, and `depth` how thick it is.
+        /// `fallen` is when it landed and `frosted` how long it stays, by `SnowSplats.clock`, `depth` how thick it is,
+        /// and `share` how much of it has spread out.
         fn ofSplat(splat: *const SnowSplats.Splat) Print {
             return .{
                 .position = .{ splat.at.x, splat.at.y, splat.at.z },
@@ -95,7 +96,7 @@ pub const SnowPrintTable = extern struct {
                 .fallen = splat.landed,
                 .frosted = splat.lasts,
                 .depth = splat.thickness,
-                .share = 1,
+                .share = 1 - (1 - splat.spread) * (1 - splat.spread),
                 .rim = 0,
                 .shape = snow_shapes.splatAt(splat.at.x, splat.at.y, splat.at.z, splat.is_dust),
                 .ball = 3,

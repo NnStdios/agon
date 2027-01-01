@@ -66,7 +66,7 @@ struct Print
     uint shape;
     // 1 if it reaches up and down as far as to its sides, and walls, 2 if it lies along a wall, and 3 if it does and is
     // snow that was thrown there. Of that, `depth` is how thick it is, and `fallen` when it landed and `frosted` how
-    // long it stays, by `Params.splat_clock`.
+    // long it stays, by `Params.splat_clock`, and `share` how much of it has spread out from where it hit.
     uint ball;
     // 1 more than its place in image 2, or 0, and how large the cells there are, m.
     uint spread;
@@ -104,6 +104,8 @@ static const float thrown_bright = 0.016;
 static const float thrown_dark = 0.66;
 // Farther behind a surface than this, m, it is on the other side of a wall, or round an edge.
 static const float thrown_behind = 0.03;
+// How large it is right as it hits, of what it will be.
+static const float thrown_first = 0.3;
 // How much darker a hole as deep as half its width is.
 static const float narrow_shade = 0.5;
 
@@ -379,12 +381,12 @@ float thrownAt(SurfaceInput input, Params p)
         float3 from = input.position - print.position;
         if (dot(from, input.normal) > thrown_behind)
             continue;
-        float2 at = onWall(print, from, input.normal);
+        float2 at = onWall(print, from, input.normal) / lerp(thrown_first, 1.0, print.share);
         if (any(abs(at) >= rim_reach))
             continue;
         // It goes from its thin edges in, not all over at once.
         float gone = saturate((p.splat_clock - print.fallen) / print.frosted);
-        float there = print.depth * max(profileOf(input, print.shape, at).x - gone, 0.0);
+        float there = print.depth * max(profileOf(input, print.shape, at).x - gone - (1.0 - print.share), 0.0);
         if (there > 0.0)
             thick += there * leftOfThrown(input, bucket, prints, print.order);
     }
