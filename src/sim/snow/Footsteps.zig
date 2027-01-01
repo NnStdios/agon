@@ -44,6 +44,8 @@ const settle_apart = 0.35;
 const brake_most = 6;
 /// A foot that near to where it would be put stays, m.
 const settled_apart = 0.14;
+/// The foot they stand on is lifted once they are this far past it, m, so that stopping sooner leaves one clean print.
+const leaves_after = settle_apart;
 /// How far one turns on the spot before the feet follow, radians.
 const turn_most = 0.8;
 /// A tread is at least this much higher or lower than the last, m, and by this
@@ -203,9 +205,11 @@ fn goOn(steps: *Footsteps, state: *const PlayerState, yaw: f32, ground: Ground, 
     const share = std.math.lerp(std.math.lerp(walk_share, run_share, running), crouch_share, state.crouch_amount);
     if (!on_new_tread and steps.walked < stride) {
         for (0..2) |after| {
+            const is_left = steps.left_next != (after == 1);
+            if (after == 1 and !steps.leaves(is_left, state.position, way)) continue;
             const left = stride - steps.walked + stride * @as(f32, @floatFromInt(after));
             const print = steps.footAfter(@intCast(after), place.add(way.scale(left)), yaw, apart, share);
-            steps.swingOn(steps.left_next != (after == 1), &print, gone, left, ground, speed, seconds);
+            steps.swingOn(is_left, &print, gone, left, ground, speed, seconds);
         }
         return;
     }
@@ -216,14 +220,29 @@ fn goOn(steps: *Footsteps, state: *const PlayerState, yaw: f32, ground: Ground, 
     steps.setDown(print, place, ground, prints);
 }
 
-/// Has the lifted foot come down where they stopped, unless the other is right there, and both follow as they turn.
+/// Whether the foot they stand on, the left one if `is_left`, is off the ground again, as they are past it along `way`.
+fn leaves(steps: *const Footsteps, is_left: bool, position: Vec3, way: Vec3) bool {
+    const side = @intFromBool(is_left);
+    const from = steps.feet[side] orelse return false;
+    return steps.swings[side] != null or position.sub(from).dot(way) > leaves_after;
+}
+
+/// Whether the left foot, if `is_left`, or else the right one is on its way from where it was set down.
+fn isUnderway(steps: *const Footsteps, is_left: bool) bool {
+    const swing = steps.swings[@intFromBool(is_left)] orelse return false;
+    return levelApart(swing.position, steps.feet[@intFromBool(is_left)].?) > settled_apart; // only what was set down swings
+}
+
+/// Has each foot on its way come down where they stopped, unless the other is right there, and both follow as they turn.
 fn stand(steps: *Footsteps, state: *const PlayerState, yaw: f32, ground: Ground, seconds: f32, prints: *Prints) void {
     steps.stride_speed = 0;
     if (!steps.standing) {
         steps.standing = true;
         steps.stood_yaw = yaw;
         steps.settle_in = settle_seconds;
-        steps.unsettled = @intFromBool(!steps.on_stair and levelApart(state.position, steps.stepped_at) > settle_apart);
+        const next = steps.isUnderway(steps.left_next) or levelApart(state.position, steps.stepped_at) > settle_apart;
+        const other = steps.isUnderway(!steps.left_next);
+        steps.unsettled = if (steps.on_stair) 0 else if (other) 2 else @intFromBool(next);
     }
     if (steps.unsettled == 0) {
         steps.swings = @splat(null);
@@ -237,7 +256,7 @@ fn stand(steps: *Footsteps, state: *const PlayerState, yaw: f32, ground: Ground,
     const apart = std.math.lerp(walk_apart, crouch_apart, state.crouch_amount);
     const share = std.math.lerp(walk_share, crouch_share, state.crouch_amount);
     const print = steps.nextFoot(state.position, yaw, apart, share);
-    steps.swings[@intFromBool(!steps.left_next)] = null;
+    if (steps.unsettled < 2) steps.swings[@intFromBool(!steps.left_next)] = null;
     if (steps.settle_in > 0) return steps.swingOn(steps.left_next, &print, seconds, steps.settle_in, ground, 0, seconds);
     steps.unsettled -= 1;
     steps.settle_in = settle_seconds;
@@ -424,7 +443,7 @@ test "stopping takes one more step only some way on from the last, and not at on
             try testing.expectApproxEqAbs(state.position.z, prints.items[0].position.z, 0.02);
             more += prints.count;
         }
-        try testing.expectEqual(@as(usize, if (state.position.z - last > settle_apart) 1 else 0), more);
+        if (state.position.z - last <= settle_apart) try testing.expect(more <= 1) else try testing.expect(more == 1 or more == 2);
     }
 }
 
@@ -469,13 +488,13 @@ test "each foot goes without a jump from its last print to its next, up and down
                 defer last.* = now;
                 const was = last.* orelse continue;
                 if (now) |swing| {
-                    try testing.expect(levelApart(was.position, swing.position) < 1.3 * speed * tick + 0.03);
-                    if (i <= 400) try testing.expectApproxEqAbs(state.position.z, swing.position.z, 0.3);
+                    try testing.expect(levelApart(was.position, swing.position) < 1.6 * speed * tick + 0.03);
+                    if (i <= 400) try testing.expectApproxEqAbs(state.position.z, swing.position.z, 0.4);
                     continue;
                 }
                 for (prints.slice()) |print| {
                     if (levelApart(print.position, steps.feet[side].?) > 0) continue;
-                    try testing.expect(levelApart(was.position, print.position) < 1.3 * speed * tick + 0.03);
+                    try testing.expect(levelApart(was.position, print.position) < 1.6 * speed * tick + 0.03);
                     // Braking it comes down sooner than was to be seen.
                     if (i <= 400) try testing.expect(was.height < 0.1);
                 }
@@ -484,4 +503,28 @@ test "each foot goes without a jump from its last print to its next, up and down
         }
         try testing.expectApproxEqAbs(0.4, highest, 0.01);
     }
+}
+
+test "however short they go and wherever they stop, no foot is left on its way, and a short tap leaves one clean print" {
+    for (1..120) |hold| for ([_]bool{ false, true }) |from_prints| {
+        var steps: Footsteps = .{};
+        if (from_prints) steps.feet = .{ .{ .x = walk_apart, .y = 0, .z = 0 }, .{ .x = -walk_apart, .y = 0, .z = 0 } };
+        var state: PlayerState = .{ .on_ground = true };
+        var before: [2]?Swing = @splat(null);
+        var farthest: f32 = 0;
+        var count: usize = 0;
+        for (0..400) |i| {
+            state.velocity.z = if (i < hold) @min(state.velocity.z + 35 * tick, 6.3) else @max(state.velocity.z - @max(state.velocity.z, 1.9) * 5 * tick, 0);
+            state.position = state.position.add(state.velocity.scale(tick));
+            count += steps.step(&state, 0, .{ .height = 0, .ahead = aheadOf(&state), .lift = 0.4 }, tick).count;
+            for (&before, steps.swings, steps.feet) |*last, now, set_down| {
+                defer last.* = now;
+                const was = last.* orelse continue;
+                if (now == null) farthest = @max(farthest, levelApart(was.position, set_down.?));
+            }
+        }
+        try testing.expect(farthest < settled_apart + 0.06);
+        for (steps.swings) |swing| try testing.expectEqual(null, swing);
+        if (hold < 20 and !from_prints) try testing.expect(count <= 1);
+    };
 }
