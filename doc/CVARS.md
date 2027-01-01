@@ -175,8 +175,10 @@ Registered by `game_server.snow_cvars`, on the dedicated server and the client (
 | `sv_snow_depth_max` | 0.2 | Snow never gets deeper than this, m; 0 for none on the ground |
 | `sv_snow_fill_seconds` | 300 | How long the heaviest snowfall takes to reach `sv_snow_depth_max`, s |
 | `sv_snow_dry_seconds` | 300 | How long what rain or melting snow made wet takes to dry in still air at 10 degrees Celsius, s; warmth and wind make it sooner |
-| `sv_snow_slide_seconds` | 12 | How long it takes on average until too much snow on a steep roof near a player comes down by itself, 0 to 3600 s; 0 is only when a blast or a shot shakes it |
-| `sv_snow_slide_shot_chance` | 0.05 | How likely each shot at, beside, or right under the snow on a steep roof shakes some of it loose, 0 to 1 |
+| `sv_snow_slide_seconds` | 12 | How long it takes on average until too much snow on a steep roof near a player comes down by itself, 0 to 3600 s, where twice as much lies as holds; up to 4 times sooner where it is more, up to twice as long where it is less; 0 is only when a blast or a shot shakes it |
+| `sv_snow_slide_shot_chance` | 0.05 | How likely each shot at, beside, or right under the snow on a steep roof shakes some of it loose, 0 to 1, where twice as much lies as holds by itself. The more lies there, the steeper the roof, and the nearer the air is to melting, the likelier: where a roof holds 0.2 m, 0.05 is 0.04 at 0.3 m, 0.05 at 0.4, and 0.06 at 0.5. 1 is every shot, 0 none |
+| `sv_snow_slide_chain_chance` | 0.25 | How likely each slab of snow that comes down, whatever set it off, brings along another one near it, 0 to 1; that one may bring along the next |
+| `sv_snow_slide_chain_seconds_max` | 1.5 | How much later than the one before it that one comes down at most, 0 to 60 s; some come at once, and more sooner than later |
 | `sv_snow_slide_raggedness_min`, `_max` | 0.3, 0.8 | How torn the snow is where a slab broke off, 0 to 1; each slab is somewhere between the two. 0 is a clean cut that leaves nothing behind, 1 takes chunks along from all sides and leaves others lying. Both 0 makes all of them clean, both 1 all of them torn |
 | `sv_snow_melt_seconds` | 120 | How long `sv_snow_depth_max` takes to melt at 10 degrees Celsius, s |
 | `sv_snow_temperature_follow_seconds` | 30 | How long surfaces take to get about as warm or cold as the air, s; metal takes less, stone more |

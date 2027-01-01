@@ -57,12 +57,16 @@ pub const Params = struct {
     /// How long it takes on average, s, until too much snow on a steep roof near a player comes down by itself; 0 for
     /// only when something shakes it.
     slide_seconds: f32 = 12,
-    /// How likely each shot at or right under a steep roof's snow has a slab of it come down, 0 to 1.
+    /// How likely each shot at or right under a steep roof's snow has a slab of it come down, 0 to 1, where twice as much
+    /// lies as holds by itself; less where it is less, and more where it is more.
     slide_shot_chance: f32 = 0.05,
     /// How torn a slab leaves what it broke off from, 0 to 1: each is somewhere between these two. 0 is a clean cut that
     /// leaves nothing behind, 1 takes chunks along from all sides and leaves others lying.
     slide_raggedness_min: f32 = 0.3,
     slide_raggedness_max: f32 = 0.8,
+    /// How likely each slab that comes down brings along another one near it, 0 to 1, and how much later at most, s.
+    slide_chain_chance: f32 = 0.25,
+    slide_chain_seconds_max: f32 = 1.5,
     /// The share of the ground, in patches, that starts without snow, 0 to 1.
     bare_share: f32 = 0,
     /// Multiplies how far it wraps round the edges of what it lies on, 0 to 3; `sticking` has how the cold changes that.
@@ -95,6 +99,8 @@ pub const Params = struct {
         result.sun_warmth = within(params.sun_warmth, 0, sun_warmth_max);
         result.slide_seconds = within(params.slide_seconds, 0, seconds_max);
         result.slide_shot_chance = within(params.slide_shot_chance, 0, 1);
+        result.slide_chain_chance = within(params.slide_chain_chance, 0, 1);
+        result.slide_chain_seconds_max = within(params.slide_chain_seconds_max, 0, 60);
         result.slide_raggedness_max = within(params.slide_raggedness_max, 0, 1);
         result.slide_raggedness_min = within(params.slide_raggedness_min, 0, result.slide_raggedness_max);
         result.bare_share = within(params.bare_share, 0, 1);
@@ -154,6 +160,8 @@ const Properties = struct {
     slide_shot_chance: f32 = defaults.slide_shot_chance,
     slide_raggedness_min: f32 = defaults.slide_raggedness_min,
     slide_raggedness_max: f32 = defaults.slide_raggedness_max,
+    slide_chain_chance: f32 = defaults.slide_chain_chance,
+    slide_chain_seconds_max: f32 = defaults.slide_chain_seconds_max,
     bare_share: f32 = defaults.bare_share,
     overhang: f32 = defaults.overhang,
     waviness_min: f32 = defaults.waviness_min,
@@ -185,6 +193,8 @@ const Properties = struct {
             .slide_shot_chance = said.slide_shot_chance,
             .slide_raggedness_min = said.slide_raggedness_min,
             .slide_raggedness_max = said.slide_raggedness_max,
+            .slide_chain_chance = said.slide_chain_chance,
+            .slide_chain_seconds_max = said.slide_chain_seconds_max,
             .bare_share = said.bare_share,
             .overhang = said.overhang,
             .waviness_min = said.waviness_min,

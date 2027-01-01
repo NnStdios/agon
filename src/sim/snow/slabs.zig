@@ -21,7 +21,7 @@ const holds_steepest = 0.12;
 /// How long and wide a slab is, along the ground, m.
 const length_least = 0.8;
 pub const length_most = 3.6;
-const width_least = 1;
+pub const width_least = 1;
 const width_most = 4;
 /// What is less far down past the edge is no drop, m.
 const drop_least = 1.2;
@@ -39,8 +39,24 @@ const gravity = 9.8;
 pub const past_share = 0.26;
 /// How far strips go over each other, for nothing to stay between them, m.
 const overlap = 0.36;
+/// Edges are of the same roof when they face the same way by this, as a cosine, and are this near in height and along that way, m.
+const same_way = 0.9;
+const same_edge = 0.6;
+/// At this much of what it holds, what shakes snow is as likely to bring it down as it says.
+const load_middle = 2;
 /// How much shorter than the slab a strip may be, of its length, where it is the most torn.
 const shorter = 0.45;
+
+/// How likely it comes down when what shakes it does so with `chance`, 0 to 1, and it pulls `load` times as much as holds
+/// it: the more weight, the less it takes. What is sure stays sure.
+pub fn oddsUnder(chance: f32, load: f32) f32 {
+    return 1 - std.math.pow(f32, 1 - chance, load / load_middle);
+}
+
+/// The most that snow `depth` m deep pulls on any slope, of what holds it.
+pub fn loadMost(depth: f32) f32 {
+    return depth / holds_steepest;
+}
 
 /// A floor that snow slides off, over its edge.
 pub const Slope = struct {
@@ -86,6 +102,19 @@ pub const Slope = struct {
     pub fn holds(slope: *const Slope) f32 {
         const steep = std.math.clamp((slope.rise - rise_least) / (rise_steep - rise_least), 0, 1);
         return std.math.lerp(holds_least_steep, holds_steepest, steep);
+    }
+
+    /// How much pulls on what lies here, `depth` m deep, of what holds it: from 1 on it comes down by itself.
+    pub fn load(slope: *const Slope, depth: f32) f32 {
+        return depth / slope.holds();
+    }
+
+    /// How far to the right of the middle of its edge that of `other` is, m; null for one on another roof.
+    pub fn asideOf(slope: *const Slope, other_edge: Vec3, other_way: Vec3) ?f32 {
+        if (slope.way.dot(other_way) < same_way) return null;
+        const to = other_edge.sub(slope.edge);
+        if (@abs(to.y) > same_edge or @abs(to.dot(slope.way)) > same_edge) return null;
+        return to.x * slope.way.z - to.z * slope.way.x;
     }
 
     /// How far the floor goes on from the edge down (1) or up (-1), at `aside`, up to `most`.
@@ -307,6 +336,20 @@ test "a slab breaks off a steep roof up to its edge, not off a flat one or one t
     defer low.deinit();
     try addRoof(&low, 4, 0.6, 0.4);
     try testing.expectEqual(null, slopeOver(&low, -1));
+}
+
+test "the more snow lies on a slope, and the steeper that is, the likelier it comes down, and never what cannot" {
+    const flat: Slope = .{ .edge = .zero, .way = v(1, 0, 0), .rise = 0.4, .length = 3, .sides = .{ 1, 1 } };
+    var steep = flat;
+    steep.rise = 1;
+    try testing.expect(steep.load(0.3) > flat.load(0.3) and flat.load(0.5) > flat.load(0.3));
+    try testing.expect(steep.load(0.5) <= loadMost(0.5));
+    try testing.expectApproxEqAbs(0.05, oddsUnder(0.05, load_middle), 1e-5);
+    try testing.expect(oddsUnder(0.05, 4) > 0.09 and oddsUnder(0.05, 0.7) < 0.02);
+    for ([_]f32{ 0.5, 3 }) |load| {
+        try testing.expectEqual(1, oddsUnder(1, load));
+        try testing.expectEqual(0, oddsUnder(0, load));
+    }
 }
 
 test "a strip slides ever faster from its top to the edge, and its snow lands in front of it" {

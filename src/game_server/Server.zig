@@ -321,8 +321,8 @@ fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, from: cor
     const depth = world.snow.cover.deepest();
     if (depth == 0) return;
     const end = if (hit) |one| one.point else from.add(direction.scale(reach));
-    const shakes = stats.snow_mark_width_metres > 0 and world.isShakingShot(seed);
-    if (shakes and on_map) world.shakeSnow(end);
+    const shakes = if (stats.snow_mark_width_metres > 0) world.shakingRoll(seed) else null;
+    if (on_map) if (shakes) |roll| world.shakeSnow(end, roll);
     if (stats.snow_slash_length_metres > 0) {
         const is_on_floor = on_map and hit.?.normal.y >= sim.ShotWay.snowy_up;
         const floor = if (is_on_floor) end else under: {
@@ -341,7 +341,7 @@ fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, from: cor
     while (way.next()) |stretch| {
         if (sim.shot_mark.ofShot(stats, stretch)) |print| server.pressMark(print);
         // Also where it only goes through what hangs over an edge.
-        if (shakes and !stretch.goes_on and stretch.end.sub(end).length() > shaken_apart) world.shakeSnow(stretch.end);
+        if (!stretch.goes_on and stretch.end.sub(end).length() > shaken_apart) if (shakes) |roll| world.shakeSnow(stretch.end, roll);
     }
 }
 

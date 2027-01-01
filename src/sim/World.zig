@@ -20,6 +20,7 @@ const SnowTrail = @import("snow/SnowTrail.zig");
 const MoverPlough = @import("snow/MoverPlough.zig");
 const BlastWays = @import("snow/BlastWays.zig");
 const Slides = @import("snow/Slides.zig");
+const slabs = @import("snow/slabs.zig");
 const thrown_clods = @import("snow/thrown_clods.zig");
 const Footsteps = @import("snow/Footsteps.zig");
 const HeatClasses = @import("snow/HeatClasses.zig");
@@ -702,15 +703,18 @@ pub fn pressSnow(world: *World, print: SnowPrint) SnowPrint.Error!void {
     _ = try world.pressOrGrow(print, null);
 }
 
-/// Whether the shot of `seed` is one of the few that shake snow loose from roofs, where it is to be told to `shakeSnow`.
-pub fn isShakingShot(world: *const World, seed: u64) bool {
+/// The luck of the shot of `seed` for `shakeSnow`, 0 to 1; null for most, which shake no snow loose wherever they hit.
+pub fn shakingRoll(world: *const World, seed: u64) ?f32 {
     var random: std.Random.DefaultPrng = .init(std.hash.int(seed ^ shaking_salt));
-    return random.random().float(f32) < world.currentSnowParams().slide_shot_chance;
+    const roll = random.random().float(f32);
+    const most = slabs.loadMost(world.snow.cover.deepest()) / Slides.warm_holds;
+    return if (roll < slabs.oddsUnder(world.currentSnowParams().slide_shot_chance, most)) roll else null;
 }
 
-/// Has a shot that hit at `at` shake loose what snow lies on a slope there and is deep enough.
-pub fn shakeSnow(world: *World, at: Vec3) void {
-    world.slides.shakeByShot(at);
+/// Has a shot that hit at `at` shake loose what snow lies on a slope there, if that is deep enough for its `roll`, from
+/// `shakingRoll`.
+pub fn shakeSnow(world: *World, at: Vec3, roll: f32) void {
+    world.slides.shakeByShot(at, world.currentSnowParams().slide_shot_chance, roll);
 }
 
 /// As `pressSnow`, but in place of the one at `grown`, which it is more of, if that is still there. Null where there is no snow.
@@ -765,6 +769,8 @@ fn slideSnow(world: *World, collision: *const CollisionWorld) void {
         .temperature = world.currentWeather().temperature,
         .player = world.somePlayer(),
         .seconds = world.currentSnowParams().slide_seconds,
+        .chain_chance = world.currentSnowParams().slide_chain_chance,
+        .chain_seconds = world.currentSnowParams().slide_chain_seconds_max,
         .raggedness = .{ world.currentSnowParams().slide_raggedness_min, world.currentSnowParams().slide_raggedness_max },
     };
     world.slides.start(&around, world.tickSeconds());
@@ -1186,13 +1192,20 @@ test "when every spawn is taken the next one is used anyway" {
     try testing.expectEqual(5, world.playerState(fourth).?.position.x);
 }
 
-test "as many shots shake snow loose as the chance says, also of one weapon fired on and on" {
+test "as many shots may shake snow loose as where the most can lie, also of one weapon fired on and on" {
     var world: World = try .init(testing.allocator, .{});
     defer world.deinit();
+    world.snow.cover.depths = @splat(0.3);
+    const chance = (Snow.Params{}).slide_shot_chance;
     var shook: u32 = 0;
-    for (0..10000) |i| shook += @intFromBool(world.isShakingShot(@as(u64, 3) << 40 | (i * 12) << 8 | i % 256));
-    const expected = 10000 * (Snow.Params{}).slide_shot_chance;
-    try testing.expectApproxEqAbs(expected, @as(f32, @floatFromInt(shook)), 0.2 * expected);
+    var lucky: u32 = 0;
+    for (0..10000) |i| if (world.shakingRoll(@as(u64, 3) << 40 | (i * 12) << 8 | i % 256)) |roll| {
+        shook += 1;
+        lucky += @intFromBool(roll < chance);
+    };
+    try testing.expect(shook > lucky);
+    const expected = 10000 * chance;
+    try testing.expectApproxEqAbs(expected, @as(f32, @floatFromInt(lucky)), 0.2 * expected);
 }
 
 test "a broken mover comes back once no player stands in its place" {
