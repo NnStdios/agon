@@ -32,15 +32,15 @@ const Sinking = struct {
     fn now(sinking: *const Sinking) SnowPrint {
         const t = sinking.done;
         if (t >= 1) return sinking.to;
+        // Fast at first, as what comes down on it does.
         const left = 1 - t;
-        const share = if (sinking.goes_on) 1 - left * left * left else t * t * (3 - 2 * t);
-        return between(&sinking.from, &sinking.to, share);
+        return between(&sinking.from, &sinking.to, 1 - left * left * left);
     }
 };
 
 gpa: std.mem.Allocator,
 /// How long a foot takes, s; 0 is at once.
-seconds: f32 = 0.18,
+seconds: f32 = 0.15,
 /// By the server's slots; null for all that do not sink.
 all: std.ArrayList(?Sinking) = .empty,
 /// By slot, `netcode.SeenPrints.told` as it was taken.
@@ -168,10 +168,10 @@ test "a footprint sinks in without a jump, and one that was there before or a sh
     while (try sinkings.update(&told.prints, 0.01)) : (steps += 1) {
         for ([_]usize{ 1, 2 }, [_]*const SnowPrint{ &foot, &shot }) |slot, print| try testing.expectEqual(print.*, sinkings.shown(slot, print).?.print);
         const now = (sinkings.shown(0, &foot) orelse continue).print.share;
-        try testing.expect(now >= share and now - share < 0.06);
+        try testing.expect(now >= share and now - share < 0.13);
         share = now;
     }
-    try testing.expect(steps >= 17 and steps <= 19);
+    try testing.expect(steps >= 14 and steps <= 16);
     const last = sinkings.shown(0, &foot).?;
     try testing.expect(!last.moves);
     try testing.expectEqual(foot, last.print);
