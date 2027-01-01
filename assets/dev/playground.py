@@ -1249,15 +1249,16 @@ def build_snow_field(field):
     field.prism("BarnRoof", [(2 * middle - x, z) for x, z in reversed(sides)], (front - over, back + over), paint.edge)
     field.panel(
         "Snow off roofs",
-        "On a roof this steep, deep snow does not hold: a slab breaks off, slides over the edge, and comes down in lumps.\nThrow a grenade at the roof, shoot it, or wait below.",
+        "On a roof this steep, deep snow does not hold: a slab breaks off, slides over the edge, and comes down in lumps.\nThrow a grenade at the roof, keep shooting it, or wait below.",
         (-10.4, 17.5, 0),
         turn=0.35,
-        cvars=("sv_snow_slide_seconds", "sv_snow_depth_max", "sv_weather_temperature"),
+        cvars=("sv_snow_slide_seconds", "sv_snow_slide_shot_chance", "sv_snow_depth_max", "sv_weather_temperature"),
         presets=(
             ("45 cm", f"{COLD}; sv_snow_depth_max 0.45; sv_snow_depth_min 0.45"),
             ("20 cm", f"{COLD}; sv_snow_depth_max 0.2; sv_snow_depth_min 0.2"),
             ("Often", "sv_snow_slide_seconds 2"),
             ("Only when shaken", "sv_snow_slide_seconds 0"),
+            ("By every shot", "sv_snow_slide_shot_chance 1"),
             ("Grenades without end", "sv_infinite_ammo 2"),
         ),
     )

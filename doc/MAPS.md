@@ -115,6 +115,7 @@ What falls while the air is under 0 degrees stays on the ground, and melts above
 | `fill_seconds` | Float | 300 | How long the heaviest snowfall takes to reach `depth_max`, s |
 | `dry_seconds` | Float | 300 | How long what is wet takes to dry in still air at 10 degrees Celsius, s |
 | `slide_seconds` | Float | 12 | How long it takes on average until too much snow on a steep roof near a player comes down by itself, s; 0 is only when something shakes it |
+| `slide_shot_chance` | Float | 0.05 | How likely each shot at or right under the snow on a steep roof shakes some of it loose, 0 to 1 |
 | `melt_seconds` | Float | 120 | How long `depth_max` takes to melt at 10 degrees Celsius, s |
 | `temperature_follow_seconds` | Float | 30 | How long surfaces take to get about as warm or cold as the air, s |
 | `color` | Float Array of 3 | 0.86, 0.89, 0.94 | Linear |

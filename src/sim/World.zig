@@ -676,6 +676,8 @@ const drop_ahead = 0.35;
 const drop_below = 0.25;
 const drop_spin: Vec3 = .{ .x = 0, .y = 3, .z = 0 };
 const throwing_max = 16;
+/// So that which shots shake snow loose has nothing to do with what else their seed decides.
+const shaking_salt = 0x5a1d_e5;
 const flying_max = 512;
 
 /// A blast that is to throw clods, and how much of the snow it is in there was to throw, 0 to 1.
@@ -700,6 +702,17 @@ pub fn pressSnow(world: *World, print: SnowPrint) SnowPrint.Error!void {
     _ = try world.pressOrGrow(print, null);
 }
 
+/// Whether the shot of `seed` is one of the few that shake snow loose from roofs, where it is to be told to `shakeSnow`.
+pub fn isShakingShot(world: *const World, seed: u64) bool {
+    var random: std.Random.DefaultPrng = .init(std.hash.int(seed ^ shaking_salt));
+    return random.random().float(f32) < world.currentSnowParams().slide_shot_chance;
+}
+
+/// Has a shot that hit at `at` shake loose what snow lies on a slope there and is deep enough.
+pub fn shakeSnow(world: *World, at: Vec3) void {
+    world.slides.shakeByShot(at);
+}
+
 /// As `pressSnow`, but in place of the one at `grown`, which it is more of, if that is still there. Null where there is no snow.
 fn pressOrGrow(world: *World, print: SnowPrint, grown: ?SnowPrints.Place) SnowPrint.Error!?SnowPrints.Place {
     try print.validate();
@@ -715,7 +728,7 @@ fn pressOrGrow(world: *World, print: SnowPrint, grown: ?SnowPrints.Place) SnowPr
         world.throwing[world.throwing_count] = .{ .blast = made, .left = SnowPrint.average(left) };
         world.throwing_count += 1;
     }
-    if (made.depth > 0 and grown == null) world.slides.shake(&made);
+    if (made.shape == .blast and made.depth > 0) world.slides.shakeByBlast(made.position, made.half_width);
     if (grown) |place| if (world.snow_prints.grow(place, made)) |same| return same;
     return world.snow_prints.add(world.gpa, made);
 }
@@ -1170,6 +1183,15 @@ test "when every spawn is taken the next one is used anyway" {
     const fourth = try world.addPlayer();
     try testing.expectEqual(0, world.playerState(third).?.position.x);
     try testing.expectEqual(5, world.playerState(fourth).?.position.x);
+}
+
+test "as many shots shake snow loose as the chance says, also of one weapon fired on and on" {
+    var world: World = try .init(testing.allocator, .{});
+    defer world.deinit();
+    var shook: u32 = 0;
+    for (0..10000) |i| shook += @intFromBool(world.isShakingShot(@as(u64, 3) << 40 | (i * 12) << 8 | i % 256));
+    const expected = 10000 * (Snow.Params{}).slide_shot_chance;
+    try testing.expectApproxEqAbs(expected, @as(f32, @floatFromInt(shook)), 0.2 * expected);
 }
 
 test "a broken mover comes back once no player stands in its place" {

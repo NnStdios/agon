@@ -263,6 +263,8 @@ pub fn step(server: *Server, now: Timestamp) StepError!void {
 
 /// How far before what a blade hits the floor under it is looked for, m.
 const wall_apart = 0.02;
+/// A shot shakes the snow where it went through some once more, if that is this far before what it hit, m.
+const shaken_apart = 0.5;
 
 /// Judges each shot fired this tick, turning hits into events scripts read.
 fn resolveShots(server: *Server) void {
@@ -319,6 +321,8 @@ fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, from: cor
     const depth = world.snow.cover.deepest();
     if (depth == 0) return;
     const end = if (hit) |one| one.point else from.add(direction.scale(reach));
+    const shakes = stats.snow_mark_width_metres > 0 and world.isShakingShot(seed);
+    if (shakes and on_map) world.shakeSnow(end);
     if (stats.snow_slash_length_metres > 0) {
         const is_on_floor = on_map and hit.?.normal.y >= sim.ShotWay.snowy_up;
         const floor = if (is_on_floor) end else under: {
@@ -334,7 +338,11 @@ fn markShot(server: *Server, stats: *const sim.WeaponDefinition.Stats, from: cor
     // Drifts and rims are higher than the rest.
     const height = @min(depth * sim.shot_mark.higher_most, sim.SnowPrint.over_max);
     var way: sim.ShotWay = .{ .collision = server.collision, .from = from, .direction = direction, .length = end.sub(from).length(), .reach = height, .back = back };
-    while (way.next()) |stretch| if (sim.shot_mark.ofShot(stats, stretch)) |print| server.pressMark(print);
+    while (way.next()) |stretch| {
+        if (sim.shot_mark.ofShot(stats, stretch)) |print| server.pressMark(print);
+        // Also where it only goes through what hangs over an edge.
+        if (shakes and !stretch.goes_on and stretch.end.sub(end).length() > shaken_apart) world.shakeSnow(stretch.end);
+    }
 }
 
 fn pressMark(server: *Server, print: sim.SnowPrint) void {
