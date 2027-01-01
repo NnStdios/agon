@@ -27,7 +27,7 @@ own_count: usize = 0,
 const fresh_max = 64;
 /// The client's own go this far past the server's slots, for that to have room for more of them, and are so many.
 const own_past = 192;
-const own_max = 24;
+const own_max = 64;
 
 pub const Fresh = struct {
     print: sim.SnowPrint,

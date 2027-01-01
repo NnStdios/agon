@@ -7,6 +7,7 @@ const std = @import("std");
 const core = @import("core");
 const physics = @import("physics");
 const BlastWays = @import("BlastWays.zig");
+const SnowImpact = @import("SnowImpact.zig");
 const SnowPrint = @import("SnowPrint.zig").SnowPrint;
 
 const Vec3 = core.math.Vec3;
@@ -31,7 +32,19 @@ const half_width_most = 0.2;
 const far_share = 0.3;
 /// Smaller ones go into the snow, larger ones lie on it, m, as high as this share of their width.
 const lies_from = 0.055;
-const lump_height = 0.8;
+const lump_height = 0.5;
+/// Of packed snow.
+const kilograms_per_cubic_meter = 350;
+/// What breaks off in one piece comes down as a heap of so many lumps, which run into each other: how many heaps there are,
+/// how far out they begin, in times the blast's reach, and how far the lumps lie apart away from the blast, and to
+/// the sides, in half the width of the largest.
+const heaps = 7;
+const heap = 5;
+const heap_far = 1.9;
+const heap_long = 1.9;
+const heap_wide = 0.8;
+const heap_half_width_least = 0.1;
+const heap_smaller = 0.5;
 /// How many ways most of them go, what share does, and how far to the sides of those, radians.
 const streaks = 5;
 const streak_share = 0.6;
@@ -53,11 +66,13 @@ pub const Landed = struct {
 pub fn land(collision: *const physics.CollisionWorld, blast: *const SnowPrint, ways: *const BlastWays, index: usize, seed: u64) ?Landed {
     var random_state: std.Random.DefaultPrng = .init(seed +% index *% 0x9e3779b97f4a7c15);
     const random = random_state.random();
-    const heading = ways.openHeading(headingOf(random, seed), random.float(f32));
+    const place: ?Place = if (index < heaps * heap) .of(index, seed, blast.half_width, random) else null;
+    var heading = if (place) |its| its.heading else headingOf(random, seed);
+    heading = ways.openHeading(heading, if (place) |its| its.chance else random.float(f32));
     // Most come down near.
     const out = std.math.pow(f32, random.float(f32), 2.2);
-    const reach = std.math.lerp(near, far, out) * blast.half_width * ways.farther();
-    var height = std.math.lerp(height_least, height_most, random.float(f32)) * reach;
+    const reach = if (place) |its| its.begins * blast.half_width * ways.farther() + its.half_width * heap_long * random.float(f32) else std.math.lerp(near, far, out) * blast.half_width * ways.farther();
+    var height = std.math.lerp(height_least, height_most, if (place) |its| its.chance else random.float(f32)) * reach;
     const way: Vec3 = .{ .x = @sin(heading), .y = 0, .z = @cos(heading) };
     const start = blast.position.add(.{ .x = 0, .y = start_over, .z = 0 });
     // Its arc as two straight lines: up to the top of it, and down as steeply as far as it goes.
@@ -72,23 +87,53 @@ pub fn land(collision: *const physics.CollisionWorld, blast: *const SnowPrint, w
     const hit = collision.castRay(start.add(up), down) orelse return null;
     if (hit.body != null or hit.normal.y < up_least) return null;
     const large = random.float(f32);
-    const half_width = std.math.lerp(half_width_least, half_width_most, large * large * large) * std.math.lerp(1, far_share, out);
-    const fell = start.y + height - hit.point.y;
+    const half_width = if (place) |its| its.half_width * std.math.lerp(heap_smaller, 1, large) else std.math.lerp(half_width_least, half_width_most, large * large * large) * std.math.lerp(1, far_share, out);
+    const fell = @max(start.y + height - hit.point.y, 0);
+    const falls_for = @sqrt(2 * fell / gravity);
+    const seconds = @sqrt(2 * height / gravity) + falls_for;
+    if (half_width < lies_from) {
+        const mass = kilograms_per_cubic_meter * 4.0 / 3.0 * std.math.pi * half_width * half_width * half_width;
+        const impact: SnowImpact = .{
+            .foot = hit.point,
+            .velocity = way.scale(reach / @max(seconds, 1e-3)).sub(.{ .x = 0, .y = gravity * falls_for, .z = 0 }),
+            .width = 2 * half_width,
+            .length = 2 * half_width,
+            .mass_kilograms = mass,
+        };
+        return .{ .print = impact.print(blast.depth) orelse return null, .seconds = seconds };
+    }
     var print: SnowPrint = .{
         .position = hit.point,
         .half_width = half_width,
         .half_length = half_width * std.math.lerp(1, 1.7, random.float(f32)),
         .turn = random.float(f32),
-        .share = std.math.lerp(0.25, 0.8, random.float(f32)),
-        .rim = 0.3,
+        .share = @min(2 * half_width * lump_height / @max(blast.depth, 1e-3), 1),
+        .rim = 1,
+        .shape = .lump,
     };
-    if (half_width >= lies_from) {
-        print.shape = .lump;
-        print.share = @min(2 * half_width * lump_height / @max(blast.depth, 1e-3), 1);
-        print.rim = 1;
-    }
-    return .{ .print = print, .seconds = @sqrt(2 * height / gravity) + @sqrt(2 * @max(fell, 0) / gravity) };
+    // Most are longer the way they flew.
+    if (place != null) print.turn = @mod(heading / std.math.tau + 0.3 * (random.float(f32) - 0.5), 1);
+    return .{ .print = print, .seconds = seconds };
 }
+
+/// What one lump of a heap has in common with the others of it.
+const Place = struct {
+    heading: f32,
+    chance: f32,
+    begins: f32,
+    /// Of the largest, m.
+    half_width: f32,
+
+    fn of(index: usize, seed: u64, reach: f32, own: std.Random) Place {
+        var shared_state: std.Random.DefaultPrng = .init(std.hash.int(seed +% index / heap));
+        const shared = shared_state.random();
+        const heading = shared.float(f32) * std.math.tau;
+        const begins = std.math.lerp(near, heap_far, shared.float(f32) * shared.float(f32));
+        const half_width = std.math.lerp(heap_half_width_least, half_width_most, shared.float(f32));
+        const aside = heap_wide * half_width * (2 * own.float(f32) - 1) / (begins * @max(reach, 0.1));
+        return .{ .heading = heading + aside, .chance = shared.float(f32), .begins = begins, .half_width = half_width };
+    }
+};
 
 /// Which way one goes, radians; the ways most go are the same for all of a `seed`.
 fn headingOf(random: std.Random, seed: u64) f32 {

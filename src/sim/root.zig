@@ -31,6 +31,7 @@ pub const ShotWay = @import("snow/ShotWay.zig");
 /// Every one of a map.
 pub const SnowPrints = @import("snow/SnowPrints.zig");
 pub const SnowTrail = @import("snow/SnowTrail.zig");
+pub const SnowImpact = @import("snow/SnowImpact.zig");
 pub const MoverPlough = @import("snow/MoverPlough.zig");
 
 /// One player's input for one tick, with its wire form.
@@ -129,6 +130,7 @@ test {
     _ = @import("wetness.zig");
     _ = SnowPrints;
     _ = SnowTrail;
+    _ = SnowImpact;
     _ = BlastWays;
     _ = slabs;
     _ = @import("snow/Slides.zig");

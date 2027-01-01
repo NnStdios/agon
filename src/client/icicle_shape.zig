@@ -23,6 +23,20 @@ pub const index_count_most = sides_most * (6 * (rings_most - 1) + 3);
 const radius_least = 0.006;
 const radius_share = 0.034;
 
+/// Of ice, and what its shape fills of a cylinder as wide as its root.
+const kilograms_per_cubic_meter = 917;
+const filled = 0.35;
+
+/// How wide the root of one `length` m long is, m.
+pub fn widthOf(length: f32) f32 {
+    return 2 * (radius_least + radius_share * length);
+}
+
+pub fn massOf(length: f32) f32 {
+    const width = widthOf(length);
+    return kilograms_per_cubic_meter * filled * std.math.pi / 4.0 * width * width * length;
+}
+
 /// Where one that shatters comes apart, as shares of its length from the top: the ends of its pieces.
 pub const cuts = [_]f32{ 0, 0.16, 0.35, 0.55, 0.77, 1 };
 /// How much higher or lower than that a broken end is round its rim, and how many rings a piece has.

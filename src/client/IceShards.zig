@@ -48,6 +48,11 @@ pub const Shard = struct {
     lasts: f32,
     is_resting: bool = false,
 
+    /// How long the piece is, m.
+    pub fn long(shard: *const Shard) f32 {
+        return shard.length * (icicle_shape.cuts[shard.piece + 1] - icicle_shape.cuts[shard.piece]);
+    }
+
     /// How large it still is, 0 to 1.
     pub fn size(shard: *const Shard) f32 {
         const left = std.math.clamp((shard.lasts - shard.age) / melts_seconds, 0, 1);
@@ -97,6 +102,12 @@ fn add(shards: *IceShards, shard: Shard) void {
     shards.all[oldest] = shard;
 }
 
+/// Takes out number `index`, whose place the last takes.
+pub fn remove(shards: *IceShards, index: usize) void {
+    shards.count -= 1;
+    shards.all[index] = shards.all[shards.count];
+}
+
 /// Moves them on by `seconds`.
 pub fn step(shards: *IceShards, collision: *const physics.CollisionWorld, seconds: f32) void {
     var i: usize = 0;
@@ -104,8 +115,7 @@ pub fn step(shards: *IceShards, collision: *const physics.CollisionWorld, second
         const shard = &shards.all[i];
         shard.age += seconds;
         if (shard.age >= shard.lasts) {
-            shards.count -= 1;
-            shards.all[i] = shards.all[shards.count];
+            shards.remove(i);
             continue;
         }
         move(shard, collision, seconds);

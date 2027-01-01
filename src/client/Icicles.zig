@@ -21,6 +21,7 @@ const IceShards = @import("IceShards.zig");
 const icicle_shape = @import("icicle_shape.zig");
 
 const Mat4 = core.math.Mat4;
+const Quat = core.math.Quat;
 const Vec3 = core.math.Vec3;
 
 /// Free with `deinit`. Main thread only.
@@ -65,6 +66,11 @@ const knock_bounce = 0.25;
 /// Snow this deep, m, takes what falls into it whole, if it is that much of its length.
 const sinks_share = 0.7;
 const sinks_least = 0.05;
+/// Thinner snow shows no hole of one, m, and deeper than this none of them falls through, m.
+const holed_least = 0.02;
+const holed_most = 2;
+/// How wide its tip is as it goes into the snow, of its root.
+const tip_blunt = 0.6;
 /// How many of the longest that hang fall by themselves in a thaw, each second, in the whole map.
 const thaw_falls = 0.6;
 /// How far off one that lands is heard and seen, m.
@@ -182,6 +188,7 @@ pub const Around = struct {
 pub fn step(icicles: *Icicles, weather: *const sim.Weather, snow_depth: f32, around: Around, seconds: f32) std.mem.Allocator.Error!void {
     icicles.chipOff(around);
     icicles.shards.step(around.collision, seconds);
+    try icicles.sinkShards(around);
     try icicles.fall(around, seconds);
     icicles.grow(weather.temperature, snow_depth, seconds);
     if (icicles.growth == 0) return;
@@ -433,10 +440,16 @@ fn knocked(velocity: Vec3, normal: Vec3) ?Vec3 {
 /// Has `one` come down at `at`: into the snow there, or in pieces on what is bare.
 fn land(icicles: *Icicles, around: Around, one: *const Falling, at: Vec3) std.mem.Allocator.Error!void {
     const depth = around.ground.depthNear(at.add(.{ .x = 0, .y = 0.05, .z = 0 }), 0.15);
-    if (depth > 0.02) {
-        const wide = 0.045 + 0.05 * one.length;
-        try around.prints.addOwn(icicles.gpa, around.cover, .{ .position = at, .half_width = wide, .half_length = wide * 1.3, .turn = icicles.random.random().float(f32), .share = 1, .rim = 0.4, .shape = .bowl });
-    }
+    const turned: Quat = .fromAxisAngle(one.axis, one.angle);
+    if (depth > holed_least) try icicles.pressInto(around, &.{
+        .foot = at,
+        .velocity = one.velocity,
+        .width = icicle_shape.widthOf(one.length),
+        .length = one.length,
+        .axis = turned.rotate(.{ .x = 0, .y = -1, .z = 0 }),
+        .mass_kilograms = icicle_shape.massOf(one.length),
+        .blunt = tip_blunt,
+    }, depth);
     if (at.sub(around.eye).length() > lands_near) return;
     const sinks = depth > @max(sinks_share * one.length, sinks_least);
     const effect = if (sinks) plunge else shatter;
@@ -444,9 +457,37 @@ fn land(icicles: *Icicles, around: Around, one: *const Falling, at: Vec3) std.me
     around.effects.playAs(effect, around.particles, around.lights, heard_at, .{ .amount = if (sinks) 0.3 + 0.6 * one.length else 0.4 + 1.2 * one.length });
     if (!sinks and one.length >= pieces_least and at.sub(around.eye).length() < pieces_near) {
         const onward: Vec3 = .{ .x = land_keeps * one.velocity.x, .y = -land_hop * one.velocity.y, .z = land_keeps * one.velocity.z };
-        icicles.shards.shatter(one.at, .fromAxisAngle(one.axis, one.angle), onward, one.length, one.seed, icicles.random.random());
+        icicles.shards.shatter(one.at, turned, onward, one.length, one.seed, icicles.random.random());
     }
     if (around.effects.soundOf(effect)) |heard| heard.play(around.sound, heard_at, icicles.random.random().float(f32));
+}
+
+/// Has what came into snow `depth` m deep leave its hole there.
+fn pressInto(icicles: *Icicles, around: Around, impact: *const sim.SnowImpact, depth: f32) std.mem.Allocator.Error!void {
+    const print = impact.print(depth) orelse return;
+    try around.prints.addOwn(icicles.gpa, around.cover, print);
+}
+
+/// Has the pieces that got to the snow go into it.
+fn sinkShards(icicles: *Icicles, around: Around) std.mem.Allocator.Error!void {
+    var i: usize = 0;
+    while (i < icicles.shards.count) {
+        const shard = &icicles.shards.all[i];
+        const top = if (shard.is_resting or shard.velocity.y >= 0) null else around.ground.topNear(shard.at, holed_most);
+        if (top == null or top.?.depth <= holed_least or shard.at.y > top.?.height) {
+            i += 1;
+            continue;
+        }
+        try icicles.pressInto(around, &.{
+            .foot = .{ .x = shard.at.x, .y = top.?.height - top.?.depth, .z = shard.at.z },
+            .velocity = shard.velocity,
+            .width = icicle_shape.widthOf(shard.length) * (1 - icicle_shape.cuts[shard.piece]),
+            .length = shard.long(),
+            .axis = shard.turned.rotate(.{ .x = 0, .y = -1, .z = 0 }),
+            .mass_kilograms = icicle_shape.massOf(shard.length) / 4,
+        }, top.?.depth);
+        icicles.shards.remove(i);
+    }
 }
 
 /// Adds them to `list`, building some meshes anew.
