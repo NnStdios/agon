@@ -77,6 +77,8 @@ pub fn raggedOf(print: *const sim.SnowPrint) f32 {
         .bowl => bowl_ragged * @max(print.half_width - bowl_round, 0),
         // The same while it grows.
         .blast => blast_ragged,
+        // The same all along a track, however wide each of its pieces.
+        .groove => if (print.half_width >= track_wide) track_ragged else 0,
         else => 0,
     };
 }
@@ -95,6 +97,9 @@ const bowl_ragged = 0.35;
 const bowl_round = 0.05;
 /// m
 const blast_ragged = 0.13;
+/// Of tracks from half as wide as this on, m, as surfers leave; those of feet and small things stay even.
+const track_ragged = 0.07;
+const track_wide = 0.15;
 const slab_leaves = 0.45;
 
 /// By where it goes over the edge, as its middle moves while it slides.

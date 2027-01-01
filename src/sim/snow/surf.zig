@@ -1,5 +1,5 @@
 //! What someone who surfs along a ramp too steep to stand on does to the snow
-//! there: they scrape a track, as deep and as wide as they are fast.
+//! there: they scrape a track down to it, as wide as they are fast.
 
 const std = @import("std");
 const core = @import("core");
@@ -13,9 +13,9 @@ const CollisionWorld = physics.CollisionWorld;
 const steepest = 0.2;
 /// This far off the ramp they still touch it, m.
 const touches = 0.06;
-/// As fast as this they scrape as much as anyone can, m/s, and how much of the depth and how wide, m, when slow and then.
+/// As fast as this they scrape as wide as anyone can, m/s, and how wide, m, when slow and then. All of them as deep, as little
+/// lies on what is that steep, and where one piece of the track is less deep than the next, its round end shows.
 const fast = 14;
-const share_slow = 0.55;
 const width_slow = 0.35;
 const width_fast = 0.8;
 const mass_kilograms = 40;
@@ -43,7 +43,6 @@ pub fn thingOn(collision: *const CollisionWorld, feet: Vec3, velocity: Vec3, hal
         .velocity = velocity,
         .width = std.math.lerp(width_slow, width_fast, speed),
         .mass_kilograms = mass_kilograms,
-        .share = std.math.lerp(share_slow, 1, speed),
         .follows = true,
         .detail = .{ .piece_most = 1.5, .bend_most = 0.03, .grows_by = 0.08 },
     };
@@ -59,7 +58,7 @@ fn v(x: f32, y: f32, z: f32) Vec3 {
     return .{ .x = x, .y = y, .z = z };
 }
 
-test "one who surfs scrapes a track without gaps along the ramp, wider and deeper when fast, and none beside it or on a floor" {
+test "one who surfs scrapes a track without gaps along the ramp, wider when fast, and none beside it or on a floor" {
     var collision: CollisionWorld = .init(testing.allocator);
     defer collision.deinit();
     const rise = 1.4;
@@ -72,7 +71,7 @@ test "one who surfs scrapes a track without gaps along the ramp, wider and deepe
     try testing.expectEqual(null, thingOn(&collision, v(8, 0, 0), v(0, 0, 9), half_width, 0.7));
     const slow = thingOn(&collision, on, v(0, 0, 2), half_width, 0.7).?;
     const quick = thingOn(&collision, on, v(0, 0, 12), half_width, 0.7).?;
-    try testing.expect(slow.width < quick.width and slow.share < quick.share);
+    try testing.expect(slow.width < quick.width and slow.share == 1 and quick.share == 1);
 
     var trail: SnowTrail = .{};
     var pieces: u32 = 0;

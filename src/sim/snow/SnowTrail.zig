@@ -219,7 +219,8 @@ fn track(thing: *const Thing, from: Vec3, ground: f32) SnowPrint {
         .turn = turnOf(heading),
         .share = thing.share,
         .over = if (thing.follows) .{ 0, 0 } else .{ overAt(from.y, ground), overAt(thing.foot.y, ground) },
-        .rim = track_rim,
+        // On a ramp what it takes along slides down, and a rim round each of its pieces would show where those end.
+        .rim = if (thing.follows) 0 else track_rim,
         .shape = if (thing.flat) .block else .groove,
     };
 }

@@ -112,6 +112,8 @@ const cover_rounds = 12;
 
 /// A floor as much higher or lower than a press is the one it was made on, m.
 const press_apart = 0.05;
+/// On an even floor the rise before and after a sample differ by less than this, m for each m.
+const even_apart = 0.3;
 /// How far over solid ground what is only drawn may lie to be pressed into from there, m.
 const drift_most = 0.8;
 
@@ -505,6 +507,31 @@ pub fn pressedAt(sheets: *const SnowSheets, samples: []const u8, at: Vec3) Vec3 
         best = @min(best orelse over, over);
     }
     return .{ .x = at.x, .y = at.y + (best orelse 0), .z = at.z };
+}
+
+/// How much the even floor at `at` rises for each m along x and z; 0 where it is not even, as at the edge of a step, or there is none.
+pub fn evenRiseAt(sheets: *const SnowSheets, at: Vec3) [2]f32 {
+    const ground = &sheets.ground;
+    const first, const end = sheets.sheetsOver(at);
+    for (first..end) |i| {
+        const sheet = &ground.sheets[i];
+        const corner = ground.cornerOf(sheet);
+        const x: i32 = @intFromFloat(std.math.clamp(@round((at.x - corner[0]) / spacing), 1, sheet_quads - 1));
+        const z: i32 = @intFromFloat(std.math.clamp(@round((at.z - corner[1]) / spacing), 1, sheet_quads - 1));
+        const samples = ground.samples[i * LooseGround.samples_per_sheet ..][0..LooseGround.samples_per_sheet];
+        const middle = &samples[LooseGround.sampleIndex(x, z)];
+        if (middle.insideOf() <= 0) continue;
+        var rise: [2]f32 = undefined;
+        for (&rise, [_][2]i32{ .{ 1, 0 }, .{ 0, 1 } }) |*along, way| {
+            const after = samples[LooseGround.sampleIndex(x + way[0], z + way[1])].height - middle.height;
+            const before = middle.height - samples[LooseGround.sampleIndex(x - way[0], z - way[1])].height;
+            if (@abs(after - before) > even_apart * spacing) return .{ 0, 0 };
+            along.* = (after + before) / (2 * spacing);
+        }
+        const here = sheet.base + middle.height + rise[0] * (at.x - corner[0] - spacing * @as(f32, @floatFromInt(x))) + rise[1] * (at.z - corner[1] - spacing * @as(f32, @floatFromInt(z)));
+        if (@abs(here - at.y) <= 2 * press_apart) return rise;
+    }
+    return .{ 0, 0 };
 }
 
 /// Sheets lie row after row.

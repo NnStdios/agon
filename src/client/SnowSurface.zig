@@ -172,22 +172,29 @@ fn isOlder(_: void, a: Fresh, b: Fresh) bool {
     return a.told < b.told;
 }
 
+/// From as steep as this on, m for each m, a floor is a ramp, on which no drift lies.
+const ramp_least = 1;
+
 /// What `shown` presses into the snow on `sheets`, of which each sample has its share of `shares`.
 fn pressIn(sheets: *const SnowSheets, shares: []const u8, shown: *const SnowBlasts.Shown) LooseGround.Press {
     var print = shown.print;
-    // A blast is where it is; the others were made on what is solid.
-    if (print.shape != .blast) print.position = sheets.pressedAt(shares, print.position);
+    // What follows the floor does so on ramps, too. There it is where it is, as the nearest sample may be a step higher.
+    const rise: [2]f32 = if (print.shape == .groove and print.over[0] == 0 and print.over[1] == 0) sheets.evenRiseAt(print.position) else .{ 0, 0 };
+    // A blast is where it is, too; the others were made on what is solid.
+    if (print.shape != .blast and std.math.hypot(rise[0], rise[1]) < ramp_least) print.position = sheets.pressedAt(shares, print.position);
+    const turn = print.turn * std.math.tau;
     return .{
         .at = print.position,
         .half_width = print.half_width,
         .half_length = print.half_length,
-        .turn = print.turn * std.math.tau,
+        .turn = turn,
         .share = print.share,
         .depth = print.depth,
         .rim = if (print.shape == .slab) 0 else print.rim,
         .packs = 0.6,
         .over = print.undersides(),
-        .climbs = if (print.shape == .slab) print.riseOfSlab() else 0,
+        .climbs = if (print.shape == .slab) print.riseOfSlab() else rise[0] * @sin(turn) + rise[1] * @cos(turn),
+        .leans = rise[0] * @cos(turn) - rise[1] * @sin(turn),
         .laid = print.fallen,
         .shape = snow_shapes.indexOf(&print),
         .ball = print.shape == .blast,
