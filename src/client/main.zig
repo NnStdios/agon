@@ -353,6 +353,8 @@ pub fn main(init: std.process.Init) u8 {
                 .fine_cell_size = if (cvars.boolean("render_snow_surface_fine")) @as(f32, @floatCast(cvars.get("render_snow_surface_cell_centimeters").?.value.floating)) / 100 else 0,
                 .settles = cvars.boolean("render_snow_surface_slides"),
                 .shades = cvars.boolean("render_snow_surface_shadows"),
+                .shades_finely = cvars.boolean("render_snow_surface_shadows_fine"),
+                .shaded_tiles_max = @intCast(cvars.integer("render_snow_surface_shadow_tiles_max")),
                 .grained = cvars.boolean("render_snow_surface_grain"),
             }, frame.dt) catch return outOfMemory();
         }
@@ -774,6 +776,20 @@ fn registerCvars(cvars: *core.CvarRegistry) core.CvarRegistry.Error!void {
         .description = "Let snow shade its own dents",
         .flags = .initOne(.client),
         .default = .{ .boolean = true },
+    });
+    _ = try cvars.register(.{
+        .name = "render_snow_surface_shadows_fine",
+        .description = "Work that out for every cell of the snow, not for every second one",
+        .flags = .initOne(.client),
+        .default = .{ .boolean = true },
+    });
+    _ = try cvars.register(.{
+        .name = "render_snow_surface_shadow_tiles_max",
+        .description = "For how many squares of 32 by 32 cells it is worked out in a frame at most; the nearest go first, the others wait",
+        .flags = .initOne(.client),
+        .min = 16,
+        .max = 4096,
+        .default = .{ .integer = 192 },
     });
     _ = try cvars.register(.{
         .name = "render_snow_surface_grain",

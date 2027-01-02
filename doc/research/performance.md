@@ -131,3 +131,16 @@ Tried in a scratch copy, with a list of what rays from each place found to be se
 - The scene going on with that depth gives a quarter of the gain: 314 and 207 when it is cleared again. What is drawn into it lies 1/8192 of its distance farther than the surfaces themselves, so that rounding hides none of them.
 - The trial with a list of what is seen had 252 where 150 was the start, so this gets about as much as there is.
 - Ten still pictures at six places are the same to 1/255 with it on and off.
+
+**Step c of 13.28** (dents' shade, 2027-01-02, blown up): only the GPU time of that pass, in ms, as the desktop was in use; frame rates were not measured on a free card.
+
+| | Half of the samples | Nine tenths | Most |
+|---|---|---|---|
+| Before | 2.72 | 5.74 | 20.97 |
+| Every cell, 192 tiles a frame | 0.27 | 0.47 | 0.67 |
+| Every second cell, 192 tiles a frame | 0.15 | 0.33 | 0.69 |
+
+- The limit and leaving out blocks with no dents near them gain nearly all of it, so every cell stays the default.
+- Every second cell, read with the spline, left small holes pale; read in straight lines it is close to every cell.
+- Twice as many looks around differed by at most 1.2 % in two views, so there are 8 as before.
+- 900 to 950 tiles change in half of the frames and 1900 in a tenth of them, and about 1200 wait for their shade. Leaving alone the tiles beside ones that were only given laid snow did not lower that (909 before, 954 after). Why so many change was not found out. They still cost `publish` 0.3 to 0.4 ms, and 1.3 to 1.5 in a tenth of the samples.

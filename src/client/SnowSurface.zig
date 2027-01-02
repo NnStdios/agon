@@ -37,6 +37,9 @@ pub const Settings = struct {
     fine_cell_size: f32,
     settles: bool,
     shades: bool,
+    /// See `LooseGround.State`, as for the next.
+    shades_finely: bool,
+    shaded_tiles_max: u32,
     grained: bool,
 };
 
@@ -98,6 +101,8 @@ pub fn draw(surface: *SnowSurface, gfx: *renderer.Renderer, list: *renderer.Draw
     lying.settles = settings.settles;
     lying.fine = settings.fine_cell_size > 0;
     lying.shades = settings.shades;
+    lying.shades_finely = settings.shades_finely;
+    lying.shaded_tiles_max = settings.shaded_tiles_max;
     if (!surface.has_skin) surface.has_skin = ground.giveSkin(gfx);
     gfx.stepLooseGround(seconds, lying);
     surface.params = .{
