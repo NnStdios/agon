@@ -143,4 +143,4 @@ Tried in a scratch copy, with a list of what rays from each place found to be se
 - The limit and leaving out blocks with no dents near them gain nearly all of it, so every cell stays the default.
 - Every second cell, read with the spline, left small holes pale; read in straight lines it is close to every cell.
 - Twice as many looks around differed by at most 1.2 % in two views, so there are 8 as before.
-- 900 to 950 tiles change in half of the frames and 1900 in a tenth of them, and about 1200 wait for their shade. Leaving alone the tiles beside ones that were only given laid snow did not lower that (909 before, 954 after). Why so many change was not found out. They still cost `publish` 0.3 to 0.4 ms, and 1.3 to 1.5 in a tenth of the samples.
+- 900 to 950 tiles change in half of the frames and 1900 in a tenth of them. That is the tour: at each place it jumps to, up to 3000 fine tiles are made at once, and each slides for a second. Someone who walks gets them bit by bit, so `publish` (0.3 to 0.4 ms, 1.3 to 1.5 in a tenth of the samples) costs less than that in play.
