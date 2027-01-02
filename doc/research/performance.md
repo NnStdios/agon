@@ -118,3 +118,9 @@ Tried in a scratch copy, with a list of what rays from each place found to be se
 
 - So the map's depth alone has to come first, not its colours.
 - Leaving out blasts that do not get to a pixel before anything is read for them gained nothing (4.3 ms for the walls, 4.0 before).
+
+**After step a of 13.28** (the edges, 2027-01-02): the snow takes 38 % less time to draw, 2.8 ms where it took 4.5 (all places, untouched; 31 % at banana, 44 % in the alley). Measured with a client that drew it the old way in one frame and the new way in the next, as the human's desktop and browser took 30 to 70 % of the card that morning and no two runs could be compared; so there are no frame rates to go with it yet. Ten pictures at five places came out the same to 1/255 before and after, and so did three views of shots through a crate's snow and its edge, with and without the backs of all edges.
+
+- One row instead of 15 where a piece ends and the next one goes on. They hang straight down, so it is the same shape.
+- Backs of edges only for pieces that one may see into through a shot's hole: 30 of 1066 in view after 12 shots.
+- Those rows last: 9 % less than with all edges first, 4 % less than with the nearest pieces first.
