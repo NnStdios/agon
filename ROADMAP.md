@@ -22,6 +22,8 @@ Sections:
 15. Physics extras
 16. Audio extras
 17. Vim motions
+18. Quality presets
+19. Settings fixed when the game is built
 
 ---
 
@@ -141,6 +143,7 @@ Sections:
 - Glass layers caught in one pass instead of peeled one at a time: a k-buffer (Salvi and Vaidyanathan, "Multi-Layer Alpha Blending", I3D 2014, with fragment shader interlock) or per-pixel lists (Yang et al., EGSR 2010) store each pixel's nearest few glass surfaces in one draw, and one pass bends light through them all. Removes the per-layer render pass breaks and copies TODO 12.6c measured at about 0.1 ms a layer, but glass behind glass then sees the copy of the scene, not the glass already drawn, so it needs its own way to show glass through glass.
 - A guard band for glass: the scene drawn a margin past the screen's edges, so glass near them can still bend toward what is just off screen instead of bending less there. Costs every frame's drawing that margin.
 - Decals
+- Streamed textures (the human's idea, 2027-01-02): only the sizes of each image that the screen needs are on the graphics card, and finer ones come as one gets near, without a pop. Worth it once a map's textures outgrow the card's memory, as it does not draw faster by itself; loading gets faster too. The anisotropic filtering that goes with it is there, at 16 for every material (`Textures.zig`): make that a cvar, as low presets (section 18) want less.
 - More tone mapping curves to choose from (ACES, AgX) beside the one of TODO 12.1b.
 - Vulkan backend refinements (async asset upload, bindless textures)
 - Optional alternative renderer backend behind the existing interface
@@ -277,3 +280,32 @@ Beyond TODO Phase 8B, which covers the mix layer, HRTF, acoustic materials, occl
 **Constraints for current code:** keep editing a text field (cursor, selection, edits) apart from the widget that draws it; TODO 10.11 should build selection that way.
 
 **Outline:** 1) an editing model with no UI in it; 2) normal, insert, and visual modes with the basic motions; 3) text objects, registers, and macros; 4) decide on Neovim.
+
+---
+
+## 18. Quality presets
+
+**Idea (the human, 2027-01-02, not urgent):** one choice that sets how good everything looks: `min` (the lowest of everything), `low` for weak PCs, `balanced` for playing on an average one, `high` for strong ones, and `max`, which pushes every system as far as it goes, for cinematics. Players make their own, too, and share them as a code or a config.
+
+**Direction:**
+- Each system takes the same enum (`min`, `low`, `balanced`, `high`, `max`) and has one table of what each means for its own cvars, next to where those are declared. A preset is that enum for every system, so snow can be at `max` with the rest at `balanced`.
+- A cvar that the player changed by hand wins over the preset, and the menu shows which ones do. Choosing a preset again clears them.
+- Only what costs frame rate belongs to it: never a cvar that changes what one can see of other players (section 4's competitive presets), nor anything of the simulation.
+- A preset is a plain config file of cvars. The code to share is the same, packed into text, with a version number; values out of range or unknown names are dropped with a warning, as it comes from strangers.
+- With replays (section 1): watch or record at `max`, then go back with one click to what was set before. That works as a replay holds what happened, not how it was drawn. Snow's shape is worked out on the client, so what a replay must hold for it to come out the same at any quality is to be settled there.
+- **For now:** each new setting that costs frame rate says in `doc/CVARS.md` what it costs, and goes up past what one would play with.
+
+**Outline:** 1) the enum and the tables, system by system, measured on a weak and a strong PC; 2) the menu; 3) saved presets and codes; 4) a first guess from the graphics card at the first start.
+
+---
+
+## 19. Settings fixed when the game is built
+
+**Idea (the human, 2027-01-02):** choose for each setting whether it can be changed while playing or is fixed when the game is built, as Zig makes that easy: all open, all fixed but for a few, or all open but for a few.
+
+**What it can gain:**
+- On the CPU next to nothing: a cvar is read a few times a frame.
+- In shaders some: a fixed value takes out the branch and what it needs, above all whole features (grain, dents' shade, reflections). But that needs no build: the driver can be handed the value when it makes the pipeline (`spirv.frozen` does so for a few switches), so it can follow a setting that changes rarely, with new pipelines made in the background.
+- In size and start time: a whole system left out (VR is with `-Dvr`; snow, tracing, or particles could be) means fewer shaders and less code. Good for other games on Ousia, and for small servers.
+
+**Direction:** first shaders with values frozen into their pipelines, for settings that measure as worth it. Then `-Dfixed=<file>`, a config of cvars that become constants of the build, with a list of exceptions that works either way round; `core.cvar` declares each once, so code that reads one does not change. Every combination is one more that can break: the tests build with everything open and with everything fixed.
