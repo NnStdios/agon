@@ -119,8 +119,15 @@ Tried in a scratch copy, with a list of what rays from each place found to be se
 - So the map's depth alone has to come first, not its colours.
 - Leaving out blasts that do not get to a pixel before anything is read for them gained nothing (4.3 ms for the walls, 4.0 before).
 
-**After step a of 13.28** (the edges, 2027-01-02): the snow takes 38 % less time to draw, 2.8 ms where it took 4.5 (all places, untouched; 31 % at banana, 44 % in the alley). Measured with a client that drew it the old way in one frame and the new way in the next, as the human's desktop and browser took 30 to 70 % of the card that morning and no two runs could be compared; so there are no frame rates to go with it yet. Ten pictures at five places came out the same to 1/255 before and after, and so did three views of shots through a crate's snow and its edge, with and without the backs of all edges.
+**After step a of 13.28** (the edges, 2027-01-02): the snow takes 38 % less time to draw, 2.8 ms where it took 4.5 (all places, untouched; 31 % at banana, 44 % in the alley). Measured with a client that drew it the old way in one frame and the new way in the next, as the human's desktop and browser took 30 to 70 % of the card that morning and no two runs could be compared; so frame rates came later, on a card with nothing else to do (two runs of each, in turn): 188 frames a second in the middle and 112 at the lowest before, 248 and 152 after. Blown up: 92 and 58 before, 99 and 56 after, as walls, dents' shade, and the CPU cost most there. Ten pictures at five places came out the same to 1/255 before and after, and so did three views of shots through a crate's snow and its edge, with and without the backs of all edges.
 
 - One row instead of 15 where a piece ends and the next one goes on. They hang straight down, so it is the same shape.
 - Backs of edges only for pieces that one may see into through a shot's hole: 30 of 1066 in view after 12 shots.
 - Those rows last: 9 % less than with all edges first, 4 % less than with the nearest pieces first.
+
+**After step b of 13.28** (what the map hides, 2027-01-02, Ousia's `HiddenPass`): 340 frames a second in the middle and 229 at the lowest on untouched snow, 249 and 155 by the same client with it turned off. The snow's draw takes 0.97 ms where it took 2.12. Blown up: 127 and 69, 106 and 65 with it off, the snow's draw 2.0 ms where it took 3.4. Two of the six runs there were thrown away, as other programs took up to half of the card during them, which showed in passes that nothing was changed in, such as ground fog.
+
+- The map's depth alone costs under 0.1 ms, the tiles of it and the test of all boxes 0.11 ms.
+- The scene going on with that depth gives a quarter of the gain: 314 and 207 when it is cleared again. What is drawn into it lies 1/8192 of its distance farther than the surfaces themselves, so that rounding hides none of them.
+- The trial with a list of what is seen had 252 where 150 was the start, so this gets about as much as there is.
+- Ten still pictures at six places are the same to 1/255 with it on and off.
