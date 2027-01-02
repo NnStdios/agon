@@ -80,19 +80,15 @@ struct Print
     // How far its outline is torn, m, and how much it leaves behind where that is the most.
     float ragged;
     float leaves;
+    uint3 padding;
 };
 
-struct Bucket
-{
-    // Two in each.
-    uint prints[16];
-};
-
+// Small ones come first, then large ones, then those of `splats`.
 static const uint small_buckets = 4096;
-static const uint large_buckets = 512;
+static const uint large_buckets = 2048;
 static const float small_cell = 0.25;
 static const float large_cell = 2.0;
-static const uint stuck_buckets = 4096;
+static const uint stuck_buckets = 16384;
 static const float stuck_cell = 0.5;
 static const float rim_reach = 1.5;
 // Must match `count` in src/client/snow_shapes.zig, and `Shape.side` in LooseGround.zig of Ousia.
@@ -118,17 +114,24 @@ static const float thrown_uneven_cells = 23.0;
 // that gets, of what both have there.
 static const float joins_within = 1.3;
 static const float joins_thick = 1.5;
+// The most that `tornAside` moves an outline, of how ragged it is.
+static const float torn_most = 2.1;
 // How much darker a hole as deep as half its width is.
 static const float narrow_shade = 0.5;
 
 struct Prints
 {
+    // Of `list` and of `splats`: the middle of each, and how far from it at most it does anything, m; less than 0 for what does
+    // nothing to walls. Apart from them, as it is all that is read of those that do not get to a pixel.
+    float4 reaches[2048];
+    float4 splat_reaches[2048];
     Print list[2048];
-    Bucket small[small_buckets];
-    Bucket large[large_buckets];
-    // Of `splats`, those of `ball` 3, by place and height.
-    Bucket stuck[stuck_buckets];
+    // Of `ball` 3.
     Print splats[2048];
+    // Where the prints of each bucket start in `places`, times 64, and how many it has.
+    uint starts[small_buckets + large_buckets + stuck_buckets];
+    // Eight in each: places in `list`, or in `splats`. As many as there are.
+    uint4 places[1];
 };
 
 struct Data
@@ -234,20 +237,57 @@ float pastBare(Params p, float depth, float3 at, float spacing)
     return max(depth - p.bare_depth * patchesAt(at, p.bare_share, p.bare_seed, spacing), 0.0);
 }
 
-uint bucketOf(float3 position, float cell)
+// Must match `Buckets.of` in src/client/SnowPrintTable.zig.
+uint bucketOf(float3 position, bool large)
 {
-    int2 at = int2(floor(position.xz / cell));
+    int2 at = int2(floor(position.xz / (large ? large_cell : small_cell)));
     uint mixed = (uint(at.x) * 0x9e3779b1u) ^ (uint(at.y) * 0x85ebca77u);
-    return mixed ^ (mixed >> 15);
+    uint number = mixed ^ (mixed >> 15);
+    return large ? small_buckets + (number & (large_buckets - 1)) : number & (small_buckets - 1);
 }
 
-// As `bucketOf`, of what was thrown at walls.
+// As `bucketOf`, of what was thrown at walls. Must match `Buckets.ofStuck` there.
 uint stuckBucketOf(float3 position)
 {
     int3 at = int3(floor(position / stuck_cell));
     uint mixed = (uint(at.x) * 0x9e3779b1u) ^ (uint(at.y) * 0xc2b2ae35u) ^ (uint(at.z) * 0x85ebca77u);
-    return mixed ^ (mixed >> 15);
+    return small_buckets + large_buckets + ((mixed ^ (mixed >> 15)) & (stuck_buckets - 1));
 }
+
+// The prints of one bucket, one after the other.
+struct Walk
+{
+    Prints* prints;
+    uint next;
+    uint end;
+    // The eight that `next` is among.
+    uint4 places;
+
+    __init(Prints* prints, uint bucket)
+    {
+        uint start = prints.starts[bucket];
+        this.prints = prints;
+        next = start >> 6;
+        end = next + (start & 63);
+        places = uint4(0);
+        if (next < end)
+            places = loadAligned<16>(&prints.places[next >> 3]);
+    }
+
+    // Whether there is another one, and its place.
+    [mutating]
+    bool take(out uint index)
+    {
+        index = 0;
+        if (next >= end)
+            return false;
+        index = (places[(next & 7) >> 1] >> ((next & 1) * 16)) & 0xffff;
+        next++;
+        if ((next & 7) == 0 && next < end)
+            places = loadAligned<16>(&prints.places[next >> 3]);
+        return true;
+    }
+};
 
 // How much of its full depth a print of `shape` has at `at`, its half width and length
 // being 1, and in y how much of its rim.
@@ -294,6 +334,14 @@ float2 onBall(Print print, float3 from, float3 normal, bool level, float depth)
     return at / (print.half_width * wide);
 }
 
+// Whether a surface facing `normal`, or the snow `depth` deep on it, is near enough to the middle of a ball, `from` which
+// this is, m, for it to get there: as `onBall`, but before its outline is torn and with nothing in its way.
+bool mayReach(Print print, float3 from, float3 normal, bool level, float depth)
+{
+    float off = level ? (from.y < 0.0 ? max(-from.y - depth, 0.0) : from.y) : abs(dot(from, normal)) - torn_most * print.ragged;
+    return off < print.half_width;
+}
+
 // Where `from`, m from the middle of `print`, which lies along a wall, is on a surface facing `normal`, its half width and
 // length being 1. Far out where it does not reach.
 float2 onWall(Print print, float3 from, float3 normal)
@@ -310,29 +358,46 @@ float2 onWall(Print print, float3 from, float3 normal)
     return float2(dot(from, across) / print.half_width, dot(from, length_) / print.half_length);
 }
 
+// Whether so little is left of snow `depth` deep, `gone` of which was taken away, and of its frost, that nothing else shows there.
+bool isBare(float gone, float depth, float bared)
+{
+    return gone >= 0.99 * depth && bared >= 0.99;
+}
+
 // What the prints of `bucket` do to snow `depth` deep, of which others left `around`:
 // how much they take away in x, and how much of a rim there is in y, m; and in z how deep
 // they are for their width, as light does not get into narrow holes. In w is how much fell
 // into the deepest since, m, of what falls in the open `reaches` of it getting here.
 // `bared` becomes the share of the frost they took off that is not back yet, where that is more.
-float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, float depth, float around, float reaches, inout float bared)
+float4 pressedBy(SurfaceInput input, Params p, uint bucket, Prints* prints, float depth, float around, float reaches, inout float bared)
 {
     float4 most = float4(0.0);
     // By balls, which come first: no hole is dark in what they left.
     float blown = 0.0;
     // Nobody walks on walls.
     bool level = input.normal.y >= 0.3;
-    for (uint i = 0; i < 32; i++)
+    // How far `torn_by`, m, tears outlines here, and how much is left here: most prints have the same.
+    float torn_by = 0.0;
+    float2 aside = float2(0.0);
+    float torn_left = -1.0;
+    Walk walk = Walk(prints, bucket);
+    uint index;
+    while (walk.take(index))
     {
-        uint index = (bucket.prints[i >> 1] >> ((i & 1) * 16)) & 0xffff;
-        if (index == 0xffff)
-            break;
-        Print print = prints.list[index];
-        if (print.ball == 3)
+        float4 reach = loadAligned<16>(&prints.reaches[index]);
+        float3 from = input.position - reach.xyz;
+        if (dot(from, from) > reach.w * reach.w || (!level && reach.w < 0.0))
             continue;
-        float3 from = input.position - print.position;
+        Print print = loadAligned<16>(&prints.list[index]);
+        if (print.ball == 1 && !mayReach(print, from, input.normal, level, depth))
+            continue;
         if (print.ragged > 0.0)
-            from.xz += tornAside(input.position, print.ragged);
+        {
+            if (print.ragged != torn_by)
+                aside = tornAside(input.position, print.ragged);
+            torn_by = print.ragged;
+            from.xz += aside;
+        }
         float2 at;
         // What is too low for a ball, m, and how much of its force gets there.
         float under = 0.0;
@@ -361,7 +426,11 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         float fresh = max(p.fallen - print.fallen, 0.0) * reaches;
         float goes = share * depth * force;
         if (print.leaves > 0.0)
-            goes *= 1.0 - print.leaves * tornLeft(input.position);
+        {
+            if (torn_left < 0.0)
+                torn_left = tornLeft(input.position);
+            goes *= 1.0 - print.leaves * torn_left;
+        }
         if (print.ball != 2 && any(print.over != 0.0))
             goes = min(goes, depth - (lerp(print.over.x, print.over.y, saturate(at.y * 0.5 + 0.5)) - from.y));
         float hole = max(goes - fresh, 0.0);
@@ -377,23 +446,29 @@ float4 pressedBy(SurfaceInput input, Params p, Bucket* bucket, Prints* prints, f
         // Only the deepest is seen, not what was there before it or did not get as low.
         if (gone > most.x)
             most.xzw = float3(gone, min(hole, there) * profile.x / print.half_width, fresh);
+        // Where blasts lie over each other one of the first has mostly taken all there is.
+        if (isBare(most.x, depth, bared))
+            break;
     }
     return most;
 }
 
 // How much of what was thrown at a wall is left there by what those of `bucket` knocked off after `order`, 0 to 1.
-float leftOfThrown(SurfaceInput input, Bucket* bucket, Prints* prints, uint order)
+float leftOfThrown(SurfaceInput input, uint bucket, Prints* prints, uint order)
 {
     float left = 1.0;
-    for (uint i = 0; i < 32; i++)
+    Walk walk = Walk(prints, bucket);
+    uint index;
+    while (walk.take(index))
     {
-        uint index = (bucket.prints[i >> 1] >> ((i & 1) * 16)) & 0xffff;
-        if (index == 0xffff)
-            break;
-        Print print = prints.list[index];
+        float4 reach = loadAligned<16>(&prints.reaches[index]);
+        float3 from = input.position - reach.xyz;
+        if (reach.w < 0.0 || dot(from, from) > reach.w * reach.w)
+            continue;
+        Print print = loadAligned<16>(&prints.list[index]);
         if (print.ball != 2 || print.order <= order)
             continue;
-        float2 at = onWall(print, input.position - print.position, input.normal);
+        float2 at = onWall(print, from, input.normal);
         if (all(abs(at) < rim_reach))
             left = min(left, 1.0 - print.share * profileOf(input, print.shape, at).x);
     }
@@ -417,21 +492,22 @@ float thrownAt(SurfaceInput input, Params p)
     if (!snow_prints_on || p.has_splats == 0 || input.values.z > 0.0)
         return 0.0;
     Prints* prints = &pointToParams<Data>(input).prints;
-    Bucket* bucket = &prints.stuck[stuckBucketOf(input.position) & (stuck_buckets - 1)];
-    Bucket* knocks = &prints.small[bucketOf(input.position, small_cell) & (small_buckets - 1)];
+    Walk walk = Walk(prints, stuckBucketOf(input.position));
+    if (walk.next == walk.end)
+        return 0.0;
+    uint index;
+    uint knocks = bucketOf(input.position, false);
     float thick = 0.0;
     float joined = 0.0;
     float largest = 0.0;
     float wobble = noise(mul(turn, input.position) * thrown_uneven_cells) - 0.5;
-    for (uint i = 0; i < 32; i++)
+    while (walk.take(index))
     {
-        uint index = (bucket.prints[i >> 1] >> ((i & 1) * 16)) & 0xffff;
-        if (index == 0xffff)
-            break;
-        Print print = prints.splats[index];
-        float3 from = input.position - print.position;
-        if (dot(from, input.normal) > thrown_behind)
+        float4 reach = loadAligned<16>(&prints.splat_reaches[index]);
+        float3 from = input.position - reach.xyz;
+        if (dot(from, input.normal) > thrown_behind || dot(from, from) > reach.w * reach.w)
             continue;
+        Print print = loadAligned<16>(&prints.splats[index]);
         float2 at = onWall(print, from, input.normal);
         if (any(abs(at) >= rim_reach))
             continue;
@@ -443,7 +519,7 @@ float thrownAt(SurfaceInput input, Params p)
         if (there + near <= 0.0)
             continue;
         float left = spreadTo(print, at, wobble);
-        if (left > 0.0)
+        if (p.small_balls > 0 && left > 0.0)
             left *= leftOfThrown(input, knocks, prints, print.order);
         thick += there * left;
         joined += near * left;
@@ -486,10 +562,10 @@ float3 leftAt(SurfaceInput input, Params p, float depth, float lying, float reac
     float bared = 0.0;
     // Walls are most of what is seen, and only balls get to them, most of which are large.
     if (p.print_counts.y > 0)
-        pressed = pressedBy(input, p, &prints.large[bucketOf(input.position, large_cell) & (large_buckets - 1)], prints, depth, depth, reaches, bared);
-    if (input.normal.y >= 0.3 ? p.print_counts.x > 0 : p.small_balls > 0)
+        pressed = pressedBy(input, p, bucketOf(input.position, true), prints, depth, depth, reaches, bared);
+    if (!isBare(pressed.x, depth, bared) && (input.normal.y >= 0.3 ? p.print_counts.x > 0 : p.small_balls > 0))
     {
-        float4 small = pressedBy(input, p, &prints.small[bucketOf(input.position, small_cell) & (small_buckets - 1)], prints, depth, depth - pressed.x, reaches, bared);
+        float4 small = pressedBy(input, p, bucketOf(input.position, false), prints, depth, depth - pressed.x, reaches, bared);
         pressed = float4(max(pressed.x, small.x), max(pressed.y, small.y), small.x > pressed.x ? small.zw : pressed.zw);
     }
     frost = saturate(1.0 - bared);

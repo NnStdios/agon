@@ -149,6 +149,8 @@ overhang: f32 = 1,
 waviness: [2]f32 = (sim.SnowCover{}).waviness,
 /// Null until there is a print.
 data: ?*Data = null,
+/// For `data`, made with it.
+buckets: ?*SnowPrintTable.Buckets = null,
 /// What the prints in `data` were taken from.
 prints_version: u32 = 0,
 prints_blasts: u32 = 0,
@@ -199,6 +201,7 @@ pub fn deinit(ground: *SnowGround, gfx: *renderer.Renderer) void {
     ground.gpa.free(ground.most_frost);
     ground.gpa.free(ground.on_movers);
     if (ground.data) |data| ground.gpa.destroy(data);
+    if (ground.buckets) |buckets| ground.gpa.destroy(buckets);
 }
 
 /// Puts `cover` on the surfaces of `view` that show any, and takes it off the
@@ -273,11 +276,16 @@ pub fn updatePrints(ground: *SnowGround, view: *const MapView, prints: *const ne
         ground.data = data;
         break :new data;
     };
+    const buckets = ground.buckets orelse new: {
+        const buckets = ground.gpa.create(SnowPrintTable.Buckets) catch return;
+        ground.buckets = buckets;
+        break :new buckets;
+    };
     var shown = cover.*;
     shown.fallen = ground.params.fallen;
     shown.depths = ground.params.depths;
     shown.frosted = ground.params.frosted;
-    const counts = data.prints.fill(prints, blasts, splats, ground.foundSheets(), ground.shares, &shown, has_surface, eye);
+    const counts = data.prints.fill(buckets, prints, blasts, splats, ground.foundSheets(), ground.shares, &shown, has_surface, eye);
     ground.params.print_counts = counts[0..2].*;
     ground.params.small_balls = counts[2];
     ground.params.has_splats = @intFromBool(counts[3] > 0);
@@ -300,7 +308,7 @@ pub fn overlay(ground: *const SnowGround, blasts: *const SnowBlasts) Overlay {
     var result: Overlay = .{ .params = std.mem.asBytes(&ground.params) };
     if (ground.data) |data| if (std.mem.max(u32, &ground.params.print_counts) > 0 or ground.params.has_splats > 0) {
         data.params = ground.params;
-        result.params = std.mem.asBytes(data);
+        result.params = std.mem.asBytes(data)[0 .. @offsetOf(Data, "prints") + data.prints.usedSize()];
     };
     if (blasts.image) |image| result.images[2] = .{ .texture = image, .wrap_u = .clamp, .wrap_v = .clamp };
     if (ground.shapes) |shapes| result.images[1] = .{ .texture = shapes, .wrap_u = .clamp, .wrap_v = .clamp };
