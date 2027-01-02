@@ -144,3 +144,22 @@ Tried in a scratch copy, with a list of what rays from each place found to be se
 - Every second cell, read with the spline, left small holes pale; read in straight lines it is close to every cell.
 - Twice as many looks around differed by at most 1.2 % in two views, so there are 8 as before.
 - 900 to 950 tiles change in half of the frames and 1900 in a tenth of them. That is the tour: at each place it jumps to, up to 3000 fine tiles are made at once, and each slides for a second. Someone who walks gets them bit by bit, so `publish` (0.3 to 0.4 ms, 1.3 to 1.5 in a tenth of the samples) costs less than that in play.
+- Frame rates on a free card, two runs of each in turn, blown up: 116 in the middle and 66 at the lowest before, 140 and 96 after (71 in one of the runs). Untouched: 331 and 221.
+
+**Step d of 13.28, first half** (walls near blasts, 2027-01-02, blown up): 177 frames a second in the middle and 111 at the lowest where it was 140 and 96, and 339 and 232 untouched. The walls take 2.06 ms where they took 3.5; they take 1.0 untouched.
+
+Measured standing still at banana with a client that left out another part of the shader every 2 s, ms for all walls and floors:
+
+| | Before | After |
+|---|---|---|
+| All | 4.12 | 2.46 |
+| Without what was thrown at walls | 3.25 | 2.23 |
+| Without blasts, prints, and shots | 2.20 | 1.51 |
+| Going through the lists, but doing nothing with what reaches the pixel | 3.24 | 1.90 |
+| Without any of it | 1.32 | 1.31 |
+
+- So blasts cost twice what splats do, footprints next to nothing, and half of it was going through the lists, most of which was for prints from elsewhere.
+- What gained: cells of the ground share a bucket with fewer others (2048 in place of 512 for blasts, 16384 in place of 4096 for splats: 0.6 and 0.4 ms), a middle and a reach of 16 bytes read for each print before the other 96 (0.6 ms). The lists are packed one after the other for it, so less is sent than before.
+- What did not: having the lists on the card in place of in the computer's memory (0.1 ms, taken out again), working out torn edges once for all blasts, stopping at the first blast that took everything.
+- Leaving out early the blasts that do not get to a pixel was noted above as no gain; on a free card it is 0.65 ms.
+- Painting blasts into an image laid out like the baked light would gain up to 0.95 ms more here. Its texels are 12 to 25 cm, enough for the soft edge of a blast on a wall, but not for splats and shots, which then stay in lists.
