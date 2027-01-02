@@ -28,6 +28,7 @@ const Kind = enum {
     landing,
     hit,
     blast,
+    shaken,
     slab,
     lump,
 
@@ -38,6 +39,7 @@ const Kind = enum {
             .landing => "/assets/effects/snow_landing.zon",
             .hit => "/assets/effects/snow_hit.zon",
             .blast => "/assets/effects/snow_blast.zon",
+            .shaken => "/assets/effects/snow_shaken.zon",
             .slab => "/assets/effects/snow_slab.zon",
             .lump => "/assets/effects/snow_lump.zon",
         };
@@ -46,7 +48,7 @@ const Kind = enum {
     /// What of it flies as clumps where it throws up all it can.
     fn clumps(kind: Kind) Clumps {
         return switch (kind) {
-            .step, .slab, .lump => .{ .volume = 0, .count = 0 },
+            .step, .shaken, .slab, .lump => .{ .volume = 0, .count = 0 },
             .wade => .{ .volume = 0.0004, .count = 2, .faster = 2, .spread = 1.2 },
             .landing => .{ .volume = 0.0008, .count = 4, .lift = 2, .spread = 2.5 },
             .hit => .{ .volume = 0.0002, .count = 3, .faster = 2, .lift = 1, .spread = 2.5 },
@@ -156,6 +158,15 @@ const around_least = 0.35;
 /// How far off the middle its snow is looked for, in how far it digs, and in how many ways each.
 const blast_rings = [_]f32{ 0.35, 0.75 };
 const blast_ways: usize = Throw.sides;
+/// Round a blast the snow hops at so many spots, from and to so far out, in how far it digs, and so far up and down, m.
+const shaken_spots = 22;
+const shaken_near = 0.9;
+const shaken_far = 2.8;
+const shaken_up = 1.5;
+/// How much does, of all that can, where it is felt in full, and from how little on, and how fast it goes up there, m/s.
+const shaken_amount = 1.6;
+const shaken_least = 0.03;
+const shaken_lift = 2.6;
 /// How far over the snow they start, m, so that what goes down is seen, too.
 const start_over: f32 = 0.05;
 /// How far over where a shot goes in, m, and how fast snow is thrown up there, m/s.
@@ -311,6 +322,7 @@ pub fn update(puffs: *SnowPuffs, prints: *netcode.SeenPrints, cover: *const sim.
         const left = prints.leftUnder(print, fresh.told, cover);
         if (kind == .blast) {
             burst(print, left, &air);
+            shake(print, &air);
             air.splats.keepBare(print);
             continue;
         }
@@ -332,6 +344,23 @@ fn burst(print: *const sim.SnowPrint, left: f32, air: *const Air) void {
         air.giveOffFrom(.blast, mouth.at.add(mouth.way.scale(gap_out)), .{ .amount = blown.amount * gap_amount, .velocity = velocity, .speed = blown.speed }, all);
     }
     if (mouths.len == 0) air.giveOffFrom(.blast, blown.from, .{ .amount = blown.amount, .speed = blown.speed }, blown.around);
+}
+
+/// Has the snow round the blast `print` hop where that does not dig, also behind walls: how the ground shakes.
+fn shake(print: *const sim.SnowPrint, air: *const Air) void {
+    const golden_turn = std.math.pi * (3.0 - @sqrt(5.0));
+    for (0..shaken_spots) |i| {
+        const share = (@as(f32, @floatFromInt(i)) + 0.5) / shaken_spots;
+        const out = print.half_width * std.math.lerp(shaken_near, shaken_far, share);
+        const turn = golden_turn * @as(f32, @floatFromInt(i));
+        const over = print.position.add(.{ .x = out * @sin(turn), .y = shaken_up, .z = out * @cos(turn) });
+        const top = air.ground.topNear(over, 2 * shaken_up) orelse continue;
+        const at: Vec3 = .{ .x = over.x, .y = top.height + start_over, .z = over.z };
+        const felt = 1 - at.sub(print.position).length() / (print.half_width * (shaken_far + 0.2));
+        const amount = felt * shareBetween(top.depth, depth_least, depth_all);
+        if (amount < shaken_least) continue;
+        air.giveOff(.shaken, at, .{ .amount = @min(shaken_amount * amount, 1), .velocity = .{ .x = 0, .y = shaken_lift * @sqrt(felt), .z = 0 } });
+    }
 }
 
 /// `around` is how much of it lies to each side, 1 where the most does, or 0 all round where none flies as clumps, and `speed` how fast it flies, of the most it can.
@@ -410,7 +439,7 @@ fn thrownBy(kind: Kind, print: *const sim.SnowPrint, depth: f32) ?Thrown {
         },
         // Asks for all the snow round it, see `blownBy`.
         .blast => unreachable,
-        .slab, .lump => unreachable, // `update` has its own way for them
+        .shaken, .slab, .lump => unreachable, // `update` has its own way for them
         .hit => {
             if (depth < depth_least) return null;
             const all: f32 = if (print.shape == .bowl or print.shape == .block) dropped_amount else 1;

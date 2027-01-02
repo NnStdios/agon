@@ -129,7 +129,12 @@ pub const SnowPrint = extern struct {
     /// is there. Must match what `shaders/overlays/snow.slang` and the engine's `loose_ground_sim.slang` have for balls.
     pub fn forceAt(print: *const SnowPrint, off: f32) f32 {
         const share = @min(@abs(off) / @min(print.half_width, print.half_length), 1);
-        return std.math.pow(f32, 1 - share * share, 2.5);
+        return std.math.pow(f32, 1 - share * share, fading);
+    }
+
+    /// How far over the snow it has to be for `force` of it to be left there, m: `forceAt` the other way round.
+    pub fn offFor(print: *const SnowPrint, force: f32) f32 {
+        return @min(print.half_width, print.half_length) * @sqrt(1 - std.math.pow(f32, std.math.clamp(force, 0, 1), 1.0 / fading));
     }
 
     /// How much of the snow at `at`, on the ground, this has blown away that is not back yet under `cover`, 0 to 1; only of a blast.
@@ -163,6 +168,8 @@ pub const SnowPrint = extern struct {
     /// Of a blast's reach, how far out all is gone, and where nothing is.
     const blown_all = 0.6;
     const blown_none = 1;
+    /// How fast a blast gets weaker with its height, as a power.
+    const fading = 2.5;
 
     /// Whether this, made after `other`, leaves nothing of it to see.
     pub fn hides(print: *const SnowPrint, other: *const SnowPrint) bool {

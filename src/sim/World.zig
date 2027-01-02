@@ -22,6 +22,7 @@ const BlastWays = @import("snow/BlastWays.zig");
 const Slides = @import("snow/Slides.zig");
 const slabs = @import("snow/slabs.zig");
 const surf = @import("snow/surf.zig");
+const ground_shake = @import("snow/ground_shake.zig");
 const thrown_clods = @import("snow/thrown_clods.zig");
 const Footsteps = @import("snow/Footsteps.zig");
 const HeatClasses = @import("snow/HeatClasses.zig");
@@ -741,9 +742,14 @@ fn pressOrGrow(world: *World, print: SnowPrint, grown: ?SnowPrints.Place) SnowPr
     return world.snow_prints.add(world.gpa, made);
 }
 
+/// Has the blasts of this tick throw clods and shake the snow over them.
 fn throwClods(world: *World, collision: *const CollisionWorld) void {
     defer world.throwing_count = 0;
-    for (world.throwing[0..world.throwing_count], 0..) |*thrown, i| {
+    var i: usize = 0;
+    while (i < world.throwing_count) : (i += 1) {
+        const thrown = &world.throwing[i];
+        // That throws in turn, but shakes nothing, as it is under the open sky.
+        if (ground_shake.above(collision, &thrown.blast)) |shaken| world.pressSnow(shaken) catch |err| core.log.warn(.sim, "a blast shakes nothing over it: {t}", .{err});
         const felt = thrown_clods.underBlast(collision, &thrown.blast) orelse continue;
         const clods: usize = @intFromFloat(@round(thrown.left * felt.force * thrown_clods.count));
         const seed = std.hash.int(@as(u64, world.tick_count) << 8 | i);

@@ -136,6 +136,7 @@ test {
     _ = BlastWays;
     _ = slabs;
     _ = Slides;
+    _ = @import("snow/ground_shake.zig");
     _ = @import("snow/thrown_clods.zig");
     _ = MoverPlough;
     _ = Footsteps;
