@@ -72,3 +72,49 @@ Small ones, at the spawn, 1920x1080, `render_particles_max` 4000000.
 
 - Most of what 100000 add is not theirs to simulate or sort: the transparent part goes from 1.2 to 3.6 ms. They fill the middle of the map, so probably because the glass they cross is then drawn in layers; not looked into.
 - Simulating a million took between 0.6 and 1.9 ms in different runs. Why was not looked into.
+
+## Deep snow on Inferno
+
+Measured 2027-01-02 on the same card, for 13.28: a release build of Agon `fdd29f6`, hidden, at 2560x1440, with the human's own settings (0.5 m of snow, traced glass and reflections, bloom), turning once at each of eight places of `de_inferno_snow`: both spawns, banana, B site, middle, A site, under the bridge, and the alley in the terrorists' apartments. Frames a second are means of half a second, the middle and the lowest of them; single slow frames do not show in them.
+
+| | Middle | Lowest | GPU, ms |
+|---|---|---|---|
+| Untouched snow | 150 | 83 | 6.3 |
+| The same at 1280x720 | 244 | 127 | 3.9 |
+| 14 blasts and 160 prints at each place | 69 | 31 | 14.1 |
+| The same while it snows in the wind, with haze | 72 | 42 | 13.0 |
+| The same, `render_snow_surface_shadows false` | 83 | 52 | 11.3 |
+| The same, `render_snow_surface_grain false` | 70 | 35 | 14.1 |
+| The same, `render_snow_surface false` | 142 | 89 | 6.2 |
+
+Snow that falls costs nearly nothing, and so does its grain. What does cost, ms of the GPU, the middle of all places:
+
+| | Untouched | Blown up |
+|---|---|---|
+| Snow: the rows round edges | 2.8 | 3.0 |
+| Snow: its top | 1.3 | 0.8 |
+| Snow: its top where it is divided into finer triangles | 0 | 1.6 |
+| Snow: its top from below | 0.3 | 0.3 |
+| The shade of its own dents, worked out for tiles that change | 0 | 2.5, up to 11 |
+| The map's walls and floors | 1.1 | 4.0 |
+| All else | 0.9 | 1.8 |
+
+- **The edges are most of the mesh.** They are 1.3 of the 1.6 million triangles drawn in a frame, 16 rows all along the border of every piece. With only one pixel drawn they still take 1.6 ms.
+- **Most of it is behind walls.** Rays from the eye to 50 spots on and over each piece: 3 to 6 % of the pieces can be seen from each of the places, with 14 to 27 % of the triangles. Only what is outside of the view is left out now.
+- **Two of three strips of edge are none.** 66 to 76 % of them (the two finest levels) lie where a piece ends and the next one goes on. They only hide cracks, for which one row would do.
+- **Walls near blasts** cost four times as much: each pixel goes through a list of up to 32 holes, and of as many splats. Footprints alone add 0.3 ms, blasts with what they throw 2.9. Which of the two it is was not measured.
+- **Dents' shade** takes 64 looks for each texel of a tile, in each frame in which that or one beside it changes.
+- On the CPU, the spread of a blast takes 2 to 3 ms of each frame until it is worked out, one blast after the other. The rest of the frame takes about 1.5 ms (`draw_prepare_scene`, `draw_record`).
+
+Tried in a scratch copy, with a list of what rays from each place found to be seen in place of a real test, so the most that can be gained. The snow is its mesh alone:
+
+| | Middle | Lowest | GPU, ms | Snow, ms |
+|---|---|---|---|---|
+| Untouched, as it is | 146 | 79 | 6.7 | 4.5 |
+| No back faces of edges, which only holes of shots show | 143 | 80 | 6.3 | 4.1 |
+| Only pieces that are seen, too | 252 | 149 | 3.4 | 1.0 |
+| The same with all of the map drawn before the snow | 206 | 122 | 4.4 | 1.7 |
+| Blown up, only pieces that are seen, no back faces | 77 | 40 | 11.3 | 2.2 |
+
+- So the map's depth alone has to come first, not its colours.
+- Leaving out blasts that do not get to a pixel before anything is read for them gained nothing (4.3 ms for the walls, 4.0 before).
